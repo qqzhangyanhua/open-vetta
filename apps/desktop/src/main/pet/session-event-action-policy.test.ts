@@ -88,6 +88,13 @@ describe("mapSessionEventToPetPresentation", () => {
 		expect(mapSessionEventToPetPresentation(event)?.actionId).toBe("penguin_review_facepalm");
 	});
 
+	it("rests its chin on a flipper when a turn starts", () => {
+		const event: SessionEvent = { ...eventBase, type: "session.lifecycle", phase: "turn_start" };
+
+		expect(mapSessionEventToPetPresentation(event)?.actionId).toBe("penguin_think_chin");
+		expect(mapSessionEventToPetPresentation(event)?.state).toBe("thinking");
+	});
+
 	it("naps on the keyboard when the session is aborted", () => {
 		const event: SessionEvent = { ...eventBase, type: "session.lifecycle", phase: "aborted" };
 

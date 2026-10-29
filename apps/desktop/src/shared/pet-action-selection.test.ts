@@ -22,6 +22,9 @@ describe("desktop pet action rotation", () => {
 			"penguin_commit_success",
 			"penguin_ship_deploy",
 			"stoat_work_laptop_typing_desk_cushion",
+			"penguin_think_chin",
+			"penguin_breakpoint",
+			"penguin_search_code",
 		]) {
 			expect(ids.has(actionId)).toBe(true);
 		}

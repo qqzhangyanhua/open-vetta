@@ -44,7 +44,7 @@ const DEFAULT_ACTION_BY_GROUP = {
 
 const ACTION_BY_STATE = {
 	idle: "stoat_spin_color_hula_hoop",
-	thinking: "stoat_work_laptop_typing_desk_cushion",
+	thinking: "penguin_think_chin",
 	working: "stoat_work_laptop_typing_desk_cushion",
 	waiting_input: "penguin_coffee_sip",
 	success: "penguin_tests_passed_cheer",
@@ -55,7 +55,7 @@ const ACTION_BY_STATE = {
 const LIFECYCLE_INTENTS: Partial<Record<SessionLifecyclePhase, PetPresentationIntent>> = {
 	agent_start: {
 		state: "thinking",
-		action: { groupId: "working" },
+		action: { groupId: "working", actionId: "penguin_think_chin" },
 		bubble: {
 			kind: "status",
 			messageKey: "notice.lifecycle.started",
@@ -307,7 +307,7 @@ const sessionPetActionRules: readonly SessionPetActionRule[] = [
 		name: "thinking-phase",
 		resolve: (event) =>
 			(event.type === "session.lifecycle" && event.phase === "turn_start") || event.type === "model.request.started"
-				? { state: "thinking", action: { groupId: "working" } }
+				? { state: "thinking", action: { groupId: "working", actionId: "penguin_think_chin" } }
 				: null,
 	},
 	{
