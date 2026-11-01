@@ -1,0 +1,25 @@
+apps/desktop/src/renderer/domains/conversation/components/memory/MemoryReviewPanelView.tsx
+  s_3a2e56ab7a4355::t_85021ed01b9d08 61,80-81
+  s_3a2e56ab7a4355::t_b837551e7c4b05 3,27-57,62-69,74,76-79,82-83,87,115-116,118-123,126-139,141,143-147,149,151-153,165,170,174
+  s_3a2e56ab7a4355::t_3a3f00fa5a8f6a 5
+apps/desktop/src/renderer/domains/conversation/components/memory/SessionMemoryControl.test.tsx
+  s_3a2e56ab7a4355::t_238b1448a3757d 134,150-151,185-190,267
+.github/release-notes/v0.5.69.md
+  s_3a2e56ab7a4355::t_b796e0e044e55c 28
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "development:1.6.23",
+  "base_commit_sha": "1656ca2abd5f2c574a2ada1608b4c889bee85b05",
+  "prompts": {},
+  "sessions": {
+    "s_3a2e56ab7a4355": {
+      "agent_id": {
+        "tool": "grok",
+        "id": "01a194d6-2a92-71c3-9c0e-57027b1246f7",
+        "model": "grok-4.7-build-fast"
+      },
+      "human_author": "张艳华 <939593210@qq.com>"
+    }
+  }
+}
