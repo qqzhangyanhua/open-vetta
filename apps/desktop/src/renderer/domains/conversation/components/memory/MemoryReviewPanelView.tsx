@@ -1,6 +1,8 @@
 import { MEMORY_CATEGORIES, type MemoryCategory, type MemoryScope } from "@/shared/memory";
 import { Button } from "@shared/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@shared/components/ui/select";
 import { Textarea } from "@shared/components/ui/textarea";
+import { cn } from "@shared/lib/utils";
 import type { MemoryReviewModel } from "./useMemoryReviewModel";
 
 function readScope(value: string): MemoryScope {
@@ -22,21 +24,67 @@ function readCategory(value: string): MemoryCategory {
 	}
 }
 
+function MemoryChoice({
+	label,
+	value,
+	display,
+	disabled,
+	options,
+	onValueChange,
+}: {
+	readonly label: string;
+	readonly value: string;
+	readonly display: string;
+	readonly disabled: boolean;
+	readonly options: readonly { readonly value: string; readonly label: string }[];
+	readonly onValueChange: (value: string) => void;
+}): JSX.Element {
+	return (
+		<Select value={value} disabled={disabled} onValueChange={onValueChange}>
+			<SelectTrigger size="sm" aria-label={label}>
+				<SelectValue>{display}</SelectValue>
+			</SelectTrigger>
+			<SelectContent>
+				{options.map((option) => (
+					<SelectItem key={option.value} value={option.value}>
+						{option.label}
+					</SelectItem>
+				))}
+			</SelectContent>
+		</Select>
+	);
+}
+
 export function MemoryReviewPanelView({ model }: { readonly model: MemoryReviewModel }): JSX.Element {
 	const { labels, phase } = model;
 	const busy = phase === "saving";
+	const showDiscardHint = (phase === "candidates" || phase === "saving") && model.errorMessage === null;
+	const categoryOptions = MEMORY_CATEGORIES.map((category) => ({
+		value: category,
+		label: labels.categories[category],
+	}));
+	const scopeOptions = [
+		{ value: "global", label: labels.scopes.global },
+		{ value: "project", label: labels.scopes.project },
+	];
 	return (
 		<section
 			role="region"
 			aria-label={labels.title}
-			className="mx-4 mb-2 flex min-h-0 shrink flex-col overflow-hidden rounded-lg border border-border bg-card px-3 py-3"
+			className="mx-4 mb-2 flex min-h-0 shrink flex-col overflow-hidden rounded-xl border border-border/50 bg-card px-3 py-3"
 		>
-			<div className="mb-2 flex shrink-0 items-center justify-between gap-3">
-				<h2 className="text-[13px] font-medium text-foreground">{labels.title}</h2>
+			<header className="mb-2 flex shrink-0 items-start gap-2">
+				<span className="icon-[solar--notebook-linear] mt-0.5 size-4 shrink-0 text-primary" />
+				<div className="min-w-0 flex-1">
+					<h2 className="text-sm font-medium text-foreground">{labels.title}</h2>
+					{showDiscardHint ? (
+						<p className="text-xs leading-5 text-muted-foreground">{labels.discardHint}</p>
+					) : null}
+				</div>
 				<Button type="button" variant="ghost" size="sm" onClick={model.actions.close} disabled={busy}>
 					{labels.close}
 				</Button>
-			</div>
+			</header>
 			{phase === "loading" ? (
 				<div role="status">
 					<p className="text-[13px] text-foreground">{labels.loading}</p>
@@ -64,46 +112,45 @@ export function MemoryReviewPanelView({ model }: { readonly model: MemoryReviewM
 						<p role="alert" className="mb-2 shrink-0 text-[13px] text-foreground">
 							{model.errorMessage}
 						</p>
-					) : (
-						<p className="mb-2 shrink-0 text-[12px] text-muted-foreground">{labels.discardHint}</p>
-					)}
-					<ul className="m-0 flex min-h-0 max-h-[46vh] shrink list-none flex-col gap-3 overflow-y-auto p-0">
+					) : null}
+					<ul className="m-0 flex min-h-0 max-h-[46vh] shrink list-none flex-col gap-2.5 overflow-y-auto p-0">
 						{model.drafts.map((draft) => (
-							<li key={draft.id} className="rounded-lg border border-border bg-background p-2">
-								<div className="mb-2 flex items-center gap-2">
-									<input
-										type="checkbox"
-										checked={draft.selected}
+							<li key={draft.id} className="rounded-xl border border-border/40 bg-background/40 p-2.5">
+								<div className="mb-2 flex flex-wrap items-center gap-2">
+									<button
+										type="button"
+										role="checkbox"
+										aria-checked={draft.selected}
 										aria-label={draft.text}
 										disabled={busy}
-										onChange={() => model.actions.toggle(draft.id)}
-									/>
-									<select
-										aria-label={labels.category}
-										className="rounded-md border border-border bg-background px-2 py-1 text-[12px] text-foreground"
+										onClick={() => model.actions.toggle(draft.id)}
+										className="flex size-7 shrink-0 items-center justify-center rounded-md transition-colors outline-none hover:bg-accent focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary/40 disabled:cursor-not-allowed disabled:opacity-50"
+									>
+										<span
+											className={cn(
+												"size-3.5",
+												draft.selected
+													? "icon-[solar--check-square-bold] text-primary"
+													: "icon-[solar--stop-linear] text-muted-foreground/60",
+											)}
+										/>
+									</button>
+									<MemoryChoice
+										label={labels.category}
 										value={draft.category}
+										display={labels.categories[draft.category]}
 										disabled={busy}
-										onChange={(event) => model.actions.editCategory(draft.id, readCategory(event.target.value))}
-									>
-										{MEMORY_CATEGORIES.map((category) => (
-											<option key={category} value={category}>
-												{labels.categories[category]}
-											</option>
-										))}
-									</select>
-									<select
-										aria-label={labels.scope}
-										className="rounded-md border border-border bg-background px-2 py-1 text-[12px] text-foreground"
+										options={categoryOptions}
+										onValueChange={(value) => model.actions.editCategory(draft.id, readCategory(value))}
+									/>
+									<MemoryChoice
+										label={labels.scope}
 										value={draft.scope}
+										display={labels.scopes[draft.scope]}
 										disabled={busy}
-										onChange={(event) => model.actions.editScope(draft.id, readScope(event.target.value))}
-									>
-										<option value="global">{labels.scopes.global}</option>
-										<option value="project">{labels.scopes.project}</option>
-									</select>
-									<span className="rounded-md bg-primary/10 px-1.5 py-0.5 text-[12px] text-primary">
-										{labels.categories[draft.category]}
-									</span>
+										options={scopeOptions}
+										onValueChange={(value) => model.actions.editScope(draft.id, readScope(value))}
+									/>
 								</div>
 								{draft.previousText ? (
 									<p className="mb-2 text-[12px] text-muted-foreground">
@@ -115,15 +162,16 @@ export function MemoryReviewPanelView({ model }: { readonly model: MemoryReviewM
 									aria-label={draft.text}
 									disabled={busy}
 									onChange={(event) => model.actions.editText(draft.id, event.target.value)}
+									className="min-h-16 resize-none text-[13px] leading-5"
 								/>
 							</li>
 						))}
 					</ul>
-					<div className="mt-3 shrink-0">
+					<footer className="mt-3 flex shrink-0 justify-end">
 						<Button type="button" size="sm" onClick={() => void model.actions.save()} disabled={busy}>
 							{busy ? labels.saving : labels.save}
 						</Button>
-					</div>
+					</footer>
 				</div>
 			) : null}
 		</section>

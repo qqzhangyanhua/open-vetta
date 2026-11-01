@@ -131,7 +131,7 @@ describe("会话记忆审阅", () => {
 				{ ...CANDIDATE, id: "22222222-2222-4222-8222-222222222222", text: "孩子要上小学", category: "family" },
 			],
 		});
-		expect(((await screen.findByRole("checkbox", { name: "我住在昆山" })) as HTMLInputElement).checked).toBe(true);
+		expect((await screen.findByRole("checkbox", { name: "我住在昆山" })).getAttribute("aria-checked")).toBe("true");
 		const candidateList = screen.getByRole("list");
 		expect(candidateList.className).toContain("overflow-y-auto");
 		expect(candidateList.className).toContain("max-h-");
@@ -147,7 +147,8 @@ describe("会话记忆审阅", () => {
 		const boxes = screen.getAllByRole("textbox");
 		await user.clear(boxes[0]!);
 		await user.type(boxes[0]!, "住在昆山");
-		await user.selectOptions(screen.getAllByRole("combobox")[0]!, "work");
+		await user.click(screen.getAllByRole("combobox", { name: "分类" })[0]!);
+		await user.click(await screen.findByRole("option", { name: "工作" }));
 		await user.click(screen.getByRole("button", { name: "保存" }));
 
 		await waitFor(() => {
@@ -181,10 +182,12 @@ describe("会话记忆审阅", () => {
 		);
 		await openMenu(user);
 		const scopeSelects = await screen.findAllByRole("combobox", { name: "范围" });
-		expect((scopeSelects[0] as HTMLSelectElement).value).toBe("project");
-		expect((scopeSelects[1] as HTMLSelectElement).value).toBe("global");
-		await user.selectOptions(scopeSelects[0]!, "global");
-		await user.selectOptions(scopeSelects[1]!, "project");
+		expect(scopeSelects[0]?.textContent).toContain("这个项目");
+		expect(scopeSelects[1]?.textContent).toContain("全局");
+		await user.click(scopeSelects[0]!);
+		await user.click(await screen.findByRole("option", { name: "全局" }));
+		await user.click(scopeSelects[1]!);
+		await user.click(await screen.findByRole("option", { name: "这个项目" }));
 		await user.click(screen.getByRole("button", { name: "保存" }));
 		await waitFor(() => {
 			expect(save).toHaveBeenCalledWith([
@@ -261,7 +264,7 @@ describe("会话记忆审阅", () => {
 			/>,
 		);
 		await openMenu(user);
-		expect(((await screen.findByRole("checkbox", { name: "我住在昆山" })) as HTMLInputElement).checked).toBe(true);
+		expect((await screen.findByRole("checkbox", { name: "我住在昆山" })).getAttribute("aria-checked")).toBe("true");
 		await user.click(screen.getByRole("button", { name: "保存" }));
 		expect((await screen.findByRole("alert")).textContent).toContain("记忆文件无法读取，已保持原样");
 		expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("我住在昆山");
