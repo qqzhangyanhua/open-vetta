@@ -238,6 +238,7 @@
 		"refresh": "刷新",
 		"newFile": "新建文件",
 		"newFolder": "新建文件夹",
+		"newMenu": "新建",
 		"collapseAll": "全部折叠",
 		"newFileInputLabel": "输入新文件名称",
 		"newFolderInputLabel": "输入新文件夹名称",
@@ -309,6 +310,7 @@
 		"download": "下载文件",
 		"showTree": "显示文件树",
 		"hideTree": "隐藏文件树",
+		"locate": "在文件树中定位",
 		"previous": "上一个 (←)",
 		"next": "下一个 (→)",
 		"downloadShort": "下载",
@@ -337,10 +339,12 @@
 		"selectPlaceholder": "请选择"
 	},
 	"atPanel": {
+		"citeDirectory": "引用目录",
+		"citeDirectoryHint": "引用此目录（{{shortcut}}）",
 		"emptyDirectory": "空目录",
 		"enterDirectory": "Tab 进入",
 		"goUp": "..",
-		"header": "引用文件",
+		"header": "引用文件或目录",
 		"loading": "加载中...",
 		"noResults": "未找到匹配项",
 		"searchResults": "{{count}} 个结果"
@@ -448,7 +452,15 @@
 			"pinned": "取消窗口置顶",
 			"unpinned": "窗口置顶（钉在屏幕上）"
 		},
-		"remoteBadge": "远程"
+		"remoteBadge": "远程",
+		"headerActions": {
+			"customize": "自定义顶栏",
+			"topFull": "顶栏已满",
+			"moveToTop": "放到顶栏",
+			"moveToTray": "收纳",
+			"adjust": "调整",
+			"done": "完成"
+		}
 	},
 	"memoryReview": {
 		"menu": "更多",
@@ -658,9 +670,6 @@
 		}
 	},
 	"inputBar": {
-		"error": {
-			"multipleScenes": "一条消息只能选择一个场景，请移除多余的场景后重试"
-		},
 		"capsule": {
 			"appshotThumbnailAlt": "截图",
 			"appshotPreview": "预览截图",
@@ -710,7 +719,7 @@
 		"toolbar": {
 			"addImage": "添加图片",
 			"attachFile": "附加文件引用",
-			"skills": "技能/场景"
+			"skills": "技能"
 		},
 		"speech": {
 			"actions": {
@@ -758,7 +767,6 @@
 		"scrollToBottom": "滚动到底部",
 		"userMessage": {
 			"expand": "展开消息",
-			"sceneBadge": "场景",
 			"skillBadge": "技能",
 			"settingsAssist": {
 				"mcp": "MCP配置协助",
@@ -994,7 +1002,7 @@
 	"modelSelector": {
 		"defaultBadge": "默认",
 		"selectModel": "选择模型",
-		"visionBadge": "vision"
+		"visionBadge": "支持图片输入"
 	},
 	"newSession": {
 		"greetingDefault": "今天怎么样？",
@@ -1205,11 +1213,11 @@
 	},
 	"skillPromptArea": {
 		"missingBadge": "未安装",
-		"placeholder": "输入提示词…使用 / 唤出技能/场景",
+		"placeholder": "输入提示词…使用 / 唤出技能",
 		"removeSkill": "点击移除",
 		"removeSkillMissing": "技能未安装，点击移除",
-		"skillButtonLabel": "技能/场景",
-		"skillButtonTitle": "技能/场景"
+		"skillButtonLabel": "技能",
+		"skillButtonTitle": "技能"
 	},
 	"slashPanel": {
 		"compaction": {
@@ -1226,18 +1234,16 @@
 		},
 		"emptyNoMatch": "未找到匹配项",
 		"emptyNoMatchHint": "换个关键词试试，或直接输入你的需求。",
-		"emptyNoSkills": "暂无可用的技能或场景",
-		"emptyNoSkillsHint": "去能力广场安装技能或场景后，这里就能直接调用。",
-		"header": "选择场景或技能",
+		"emptyNoSkills": "暂无可用的技能",
+		"emptyNoSkillsHint": "去能力广场安装技能后，这里就能直接调用。",
+		"header": "选择技能",
 		"resultCount": "{{count}} 个结果",
-		"scenesSection": "场景",
 		"skillsSection": "技能",
 		"sourceLabels": {
 			"agentsProject": "通用·项目",
 			"agentsUser": "通用",
 			"path": "自定义",
 			"project": "项目",
-			"scene": "场景",
 			"user": "用户",
 			"builtin": "内置",
 			"plugin": "插件",

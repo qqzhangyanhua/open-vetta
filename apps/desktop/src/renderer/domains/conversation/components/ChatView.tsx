@@ -5,6 +5,8 @@ import {
 	activeInputDraftKeyAtom,
 	bottomPanelStateAtomFamily,
 	dispatchBottomPanelAtomFamily,
+	pageHeaderImmersiveAtom,
+	pageHeaderLeftActionsAtom,
 	pageHeaderLeftSlotAtom,
 	pageHeaderRightSlotAtom,
 } from "@shared/store/atoms";
@@ -23,7 +25,8 @@ import { useChatViewModel } from "../hooks/useChatViewModel";
 import { useWindowPinAction } from "../hooks/useWindowPinAction";
 import { useBottomPanelToggle } from "@domains/bottom-panel/hooks/useBottomPanelToggle";
 import { useOpenTerminal } from "@domains/bottom-panel/hooks/useOpenTerminal";
-import { ChatHeaderActions } from "@vetta-org/theme-ui/chat";
+import { ChatHeaderActions, type HeaderActionBarItem } from "@vetta-org/theme-ui/chat";
+import { ConversationHeaderActions } from "@domains/header-actions/ConversationHeaderActions";
 import { sessionMemoryElements } from "./memory/sessionMemoryElements";
 import { MemoryReviewStartProvider, useMemoryReviewModel } from "./memory/useMemoryReviewModel";
 import { BackgroundTasksBadge } from "./BackgroundTasksBadge";
@@ -68,6 +71,8 @@ export function ChatView(props: ChatViewProps): JSX.Element {
 	const bottomPanel = useBottomPanelToggle(model.workSurface);
 	const setHeaderRightSlot = useSetAtom(pageHeaderRightSlotAtom);
 	const setHeaderLeftSlot = useSetAtom(pageHeaderLeftSlotAtom);
+	const setHeaderLeftActions = useSetAtom(pageHeaderLeftActionsAtom);
+	const setHeaderImmersive = useSetAtom(pageHeaderImmersiveAtom);
 	const scopeKey = model.workSurface?.key ?? "bottom-panel:unbound";
 	const dispatchBottomPanel = useSetAtom(dispatchBottomPanelAtomFamily(scopeKey));
 	const panel = useAtomValue(bottomPanelStateAtomFamily(scopeKey));
@@ -90,52 +95,83 @@ export function ChatView(props: ChatViewProps): JSX.Element {
 		() => sessionMemoryElements(memory).menu,
 		[memory.actions.start, memory.labels.generate, memory.labels.menu],
 	);
+	// 内置动作与插件动作同属一个按钮组（顶栏最多 7 格，可收纳、可拖动）；这里只给数据，渲染与布局在宿主按钮组里。
+	const builtinHeaderActions = useMemo<HeaderActionBarItem[]>(
+		() => [
+			{
+				key: "builtin:export",
+				title: model.header.exportTitle,
+				disabled: model.header.exportDisabled,
+				icon: (
+					<span
+						className={
+							model.header.exporting
+								? "icon-[mdi--loading] animate-spin"
+								: "icon-[solar--square-share-line-linear]"
+						}
+					/>
+				),
+				behavior: { type: "click", onClick: actions.openExport },
+			},
+			{
+				key: "builtin:pin",
+				title: pin.pinned ? t("chatView.pinButton.pinned") : t("chatView.pinButton.unpinned"),
+				active: pin.pinned,
+				// 窗口置顶开着时，即使被收纳也要在面板开关旁露出来，否则用户找不到取消的入口。
+				promoteWhenActive: true,
+				icon: <span className={pin.pinned ? "icon-[solar--pin-bold]" : "icon-[solar--pin-linear]"} />,
+				behavior: { type: "click", onClick: pin.toggle },
+			},
+			{
+				key: "builtin:terminal",
+				title: !terminal.available
+					? t("chatView.terminalButton.unavailable")
+					: terminal.focused
+						? t("chatView.terminalButton.focused")
+						: t("chatView.terminalButton.open"),
+				active: terminal.focused,
+				disabled: !terminal.available,
+				icon: <span className="icon-[solar--programming-linear]" />,
+				behavior: { type: "click", onClick: terminal.open },
+			},
+			{
+				key: "builtin:bottom-panel",
+				title: bottomPanel.open ? t("chatView.bottomPanelButton.open") : t("chatView.bottomPanelButton.closed"),
+				active: bottomPanel.open,
+				icon: <span className="icon-[solar--window-frame-linear]" />,
+				behavior: { type: "click", onClick: bottomPanel.toggle },
+			},
+		],
+		[actions.openExport, bottomPanel, model.header, pin, t, terminal],
+	);
 	const headerActions = useMemo(
 		() => (
 			<>
 				<BackgroundTasksBadge runtimeIds={runtimeIds} activityWorkspaceId={workspace.id} />
 				<SandboxGrantsBadge runtimeIds={runtimeIds} />
-				<ChatHeaderActions.Export
-					title={model.header.exportTitle}
-					disabled={model.header.exportDisabled}
-					exporting={model.header.exporting}
-					onClick={actions.openExport}
-				/>
-				<ChatHeaderActions.Pin
-					title={pin.pinned ? t("chatView.pinButton.pinned") : t("chatView.pinButton.unpinned")}
-					pinned={pin.pinned}
-					onClick={pin.toggle}
-				/>
-				<ChatHeaderActions.Terminal
-					title={
-						!terminal.available
-							? t("chatView.terminalButton.unavailable")
-							: terminal.focused
-								? t("chatView.terminalButton.focused")
-								: t("chatView.terminalButton.open")
+				<ConversationHeaderActions
+					builtins={builtinHeaderActions}
+					pinned={
+						<ChatHeaderActions.Panel
+							title={model.header.panelTitle}
+							open={model.header.panelOpen}
+							onClick={actions.togglePanel}
+						/>
 					}
-					focused={terminal.focused}
-					disabled={!terminal.available}
-					onClick={terminal.open}
-				/>
-				<ChatHeaderActions.BottomPanel
-					title={
-						bottomPanel.open
-							? t("chatView.bottomPanelButton.open")
-							: t("chatView.bottomPanelButton.closed")
-					}
-					open={bottomPanel.open}
-					onClick={bottomPanel.toggle}
-				/>
-				<ChatHeaderActions.Panel
-					title={model.header.panelTitle}
-					open={model.header.panelOpen}
-					onClick={actions.togglePanel}
 				/>
 				{surface === "conversation" ? memoryMenu : null}
 			</>
 		),
-		[actions, bottomPanel, memoryMenu, model.header, pin, runtimeIds, surface, t, terminal, workspace.id],
+		[
+			actions.togglePanel,
+			builtinHeaderActions,
+			memoryMenu,
+			model.header.panelOpen,
+			model.header.panelTitle,
+			runtimeIds,
+			surface,
+			workspace.id,
+		],
 	);
 	const onAbort = useCallback(() => {
 		void props.onAbort();
@@ -146,28 +182,34 @@ export function ChatView(props: ChatViewProps): JSX.Element {
 		return () => setHeaderRightSlot(null);
 	}, [headerActions, setHeaderRightSlot]);
 
+	// 沉浸式顶栏：消息流滚到顶栏下面，由 MessageFeedLayoutVirtualizer 负责留白与渐隐。
+	useEffect(() => {
+		setHeaderImmersive(true);
+		return () => setHeaderImmersive(false);
+	}, [setHeaderImmersive]);
+
+	useEffect(() => {
+		setHeaderLeftActions(<ChatHeaderNewSessionButton />);
+		return () => setHeaderLeftActions(null);
+	}, [setHeaderLeftActions]);
+
 	useEffect(() => {
 		setHeaderLeftSlot(
-			<>
-				<ChatHeaderNewSessionButton />
-				{surface === "external-terminal" ? (
-					<SessionExternalInvocationPage
-						session={
-							model.sessionId && model.cwd
-								? { sessionId: model.sessionId, cwd: model.cwd }
-								: null
-						}
-						client={window.vetta?.externalInvocations ?? null}
-						prompt=""
-						onPromptChange={() => undefined}
-						showPrompt={false}
-						switcherOnly
-						penguinTools={null}
-						draftKey={draftKey}
-						remote={Boolean(model.cwd && isSshProjectUri(model.cwd))}
-					/>
-				) : null}
-			</>,
+			surface === "external-terminal" ? (
+				<SessionExternalInvocationPage
+					session={
+						model.sessionId && model.cwd ? { sessionId: model.sessionId, cwd: model.cwd } : null
+					}
+					client={window.vetta?.externalInvocations ?? null}
+					prompt=""
+					onPromptChange={() => undefined}
+					showPrompt={false}
+					switcherOnly
+					penguinTools={null}
+					draftKey={draftKey}
+					remote={Boolean(model.cwd && isSshProjectUri(model.cwd))}
+				/>
+			) : null,
 		);
 		return () => setHeaderLeftSlot(null);
 	}, [draftKey, model.cwd, model.sessionId, setHeaderLeftSlot, surface]);

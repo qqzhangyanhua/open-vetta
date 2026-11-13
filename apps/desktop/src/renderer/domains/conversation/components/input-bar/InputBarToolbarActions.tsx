@@ -1,5 +1,6 @@
 import { MessageInput } from "@vetta-org/theme-ui/chat/MessageInputView";
-import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ModelSelectorFooterProvider, type ModelSelectorFooterValue } from "../model-selector-footer";
 import { InputBarMention } from "./InputBarMention";
 import {
 	InputBarActiveActions,
@@ -16,6 +17,15 @@ import type { InputBarModel } from "./types";
 export function InputBarLeadingActions({ model }: { readonly model: InputBarModel }): JSX.Element {
 	const commands = model.commands;
 	const slashOpen = commands?.slashOpen ?? false;
+	const attachmentsVisible = !commands || commands.slashOpen;
+	/**
+	 * 竖线只用来分组：右侧没有任何可见控件时就撤掉，避免留下悬空的断线。
+	 * 已激活的胶囊、工具栏里的执行模式、命令面板展开后的图片/附件按钮都算右侧内容。
+	 */
+	const dividerVisible =
+		attachmentsVisible ||
+		model.activeActions.length > 0 ||
+		(!model.executionModeInModelMenu && model.leadingTools.length > 0);
 	return (
 		<>
 			{/*
@@ -33,24 +43,22 @@ export function InputBarLeadingActions({ model }: { readonly model: InputBarMode
 			{model.routing ? (
 				<InputBarMention model={model.routing} disabled={!model.hasSession} visible={!slashOpen} />
 			) : null}
-			{commands ? <InputBarToolbarDivider /> : null}
+			{commands && dividerVisible ? <InputBarToolbarDivider /> : null}
 			{/* 两组控件保持挂载、只切 display，避免展开动画首帧重建复杂 selector。 */}
 			<InputBarAttachmentActions
 				disabled={!model.hasSession}
-				visible={!commands || commands.slashOpen}
+				visible={attachmentsVisible}
 				addImageTitle={model.labels.toolbar.addImage}
 				addImageDisabled={model.sendingExternally}
 				attachFileTitle={model.labels.toolbar.attachFile}
 				onSelectFiles={() => void model.actions.handleSelectFiles()}
 				onSelectImages={() => void model.actions.handleSelectImages()}
 			/>
-			{model.leadingTools.map((tool) => (
-				<InputBarExecutionModeAction
-					key={tool.kind}
-					visible={!slashOpen && !model.sendingExternally}
-					model={tool.model}
-				/>
-			))}
+			{model.executionModeInModelMenu || model.sendingExternally
+				? null
+				: model.leadingTools.map((tool) => (
+						<InputBarExecutionModeAction key={tool.kind} visible={!slashOpen} model={tool.model} />
+					))}
 			<InputBarRecipientAnchor hidden={slashOpen} />
 			<InputBarActiveActions
 				items={model.activeActions}
@@ -117,6 +125,17 @@ export function InputBarToolbar({
 	readonly children: ReactNode;
 }): JSX.Element {
 	const [recipientElement, setRecipientElement] = useState<HTMLElement | null>(null);
+	const slashOpen = model.commands?.slashOpen ?? false;
+	const footer = useMemo<ModelSelectorFooterValue | null>(
+		() =>
+			model.executionModeInModelMenu
+				? {
+						executionMode: model.leadingTools.find((tool) => tool.kind === "execution-mode")?.model,
+						active: !slashOpen,
+					}
+				: null,
+		[model.executionModeInModelMenu, model.leadingTools, slashOpen],
+	);
 	return (
 		<SetToolbarRecipientElementContext.Provider value={setRecipientElement}>
 			<ToolbarRecipientElementContext.Provider value={recipientElement}>
@@ -124,8 +143,8 @@ export function InputBarToolbar({
 					<InputBarLeadingActions model={model} />
 				</MessageInput.ToolbarLeading>
 				<MessageInput.ToolbarTrailing>
-					<div className={model.commands?.slashOpen ? "hidden" : "flex min-w-0 shrink items-center gap-1"}>
-						{children}
+					<div className={slashOpen ? "hidden" : "flex min-w-0 shrink items-center gap-1"}>
+						<ModelSelectorFooterProvider value={footer}>{children}</ModelSelectorFooterProvider>
 					</div>
 					<InputBarTrailingActions model={model} />
 				</MessageInput.ToolbarTrailing>

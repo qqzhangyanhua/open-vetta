@@ -1,5 +1,6 @@
 import { useActiveWorkspaceViewHeader } from "@domains/plugins/components/WorkspaceViewHeaderSlot";
 import {
+	pageHeaderLeftActionsAtom,
 	pageHeaderLeftSlotAtom,
 	pageHeaderRightSlotAtom,
 	pageHeaderTitleAtom,
@@ -18,7 +19,6 @@ const ROUTE_TITLE_KEYS: Array<{ match: RegExp; titleKey: PageHeaderTitleKey }> =
 	{ match: /^\/knowledge\/all$/, titleKey: "appShell.routeTitles.knowledgeAll" },
 	{ match: /^\/knowledge$/, titleKey: "appShell.routeTitles.knowledge" },
 	{ match: /^\/abilities\b/, titleKey: "appShell.routeTitles.skills" },
-	{ match: /^\/scenes$/, titleKey: "appShell.routeTitles.scenes" },
 	{ match: /^\/settings\b/, titleKey: "appShell.routeTitles.settings" },
 	{ match: /^\/project\b/, titleKey: "appShell.routeTitles.project" },
 	{ match: /^\/$/, titleKey: "appShell.routeTitles.chat" },
@@ -40,6 +40,7 @@ export function usePageHeaderModel({
 	const titleBadge = useAtomValue(pageHeaderTitleBadgeAtom);
 	const rightSlot = useAtomValue(pageHeaderRightSlotAtom);
 	const leftSlot = useAtomValue(pageHeaderLeftSlotAtom);
+	const leftActions = useAtomValue(pageHeaderLeftActionsAtom);
 	const fallbackTitleKey = ROUTE_TITLE_KEYS.find((route) => route.match.test(path))?.titleKey;
 	const themePageTitle = themePageRoute?.page
 		? resolveThemePageTitle(themePageRoute.page.title, i18n.language)
@@ -52,6 +53,7 @@ export function usePageHeaderModel({
 
 	return {
 		fallbackTitleKey,
+		leftActions,
 		leftSlot: workspaceViewHeader?.left ?? leftSlot,
 		path,
 		rightSlot: workspaceViewHeader?.right ?? rightSlot,

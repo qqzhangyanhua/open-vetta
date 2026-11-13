@@ -1,11 +1,5 @@
 import { createConversationUserMessage } from "@shared/conversation";
-import {
-	deriveAttachments,
-	MultipleSceneReferencesError,
-	preparedPromptRef,
-	prepareInputPrompt,
-	toTokenPath,
-} from "@shared/lib/input-tokens";
+import { deriveAttachments, preparedPromptRef, prepareInputPrompt, toTokenPath } from "@shared/lib/input-tokens";
 import { perfSendMark } from "@shared/lib/perf-send";
 import {
 	activeInputDraftKeyAtom,
@@ -57,15 +51,7 @@ function stageSessionSend(
 	}
 
 	const rawText = hasOverride ? override : inputValue.trim();
-	let preparedInput: ReturnType<typeof prepareInputPrompt>;
-	try {
-		preparedInput = prepareInputPrompt(rawText, hasOverride ? undefined : inputSegments);
-	} catch (error) {
-		// Invalid scene combinations stay on the composer with their draft intact.
-		if (error instanceof MultipleSceneReferencesError) return null;
-		throw error;
-	}
-
+	const preparedInput = prepareInputPrompt(rawText, hasOverride ? undefined : inputSegments);
 	const promptRef = !hasOverride ? preparedPromptRef(preparedInput) : undefined;
 	const attachmentsByPath = new Map<string, PromptAttachmentRef>();
 	if (!hasOverride) {

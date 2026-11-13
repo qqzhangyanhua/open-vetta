@@ -30,8 +30,11 @@ import {
 
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
 
-vi.mock("@vetta-org/ui", () => ({
-	cn: (...classes: unknown[]) => classes.filter(Boolean).join(" "),
+vi.mock("@vetta-org/ui", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@vetta-org/ui")>();
+	return {
+		...actual,
+		cn: (...classes: unknown[]) => classes.filter(Boolean).join(" "),
 	Button: ({
 		children,
 		disabled,
@@ -70,8 +73,9 @@ vi.mock("@vetta-org/ui", () => ({
 			{children}
 		</button>
 	),
-	DropdownMenuSubContent: ({ children }: { children: ReactNode }) => <div role="menu">{children}</div>,
-}));
+		DropdownMenuSubContent: ({ children }: { children: ReactNode }) => <div role="menu">{children}</div>,
+	};
+});
 
 const DRAFT = "/work/vetta-1.jsonl";
 let originDropped = false;
@@ -233,7 +237,14 @@ describe("penguin-initiated external history", () => {
 		const store = getDefaultStore();
 		store.set(activeInputDraftKeyAtom, null);
 		const start = vi.fn(async () => ({ invocationId: "inv-resume" }));
-		const openSession = vi.fn(async () => undefined);
+		const openSession = vi.fn(
+			async (
+				_cwd?: string,
+				_draft?: string,
+				_mode?: string,
+				_options?: { onPromptReady?: (sessionId: string) => void },
+			) => undefined,
+		);
 		openSessionFnRef.current = openSession;
 		Object.defineProperty(window, "vetta", {
 			configurable: true,
@@ -278,7 +289,8 @@ describe("penguin-initiated external history", () => {
 			undefined,
 			expect.objectContaining({ navigateBeforeCreate: true }),
 		);
-		const options = openSession.mock.calls[0]?.[3] as { onPromptReady?: (sessionId: string) => void };
+		const options = openSession.mock.calls[0]?.[3];
+		if (!options) throw new Error("missing openSession options");
 		store.set(activeSessionAtom, {
 			cwd: "/work/other",
 			sessionPath: "/sessions/new.jsonl",

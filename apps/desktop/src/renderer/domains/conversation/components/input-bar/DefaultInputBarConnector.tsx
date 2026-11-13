@@ -319,6 +319,7 @@ export const DefaultInputBarConnector = memo(function DefaultInputBarConnector(p
 			},
 		},
 		leadingTools: [{ kind: "execution-mode", model: executionModeModel }],
+		executionModeInModelMenu: true,
 		trailingTools: contextUsageModel ? [{ kind: "context-usage", model: contextUsageModel }] : [],
 		sendBehavior: "queueable",
 		labels,

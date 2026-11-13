@@ -48,7 +48,7 @@ const BUILTIN_NAV_ITEMS = [
 	{
 		type: "new-session",
 		labelKey: "sidebar.nav.newSession",
-		icon: "icon-[solar--pen-new-square-linear]",
+		icon: "icon-[solar--pen-2-linear]",
 	},
 	{
 		type: "route",
@@ -80,12 +80,6 @@ const BUILTIN_NAV_ITEMS = [
 		path: "/batch-tasks" as const,
 		labelKey: "sidebar.nav.batchTasks",
 		icon: "icon-[solar--clipboard-check-outline]",
-	},
-	{
-		type: "route",
-		path: "/scenes" as const,
-		labelKey: "sidebar.nav.scenes",
-		icon: "icon-[solar--clapperboard-open-linear]",
 	},
 	{
 		type: "route",

@@ -1,24 +1,12 @@
 import { parseInputSegments } from "./parse";
-import { deriveSceneNames, deriveSkillNames, segmentsToText } from "./serialize";
+import { deriveSkillNames, segmentsToText } from "./serialize";
 import type { InputSegment, LegacyPromptRef } from "./types";
 
-export class MultipleSceneReferencesError extends Error {
-	readonly names: readonly string[];
-
-	constructor(names: readonly string[]) {
-		super(`Only one Scene can be selected per prompt: ${names.join(", ")}`);
-		this.name = "MultipleSceneReferencesError";
-		this.names = [...names];
-	}
-}
-
 export interface PreparedInputPrompt {
-	/** 发给模型的正文；已提升为 promptRef 的 scene / skill token 已剥离。 */
+	/** 发给模型的正文；已提升为 promptRef 的 skill token 已剥离。 */
 	readonly text: string;
-	/** 要通过 PromptRequest.promptRef 强制展开的唯一 scene。 */
-	readonly sceneName?: string;
 	/**
-	 * 无 scene 时，要把用户点选的第一个 skill 强制展开。
+	 * 要把用户点选的第一个 skill 强制展开。
 	 * disable-model-invocation 技能不进 invoke_skill，只认这条用户调用路径。
 	 */
 	readonly skillName?: string;
@@ -41,11 +29,8 @@ function trimEdgeText(segments: readonly InputSegment[]): InputSegment[] {
 	return out;
 }
 
-/** 发送边界的结构化资源引用：scene 优先，否则提升第一个 skill。 */
-export function preparedPromptRef(
-	prepared: PreparedInputPrompt,
-): { kind: "scene" | "skill"; name: string } | undefined {
-	if (prepared.sceneName) return { kind: "scene", name: prepared.sceneName };
+/** 发送边界的结构化资源引用：提升第一个 skill。旧的 `/scene:` 前缀已被解析成 skill。 */
+export function preparedPromptRef(prepared: PreparedInputPrompt): { kind: "skill"; name: string } | undefined {
 	if (prepared.skillName) return { kind: "skill", name: prepared.skillName };
 	return undefined;
 }
@@ -62,19 +47,6 @@ export function prepareInputPrompt(text: string, sourceSegments?: readonly Input
 		sourceSegments && segmentsToText(sourceSegments).trim() === text.trim()
 			? { segments: trimEdgeText(sourceSegments), legacyRef: null }
 			: parseInputSegments(text);
-	const sceneNames = deriveSceneNames(parsed.segments);
-	if (parsed.legacyRef?.kind === "scene" && !sceneNames.includes(parsed.legacyRef.name)) {
-		sceneNames.unshift(parsed.legacyRef.name);
-	}
-	if (sceneNames.length > 1) throw new MultipleSceneReferencesError(sceneNames);
-	const sceneName = sceneNames[0];
-	if (sceneName) {
-		return {
-			text: segmentsToText(parsed.segments.filter((segment) => segment.kind !== "scene")).trim(),
-			sceneName,
-			segments: parsed.segments,
-		};
-	}
 	const skillName = firstSkillName(parsed.segments, parsed.legacyRef);
 	if (!skillName) return { text, segments: parsed.segments };
 	return {

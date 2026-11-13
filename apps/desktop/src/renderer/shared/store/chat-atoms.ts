@@ -183,12 +183,12 @@ export interface ContextUsageData {
 	composition?: ContextCompositionReport;
 }
 
-// ─── Slash panel (skill/scene selection) ───
+// ─── Slash panel (skill selection) ───
 
 export interface SelectedSkill {
 	name: string;
 	alias?: string;
-	type: "skill" | "scene";
+	type: "skill";
 }
 
 // ─── Mentioned files (@file selection) ───
@@ -268,6 +268,9 @@ export const activeSessionAtom = atom<ActiveSession | null>(null);
  * 每条消息都触发一次重渲。
  */
 export const activeSessionCwdAtom = selectAtom(activeSessionAtom, (session) => session?.cwd ?? null);
+/** 同上：只在 runtimeId / sessionPath 变化时通知，供 `useActiveConversation()` 这类高频订阅方使用。 */
+export const activeSessionRuntimeIdAtom = selectAtom(activeSessionAtom, (session) => session?.runtimeId ?? null);
+export const activeSessionPathAtom = selectAtom(activeSessionAtom, (session) => session?.sessionPath ?? null);
 export const pendingSessionCreationAtom = atom<PendingSessionCreation | null>(null);
 export const pendingSessionOpenAtom = atom<PendingSessionOpen | null>(null);
 /** 已接受发送、但新会话/runtime 尚未准备好的 UI 过渡态。 */
@@ -418,6 +421,34 @@ export const reasoningByModelAtom = atom(
 		set(reasoningByModelBaseAtom, next);
 		try {
 			localStorage.setItem(REASONING_BY_MODEL_KEY, JSON.stringify(next));
+		} catch {
+			// ignore persistence errors (private mode / quota)
+		}
+	},
+);
+
+/**
+ * 收藏的模型 key（"provider/modelId"），按收藏先后排列。
+ * 存 localStorage，仅本机生效；所有已挂载的模型选择器共用同一份，收藏后立刻同步。
+ */
+const FAVORITE_MODELS_KEY = "vetta-favorite-models";
+function loadFavoriteModels(): string[] {
+	try {
+		const raw = localStorage.getItem(FAVORITE_MODELS_KEY);
+		const parsed: unknown = raw ? JSON.parse(raw) : [];
+		return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+	} catch {
+		return [];
+	}
+}
+const favoriteModelsBaseAtom = atom<string[]>(loadFavoriteModels());
+export const favoriteModelsAtom = atom(
+	(get) => get(favoriteModelsBaseAtom),
+	(get, set, update: string[] | ((current: string[]) => string[])) => {
+		const next = typeof update === "function" ? update(get(favoriteModelsBaseAtom)) : update;
+		set(favoriteModelsBaseAtom, next);
+		try {
+			localStorage.setItem(FAVORITE_MODELS_KEY, JSON.stringify(next));
 		} catch {
 			// ignore persistence errors (private mode / quota)
 		}

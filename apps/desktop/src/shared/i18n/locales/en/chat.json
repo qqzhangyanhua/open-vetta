@@ -238,6 +238,7 @@
 		"refresh": "Refresh",
 		"newFile": "New file",
 		"newFolder": "New folder",
+		"newMenu": "New",
 		"collapseAll": "Collapse all",
 		"newFileInputLabel": "Enter a new file name",
 		"newFolderInputLabel": "Enter a new folder name",
@@ -309,6 +310,7 @@
 		"download": "Download file",
 		"showTree": "Show file tree",
 		"hideTree": "Hide file tree",
+		"locate": "Locate in file tree",
 		"previous": "Previous (←)",
 		"next": "Next (→)",
 		"downloadShort": "Download",
@@ -337,10 +339,12 @@
 		"selectPlaceholder": "Select an option"
 	},
 	"atPanel": {
+		"citeDirectory": "Attach folder",
+		"citeDirectoryHint": "Attach this folder ({{shortcut}})",
 		"emptyDirectory": "Empty directory",
 		"enterDirectory": "Tab to enter",
 		"goUp": "..",
-		"header": "Reference file",
+		"header": "Reference a file or folder",
 		"loading": "Loading...",
 		"noResults": "No matches found",
 		"searchResults": "{{count}} results"
@@ -448,7 +452,15 @@
 			"pinned": "Unpin window",
 			"unpinned": "Pin window (keep on top)"
 		},
-		"remoteBadge": "Remote"
+		"remoteBadge": "Remote",
+		"headerActions": {
+			"customize": "Customize header",
+			"topFull": "Header is full",
+			"moveToTop": "Add to header",
+			"moveToTray": "Stow",
+			"adjust": "Rearrange",
+			"done": "Done"
+		}
 	},
 	"memoryReview": {
 		"menu": "More",
@@ -658,9 +670,6 @@
 		}
 	},
 	"inputBar": {
-		"error": {
-			"multipleScenes": "Only one Scene can be selected per message. Remove the extra Scene and try again"
-		},
 		"capsule": {
 			"appshotThumbnailAlt": "Screenshot",
 			"appshotPreview": "Preview screenshot",
@@ -710,7 +719,7 @@
 		"toolbar": {
 			"addImage": "Add image",
 			"attachFile": "Attach file reference",
-			"skills": "Skills / Scenes"
+			"skills": "Skills"
 		},
 		"speech": {
 			"actions": {
@@ -758,7 +767,6 @@
 		"scrollToBottom": "Scroll to bottom",
 		"userMessage": {
 			"expand": "Expand message",
-			"sceneBadge": "Scene",
 			"skillBadge": "Skill",
 			"settingsAssist": {
 				"mcp": "MCP setup assist",
@@ -994,7 +1002,7 @@
 	"modelSelector": {
 		"defaultBadge": "Default",
 		"selectModel": "Select model",
-		"visionBadge": "vision"
+		"visionBadge": "Supports image input"
 	},
 	"newSession": {
 		"greetingDefault": "How's it going today?",
@@ -1205,11 +1213,11 @@
 	},
 	"skillPromptArea": {
 		"missingBadge": "Not installed",
-		"placeholder": "Type a prompt… use / for skills/scenes",
+		"placeholder": "Type a prompt… use / for skills",
 		"removeSkill": "Click to remove",
 		"removeSkillMissing": "Skill not installed, click to remove",
-		"skillButtonLabel": "Skills / Scenes",
-		"skillButtonTitle": "Skills / Scenes"
+		"skillButtonLabel": "Skills",
+		"skillButtonTitle": "Skills"
 	},
 	"slashPanel": {
 		"compaction": {
@@ -1226,18 +1234,16 @@
 		},
 		"emptyNoMatch": "No matches found",
 		"emptyNoMatchHint": "Try another keyword, or just type your request.",
-		"emptyNoSkills": "No skills or scenes available",
-		"emptyNoSkillsHint": "Install a skill or scene from the ability market to call it here.",
-		"header": "Select a scene or skill",
+		"emptyNoSkills": "No skills available",
+		"emptyNoSkillsHint": "Install a skill from the ability market to call it here.",
+		"header": "Select a skill",
 		"resultCount": "{{count}} results",
-		"scenesSection": "Scenes",
 		"skillsSection": "Skills",
 		"sourceLabels": {
 			"agentsProject": "Generic · Project",
 			"agentsUser": "Generic",
 			"path": "Custom",
 			"project": "Project",
-			"scene": "Scene",
 			"user": "User",
 			"builtin": "Built-in",
 			"plugin": "Plugin",

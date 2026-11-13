@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 
+import { confirmDialogAtom } from "@shared/store/atoms";
 import { act, renderHook, waitFor } from "@testing-library/react";
+import { getDefaultStore } from "jotai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { GROK_PRESET_PROVIDER_ID } from "../../../../shared/grok-oauth.js";
 import { usePresetProvidersSectionModel } from "./usePresetProvidersSectionModel";
@@ -70,6 +72,7 @@ function grokConfig() {
 }
 
 afterEach(() => {
+	getDefaultStore().set(confirmDialogAtom, null);
 	vi.restoreAllMocks();
 });
 
@@ -157,6 +160,11 @@ describe("usePresetProvidersSectionModel SuperGrok login", () => {
 		if (!grokRow) throw new Error("expected Grok preset row");
 		await act(async () => {
 			await result.current.onRemove(grokRow);
+		});
+		const confirmation = getDefaultStore().get(confirmDialogAtom);
+		expect(confirmation?.title).toBeTruthy();
+		await act(async () => {
+			confirmation?.onConfirm(false);
 		});
 		expect(models.logoutOAuth).toHaveBeenCalledWith(GROK_PRESET_PROVIDER_ID);
 		expect(saveConfig).toHaveBeenCalled();

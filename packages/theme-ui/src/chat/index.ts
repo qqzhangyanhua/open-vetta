@@ -2,13 +2,7 @@ import "../registry";
 import type { ComponentType } from "react";
 import type { InputBarBackground } from "./InputBarBackground";
 import type { InputBarPlaceholder } from "./InputBarPlaceholder";
-import type {
-	NewSessionGuidingWordsProps,
-	NewSessionHeroProps,
-	NewSessionSceneCarouselProps,
-	NewSessionSkillBadgeRowProps,
-} from "./NewSession";
-import type { SceneCard } from "./SceneCard";
+import type { NewSessionGuidingWordsProps, NewSessionHeroProps, NewSessionSkillBadgeRowProps } from "./NewSession";
 import type { SkillCard } from "./SkillCard";
 import type { TodoStatusBarView } from "./TodoStatusBarView";
 
@@ -18,8 +12,6 @@ declare module "@vetta-org/theme-sdk" {
 		readonly "chat.inputBarPlaceholder"?: typeof InputBarPlaceholder;
 		readonly "chat.newSessionGuidingWords"?: ComponentType<NewSessionGuidingWordsProps>;
 		readonly "chat.newSessionHero"?: ComponentType<NewSessionHeroProps>;
-		readonly "chat.newSessionSceneCard"?: typeof SceneCard;
-		readonly "chat.newSessionSceneCarousel"?: ComponentType<NewSessionSceneCarouselProps>;
 		readonly "chat.newSessionSkillBadgeRow"?: ComponentType<NewSessionSkillBadgeRowProps>;
 		readonly "chat.newSessionSkillCard"?: typeof SkillCard;
 		readonly "chat.todoStatusBar"?: typeof TodoStatusBarView;
@@ -99,10 +91,6 @@ export {
 	NEW_SESSION_GUIDING_WORDS_SLOT_MIN_H_CLASS,
 } from "./DefaultGuidingWords";
 export {
-	DefaultSceneCarousel,
-	NEW_SESSION_SCENE_SLOT_MIN_H_CLASS,
-} from "./DefaultSceneCarousel";
-export {
 	DefaultSkillBadgeRow,
 	NEW_SESSION_SKILL_BADGE_SLOT_MIN_H_CLASS,
 } from "./DefaultSkillBadgeRow";
@@ -130,6 +118,15 @@ export type {
 	GuideBadgeViewItem,
 } from "./GuideBadgeSwiperView";
 export { GuideBadgeSwiperView } from "./GuideBadgeSwiperView";
+export type {
+	HeaderActionBarItem,
+	HeaderActionBarLabels,
+	HeaderActionBarViewProps,
+	HeaderActionBehavior,
+	HeaderActionPopoverApi,
+	HeaderActionZone,
+} from "./HeaderActionBarView";
+export { HeaderActionBarView } from "./HeaderActionBarView";
 export { InlineModelPicker } from "./InlineModelPicker";
 export type { InlineTokenChipProps } from "./InlineTokenChip";
 export { InlineTokenChip } from "./InlineTokenChip";
@@ -309,22 +306,20 @@ export {
 export type { ModelConfigurationGroup, ModelConfigurationMember } from "./ModelConfiguration";
 export { ModelConfigurationOverview, ModelConfigurationPopover } from "./ModelConfiguration";
 export type {
+	ModelSelectorFavorites,
 	ModelSelectorLabels,
 	ModelSelectorOptionView,
 	ModelSelectorProviderGroup,
+	ModelSelectorTriggerVariant,
 	ModelSelectorViewProps,
 } from "./ModelSelectorView";
-export { ModelSelectorView } from "./ModelSelectorView";
+export { ModelSelectorView, ModelVisionIcon } from "./ModelSelectorView";
 export type {
 	NewSessionGuidingWordsGroup,
 	NewSessionGuidingWordsProps,
 	NewSessionHeroAvatar,
 	NewSessionHeroIdentity,
 	NewSessionHeroProps,
-	NewSessionSceneActionState,
-	NewSessionSceneCarouselLabels,
-	NewSessionSceneCarouselProps,
-	NewSessionSceneItem,
 	NewSessionSelection,
 	NewSessionSkillBadgeRowLabels,
 	NewSessionSkillBadgeRowProps,
@@ -416,14 +411,6 @@ export type {
 	SandboxPermissionRequestModel,
 } from "./SandboxPermissionCard";
 export { SandboxPermissionCard } from "./SandboxPermissionCard";
-export type {
-	SceneCardActionState,
-	SceneCardClassNames,
-	SceneCardModel,
-	SceneCardProps,
-	SceneCardState,
-} from "./SceneCard";
-export { SceneCard } from "./SceneCard";
 export type { SendButtonLabels, SendButtonProps } from "./SendButton";
 export { SendButton } from "./SendButton";
 export type {

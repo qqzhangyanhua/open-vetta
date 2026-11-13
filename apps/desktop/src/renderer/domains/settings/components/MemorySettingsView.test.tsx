@@ -431,8 +431,8 @@ describe("设置页记忆列表", () => {
 		await user.click(await screen.findByRole("button", { name: "编辑「我住在昆山」" }));
 		await user.click(screen.getByRole("button", { name: "保存这条记忆" }));
 		expect(screen.getByRole("textbox", { name: "记忆正文" })).toHaveProperty("disabled", true);
-		expect(screen.getByRole("button", { name: "分类", exact: true })).toHaveProperty("disabled", true);
-		expect(screen.getByRole("button", { name: "范围", exact: true })).toHaveProperty("disabled", true);
+		expect(screen.getByRole("button", { name: (name) => name === "分类" })).toHaveProperty("disabled", true);
+		expect(screen.getByRole("button", { name: (name) => name === "范围" })).toHaveProperty("disabled", true);
 		expect(updateEntryView).toHaveBeenCalledTimes(1);
 		releaseView?.();
 		await waitFor(() => expect(screen.queryByRole("textbox", { name: "记忆正文" })).toBeNull());

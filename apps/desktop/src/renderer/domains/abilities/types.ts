@@ -133,7 +133,7 @@ export interface AbilityBase {
 }
 
 export interface SkillAbility extends AbilityBase {
-	type: "skill" | "scene";
+	type: "skill";
 	/** listSkills 的来源标识（`agents-user` / `builtin` 等）。 */
 	skillSource?: string;
 	skillProvenance?: SkillProvenance;
@@ -199,6 +199,8 @@ export interface AbilityBannerIcon {
 	/** 无图时按 type 落默认图。 */
 	type: AbilityType;
 	icon?: string;
+	title: string;
+	description: string;
 }
 
 export interface AbilitiesModel {

@@ -53,8 +53,8 @@ vi.mock("../hooks/useSessionViewerPageModel", () => ({
 	}),
 }));
 vi.mock("./ChatExportHost", () => ({ ChatExportHost: () => null }));
-vi.mock("./MessageList", () => ({
-	MessageList: (props: unknown) => {
+vi.mock("./TranscriptConversation", () => ({
+	TranscriptConversation: (props: unknown) => {
 		captured.feed(props);
 		return <section />;
 	},
@@ -77,7 +77,7 @@ describe("SessionViewerPage external source banner", () => {
 		expect(screen.getByText("sessionViewer.continueFrom.action")).toBeTruthy();
 		expect(captured.feed).toHaveBeenCalledWith(
 			expect.objectContaining({
-				sessionId: "/tmp/grok/sessions/demo/a/summary.json",
+				feedKey: "/tmp/grok/sessions/demo/a/summary.json",
 				isStreaming: false,
 			}),
 		);

@@ -17,6 +17,16 @@ describe("VETTA_CLI_GUIDANCE", () => {
 		expect(VETTA_CLI_GUIDANCE).toContain("authoritative inventory is always `vetta action search`");
 		expect(VETTA_CLI_GUIDANCE).toContain("Do not expect CLI help to list every parameter");
 	});
+
+	test("tells the agent to keep CLI failures visible and to stop after repeated start failures", () => {
+		expect(VETTA_CLI_GUIDANCE).toContain("do not pipe `vetta` output through `head`");
+		expect(VETTA_CLI_GUIDANCE).toContain("twice in a row, stop probing other binaries or install paths");
+	});
+
+	test("keeps secrets out of the conversation by routing inspection through query actions", () => {
+		expect(VETTA_CLI_GUIDANCE).toContain("never by reading penguin's config files");
+		expect(VETTA_CLI_GUIDANCE).toContain("plaintext secrets");
+	});
 });
 
 describe("buildSystemPrompt", () => {
@@ -112,6 +122,17 @@ describe("buildSystemPrompt", () => {
 
 			expect(prompt).toContain("run_in_background: true");
 			expect(prompt).toContain("auto-promote");
+		});
+
+		test("tells the model background tasks notify on completion and must not be polled", () => {
+			const prompt = buildSystemPrompt({
+				selectedTools: ["bash", "read"],
+				contextFiles: [],
+				skills: [],
+			});
+
+			expect(prompt).toContain("<task-notification>");
+			expect(prompt).toContain("Do NOT spawn a polling");
 		});
 	});
 

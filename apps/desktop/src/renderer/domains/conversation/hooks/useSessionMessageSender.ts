@@ -11,7 +11,6 @@ import {
 import {
 	deriveAttachments,
 	deriveSkillNames,
-	MultipleSceneReferencesError,
 	preparedPromptRef,
 	prepareInputPrompt,
 	toTokenPath,
@@ -178,20 +177,7 @@ export function useSessionMessageSender({ bumpSuggestionToken }: SessionMessageS
 			perfSendMark("sender-enter", interactionId);
 			claimUnboundConversationFeed(session.runtimeId);
 			const rawText = stagedInput?.rawText ?? (hasOverride ? override : inputValue.trim());
-			let preparedInput: ReturnType<typeof prepareInputPrompt>;
-			try {
-				preparedInput = prepareInputPrompt(rawText, hasOverride ? undefined : inputSegments);
-			} catch (error) {
-				if (!(error instanceof MultipleSceneReferencesError)) throw error;
-				const message = i18n.t("chat:inputBar.error.multipleScenes");
-				dispatchConversationFeed({
-					type: "error.appended",
-					runtimeId: session.runtimeId,
-					message,
-					timestamp: Date.now(),
-				});
-				return { status: "failed", error: { message } };
-			}
+			const preparedInput = prepareInputPrompt(rawText, hasOverride ? undefined : inputSegments);
 			const images = !hasOverride && attachedImages.length > 0 ? attachedImages : undefined;
 			// 把附图落盘到会话图片缓存，改用 @路径 引用而非把 base64 塞进上下文：
 			// 视觉模型经 Read 工具即可看到图，不支持视觉的模型也能用工具对图做 OCR/改图等。
@@ -246,9 +232,8 @@ export function useSessionMessageSender({ bumpSuggestionToken }: SessionMessageS
 			recordInputContextUsed({
 				files: hasOverride ? [] : mentionedFiles,
 				images: hasOverride ? [] : persistedImages,
-				...(promptRef?.kind === "scene" ? { promptRef } : {}),
 			});
-			// 无 scene 时第一个 skill 已进 promptRef 硬展开；其余 skill 仍按名字记调用次数。
+			// 第一个 skill 已进 promptRef 硬展开；其余 skill 仍按名字记调用次数。
 			if (!hasOverride) {
 				for (const name of deriveSkillNames(preparedInput.segments)) {
 					recordInputContextUsed({ promptRef: { kind: "skill", name } });
@@ -455,7 +440,7 @@ export function useSessionMessageSender({ bumpSuggestionToken }: SessionMessageS
 
 			// 非批量任务项目：若该 session 已有 todo 且全部 done，在发起下一个
 			// prompt 前先清空 todo 列表，让用户开启新一轮工作时面板回到干净状态。
-			// 批量任务依赖严格 todo 机制，不在此清空；scene 等 lock 状态后端会自行拒绝。
+			// 批量任务依赖严格 todo 机制，不在此清空；锁定状态后端会自行拒绝。
 			// streaming 入队时不清：当前正在跑的回合仍拥有这些 todo。
 			if (!streaming) {
 				const projectType = getProjects().find((p) => p.cwd === session.cwd)?.type;
