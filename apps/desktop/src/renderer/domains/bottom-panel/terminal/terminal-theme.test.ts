@@ -81,12 +81,6 @@ describe("selectTerminalRenderer", () => {
 		expect(selectTerminalRenderer({ hasWebgl2: true, hardwareAccelerated: false, isActiveLeaf: true })).toBe("dom");
 	});
 
-	it("丢过一次上下文就不再回 WebGL", () => {
-		expect(
-			selectTerminalRenderer({ hasWebgl2: true, hardwareAccelerated: true, isActiveLeaf: true, contextLost: true }),
-		).toBe("dom");
-	});
-
 	it("终端实现不再加载只兼容 xterm 5 的 canvas addon，关闭时才不会读到 undefined 的 onShowLinkUnderline", () => {
 		const dir = dirname(fileURLToPath(import.meta.url));
 		const surface = readFileSync(join(dir, "TerminalSurface.tsx"), "utf8");

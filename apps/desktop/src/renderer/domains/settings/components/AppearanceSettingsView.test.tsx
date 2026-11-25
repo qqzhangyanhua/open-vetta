@@ -5,6 +5,10 @@
  */
 import { render } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useChatBackground } from "@shared/hooks/useChatBackground";
+import { CHAT_BACKGROUND_STORAGE_KEY } from "@shared/theme/chat-background";
+import { applyInitialUserBubbleAppearance, USER_BUBBLE_PALETTE } from "@shared/theme/user-bubble-appearance";
+import { createStore, Provider } from "jotai";
 import { describe, expect, it, vi } from "vitest";
 import type { AppearanceSettingsModel } from "./useAppearanceSettingsModel";
 
@@ -35,6 +39,7 @@ function model(
 				changeMode: vi.fn(),
 				changeThemeName: vi.fn(),
 				setAppIcon: vi.fn(),
+				setChatBackground: vi.fn(),
 				selectUiTheme: vi.fn(),
 				setOrnament: vi.fn(),
 				setTexture: vi.fn(),
@@ -47,6 +52,11 @@ function model(
 		appIconOptions: [
 			{ active: true, id: "default", label: "默认", preview: "default.png" },
 			{ active: false, id: "coding", label: "编程", preview: "coding.png" },
+		],
+		chatBackgroundId: "none",
+		chatBackgroundOptions: [
+			{ hint: "chatBackgroundNoneHint", id: "none", label: "无" },
+			{ hint: "chatBackgroundDoodleHint", id: "doodle", label: "涂鸦" },
 		],
 		labels: {
 			newSessionDecorHint: "newSessionDecorHint",
@@ -86,6 +96,112 @@ function model(
 		...overrides,
 	};
 }
+
+function AppearanceWithChatBackground() {
+	const { backgroundId, setBackground } = useChatBackground();
+	return <AppearanceSettingsView model={model({ chatBackgroundId: backgroundId, actions: { setChatBackground: setBackground } })} />;
+}
+
+describe("AppearanceSettingsView 的聊天外观区域", () => {
+	it("预览聊天背景，独立切换气泡形状、颜色和字重并恢复气泡偏好", async () => {
+		const root = document.documentElement;
+		const user = userEvent.setup();
+		const openSettings = () => render(<Provider store={createStore()}><AppearanceWithChatBackground /></Provider>);
+		applyInitialUserBubbleAppearance();
+		try {
+			const settings = openSettings();
+			const shape = settings.getByRole("button", { name: "userBubbleShape" });
+			const colorGroup = () => settings.getByRole("radiogroup", { name: "userBubbleColor" });
+			const preview = settings.getByText("userBubblePreview");
+			expect(preview.closest('[data-message-visual="outgoingbubble"]')).not.toBeNull();
+			const section = preview.closest('[data-setting-section-id="appearance-chat-background"]');
+			expect(settings.getByRole("heading", { name: "section_appearance-chat-background" })).toBeTruthy();
+			expect(section?.querySelector("svg pattern")).toBeNull();
+			await user.click(settings.getByRole("button", { name: "chatAppearanceBackground" }));
+			await user.click(settings.getByRole("button", { name: "涂鸦" }));
+			expect(section?.querySelector("svg pattern")).not.toBeNull();
+			expect(localStorage.getItem(CHAT_BACKGROUND_STORAGE_KEY)).toBe("doodle");
+			expect(root.dataset.userBubbleShape).toBe("default");
+			expect(root.style.getPropertyValue("--user-bubble-bg")).toBe("");
+
+			await user.click(shape);
+			await user.click(settings.getByRole("button", { name: "userBubbleShapes.chat" }));
+			expect(root.dataset.userBubbleShape).toBe("chat");
+			// 气泡颜色是一排色点：默认（跟随主题）在最前，选中的那枚标出 aria-checked。
+			expect(colorGroup()).toBeTruthy();
+			expect(settings.getByRole("radio", { name: "userBubbleColors.default" }).getAttribute("aria-checked")).toBe("true");
+
+			await user.click(settings.getByRole("radio", { name: "userBubbleColors.yellow" }));
+			expect(root.dataset.userBubbleShape).toBe("chat");
+			expect(root.style.getPropertyValue("--user-bubble-bg")).toBe(USER_BUBBLE_PALETTE.yellow.background);
+			expect(root.style.getPropertyValue("--user-bubble-fg")).toBe(USER_BUBBLE_PALETTE.yellow.foreground);
+			await user.click(settings.getByRole("button", { name: "userBubbleWeight" }));
+			await user.click(settings.getByRole("button", { name: "userBubbleWeights.semibold" }));
+			expect(root.dataset.userBubbleWeight).toBe("semibold");
+			settings.unmount();
+
+			delete root.dataset.userBubbleShape;
+			delete root.dataset.userBubbleWeight;
+			root.style.removeProperty("--user-bubble-bg");
+			applyInitialUserBubbleAppearance();
+			const reopened = openSettings();
+			expect(reopened.getByRole("button", { name: "userBubbleWeight" }).textContent).toContain("userBubbleWeights.semibold");
+			expect(root.dataset.userBubbleWeight).toBe("semibold");
+			expect(reopened.getByRole("button", { name: "userBubbleShape" }).textContent).toContain("userBubbleShapes.chat");
+			expect(reopened.getByRole("radio", { name: "userBubbleColors.yellow" }).getAttribute("aria-checked")).toBe("true");
+			expect(root.dataset.userBubbleShape).toBe("chat");
+			expect(root.style.getPropertyValue("--user-bubble-bg")).toBe(USER_BUBBLE_PALETTE.yellow.background);
+
+			await user.click(reopened.getByRole("button", { name: "userBubbleShape" }));
+			await user.click(reopened.getByRole("button", { name: "userBubbleShapes.default" }));
+			expect(root.dataset.userBubbleShape).toBe("default");
+			expect(root.dataset.userBubbleColor).toBe("yellow");
+			await user.click(reopened.getByRole("radio", { name: "userBubbleColors.default" }));
+			expect(root.dataset.userBubbleColor).toBe("default");
+			expect(root.style.getPropertyValue("--user-bubble-bg")).toBe("");
+			expect(root.style.getPropertyValue("--user-bubble-fg")).toBe("");
+			expect(root.dataset.userBubbleWeight).toBe("semibold");
+		} finally {
+			localStorage.removeItem(CHAT_BACKGROUND_STORAGE_KEY);
+			localStorage.removeItem("vetta-user-bubble-appearance");
+			applyInitialUserBubbleAppearance();
+		}
+	});
+
+	it("气泡颜色可以自定义：挑完颜色后气泡变量、选中态与持久化都跟着走", async () => {
+		const root = document.documentElement;
+		const user = userEvent.setup();
+		applyInitialUserBubbleAppearance();
+		try {
+			const settings = render(<Provider store={createStore()}><AppearanceWithChatBackground /></Provider>);
+
+			await user.click(settings.getByRole("radio", { name: "userBubbleColorCustom" }));
+			const input = await settings.findByRole("textbox", { name: "userBubbleColorValueInput" });
+			await user.clear(input);
+			await user.type(input, "#8ec5ff{Enter}");
+
+			// 亮底黑字：自选色要自己决定前景，否则浅色气泡上的白字看不清。
+			expect(root.dataset.userBubbleColor).toBe("#8ec5ff");
+			expect(root.style.getPropertyValue("--user-bubble-bg")).toBe("#8ec5ff");
+			expect(root.style.getPropertyValue("--user-bubble-fg")).toBe("#1d1d1f");
+			const saved = JSON.parse(localStorage.getItem("vetta-user-bubble-appearance") ?? "null") as { color?: string } | null;
+			expect(saved?.color).toBe("#8ec5ff");
+			settings.unmount();
+
+			delete root.dataset.userBubbleColor;
+			root.style.removeProperty("--user-bubble-bg");
+			root.style.removeProperty("--user-bubble-fg");
+			applyInitialUserBubbleAppearance();
+			const reopened = render(<Provider store={createStore()}><AppearanceWithChatBackground /></Provider>);
+			expect(reopened.getByRole("radio", { name: "userBubbleColorCustom" }).getAttribute("aria-checked")).toBe("true");
+			expect(reopened.getByRole("radio", { name: "userBubbleColors.yellow" }).getAttribute("aria-checked")).toBe("false");
+			expect(root.style.getPropertyValue("--user-bubble-bg")).toBe("#8ec5ff");
+		} finally {
+			localStorage.removeItem("vetta-user-bubble-appearance");
+			applyInitialUserBubbleAppearance();
+		}
+	});
+});
 
 describe("AppearanceSettingsView 的新会话页装饰区域", () => {
 	it("装饰件与纹理是「新会话页装饰」这一组里的两个设置项，选项收在 popover 里", () => {

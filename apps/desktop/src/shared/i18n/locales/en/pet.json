@@ -8,6 +8,110 @@
 		"developerDesc": "Used to distinguish the pet window bounds from the actual video display area.",
 		"debugFrame": "Debug Frame",
 		"debugFrameDesc": "Show the window bounds and video area bounds, and display the live window and video sizes inside the pet window.",
+		"size": "Size",
+		"sizeDesc": "Change how big Vivi appears on your desktop. You can also scroll over Vivi to fine-tune.",
+		"autoMode": "Switch actions automatically",
+		"autoModeDesc": "Vivi picks actions based on the time and your sessions. Turn off to keep the action you chose.",
+		"actions": {
+			"sectionDescription": "Hover an action to preview it, then click Play to have Vivi perform it on your desktop.",
+			"play": "Play",
+			"played": "Playing",
+			"previewHint": "Hover an action to preview",
+			"needShowPet": "Turn on Show Pet to play actions",
+			"videoMissing": "Animation missing",
+			"groups": {
+				"idle": "Idle",
+				"working": "Working",
+				"resting": "Resting",
+				"feedback": "Feedback"
+			},
+			"items": {
+				"stoat_sleep_lie_on_cushion": {
+					"label": "Sleep",
+					"description": "Naps on a cushion after a long idle stretch or late at night."
+				},
+				"stoat_stand_lift_barbell_one_hand_fast": {
+					"label": "Lift weights",
+					"description": "A cheerful reaction when a task finishes or during a short break."
+				},
+				"stoat_work_laptop_typing_desk_cushion": {
+					"label": "Type",
+					"description": "Keeps busy alongside you while you code or the app is active."
+				},
+				"stoat_listen_music_headphones_nod": {
+					"label": "Listen to music",
+					"description": "Nods along with headphones in the evening or when relaxing."
+				},
+				"stoat_spin_color_hula_hoop": {
+					"label": "Hula hoop",
+					"description": "A lively move while idling."
+				},
+				"stoat_skip_rope_jump": {
+					"label": "Jump rope",
+					"description": "A nudge to get up and move after sitting for a while."
+				},
+				"stoat_sit_cushion_drink_tea_slow": {
+					"label": "Drink tea",
+					"description": "Sips tea while waiting for a model reply or idling quietly."
+				},
+				"stoat_wave_backflip_smoke_fade_exit": {
+					"label": "Goodbye",
+					"description": "Waves, backflips, and vanishes in a puff of smoke."
+				},
+				"penguin_nap_on_keyboard": {
+					"label": "Nap on the keyboard",
+					"description": "Naps when a session stops, late at night, or while idle"
+				},
+				"penguin_commit_success": {
+					"label": "Commit landed",
+					"description": "Holds up a laptop with a check mark after a commit"
+				},
+				"penguin_watch_terminal": {
+					"label": "Watch the log",
+					"description": "Nods along while reading the terminal log"
+				},
+				"penguin_coffee_sip": {
+					"label": "Sip coffee",
+					"description": "Takes a sip from a mug while resting"
+				},
+				"penguin_ship_deploy": {
+					"label": "Ship it",
+					"description": "Sends a little rocket when a release goes out"
+				},
+				"penguin_debug_scratch_laptop": {
+					"label": "Scratch and debug",
+					"description": "Scratches its head at an error"
+				},
+				"penguin_wait_for_compile": {
+					"label": "Wait for the build",
+					"description": "Waits on a compile, install, or model response"
+				},
+				"penguin_rubber_duck": {
+					"label": "Rubber duck",
+					"description": "Talks the code through with a rubber duck"
+				},
+				"penguin_think_chin": {
+					"label": "Chin on a flipper",
+					"description": "Rests its chin on a flipper and looks up while the model thinks"
+				},
+				"penguin_breakpoint": {
+					"label": "Set a breakpoint",
+					"description": "Taps the notebook, pauses, then lifts the flipper"
+				},
+				"penguin_search_code": {
+					"label": "Search the code",
+					"description": "Sweeps a magnifying glass across the screen and back"
+				},
+				"penguin_tests_passed_cheer": {
+					"label": "Tests passed",
+					"description": "Celebrates when tests or a task finish"
+				},
+				"penguin_review_facepalm": {
+					"label": "Facepalm",
+					"description": "Covers its face when something fails"
+				}
+			}
+		},
 		"decoration": {
 			"sectionDescription": "Currently only shows available decoration materials; actual decoration logic can be connected later.",
 			"materialMissing": "Material missing",
@@ -21,104 +125,10 @@
 				"peekingMonitor": "Peeking from monitor",
 				"dragonBoat": "Dragon Boat decoration"
 			}
-		},
-		"bubble": {
-			"sectionDescription": "Choose the desktop pet speech bubble style. Each style can define its own background, dimensions, and decoration placement.",
-			"styleTitle": "Bubble style",
-			"styleDescription": "The selected style is applied to the pet window immediately.",
-			"styles": {
-				"plain": {
-					"label": "Plain bubble",
-					"description": "Basic bubble that follows the app theme."
-				},
-				"springFestival": {
-					"label": "Spring Festival bubble",
-					"description": "Warm red background with Spring Festival corner decorations."
-				},
-				"dragonBoat": {
-					"label": "Dragon Boat bubble",
-					"description": "Green background with Dragon Boat Festival corner decorations."
-				},
-				"midAutumn": {
-					"label": "Mid-Autumn bubble",
-					"description": "Moonlit yellow background with Mid-Autumn corner decorations."
-				},
-				"qingming": {
-					"label": "Qingming bubble",
-					"description": "Light green background with Qingming corner decorations."
-				},
-				"winterSolstice": {
-					"label": "Winter Solstice bubble",
-					"description": "Ice blue background with Winter Solstice corner decorations."
-				},
-				"aprilFools": {
-					"label": "April Fools' bubble",
-					"description": "Light purple background with April Fools' corner decorations."
-				},
-				"childrenDay": {
-					"label": "Children's Day bubble",
-					"description": "Bright yellow background with Children's Day corner decorations."
-				},
-				"christmas": {
-					"label": "Christmas bubble",
-					"description": "Light green background with Christmas corner decorations."
-				},
-				"halloween": {
-					"label": "Halloween bubble",
-					"description": "Warm orange background with Halloween corner decorations."
-				},
-				"laborDay": {
-					"label": "Labor Day bubble",
-					"description": "Warm orange background with Labor Day corner decorations."
-				},
-				"nationalDay": {
-					"label": "National Day bubble",
-					"description": "Warm red background with National Day corner decorations."
-				},
-				"songkran": {
-					"label": "Songkran bubble",
-					"description": "Light blue background with Songkran corner decorations."
-				},
-				"valentineDay": {
-					"label": "Valentine's Day bubble",
-					"description": "Light pink background with Valentine's Day corner decorations."
-				}
-			}
 		}
 	},
 	"video": {
 		"missingTitle": "Pet video",
 		"missingSubtitle": "Not provided"
-	},
-	"notice": {
-		"lifecycle": {
-			"started": "I'll take care of this",
-			"resumed": "I'll keep going",
-			"completed": "All done",
-			"paused": "Paused until you continue"
-		},
-		"waiting": {
-			"question": "I have a question for you",
-			"planReview": "The plan is ready for your review",
-			"mcp": "An external service needs your confirmation",
-			"permission": "This action needs your permission"
-		},
-		"context": {
-			"compacting": "Let me tidy up the context"
-		},
-		"tool": {
-			"running": "Running a tool",
-			"runningWithDescription": "{{description}}",
-			"completed": "Tool completed"
-		},
-		"retry": { "running": "Retrying ({{attempt}}/{{maxAttempts}})" },
-		"background": {
-			"running": "Background task is running",
-			"completed": "Background task completed",
-			"failed": "Background task ran into a problem"
-		},
-		"error": {
-			"generic": "This step ran into a problem"
-		}
 	}
 }

@@ -509,7 +509,7 @@ export function usePresetProvidersSectionModel({
 	}, []);
 
 	const onGrokOpenPage = useCallback((): void => {
-		if (grokDialog.url) void window.vetta.auth.openExternal(grokDialog.url);
+		if (grokDialog.url) void window.vetta.shell.openExternal(grokDialog.url);
 	}, [grokDialog.url]);
 
 	const onGrokCopyCode = useCallback((): void => {

@@ -99,10 +99,9 @@ export function TerminalSurface(): JSX.Element {
 		});
 		if (renderer === "webgl") {
 			const webgl = new WebglAddon();
-			// 丢上下文不处理的话整个终端永久黑屏；dispose 会把渲染交回 xterm 自带的 DOM 渲染器。
-			webgl.onContextLoss(() => {
-				webgl.dispose();
-			});
+			// 丢上下文不处理的话整个终端永久黑屏，必须当场降级。
+			// 释放 addon 时 xterm 自己会回到内置 DOM 渲染器，不必再补 canvas 渲染器。
+			webgl.onContextLoss(() => webgl.dispose());
 			terminal.loadAddon(webgl);
 		}
 

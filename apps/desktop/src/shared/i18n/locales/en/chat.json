@@ -26,6 +26,11 @@
 		}
 	},
 	"markdown": {
+		"fileMissing": "File not found: {{path}}",
+		"openFile": "Open",
+		"revealInFinder": "Reveal in Finder",
+		"revealInExplorer": "Show in Explorer",
+		"revealInFileManager": "Show in File Manager",
 		"preview": "Preview",
 		"source": "Source",
 		"run": "Run in separate window",
@@ -41,6 +46,7 @@
 		"loading": "Preparing preview…",
 		"retry": "Retry",
 		"enlarge": "Enlarge",
+		"copyImage": "Copy image",
 		"save": "Save as",
 		"diagram": "Diagram",
 		"imageFailed": "Could not load image.",
@@ -459,7 +465,8 @@
 			"moveToTop": "Add to header",
 			"moveToTray": "Stow",
 			"adjust": "Rearrange",
-			"done": "Done"
+			"done": "Done",
+			"more": "More actions"
 		}
 	},
 	"memoryReview": {
@@ -584,8 +591,7 @@
 	},
 	"guideBadgeSwiper": {
 		"dismissTooltip": "Don't show again",
-		"petFeatureText": "New desktop pet feature — click to enable in settings",
-		"quickPanelText": "penguin now has a Quick Panel — click to set it up"
+		"petFeatureText": "New desktop pet feature — click to enable in settings"
 	},
 	"imagePreview": {
 		"altText": "Loaded image",
@@ -705,7 +711,7 @@
 				"Paste a screenshot or @ a file to get started"
 			],
 			"noSession": "Select or create a session to start",
-			"suggestion": "↵ {{suggestion}}",
+			"suggestion": "Tab ⇥  {{suggestion}}",
 			"thinking": "penguin is thinking…"
 		},
 		"mention": {
@@ -969,8 +975,9 @@
 		},
 		"edit": {
 			"pendingHint": "Editing the last message — send to replace the original message and reply",
+			"pendingBranchHint": "Editing an earlier message — send to answer again from here; the later conversation stays as another version",
 			"overwriteDraftTitle": "Overwrite current draft?",
-			"overwriteDraftBody": "The input already has content. Editing the last message will replace your draft.",
+			"overwriteDraftBody": "The input already has content. Editing this message will replace your draft.",
 			"overwriteDraftConfirm": "Overwrite and edit"
 		},
 		"interrupt": {
@@ -1106,6 +1113,8 @@
 		}
 	},
 	"questionPanel": {
+		"collapse": "Collapse panel",
+		"expand": "Expand panel",
 		"keyboardHint": "↑↓ Navigate · Space select · ←→ Switch · Enter next",
 		"multiSelectHint": "Multiple choice",
 		"otherOption": "Other (custom input)",
@@ -1236,6 +1245,7 @@
 		"emptyNoMatchHint": "Try another keyword, or just type your request.",
 		"emptyNoSkills": "No skills available",
 		"emptyNoSkillsHint": "Install a skill from the ability market to call it here.",
+		"moreActions": "More actions",
 		"header": "Select a skill",
 		"resultCount": "{{count}} results",
 		"skillsSection": "Skills",

@@ -17,6 +17,7 @@ import themeLock from "../assets/theme-lock.webp";
 import { SETTINGS_SECTION } from "../registry";
 import { MotionSelect, SettingHeading, SettingRow, SettingSection } from "@vetta-org/theme-ui/settings";
 import type { AppIconId } from "@/shared/app-icon";
+import { ChatAppearanceSettings } from "./ChatAppearanceSettings";
 import type {
 	AppearanceAppIconOption,
 	AppearanceOrnamentOption,
@@ -222,7 +223,9 @@ const ThemeCard = memo(function ThemeCard({
 				style={{ background: palette.background }}
 			>
 				<div className="absolute inset-0 flex items-center justify-center">
-					<div className="relative aspect-square w-[180%]" style={{ filter: "blur(28px) saturate(115%)" }}>
+					{/* 色斑的柔边用径向渐变画，不用 filter: blur——大半径模糊要整块离屏栅格化，
+					    冷启动后首次进外观页会叠在首帧上明显卡一下。 */}
+					<div className="relative aspect-square w-[180%]">
 						{BLOB_LAYOUT.map((b, i) => (
 							<div
 								key={`${theme.id}-${i}`}
@@ -236,12 +239,8 @@ const ThemeCard = memo(function ThemeCard({
 								}}
 							>
 								<div
-									className="h-full w-full rounded-full"
-									style={{
-										background: colors[i],
-										animationDuration: `${5 + i * 1.3}s`,
-										animationDelay: `${i * -1.7}s`,
-									}}
+									className="h-full w-full"
+									style={{ background: `radial-gradient(closest-side, ${colors[i]} 45%, transparent)` }}
 								/>
 							</div>
 						))}
@@ -654,6 +653,14 @@ export function AppearanceSettingsView({ model }: { model: AppearanceSettingsMod
 					</div>
 				</div>
 			)}
+
+			<div className="mb-10">
+				<ChatAppearanceSettings
+					chatBackgroundId={model.chatBackgroundId}
+					chatBackgroundOptions={model.chatBackgroundOptions}
+					onBackgroundChange={model.actions.setChatBackground}
+				/>
+			</div>
 
 			{/* 新会话页装饰：装饰件与纹理两个设置项，点开 popover 挑选；两项都只影响新会话页。 */}
 			<div className="mb-10">

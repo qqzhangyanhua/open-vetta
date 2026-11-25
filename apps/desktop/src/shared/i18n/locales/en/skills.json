@@ -76,11 +76,7 @@
 		},
 		"install-ability": {
 			"name": "Install Ability",
-			"description": "Install plugins, Skills/scenes, and MCP servers into this machine's penguin, reloading right away when a plugin upgrade leaves a pending version."
-		},
-		"publish-ability": {
-			"name": "Publish Ability",
-			"description": "Submit a skill, scene, MCP server, plugin, or ability bundle to the penguin marketplace, covering required fields, localization, and the review flow."
+			"description": "Install plugins, Skills, and MCP servers into this machine's penguin, reloading right away when a plugin upgrade leaves a pending version."
 		}
 	}
 }

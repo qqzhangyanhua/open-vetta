@@ -36,6 +36,7 @@ function model(
 		defaultConversationFilter: filter,
 		imCwd: "C:/im",
 		projectSessions: () => [],
+		defaultSessions: [],
 		actions: { deleteSession },
 	} as unknown as ProjectsPanelModel;
 }

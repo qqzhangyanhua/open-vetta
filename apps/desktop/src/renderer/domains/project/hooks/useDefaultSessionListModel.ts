@@ -13,6 +13,7 @@ import {
 	sessionContextMenuAtom,
 	sessionDisplayLabel,
 } from "@shared/store/atoms";
+import { pendingInteractionPathsAtom } from "@shared/store/pending-interactions-atoms";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -59,6 +60,8 @@ export interface DefaultSessionListItemView extends AutomationGroupRowFields {
 	active: boolean;
 	renaming: boolean;
 	running: boolean;
+	/** 会话正等着用户处理；行内优先显示问号而不是旋转图标。 */
+	waiting: boolean;
 	scheduled: boolean;
 	pinned: boolean;
 	iconClassName?: string;
@@ -97,6 +100,7 @@ export function useDefaultSessionListModel({
 	const [renamingSessionPath, setRenamingSessionPath] = useAtom(renamingSessionPathAtom);
 	const runningSessionPaths = useAtomValue(runningSessionPathsAtom);
 	const externalInvocationRunningSessionIds = useAtomValue(externalInvocationRunningSessionIdsAtom);
+	const pendingInteractionPaths = useAtomValue(pendingInteractionPathsAtom);
 	const pinnedSessionPaths = useAtomValue(pinnedSessionPathsAtom);
 	const scheduledSessionPaths = useAtomValue(scheduledSessionPathsAtom);
 	const scheduledBasenames = useMemo(() => {
@@ -185,6 +189,7 @@ export function useDefaultSessionListModel({
 			const isRunning =
 				runningSessionPaths.has(session.path) ||
 				(session.kind === "conversation" && externalInvocationRunningSessionIds.has(session.id));
+			const isWaiting = pendingInteractionPaths.has(session.path);
 			const isSchedule =
 				identity.mutable &&
 				(scheduledSessionPaths.has(session.path) ||
@@ -197,6 +202,7 @@ export function useDefaultSessionListModel({
 				pinned: pinnedSessionPaths.has(session.path),
 				renaming: isRenaming,
 				running: isRunning,
+				waiting: isWaiting,
 				scheduled: isSchedule,
 				iconClassName: identity.iconClassName,
 				trailingAvatarUrls: identity.trailingAvatarUrls,
@@ -248,6 +254,7 @@ export function useDefaultSessionListModel({
 		renamingSessionPath,
 		externalInvocationRunningSessionIds,
 		runningSessionPaths,
+		pendingInteractionPaths,
 		pinnedSessionPaths,
 		scheduledBasenames,
 		scheduledSessionPaths,
@@ -271,6 +278,7 @@ export function useDefaultSessionListModel({
 				session,
 				allowMutations: !isReadOnlySource,
 				canTag: !isReadOnlySource,
+				independent: !isReadOnlySource,
 			});
 		},
 		[isReadOnlySource, setContextMenu],

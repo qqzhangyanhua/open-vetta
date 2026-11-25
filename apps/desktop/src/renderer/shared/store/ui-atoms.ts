@@ -9,6 +9,7 @@ import {
 	isSupportedLanguage,
 	type LanguagePreference,
 } from "@/shared/i18n/config";
+import { type ChatBackgroundId, getStoredChatBackgroundId } from "../theme/chat-background";
 import { getStoredNewSessionTextureId, type NewSessionTextureId } from "../theme/new-session-texture";
 import { getStoredOrnamentId, type OrnamentId } from "../theme/ornament";
 
@@ -54,9 +55,10 @@ export const pageHeaderImmersiveAtom = atom<boolean>(false);
 // ─── Settings page ───
 
 export type SettingsTab =
+	| "usage"
 	| "general"
+	| "launcher"
 	| "appearance"
-	| "account"
 	| "models"
 	| "mcp"
 	| "environment"
@@ -66,8 +68,8 @@ export type SettingsTab =
 	| "webhook"
 	| "shortcuts"
 	| "appshot"
+	| "spaces"
 	| "archive"
-	| "team"
 	| "context"
 	| "knowledge"
 	| "pet"
@@ -89,6 +91,9 @@ export const heroOrnamentAtom = atom<OrnamentId>(getStoredOrnamentId());
 export type { NewSessionTextureId };
 /** 新会话页背后当前铺着哪层纹理。 */
 export const newSessionTextureAtom = atom<NewSessionTextureId>(getStoredNewSessionTextureId());
+export type { ChatBackgroundId };
+/** 对话页背后当前铺着哪档聊天背景。 */
+export const chatBackgroundAtom = atom<ChatBackgroundId>(getStoredChatBackgroundId());
 
 // ─── Confirm dialog ───
 
@@ -126,7 +131,7 @@ export interface SandboxPermissionDrawerState {
 export const sandboxPermissionDrawerAtom = atom<SandboxPermissionDrawerState | null>(null);
 
 /**
- * 全局 Command Menu（⌘K）的开合。放 atom 而非组件内部 state：唤起点有两个
+ * 全局 Command Menu（⌘T）的开合。放 atom 而非组件内部 state：唤起点有两个
  * ——全局快捷键与侧栏顶部的入口按钮，而面板本身挂在 RootGlobalOverlays 下。
  */
 export const commandMenuOpenAtom = atom<boolean>(false);

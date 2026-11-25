@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
 	DEFAULT_CONVERSATION_FILTER_OPTIONS,
 	useDefaultConversationFilterSelectModel,
-} from "./useSidebarFilterSelectModel";
+} from "./useDefaultConversationFilterSelectModel";
 
 vi.mock("react-i18next", () => ({
 	useTranslation: () => ({ t: (key: string) => key }),

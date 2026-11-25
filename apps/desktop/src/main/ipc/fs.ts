@@ -43,13 +43,10 @@ import {
 	normalizeExperimental,
 	normalizeImageGeneration,
 	normalizeKnowledgeBase,
-	normalizeQuickPanel,
 	normalizeSessionImport,
 	normalizeShortcuts,
 	type ProjectEntry,
 	persistVettaCliPaths,
-	type QuickPanelConfig,
-	type QuickPanelTrigger,
 	readConfigSync,
 	readDesktopConfig,
 	type SessionImportConfig,
@@ -137,8 +134,6 @@ export {
 	persistVettaCliPaths,
 	type ProjectEntry,
 	type SessionImportConfig,
-	type QuickPanelConfig,
-	type QuickPanelTrigger,
 	readConfigSync,
 	readDesktopConfig,
 	updateDesktopConfig,
@@ -540,10 +535,6 @@ export function registerFsIpc(): () => void {
 						: current.knowledgeBase,
 				// bindings 整表替换（支持 reset 删键）；GUI/Action 均传完整 map。
 				shortcuts: patch.shortcuts !== undefined ? normalizeShortcuts(patch.shortcuts) : current.shortcuts,
-				quickPanel:
-					patch.quickPanel !== undefined
-						? normalizeQuickPanel({ ...current.quickPanel, ...patch.quickPanel })
-						: current.quickPanel,
 				appshot:
 					patch.appshot !== undefined
 						? normalizeAppshot({ ...current.appshot, ...patch.appshot })

@@ -3,25 +3,26 @@ import { useThemeSurface } from "@vetta-org/theme-sdk/appearance";
 import type { SettingsTab } from "@shared/store/atoms";
 import { lazy, Suspense, type ComponentType, type LazyExoticComponent } from "react";
 import { SettingsPageView } from "./SettingsPageView";
-import { SETTINGS_TAB_LOADERS } from "./settings-tab-loaders";
+import { SETTINGS_TAB_LOADERS, useIdleSettingsTabPrefetch } from "./settings-tab-loaders";
 import { useSettingsPageModel } from "./useSettingsPageModel";
 import "./settings-highlight.css";
 
 /** MCP 已迁至扩展 → 连接器；`mcp` 保留在 SettingsTab 供 analytics / 旧链接重定向，此处不渲染。 */
 const SETTINGS_CONTENT: Record<Exclude<SettingsTab, "mcp">, LazyExoticComponent<ComponentType>> = {
+	usage: lazy(SETTINGS_TAB_LOADERS.usage),
 	general: lazy(SETTINGS_TAB_LOADERS.general),
+	launcher: lazy(SETTINGS_TAB_LOADERS.launcher),
 	appearance: lazy(SETTINGS_TAB_LOADERS.appearance),
-	account: lazy(SETTINGS_TAB_LOADERS.account),
 	models: lazy(SETTINGS_TAB_LOADERS.models),
 	environment: lazy(SETTINGS_TAB_LOADERS.environment),
 	extensions: lazy(SETTINGS_TAB_LOADERS.extensions),
 	permissions: lazy(SETTINGS_TAB_LOADERS.permissions),
 	im: lazy(SETTINGS_TAB_LOADERS.im),
 	webhook: lazy(SETTINGS_TAB_LOADERS.webhook),
+	spaces: lazy(SETTINGS_TAB_LOADERS.spaces),
 	shortcuts: lazy(SETTINGS_TAB_LOADERS.shortcuts),
 	appshot: lazy(SETTINGS_TAB_LOADERS.appshot),
 	archive: lazy(SETTINGS_TAB_LOADERS.archive),
-	team: lazy(SETTINGS_TAB_LOADERS.team),
 	context: lazy(SETTINGS_TAB_LOADERS.context),
 	knowledge: lazy(SETTINGS_TAB_LOADERS.knowledge),
 	memory: lazy(SETTINGS_TAB_LOADERS.memory),
@@ -40,6 +41,7 @@ export function SettingsPage(): JSX.Element {
 	>;
 
 	const activeTab = model.activeTab === "mcp" ? "general" : model.activeTab;
+	useIdleSettingsTabPrefetch(activeTab);
 	const embedded = model.embeddedView;
 
 	// 内嵌的插件视图是整页 surface：给它完整宽高，不套设置页的居中窄栏。

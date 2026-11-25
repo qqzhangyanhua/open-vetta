@@ -1,12 +1,9 @@
 import { useBatchTasks } from "@domains/batch-tasks/hooks/useBatchTasks";
 import { useProjectActions } from "@domains/project/hooks/useProjects";
 import { firstEnabledSessionImportDirectory, isAnySessionImportEnabled } from "@domains/settings/session-import-tools";
-import { cloudEnabled } from "@shared/components/cloud-slots";
-import { fetchServerInfo } from "@shared/lib/api";
 import {
 	defaultConversationCwdAtom,
 	defaultImConversationCwdAtom,
-	deployModeAtom,
 	grokSessionImportEnabledAtom,
 	grokSessionsDirectoryAtom,
 	knowledgeBaseEnabledAtom,
@@ -27,19 +24,12 @@ export function useAppInit(): void {
 	const setGrokSessionsDirectory = useSetAtom(grokSessionsDirectoryAtom);
 	const setSelectedModel = useSetAtom(selectedModelAtom);
 	const setSessionExecutionMode = useSetAtom(sessionExecutionModeAtom);
-	const setDeployMode = useSetAtom(deployModeAtom);
 	const setKnowledgeBaseEnabled = useSetAtom(knowledgeBaseEnabledAtom);
 	const setKnowledgeProcessingCwd = useSetAtom(knowledgeProcessingCwdAtom);
 	const { refreshProjects } = useProjectActions();
 	const { refreshProjects: refreshBatchProjects } = useBatchTasks();
 
 	useEffect(() => {
-		// Fetch deploy mode from server（lite 构建不询问服务端，保持默认部署形态）
-		if (cloudEnabled) {
-			void fetchServerInfo()
-				.then((info) => setDeployMode(info.deploy_mode))
-				.catch(console.error);
-		}
 		// Sync workspace path from config file
 		void window.vetta.config.get().then((config) => {
 			if (config.workspacePath) {
@@ -98,7 +88,6 @@ export function useAppInit(): void {
 		setDefaultConversationCwd,
 		setSelectedModel,
 		setSessionExecutionMode,
-		setDeployMode,
 		refreshProjects,
 		refreshBatchProjects,
 		setDefaultImConversationCwd,

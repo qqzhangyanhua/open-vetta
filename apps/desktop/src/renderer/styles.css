@@ -21,7 +21,7 @@
  * 图标规则会连同内联的 SVG 一起进入插件的 dist/style.css，宿主激活插件时加载它，
  * class 自然存在。这条路对第三方插件同样成立，而本清单只能覆盖仓库内的插件。
  * 下面几条是尚未迁移的旧插件，迁走一个就删一行。 */
-@source inline("icon-[solar--ruler-pen-linear]");
+@source inline("icon-[solar--palette-2-linear]");
 @source inline("icon-[solar--archive-minimalistic-outline]");
 @source inline("icon-[solar--smartphone-2-linear]");
 @source inline("icon-[solar--video-frame-play-horizontal-linear]");
@@ -499,11 +499,23 @@ textarea:disabled,
 	border-right-width: 1px;
 }
 
-/* 顶栏内容与 macOS 红绿灯对齐。h-11 自身居中：顶栏从 y=0 起算、中线 22 偏上，
-   补一侧内边距把中线挪到实测位置（29）。padding 记在 h-11 元素自身（border-box，总高不变），
-   drag-region 仍覆盖整条顶栏。数值是照实机目测调的，要挪就改这两个。 */
+/* Windows 上玻璃按钮组按扁平画：窗口 chrome 由 DWM 平涂，没有 macOS 那层透明与阴影做过渡，
+   深色下的内高光、投影和背景模糊会显得突兀。按钮组组件本身不判断平台，这是应用层的取舍。 */
+:root[data-platform="windows"] [data-slot="button-group"][data-variant="glass"] {
+	backdrop-filter: none;
+}
+
+/* 阴影只在深色下清：浅色玻璃本来就不加阴影，调用方自带的阴影（如启动器的浮动按钮组）要留着。 */
+:root[data-platform="windows"][data-mode="dark"] [data-slot="button-group"][data-variant="glass"] {
+	box-shadow: none;
+}
+
+/* 侧边栏顶栏内容与主页头对齐。h-11 自身居中：顶栏从 y=0 起算、中线 22 偏上，
+   补顶部内边距把图标中线挪到与主页头一致的 28（含 relative top-[-2px]）。
+   padding 记在 h-11 元素自身（border-box，总高不变），drag-region 仍覆盖整条顶栏。
+   红绿灯位置不依赖这里的数字：renderer 会实测 [data-titlebar-anchor] 的中线并上报主进程。 */
 :root[data-platform="mac"] .sidebar-dock .sidebar-top-bar {
-	padding-top: 0.875rem;
+	padding-top: 1rem;
 	padding-bottom: 0;
 }
 
@@ -603,6 +615,11 @@ textarea:disabled,
 	margin-left: 0;
 }
 
+/* 沉浸内容帧已经抵消了窗口留白，背景无需再次出血；否则底部多出 8px 滚动范围。 */
+:root[data-platform="mac"] .app-main-frame[data-header-overlay]::before {
+	inset: 0;
+}
+
 /* 出血只给内容，不给页头：页头里给 macOS 红绿灯留的 78px 和 h-11 的垂直居中，
    都是按「主内容帧带 AppFrame p-2 偏移」算的，跟着上面那条负 margin 一起外移后，
    展开侧边栏按钮就比红绿灯偏左偏上（侧边栏收起时尤其明显）。这里把这 8px 在页头层补回来，
@@ -612,6 +629,13 @@ textarea:disabled,
 }
 .sidebar-dock:not([inert]) ~ .app-main-frame[data-header-overlay] > .main-content-header {
 	padding-left: 0;
+}
+
+/* 常规页头下，仅展开的新会话停靠栏抵消 AppFrame 右侧和底部的 p-2。 */
+.app-main-frame:not([data-header-overlay]) .new-session-layout > [data-activity-panel-dock="open"] {
+	height: auto;
+	margin-right: -0.5rem;
+	margin-bottom: -0.5rem;
 }
 
 .project-list-containment {
@@ -642,6 +666,125 @@ textarea:focus-visible,
 textarea:focus {
 	outline: none;
 	box-shadow: none;
+}
+
+/* Outgoing messages and the Appearance preview share the same visual primitive. */
+:root[data-user-bubble-shape="chat"] [data-message-visual="outgoingbubble"] {
+	position: relative;
+	margin-bottom: 7px;
+	border-radius: 1.25rem;
+}
+
+/* The tail's bottom margin sits below the bubble; keep the side actions centred on the bubble itself. */
+:root[data-user-bubble-shape="chat"] [data-user-message-actions] {
+	margin-top: -3.5px;
+}
+
+:root[data-user-bubble-shape="chat"] [data-message-visual="outgoingbubble"]::after {
+	position: absolute;
+	right: max(12px, 6%);
+	bottom: -7px;
+	width: 18px;
+	height: 12px;
+	background-color: inherit;
+	clip-path: path("M0 0H18C13 3 12 6 14.5 9.5C15.6 11.2 14.6 12 13 11.5C7.5 10 6 5 0 5Z");
+	pointer-events: none;
+	content: "";
+}
+
+:root[data-user-bubble-color]:not([data-user-bubble-color="default"]) [data-message-visual="outgoingbubble"] {
+	background-color: var(--user-bubble-bg);
+	color: var(--user-bubble-fg);
+	/* Pending messages retain their ring without washing out the custom colors. */
+	opacity: 1;
+}
+
+/* Rich Markdown panels have their own theme backgrounds and contrast. */
+:root[data-user-bubble-color]:not([data-user-bubble-color="default"])
+	[data-message-visual="outgoingbubble"] :where([data-md-table-frame], [data-md-code-frame]) {
+	color: var(--foreground);
+}
+
+:root[data-user-bubble-color]:not([data-user-bubble-color="default"])
+	[data-message-visual="outgoingbubble"] .markdown-body
+	:where(.text-foreground, blockquote):not(:where([data-md-table-frame] *, [data-md-code-frame] *)) {
+	color: var(--user-bubble-fg);
+}
+
+:root[data-user-bubble-color]:not([data-user-bubble-color="default"])
+	[data-message-visual="outgoingbubble"] .markdown-body
+	:where(.text-primary, .text-chart-2):not(:where([data-md-table-frame] *, [data-md-code-frame] *)) {
+	--primary: var(--user-bubble-fg);
+	--chart-2: var(--user-bubble-fg);
+}
+
+:root[data-user-bubble-color]:not([data-user-bubble-color="default"])
+	[data-message-visual="outgoingbubble"] .markdown-body
+	:where(a, button).text-primary:hover:not(:where([data-md-table-frame] *, [data-md-code-frame] *)) {
+	/* A softer hover tint preserves white text contrast on the blue bubble. */
+	background-color: color-mix(in srgb, var(--user-bubble-fg) 15%, var(--user-bubble-bg));
+}
+
+:root[data-user-bubble-color]:not([data-user-bubble-color="default"])
+	[data-message-visual="outgoingbubble"] .markdown-body
+	ol > li:not(:where([data-md-table-frame] *, [data-md-code-frame] *))::marker {
+	color: var(--user-bubble-fg);
+}
+
+:root[data-user-bubble-color]:not([data-user-bubble-color="default"])
+	[data-message-visual="outgoingbubble"] .markdown-body
+	code.bg-muted:not(:where([data-md-table-frame] *, [data-md-code-frame] *)) {
+	background-color: color-mix(in srgb, var(--user-bubble-fg) 12%, var(--user-bubble-bg));
+}
+
+:root[data-user-bubble-color]:not([data-user-bubble-color="default"])
+	[data-message-visual="outgoingbubble"] [data-user-message-expand-fade] {
+	--secondary: var(--user-bubble-bg);
+}
+
+/* Use resolved theme surfaces so nested panels do not stack multiple translucent layers. */
+:root:is([data-user-bubble-shape="chat"], [data-user-bubble-color]:not([data-user-bubble-color="default"]))
+	[data-message-visual="outgoingbubble"] {
+	--bubble-surface: var(--user-bubble-bg, var(--secondary));
+	--bubble-panel-background: color-mix(in srgb, var(--background) 88%, var(--bubble-surface));
+	--bubble-panel-muted: color-mix(in srgb, var(--muted) 88%, var(--bubble-surface));
+}
+
+:root:is([data-user-bubble-shape="chat"], [data-user-bubble-color]:not([data-user-bubble-color="default"]))
+	[data-message-visual="outgoingbubble"] :where([data-md-table-frame], [data-md-code-frame]) {
+	--background: var(--bubble-panel-background);
+	--muted: var(--bubble-panel-muted);
+}
+
+:root:is([data-user-bubble-shape="chat"], [data-user-bubble-color]:not([data-user-bubble-color="default"]))
+	[data-message-visual="outgoingbubble"] [data-user-message-expand-fade] button {
+	--expand-foreground: var(--user-bubble-fg, var(--foreground));
+	background-color: color-mix(in srgb, var(--expand-foreground) 8%, var(--bubble-surface));
+	border-color: color-mix(in srgb, var(--expand-foreground) 28%, transparent);
+	color: var(--expand-foreground);
+}
+
+:root:is([data-user-bubble-shape="chat"], [data-user-bubble-color]:not([data-user-bubble-color="default"]))
+	[data-message-visual="outgoingbubble"] [data-user-message-expand-fade] button:is(:hover, :focus-visible) {
+	background-color: color-mix(in srgb, var(--expand-foreground) 15%, var(--bubble-surface));
+	border-color: color-mix(in srgb, var(--expand-foreground) 55%, transparent);
+}
+
+/* Use the prose foreground for decorative lines drawn directly on a styled bubble. */
+:root:is([data-user-bubble-shape="chat"], [data-user-bubble-color]:not([data-user-bubble-color="default"]))
+	[data-message-visual="outgoingbubble"] .markdown-body
+	:where(hr, blockquote, .md-bullet-list):not(:where([data-md-table-frame] *, [data-md-code-frame] *)) {
+	--md-bullet-line: color-mix(in srgb, var(--user-bubble-fg, var(--foreground)) 40%, transparent);
+	border-color: var(--md-bullet-line);
+}
+
+/* Match the editor font weights while letting Markdown emphasis remain explicit. */
+:root[data-user-bubble-weight="medium"] [data-message-visual="outgoingbubble"] {
+	font-weight: 500;
+}
+
+:root[data-user-bubble-weight="semibold"] [data-message-visual="outgoingbubble"] {
+	font-weight: 600;
 }
 
 /* Markdown body: readable text should use text-selection cursor. */
@@ -694,6 +837,7 @@ textarea:focus {
 
 /* Markdown unordered list: tree connector (matches NewSession guiding words) */
 .md-bullet-list {
+	--md-bullet-line: color-mix(in srgb, var(--muted-foreground) 30%, transparent);
 	list-style: none;
 	padding-left: 0.625rem; /* pl-2.5 */
 }
@@ -719,7 +863,7 @@ textarea:focus {
 	top: 0;
 	bottom: 0;
 	width: 0;
-	border-left: 1px solid color-mix(in srgb, var(--muted-foreground) 30%, transparent);
+	border-left: 1px solid var(--md-bullet-line);
 }
 /* Non-last: horizontal branch at first-line height */
 .md-bullet-list > li:not(:last-child)::after {
@@ -728,7 +872,7 @@ textarea:focus {
 	left: 0;
 	top: 0.95rem;
 	width: 12px;
-	border-top: 1px solid color-mix(in srgb, var(--muted-foreground) 30%, transparent);
+	border-top: 1px solid var(--md-bullet-line);
 }
 /* Last: L-shaped corner */
 .md-bullet-list > li:last-child::before {
@@ -738,8 +882,8 @@ textarea:focus {
 	top: 0;
 	height: 0.95rem;
 	width: 12px;
-	border-left: 1px solid color-mix(in srgb, var(--muted-foreground) 30%, transparent);
-	border-bottom: 1px solid color-mix(in srgb, var(--muted-foreground) 30%, transparent);
+	border-left: 1px solid var(--md-bullet-line);
+	border-bottom: 1px solid var(--md-bullet-line);
 	border-bottom-left-radius: 7px;
 }
 .md-bullet-list > li:last-child::after {
@@ -935,11 +1079,45 @@ a {
 	animation: vetta-dialog-content-out 150ms ease-in;
 }
 
+/* Full-screen dialog stages (e.g. the usage ticket maker): same timing as dialog-content, but the
+   element fills the viewport, so it scales in place instead of from a translate(-50%, -50%) centre. */
+@keyframes vetta-dialog-stage-in {
+	from {
+		opacity: 0;
+		transform: scale(0.96);
+	}
+	to {
+		opacity: 1;
+		transform: scale(1);
+	}
+}
+
+@keyframes vetta-dialog-stage-out {
+	from {
+		opacity: 1;
+		transform: scale(1);
+	}
+	to {
+		opacity: 0;
+		transform: scale(0.96);
+	}
+}
+
+[data-slot="dialog-stage"][data-state="open"] {
+	animation: vetta-dialog-stage-in 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-slot="dialog-stage"][data-state="closed"] {
+	animation: vetta-dialog-stage-out 150ms ease-in;
+}
+
 @media (prefers-reduced-motion: reduce) {
 	[data-slot="dialog-overlay"][data-state="open"],
 	[data-slot="dialog-overlay"][data-state="closed"],
 	[data-slot="dialog-content"][data-state="open"],
-	[data-slot="dialog-content"][data-state="closed"] {
+	[data-slot="dialog-content"][data-state="closed"],
+	[data-slot="dialog-stage"][data-state="open"],
+	[data-slot="dialog-stage"][data-state="closed"] {
 		animation: none;
 	}
 }
@@ -999,6 +1177,66 @@ a {
 	.team-pill-sweep::after,
 	.team-pill-live-dot::after {
 		animation: none;
+	}
+}
+
+/* ─── 侧栏更新入口：主色圆圈边缘的呼吸荡漾 ─── */
+
+@keyframes update-entry-glow {
+	0%,
+	100% {
+		opacity: 1;
+	}
+	50% {
+		opacity: 0.58;
+	}
+}
+
+/* 底色呼吸走独立图层的 opacity：直接在 background-color 上插值 color-mix()
+   会被浏览器按离散值切换，看起来就是“跳一下”。 */
+.update-entry-glow {
+	animation: update-entry-glow 3.6s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+@keyframes update-entry-ripple {
+	0% {
+		transform: scale(1);
+		opacity: 0;
+	}
+	18% {
+		opacity: 0.4;
+	}
+	100% {
+		transform: scale(1.28);
+		opacity: 0;
+	}
+}
+
+.update-entry-ripple::before,
+.update-entry-ripple::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+	border: 1px solid color-mix(in srgb, var(--primary) 30%, transparent);
+	border-radius: 9999px;
+	animation: update-entry-ripple 3.6s cubic-bezier(0.3, 0, 0.4, 1) infinite;
+}
+
+/* 第二道涟漪延后半拍；幅度压在 1.28 倍以内，不会被行高截断。 */
+.update-entry-ripple::after {
+	animation-delay: 1.8s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.update-entry-glow {
+		animation: none;
+	}
+
+	.update-entry-ripple::before,
+	.update-entry-ripple::after {
+		animation: none;
+		opacity: 0;
 	}
 }
 

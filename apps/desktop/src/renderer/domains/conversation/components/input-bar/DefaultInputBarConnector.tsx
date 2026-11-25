@@ -35,9 +35,9 @@ import {
 	useInputBarInteractionSource,
 	useInputBarQueueSource,
 	useInputBarSessionSource,
-	useInputBarSuggestionSource,
 	useInputBarTodoSource,
 } from "./useInputBarSources";
+import { useInlinePromptSuggestion } from "./useInlinePromptSuggestion";
 import { useInputBarTriggerModel } from "./useInputBarTriggerModel";
 import { useSpeechInput } from "./useSpeechInput";
 import { useSessionDropZoneModel } from "../../hooks/useSessionDropZoneModel";
@@ -78,7 +78,13 @@ export const DefaultInputBarConnector = memo(function DefaultInputBarConnector(p
 	const invocationStatus = useRef<Record<string, "running" | "finished">>({});
 	const runtimeId = session.activeSession?.runtimeId;
 	const interactions = useInputBarInteractionSource(runtimeId);
-	const firstSuggestion = useInputBarSuggestionSource(runtimeId);
+	const inlineSuggestion = useInlinePromptSuggestion({
+		runtimeId,
+		hasSession: session.hasSession,
+		isStreaming: session.isStreaming,
+		placeholderVisible: session.placeholderVisible,
+	});
+	const firstSuggestion = inlineSuggestion.visible ? inlineSuggestion.suggestion : undefined;
 	const queue = useInputBarQueueSource(runtimeId);
 	const todoItems = useInputBarTodoSource(runtimeId);
 	const currentScenario = useAtomValue(currentScenarioAtom);
@@ -199,7 +205,7 @@ export const DefaultInputBarConnector = memo(function DefaultInputBarConnector(p
 			return { placeholderTexts: [t(key, { agent })], placeholderRotating: false };
 		}
 		if (session.isStreaming) return { placeholderTexts: [t("inputBar.placeholder.thinking")], placeholderRotating: false };
-		if (session.placeholderVisible && firstSuggestion) return { placeholderTexts: [t("inputBar.placeholder.suggestion", { suggestion: firstSuggestion })], placeholderRotating: false };
+		if (firstSuggestion) return { placeholderTexts: [t("inputBar.placeholder.suggestion", { suggestion: firstSuggestion })], placeholderRotating: false };
 		return { placeholderTexts: defaultPlaceholders, placeholderRotating: defaultPlaceholders.length > 1 };
 	}, [defaultPlaceholders, externalRecipientId, firstSuggestion, recipientForm, session.hasSession, session.isStreaming, session.placeholderVisible, t]);
 	const labels = useMemo<InputBarModel["labels"]>(() => ({
@@ -208,6 +214,15 @@ export const DefaultInputBarConnector = memo(function DefaultInputBarConnector(p
 		toolbar: { skills: t("inputBar.toolbar.skills"), addImage: t("inputBar.toolbar.addImage"), attachFile: t("inputBar.toolbar.attachFile"), queue: t("inputBar.drawer.queueLabel") },
 	}), [t]);
 	const contextMenu: InputBarContextMenuViewProps | null = contextMenuModel.contextMenu;
+
+	const handleKeyDown = useCallback(
+		(event: KeyboardEvent): boolean => {
+			// `/`、`@` 菜单打开时 Tab / Esc 归菜单。
+			if (!trigger.slashOpen && !trigger.atOpen && inlineSuggestion.handleKeyDown(event)) return true;
+			return planMode.handleKeyDown(event);
+		},
+		[inlineSuggestion.handleKeyDown, planMode.handleKeyDown, trigger.atOpen, trigger.slashOpen],
+	);
 
 	const model: InputBarModel = {
 		contentWidth: props.contentWidth ?? "compact",
@@ -265,7 +280,9 @@ export const DefaultInputBarConnector = memo(function DefaultInputBarConnector(p
 		promptAttachmentLabel: draft.promptAttachment?.label,
 		promptAttachmentLabels: draft.promptAttachment?.labels ?? (draft.promptAttachment ? [draft.promptAttachment.label] : undefined),
 		pendingMessageEdit: Boolean(draft.pendingMessageEdit),
-		pendingEditHint: t("messageList.edit.pendingHint"),
+		pendingEditHint: t(
+			draft.pendingMessageEdit?.mode === "branch" ? "messageList.edit.pendingBranchHint" : "messageList.edit.pendingHint",
+		),
 		cancelPendingEditLabel: t("messageList.interrupt.cancel"),
 		contextMenu,
 		editor: { namespace: "chat-input" },
@@ -327,7 +344,7 @@ export const DefaultInputBarConnector = memo(function DefaultInputBarConnector(p
 			setFocused: trigger.setIsFocused,
 			setDrawerActiveTab: trigger.setDrawerActiveTab,
 			handleEnter: trigger.handleEnter,
-			handleKeyDown: planMode.handleKeyDown,
+			handleKeyDown,
 			handleContextMenu: contextMenuModel.onContextMenu,
 			removeImage: attachments.removeImage,
 			openImagePreview: attachments.openImagePreview,

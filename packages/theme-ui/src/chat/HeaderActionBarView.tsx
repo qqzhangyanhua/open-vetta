@@ -1,23 +1,36 @@
 import { motion, useReducedMotion } from "motion/react";
-import { type ComponentProps, type DragEvent, Fragment, type JSX, type ReactNode, useEffect, useRef, useState } from "react";
+import {
+	type ComponentProps,
+	type DragEvent,
+	type JSX,
+	type ReactNode,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
 import {
 	DropdownMenu,
 	DropdownMenuContent,
-	DropdownMenuItem,
-	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 	Popover,
 	PopoverContent,
 	PopoverTrigger,
 } from "@vetta-org/ui";
 import { ButtonGroup, ButtonGroupItem } from "@vetta-org/ui/button-group";
-import { SessionTopItem, type SessionTopMenuItem } from "@vetta-org/ui/session-top-item";
+import { chromeButtonGroupVariant } from "../shared/platform";
+import { SessionTopItem, SessionTopMenuItems, type SessionTopMenuItem } from "@vetta-org/ui/session-top-item";
 import { cn } from "@vetta-org/ui/utils";
+import { useHeaderCrowded } from "../app-shell/header-crowding";
+import { partitionHeaderActionsForNarrow } from "./header-action-narrow";
+import { HeaderActionOverflowMenu } from "./HeaderActionOverflowMenu";
 
 /**
  * 会话页顶栏右侧的「统一按钮组」：内置按钮与插件动作按同一套数据渲染，外观完全由宿主决定。
  *
  * 顶栏只显示 `top`；`tray` 里的收进托盘（悬浮在按钮组上时，组下方出现的小白条，点开即是）。
+ * 页头左右两簇挤在一起时（会话窗口极窄），除了 `retainWhenNarrow` 的项和活动面板开关，
+ * 其余动作收进一个「更多」下拉菜单，避免两侧按钮撞在一起。
  * 托盘打开期间进入「编辑」状态：
  * - 托盘里只放没上栏的图标（无文字，名称在悬浮提示里），点一下直接使用；
  * - 把托盘里的图标拖进按钮组就上栏，把按钮组里的按钮拖进托盘就收纳，组内也能拖动换序；
@@ -33,22 +46,77 @@ export interface HeaderActionPopoverApi {
 export type HeaderActionBehavior =
 	| { readonly type: "click"; readonly onClick: () => void }
 	| { readonly type: "menu"; readonly items: readonly SessionTopMenuItem[] }
-	| { readonly type: "popover"; readonly render: (api: HeaderActionPopoverApi) => ReactNode };
+	| {
+			readonly type: "popover";
+			readonly render: (api: HeaderActionPopoverApi) => ReactNode;
+			/** 气泡宽度档位，默认 `md`。 */
+			readonly size?: "sm" | "md" | "lg";
+			/** 气泡容器，默认浮层；`dialog` 为宿主居中对话框。 */
+			readonly host?: "popover" | "dialog";
+			/** 对话框的标题。 */
+			readonly dialogTitle?: string;
+	  };
 
 export interface HeaderActionBarItem {
 	/** 全局唯一：内置为 `builtin:<name>`，插件为 `<pluginId>:<actionId>`。 */
 	readonly key: string;
 	readonly title: string;
 	readonly icon: ReactNode;
+	/** 图标右侧的文字：只在顶栏上、且顶栏不拥挤时显示（见 `LABELED_TOP_ACTIONS_MAX`）。 */
+	readonly label?: string;
 	readonly badge?: number | true;
+	/** 角标与图标的语义色；`neutral` 与不传同义。 */
+	readonly tone?: HeaderActionTone;
 	readonly active?: boolean;
 	readonly disabled?: boolean;
+	/** 禁用原因，取代 `title` 显示。 */
+	readonly disabledReason?: string;
 	readonly behavior: HeaderActionBehavior;
 	/**
 	 * 处于选中态时，即使被收纳也要在活动面板开关左侧露出一个按钮（如「窗口置顶」：开着却看不到入口很奇怪）。
-	 * 仅宿主内置动作使用，插件声明里没有这个字段。
 	 */
 	readonly promoteWhenActive?: boolean;
+	/**
+	 * 页头被挤窄、其余动作收进下拉菜单时，这一项仍留在活动面板开关旁边。
+	 * 仅宿主内置动作使用（窗口置顶）。
+	 */
+	readonly retainWhenNarrow?: boolean;
+}
+
+/** 顶栏与菜单的语义色，与主题的颜色 token 对应。 */
+export type HeaderActionTone = "neutral" | "info" | "success" | "warning" | "danger";
+
+/** 真实画面上的颜色；`neutral` 用组件默认色，不输出额外 class。 */
+const TONE_SURFACE: Record<Exclude<HeaderActionTone, "neutral">, { badge: string; icon: string }> = {
+	info: { badge: "bg-sky-500", icon: "text-sky-500" },
+	success: { badge: "bg-emerald-500", icon: "text-emerald-500" },
+	warning: { badge: "bg-amber-500", icon: "text-amber-500" },
+	danger: { badge: "bg-red-500", icon: "text-red-500" },
+};
+
+/** 顶栏上有文字时最多几格（再挤就只能靠图标 + 悬浮提示）。 */
+export const LABELED_TOP_ACTIONS_MAX = 4;
+
+function iconToneClass(tone: HeaderActionTone | undefined): string | undefined {
+	return tone && tone !== "neutral" ? TONE_SURFACE[tone].icon : undefined;
+}
+
+/** 角标底色的 class；`neutral` / 未设时交给宿主默认色（红）。 */
+export function headerActionToneBadgeClass(tone: HeaderActionTone | undefined): string | undefined {
+	return tone && tone !== "neutral" ? TONE_SURFACE[tone].badge : undefined;
+}
+
+/** 带语义色的角标：与 `ButtonGroupItem` 自带角标同尺寸，只换底色。 */
+function ToneBadge({ badge, tone }: { readonly badge: number | true; readonly tone?: HeaderActionTone }): JSX.Element {
+	const color = tone && tone !== "neutral" ? TONE_SURFACE[tone].badge : "bg-red-500";
+	if (badge === true) return <span className={`absolute top-1 right-1 size-1.5 rounded-full ${color}`} />;
+	return (
+		<span
+			className={`absolute -top-0.5 -right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-1 text-[9px] leading-none font-semibold text-white tabular-nums ${color}`}
+		>
+			{badge > 99 ? "99+" : badge}
+		</span>
+	);
 }
 
 export type HeaderActionZone = "top" | "tray";
@@ -66,6 +134,8 @@ export interface HeaderActionBarLabels {
 	readonly adjust: string;
 	/** 调整状态下该按钮的提示（点了退出调整）。 */
 	readonly done: string;
+	/** 页头挤窄时，把其余动作收进去的那个下拉按钮的名称。 */
+	readonly more: string;
 }
 
 export interface HeaderActionBarViewProps {
@@ -77,6 +147,10 @@ export interface HeaderActionBarViewProps {
 	readonly labels: HeaderActionBarLabels;
 	/** `index` 是目标区里的插入位置（拖动时按「拖动前」的列表计，由调用方负责修正同区移动）。 */
 	readonly onMove: (key: string, zone: HeaderActionZone, index: number) => void;
+	/**
+	 * 顶栏左右两侧已经挤在一起。为 true 时收进下拉菜单；不传则跟随页头自己的测量。
+	 */
+	readonly crowded?: boolean;
 }
 
 /**
@@ -90,10 +164,21 @@ const OPAQUE_GLASS =
  * 图标统一放进固定方框：插件传来的图标大小各异，不能撑开按钮，也不接收指针事件。
  * `jiggle` 不为空时图标像 iOS 编辑主屏幕那样循环轻微抖动；数值用来错开各图标的节奏，免得齐刷刷同步。
  */
-function IconBox({ children, jiggle }: { readonly children: ReactNode; readonly jiggle?: number }): JSX.Element {
+function IconBox({
+	children,
+	jiggle,
+	tone,
+}: {
+	readonly children: ReactNode;
+	readonly jiggle?: number;
+	/** 语义色：叠在图标本身的颜色上，`neutral` 不输出。 */
+	readonly tone?: HeaderActionTone;
+}): JSX.Element {
 	const reduceMotion = useReducedMotion();
-	const className =
-		"pointer-events-none flex size-4 shrink-0 items-center justify-center overflow-hidden text-[14px] [&>*]:max-h-4 [&>*]:max-w-4";
+	const className = cn(
+		"pointer-events-none flex size-4 shrink-0 items-center justify-center overflow-hidden text-[14px] [&>*]:max-h-4 [&>*]:max-w-4",
+		iconToneClass(tone),
+	);
 	if (jiggle === undefined || reduceMotion) return <span className={className}>{children}</span>;
 	const swing = jiggle % 2 === 0 ? 2.5 : -2.5;
 	return (
@@ -118,10 +203,13 @@ function BarItem({
 	dragProps,
 	className,
 	jiggle,
+	showLabel,
 	onStow,
 	stowLabel,
 }: {
 	readonly item: HeaderActionBarItem;
+	/** 顶栏此刻是否给文字留位置（见 `LABELED_TOP_ACTIONS_MAX`）。 */
+	readonly showLabel?: boolean;
 	/** 调整状态下右上角「−」：收进收纳。 */
 	readonly onStow?: () => void;
 	readonly stowLabel?: string;
@@ -130,11 +218,24 @@ function BarItem({
 	readonly dragProps?: Pick<ComponentProps<"button">, "draggable" | "onDragStart" | "onDragEnd" | "onDragOver" | "onDrop">;
 	readonly className?: string;
 }): JSX.Element {
+	// 禁用时把原因摆到悬浮提示的首位：只说「不可用」用户没法自救。
+	const tooltip = item.disabled && item.disabledReason ? `${item.disabledReason}\n${item.title}` : item.title;
+	const tonalBadge =
+		item.badge !== undefined && item.tone && item.tone !== "neutral" ? (
+			<ToneBadge badge={item.badge} tone={item.tone} />
+		) : (
+			item.badge
+		);
 	const common = {
-		title: item.title,
+		title: tooltip,
 		"aria-label": item.title,
-		icon: <IconBox jiggle={jiggle}>{item.icon}</IconBox>,
-		badge: item.badge,
+		label: showLabel ? item.label : undefined,
+		icon: (
+			<IconBox jiggle={jiggle} tone={item.tone}>
+				{item.icon}
+			</IconBox>
+		),
+		badge: tonalBadge,
 		active: item.active,
 		disabled: item.disabled,
 		className,
@@ -148,7 +249,7 @@ function BarItem({
 				badge={undefined}
 				icon={
 					<>
-						<IconBox jiggle={jiggle}>{item.icon}</IconBox>
+						<IconBox jiggle={jiggle} tone={item.tone}>{item.icon}</IconBox>
 						{/* 嵌在按钮里，用 span 而不是 button（button 不能嵌 button）；点它收纳，不会触发按钮本身。 */}
 						<span
 							role="button"
@@ -173,7 +274,15 @@ function BarItem({
 	const { behavior } = item;
 	if (behavior.type === "menu") return <SessionTopItem {...common} menuItems={behavior.items} />;
 	if (behavior.type === "popover") {
-		return <SessionTopItem {...common} popoverContent={(api) => behavior.render(api)} />;
+		return (
+			<SessionTopItem
+				{...common}
+				popoverContent={(api) => behavior.render(api)}
+				popoverSize={behavior.size}
+				popoverHost={behavior.host}
+				dialogTitle={behavior.dialogTitle}
+			/>
+		);
 	}
 	return <SessionTopItem {...common} onClick={behavior.onClick} />;
 }
@@ -183,11 +292,15 @@ interface DropTarget {
 	readonly index: number;
 }
 
-function TileBadge({ badge }: { readonly badge: HeaderActionBarItem["badge"] }): JSX.Element | null {
+function TileBadge({ item }: { readonly item: HeaderActionBarItem }): JSX.Element | null {
+	const { badge, tone } = item;
 	if (badge === undefined) return null;
-	if (badge === true) return <span className="absolute top-1 right-1 size-1.5 rounded-full bg-red-500" />;
+	const color = tone && tone !== "neutral" ? TONE_SURFACE[tone].badge : "bg-red-500";
+	if (badge === true) return <span className={`absolute top-1 right-1 size-1.5 rounded-full ${color}`} />;
 	return (
-		<span className="absolute -top-0.5 -right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-red-500 px-1 text-[9px] leading-none font-semibold text-white tabular-nums">
+		<span
+			className={`absolute -top-0.5 -right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-1 text-[9px] leading-none font-semibold text-white tabular-nums ${color}`}
+		>
 			{badge > 99 ? "99+" : badge}
 		</span>
 	);
@@ -206,7 +319,7 @@ function TileFace({
 	return (
 		<button
 			type="button"
-			title={item.title}
+			title={item.disabled && item.disabledReason ? `${item.disabledReason}\n${item.title}` : item.title}
 			aria-label={item.title}
 			disabled={item.disabled}
 			data-active={item.active || undefined}
@@ -214,8 +327,8 @@ function TileFace({
 			onClick={onClick}
 			className="relative flex h-7 w-8 items-center justify-center rounded-full bg-foreground/[0.08] text-foreground outline-none transition-colors hover:bg-foreground/[0.14] focus-visible:ring-2 focus-visible:ring-ring/60 disabled:opacity-40 data-[active]:bg-foreground/[0.22]"
 		>
-			<IconBox jiggle={jiggle}>{item.icon}</IconBox>
-			{jiggle === undefined && <TileBadge badge={item.badge} />}
+			<IconBox jiggle={jiggle} tone={item.tone}>{item.icon}</IconBox>
+			{jiggle === undefined && <TileBadge item={item} />}
 		</button>
 	);
 }
@@ -265,37 +378,22 @@ function Tile({
 					<TileFaceTrigger item={item} />
 				</DropdownMenuTrigger>
 				<DropdownMenuContent align="center" sideOffset={6} className="min-w-40">
-					{behavior.items.map((entry) => (
-						<Fragment key={entry.id}>
-							{entry.separatorBefore ? <DropdownMenuSeparator /> : null}
-							<DropdownMenuItem
-								disabled={entry.disabled}
-								onSelect={() => {
-									entry.onSelect();
-									onClose();
-								}}
-								className={entry.destructive ? "text-destructive focus:text-destructive" : undefined}
-							>
-								{entry.icon ? <IconBox>{entry.icon}</IconBox> : null}
-								{entry.label}
-							</DropdownMenuItem>
-						</Fragment>
-					))}
+					<SessionTopMenuItems items={behavior.items} onClose={onClose} />
 				</DropdownMenuContent>
 			</DropdownMenu>
 		);
 	} else if (behavior.type === "popover") {
+		const content = behavior.render({ close: onClose });
+		const width = behavior.size === "sm" ? "max-w-[min(92vw,16rem)]" : behavior.size === "lg" ? "max-w-[min(92vw,32rem)]" : "max-w-[min(92vw,24rem)]";
+		// 托盘里的图标没有文字，气泡是唯一能读内容的地方：dialog 对几百像素宽的托盘托盘并不友好，
+		// 这里统一用浮层，只是把声明的宽度档位带上。
 		face = (
 			<Popover>
 				<PopoverTrigger asChild>
 					<TileFaceTrigger item={item} />
 				</PopoverTrigger>
-				<PopoverContent
-					align="center"
-					sideOffset={6}
-					className="w-max max-h-[min(70vh,32rem)] max-w-[min(92vw,32rem)] overflow-auto"
-				>
-					{behavior.render({ close: onClose })}
+				<PopoverContent align="center" sideOffset={6} className={`w-max max-h-[min(70vh,32rem)] overflow-auto ${width}`}>
+					{content}
 				</PopoverContent>
 			</Popover>
 		);
@@ -349,7 +447,7 @@ function TileFaceTrigger({ item, ...props }: { readonly item: HeaderActionBarIte
 	return (
 		<button
 			type="button"
-			title={item.title}
+			title={item.disabled && item.disabledReason ? `${item.disabledReason}\n${item.title}` : item.title}
 			aria-label={item.title}
 			{...props}
 			disabled={item.disabled}
@@ -357,8 +455,8 @@ function TileFaceTrigger({ item, ...props }: { readonly item: HeaderActionBarIte
 			aria-pressed={item.active ? true : undefined}
 			className="relative flex h-7 w-8 items-center justify-center rounded-full bg-foreground/[0.08] text-foreground outline-none transition-colors hover:bg-foreground/[0.14] focus-visible:ring-2 focus-visible:ring-ring/60 disabled:opacity-40 data-[active]:bg-foreground/[0.22] data-[state=open]:bg-foreground/[0.1]"
 		>
-			<IconBox>{item.icon}</IconBox>
-			<TileBadge badge={item.badge} />
+			<IconBox tone={item.tone}>{item.icon}</IconBox>
+			<TileBadge item={item} />
 		</button>
 	);
 }
@@ -380,12 +478,32 @@ function setGhost(event: DragEvent): void {
 	setTimeout(() => ghost.remove(), 0);
 }
 
-export function HeaderActionBarView({ top, tray, pinned, maxTop, labels, onMove }: HeaderActionBarViewProps): JSX.Element {
+
+export function HeaderActionBarView({
+	top,
+	tray,
+	pinned,
+	maxTop,
+	labels,
+	onMove,
+	crowded: crowdedProp,
+}: HeaderActionBarViewProps): JSX.Element {
+	const contextCrowded = useHeaderCrowded();
+	const crowded = crowdedProp ?? contextCrowded;
 	const [open, setOpen] = useState(false);
 	const [editing, setEditing] = useState(false);
 	const rootRef = useRef<HTMLDivElement>(null);
 	const [dragKey, setDragKey] = useState<string | null>(null);
 	const [drop, setDrop] = useState<DropTarget | null>(null);
+
+	// 挤窄后托盘的拖拽调整用不上，先收起来，避免和「更多」菜单叠在一起。
+	useLayoutEffect(() => {
+		if (!crowded) return;
+		setOpen(false);
+		setEditing(false);
+		setDragKey(null);
+		setDrop(null);
+	}, [crowded]);
 
 	const closeTray = (): void => {
 		setOpen(false);
@@ -415,6 +533,8 @@ export function HeaderActionBarView({ top, tray, pinned, maxTop, labels, onMove 
 	}, [open]); // biome-ignore lint/correctness/useExhaustiveDependencies: closeTray 只用稳定的 setState
 
 	const topFull = top.length >= maxTop;
+	// 文字比图标宽一倍：顶栏格子多了或页头已挤窄时只留图标，免得整排被推进「更多」。
+	const showLabel = !crowded && top.length <= LABELED_TOP_ACTIONS_MAX;
 	// 收纳里的角标不能被藏起来：汇总到小白条上（红色）。
 	const trayAlert = tray.some((item) => item.badge !== undefined && item.badge !== 0);
 	const draggingFromTop = dragKey !== null && top.some((item) => item.key === dragKey);
@@ -422,8 +542,10 @@ export function HeaderActionBarView({ top, tray, pinned, maxTop, labels, onMove 
 	const hasFreeSeat = editing && top.length < maxTop;
 	// 顶栏一个都没有（全收纳了）：不留空胶囊也不出小白条；悬浮到面板开关或它左边那一块时，
 	// 开关左侧浮出一个虚线加号胶囊，点它呼出收纳。调整状态下仍要有按钮组接收拖放，所以照常显示。
-	const emptyBar = top.length === 0 && !editing;
-	const promoted = editing ? [] : tray.filter((item) => item.promoteWhenActive && item.active);
+	const narrow = crowded ? partitionHeaderActionsForNarrow(top, tray) : null;
+	const emptyBar = narrow === null && top.length === 0 && !editing;
+	const promoted = narrow !== null || editing ? [] : tray.filter((item) => item.promoteWhenActive && item.active);
+	const beside = narrow ? narrow.retained : promoted;
 
 	const canDropIn = (zone: HeaderActionZone): boolean => zone === "tray" || draggingFromTop || !topFull;
 
@@ -471,8 +593,17 @@ export function HeaderActionBarView({ top, tray, pinned, maxTop, labels, onMove 
 
 	return (
 		<div className="group/bar flex shrink-0 items-center gap-2">
-		<div ref={rootRef} data-header-action-bar="true" className="group/header-actions relative flex shrink-0">
-			{emptyBar ? (
+		<div
+			ref={rootRef}
+			data-header-action-bar="true"
+			data-header-action-narrow={narrow ? "true" : undefined}
+			className="group/header-actions relative flex shrink-0"
+		>
+			{narrow ? (
+				narrow.overflow.length > 0 ? (
+					<HeaderActionOverflowMenu items={narrow.overflow} label={labels.more} />
+				) : null
+			) : emptyBar ? (
 				// 与右边面板开关同一套尺寸与形状（同样的 ButtonGroup，只是描边换成虚线、去掉底色）。
 				<ButtonGroup
 					blur={false}
@@ -493,7 +624,7 @@ export function HeaderActionBarView({ top, tray, pinned, maxTop, labels, onMove 
 					/>
 				</ButtonGroup>
 			) : (
-			<ButtonGroup blur={false} onDragOver={overZone("top")} onDrop={dropOn("top")}>
+			<ButtonGroup blur={false} variant={chromeButtonGroupVariant} onDragOver={overZone("top")} onDrop={dropOn("top")}>
 				{/* 还有空位就在最左边留一个虚线席位（只一个，不把剩余席位都摆出来）。 */}
 				{hasFreeSeat && (
 					<span
@@ -516,6 +647,7 @@ export function HeaderActionBarView({ top, tray, pinned, maxTop, labels, onMove 
 					<BarItem
 						key={item.key}
 						item={item}
+						showLabel={showLabel}
 						jiggle={editing ? index : undefined}
 						stowLabel={labels.moveToTray}
 						onStow={() => onMove(item.key, "tray", Number.MAX_SAFE_INTEGER)}
@@ -541,7 +673,7 @@ export function HeaderActionBarView({ top, tray, pinned, maxTop, labels, onMove 
 			</ButtonGroup>
 			)}
 			{/* 收纳展开时小白条不渲染：否则悬浮态会让它透在托盘后面；顶栏为空时本来就没有小白条。 */}
-			{!emptyBar && !open && (
+			{narrow === null && !emptyBar && !open && (
 			<button
 				type="button"
 				title={labels.customize}
@@ -568,7 +700,7 @@ export function HeaderActionBarView({ top, tray, pinned, maxTop, labels, onMove 
 				/>
 			</button>
 			)}
-			{open && (
+			{narrow === null && open && (
 				<>
 				{/* 「调整」按钮：独立在收纳胶囊右侧、面板开关正下方（同样的玻璃胶囊）。点它才进入拖拽调整，平时点图标只触发图标自己的功能。 */}
 				<ButtonGroup
@@ -661,9 +793,9 @@ export function HeaderActionBarView({ top, tray, pinned, maxTop, labels, onMove 
 		</div>
 		{/* 活动面板开关是个独立的小组，固定在最右，不参与排序与收纳。 */}
 		{/* 活动面板开关所在的小组；被收纳却处于选中态的动作（如窗口置顶）在它左边露出来，调整状态下不露（那时所有按钮都不可点）。 */}
-		{pinned || promoted.length > 0 ? (
-			<ButtonGroup blur={false}>
-				{promoted.map((item) => (
+		{pinned || beside.length > 0 ? (
+			<ButtonGroup blur={false} variant={chromeButtonGroupVariant}>
+				{beside.map((item) => (
 					<BarItem key={item.key} item={item} />
 				))}
 				{pinned}

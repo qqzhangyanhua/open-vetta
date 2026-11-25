@@ -11,6 +11,7 @@ import type {
 	PluginFileIconTheme,
 	PluginFilePreviewContribution,
 	PluginHeaderActionContribution,
+	PluginHeaderActionSurface,
 	PluginInputActionContribution,
 	PluginLocales,
 	PluginNavBadge,
@@ -102,6 +103,8 @@ export interface RegisteredActivityTab {
 	retention?: PluginActivityTabContribution["retention"];
 	/** 未激活时仍保留组件实例，适用于内嵌浏览器、编辑器等有状态运行时。 */
 	keepAliveWhenAvailable?: PluginActivityTabContribution["keepAliveWhenAvailable"];
+	/** 按面板工作空间自报这一帧的 meta；缺省 = 静态 label/icon，按上栏记录显隐。 */
+	useMeta?: PluginActivityTabContribution["useMeta"];
 }
 
 /**
@@ -238,6 +241,10 @@ export interface RegisteredHeaderAction {
 	pluginName: string;
 	/** Namespaced id (`${pluginId}:${contributionId}`). */
 	actionId: string;
+	/** 出现在哪些页面；省略视为只有会话页。 */
+	surfaces?: readonly PluginHeaderActionSurface[];
+	/** `prefer` = 用户没调整过布局时优先上顶栏。 */
+	pin?: "normal" | "prefer";
 	useAction: PluginHeaderActionContribution["useAction"];
 }
 
