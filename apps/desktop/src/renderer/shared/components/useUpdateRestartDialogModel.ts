@@ -1,5 +1,12 @@
 import { useShortcutScope } from "@shared/shortcuts";
-import { updaterCurrentNotesDialogOpenAtom, updaterRestartDialogOpenAtom, updaterStateAtom } from "@shared/store/atoms";
+import {
+	type FilePreviewItem,
+	filePreviewAtom,
+	updaterCurrentNotesDialogOpenAtom,
+	updaterRestartDialogOpenAtom,
+	updaterStateAtom,
+} from "@shared/store/atoms";
+import type { ReleaseNoteImageTarget } from "@vetta-org/theme-ui/overlays";
 import { useAtom, useAtomValue } from "jotai";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -8,6 +15,16 @@ import type { UpdateRestartDialogViewProps } from "./UpdateRestartDialogView";
 export type UpdateRestartDialogModel = UpdateRestartDialogViewProps;
 
 const BANNER_SRC = "./update-banner.webp";
+// GitHub 的发布列表只带最近约 10 版说明，落后更多版本时由这里看完整记录。
+const RELEASES_URL = "https://github.com/openvetta/open-vetta/releases";
+
+/** 说明配图交给通用灯箱：文件名取自 Release 地址，开发态内嵌的 data URL 按类型补一个。 */
+export function releaseNoteImagePreviewItem(image: ReleaseNoteImageTarget): FilePreviewItem {
+	const inline = /^data:image\/([a-z]+);/i.exec(image.src);
+	const fromUrl = inline ? undefined : image.src.split(/[?#]/)[0]?.split("/").pop();
+	const name = fromUrl || `${image.alt.trim() || "release-note"}.${inline?.[1] ?? "webp"}`;
+	return { name, url: image.src, kind: "image" };
+}
 
 /**
  * 更新对话框的数据：同一个视图承载两种内容。
@@ -20,6 +37,7 @@ export function useUpdateRestartDialogModel(): UpdateRestartDialogModel {
 	const [notesOpen, setNotesOpen] = useAtom(updaterCurrentNotesDialogOpenAtom);
 	const state = useAtomValue(updaterStateAtom);
 	const overlayRef = useRef<HTMLDivElement>(null);
+	const [previewItem, setFilePreview] = useAtom(filePreviewAtom);
 	// undefined = 读取中；null = 没有随包说明
 	const [currentNote, setCurrentNote] = useState<string | null | undefined>(undefined);
 
@@ -47,15 +65,23 @@ export function useUpdateRestartDialogModel(): UpdateRestartDialogModel {
 		setUpdateOpen(false);
 	};
 
+	// 灯箱开着时让出键盘：Esc 先关灯箱，再按一次才关弹窗。
 	useShortcutScope({
 		id: "modal:update-restart",
 		kind: "modal",
-		active: visible,
+		active: visible && previewItem === null,
 		exclusive: true,
 		bindings: [{ key: "escape", run: close }],
 	});
 
-	const base = { bannerSrc: BANNER_SRC, closeLabel: t("updateDialog.close"), onClose: close, overlayRef, visible };
+	const base = {
+		bannerSrc: BANNER_SRC,
+		closeLabel: t("updateDialog.close"),
+		onClose: close,
+		onOpenImage: (image: ReleaseNoteImageTarget) => setFilePreview(releaseNoteImagePreviewItem(image)),
+		overlayRef,
+		visible,
+	};
 
 	if (notesOpen) {
 		return {
@@ -69,6 +95,21 @@ export function useUpdateRestartDialogModel(): UpdateRestartDialogModel {
 	}
 
 	const latest = state.latestVersion ?? "";
+	// 跨多个版本更新：最新一版直接展示，更早的各版折叠，末尾给出完整更新记录的入口。
+	const earlier = state.earlierReleaseNotes?.length
+		? {
+				earlierReleaseNotes: state.earlierReleaseNotes.map((item) => ({
+					id: item.version,
+					note: item.note,
+					title: t("updateDialog.versionHeading", { version: item.version }),
+				})),
+				earlierTitle: t("updateDialog.earlierTitle"),
+				viewAll: {
+					label: t("updateDialog.viewAll"),
+					onClick: () => void window.vetta.shell.openExternal(RELEASES_URL),
+				},
+			}
+		: {};
 
 	switch (state.phase) {
 		case "checking":
@@ -85,6 +126,7 @@ export function useUpdateRestartDialogModel(): UpdateRestartDialogModel {
 					label: t("updateDialog.updateNow"),
 					onClick: () => void window.vetta.updater.download(),
 				},
+				...earlier,
 				releaseNote: state.releaseNote,
 				subtitle: t("updateDialog.versionChange", { currentVersion: state.currentVersion, latestVersion: latest }),
 				title: t("updateDialog.availableTitle", { version: latest }),
@@ -93,6 +135,7 @@ export function useUpdateRestartDialogModel(): UpdateRestartDialogModel {
 			const progress = state.progress ?? 0;
 			return {
 				...base,
+				...earlier,
 				releaseNote: state.releaseNote,
 				status: {
 					kind: "progress",
@@ -113,6 +156,7 @@ export function useUpdateRestartDialogModel(): UpdateRestartDialogModel {
 						void window.vetta.updater.install();
 					},
 				},
+				...earlier,
 				releaseNote: state.releaseNote,
 				subtitle: t("updateDialog.readyMessage", { currentVersion: state.currentVersion, latestVersion: latest }),
 				title: t("updateDialog.readyTitle", { version: latest }),

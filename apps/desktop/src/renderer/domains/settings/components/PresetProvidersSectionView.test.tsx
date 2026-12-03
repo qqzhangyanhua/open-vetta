@@ -84,13 +84,14 @@ function labels(): PresetProvidersSectionModel["labels"] {
 		refreshCatalog: "catalog",
 		copyApiKey: "copy",
 		apiKeyLabel: "apiKeyLabel",
-		editBaseUrl: "editBaseUrl",
-		baseUrlPlaceholder: "baseUrlPlaceholder",
 		testConnect: "testConnect",
 		testing: "testing",
 		testOk: "testOk",
 		testFailed: "testFailed",
 		toggleProvider: (provider) => `toggle:${provider}`,
+		managedConnected: "managedConnected",
+		managedNotConnected: "managedNotConnected",
+		managedGuide: "managedGuide",
 	};
 }
 
@@ -111,7 +112,6 @@ function grokRow(): PresetProvidersSectionModel["rows"][number] {
 		hasApiKey: false,
 		modelsError: null,
 		enabled: false,
-		autoKey: false,
 	};
 }
 
@@ -131,10 +131,10 @@ describe("PresetProvidersSectionView SuperGrok login", () => {
 			onDraftKeyChange: () => undefined,
 			onAdopt: async () => undefined,
 			onToggleEnabled: async () => undefined,
-			onChangeBaseUrl: async () => true,
 			onRemove: async () => undefined,
 			onRefreshModels: async () => undefined,
 			onCopyApiKey: async () => undefined,
+			onOpenManagedGuide: () => undefined,
 			refreshingCatalog: false,
 			onRefreshCatalog: async () => undefined,
 			grokLoggedIn: false,

@@ -9,11 +9,15 @@ import { playNotificationSound } from "@shared/audio/notification-sound-player";
 import {
 	confirmDialogAtom,
 	debugModeAtom,
+	type LinkOpenTarget,
+	linkOpenTargetAtom,
 	type SessionExecutionMode,
 	sessionExecutionModeAtom,
+	setLinkOpenTargetAtom,
 	workspacePathAtom,
 } from "@shared/store/atoms";
-import { useAtom, useSetAtom } from "jotai";
+import { diagnosticsExportDialogOpenAtom } from "@shared/store/diagnostics-export-atoms";
+import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { DEFAULT_NOTIFICATION_PREFERENCES } from "@/shared/notification-preferences";
@@ -23,7 +27,8 @@ import { recordSettingsUsage } from "./recordSettingsUsage";
 export interface GeneralSettingsModel {
 	actions: {
 		changeExecutionMode: (mode: string) => Promise<void>;
-		exportDiagnostics: () => Promise<void>;
+		exportDiagnostics: () => void;
+		changeLinkOpenTarget: (target: LinkOpenTarget) => void;
 		resetWorkspace: () => Promise<void>;
 		selectWorkspace: () => Promise<void>;
 		startAppGuide: () => void;
@@ -39,7 +44,7 @@ export interface GeneralSettingsModel {
 	};
 	debugMode: boolean;
 	executionMode: SessionExecutionMode;
-	exportingDiagnostics: boolean;
+	linkOpenTarget: LinkOpenTarget;
 	labels: GeneralSettingsLabels;
 	notificationsEnabled: boolean;
 	notificationPreferences: DesktopNotificationPreferences;
@@ -54,8 +59,11 @@ interface GeneralSettingsLabels {
 	export: string;
 	exportDiagnostics: string;
 	exportDiagnosticsDescription: string;
-	exporting: string;
 	fullAccess: string;
+	linkOpenTarget: string;
+	linkOpenTargetDescription: string;
+	linkOpenTargetBuiltin: string;
+	linkOpenTargetSystem: string;
 	reset: string;
 	sandboxDescription: string;
 	sandboxTitle: string;
@@ -97,10 +105,12 @@ export function useGeneralSettingsModel(): GeneralSettingsModel {
 	const [debugMode, setDebugMode] = useAtom(debugModeAtom);
 	const [executionMode, setExecutionMode] = useAtom(sessionExecutionModeAtom);
 	const setConfirmDialog = useSetAtom(confirmDialogAtom);
+	const setDiagnosticsExportDialogOpen = useSetAtom(diagnosticsExportDialogOpenAtom);
+	const linkOpenTarget = useAtomValue(linkOpenTargetAtom);
+	const setLinkOpenTarget = useSetAtom(setLinkOpenTargetAtom);
 	const [sandboxUnavailableReason, setSandboxUnavailableReason] = useState<string | null>(null);
 	const [notificationsEnabled, setNotificationsEnabled] = useState(true);
 	const [notificationPreferences, setNotificationPreferences] = useState(DEFAULT_NOTIFICATION_PREFERENCES);
-	const [exportingDiagnostics, setExportingDiagnostics] = useState(false);
 
 	useEffect(() => {
 		void window.vetta.config.get().then((config) => {
@@ -163,23 +173,7 @@ export function useGeneralSettingsModel(): GeneralSettingsModel {
 		[setConfirmDialog, setDebugMode, t],
 	);
 
-	const exportDiagnostics = useCallback(async () => {
-		if (exportingDiagnostics) return;
-		setExportingDiagnostics(true);
-		try {
-			await window.vetta.diagnostics.exportDiagnosticsPackage();
-		} catch (error) {
-			console.error("[GeneralSettings] failed to export diagnostics:", error);
-			setConfirmDialog({
-				title: t("exportDiagnosticsFailed"),
-				message: error instanceof Error ? error.message : String(error),
-				confirmLabel: t("gotIt"),
-				onConfirm: () => {},
-			});
-		} finally {
-			setExportingDiagnostics(false);
-		}
-	}, [exportingDiagnostics, setConfirmDialog, t]);
+	const exportDiagnostics = useCallback(() => setDiagnosticsExportDialogOpen(true), [setDiagnosticsExportDialogOpen]);
 
 	const toggleNotifications = useCallback((checked: boolean) => {
 		setNotificationsEnabled(checked);
@@ -232,6 +226,18 @@ export function useGeneralSettingsModel(): GeneralSettingsModel {
 		[executionMode, sandboxUnavailableReason, setExecutionMode],
 	);
 
+	const changeLinkOpenTarget = useCallback(
+		(target: LinkOpenTarget) => {
+			if (target === linkOpenTarget) return;
+			setLinkOpenTarget(target);
+			void window.vetta.config.set({ linkOpenTarget: target }).catch((error: unknown) => {
+				console.error("[GeneralSettings] failed to save link open target:", error);
+			});
+			recordSettingsUsage({ tab: "general", action: "changed", target: "link-open-target", value: target });
+		},
+		[linkOpenTarget, setLinkOpenTarget],
+	);
+
 	const startAppGuide = useCallback(() => {
 		openSetupWizard();
 		recordSettingsUsage({ tab: "general", action: "selected", target: "setup-guide" });
@@ -244,8 +250,11 @@ export function useGeneralSettingsModel(): GeneralSettingsModel {
 			export: t("export"),
 			exportDiagnostics: t("exportDiagnostics"),
 			exportDiagnosticsDescription: t("exportDiagnosticsDescription"),
-			exporting: t("exporting"),
 			fullAccess: t("fullAccess"),
+			linkOpenTarget: t("linkOpenTarget"),
+			linkOpenTargetDescription: t("linkOpenTargetDescription"),
+			linkOpenTargetBuiltin: t("linkOpenTargetBuiltin"),
+			linkOpenTargetSystem: t("linkOpenTargetSystem"),
 			reset: t("reset"),
 			sandboxDescription: t("sandboxDescription"),
 			sandboxTitle: t("sandbox.title"),
@@ -296,6 +305,7 @@ export function useGeneralSettingsModel(): GeneralSettingsModel {
 	return {
 		actions: {
 			changeExecutionMode,
+			changeLinkOpenTarget,
 			exportDiagnostics,
 			resetWorkspace,
 			selectWorkspace,
@@ -318,7 +328,7 @@ export function useGeneralSettingsModel(): GeneralSettingsModel {
 		},
 		debugMode,
 		executionMode,
-		exportingDiagnostics,
+		linkOpenTarget,
 		labels,
 		notificationsEnabled,
 		notificationPreferences,

@@ -27,6 +27,8 @@ export interface DefaultSessionRowViewProps {
 	titleExtra?: string;
 	/** Same-row trailing meta, e.g. last activity and source tool. */
 	caption?: string;
+	/** 标题后的弱化短文本，例如平铺列表中会话所属的项目名。 */
+	secondaryLabel?: string;
 	/** Session was forked from another session. */
 	forked?: boolean;
 	/** Tag colors carried by this conversation; replaces the leading icon when present. */
@@ -60,6 +62,7 @@ export const DefaultSessionRowView = memo(function DefaultSessionRowView({
 	sessionPath,
 	titleExtra,
 	caption,
+	secondaryLabel,
 	forked,
 	moreLabel,
 	onOpenContextMenu,
@@ -151,6 +154,11 @@ export const DefaultSessionRowView = memo(function DefaultSessionRowView({
 						/>
 						{caption ? (
 							<span className="shrink-0 text-[11px] text-muted-foreground/80">{caption}</span>
+						) : null}
+						{secondaryLabel ? (
+							<span className="max-w-[45%] shrink-0 truncate text-[11px] text-muted-foreground/60">
+								{secondaryLabel}
+							</span>
 						) : null}
 						{trailingAvatarUrls && trailingAvatarUrls.length > 0 ? (
 							<AvatarStackView avatarUrls={trailingAvatarUrls} />

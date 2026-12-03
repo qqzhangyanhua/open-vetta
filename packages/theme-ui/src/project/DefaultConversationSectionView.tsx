@@ -1,5 +1,6 @@
 import { cn } from "@vetta-org/ui/utils";
 import type { JSX, ReactNode } from "react";
+import { SidebarSectionActionButton } from "../sidebar/SidebarSectionActionButton";
 
 export interface DefaultConversationSectionViewLabels {
 	more: string;
@@ -9,16 +10,15 @@ export interface DefaultConversationSectionViewLabels {
 export interface DefaultConversationSectionViewProps {
 	className?: string;
 	filterSelect: ReactNode;
+	/** 标题行上额外的操作，排在「更多」之前。 */
+	headerActions?: ReactNode;
 	labels: DefaultConversationSectionViewLabels;
 	list: ReactNode;
 	onMoreClick: (event: React.MouseEvent<HTMLButtonElement>) => void;
 	onNewSession?: () => void;
 	onOpenContextMenu: (event: React.MouseEvent) => void;
 	showNewSession: boolean;
-	/**
-	 * When the conversation list is empty, keep header actions visible so users
-	 * can discover “new session” without hovering the row.
-	 */
+	/** 对话列表为空时常驻标题行操作，引导开始第一个对话；有对话后只在悬停标题行时出现。 */
 	actionsAlwaysVisible?: boolean;
 }
 
@@ -28,6 +28,7 @@ export interface DefaultConversationSectionViewProps {
 export function DefaultConversationSectionView({
 	className,
 	filterSelect,
+	headerActions,
 	labels,
 	list,
 	onMoreClick,
@@ -36,10 +37,7 @@ export function DefaultConversationSectionView({
 	showNewSession,
 	actionsAlwaysVisible = false,
 }: DefaultConversationSectionViewProps): JSX.Element {
-	const actionButtonClass = actionsAlwaysVisible
-		? "flex items-center justify-center rounded-md p-1.5 text-foreground opacity-70 transition-opacity hover:bg-accent hover:opacity-100"
-		: "flex items-center justify-center rounded-md p-1.5 text-foreground opacity-0 transition-opacity hover:bg-accent group-hover:opacity-60 group-hover:hover:opacity-100";
-
+	const reveal = actionsAlwaysVisible ? "always" : "hover";
 	return (
 		<div className={cn("flex flex-col", className)}>
 			<div
@@ -48,23 +46,20 @@ export function DefaultConversationSectionView({
 			>
 				<div className="flex min-w-0 items-center gap-0.5">{filterSelect}</div>
 				<div className="flex items-center">
-					<button
-						type="button"
-						title={labels.more}
+					{headerActions}
+					<SidebarSectionActionButton
+						iconClassName="icon-[solar--menu-dots-bold]"
+						label={labels.more}
 						onClick={onMoreClick}
-						className={actionButtonClass}
-					>
-						<span className="icon-[solar--menu-dots-bold] h-4 w-4" />
-					</button>
+						reveal={reveal}
+					/>
 					{showNewSession && onNewSession && (
-						<button
-							type="button"
-							title={labels.newSession}
+						<SidebarSectionActionButton
+							iconClassName="icon-[solar--add-linear]"
+							label={labels.newSession}
 							onClick={onNewSession}
-							className={actionButtonClass}
-						>
-							<span className="icon-[solar--add-linear] h-4 w-4" />
-						</button>
+							reveal={reveal}
+						/>
 					)}
 				</div>
 			</div>

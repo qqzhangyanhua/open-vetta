@@ -29,6 +29,9 @@
 		"fileMissing": "文件不存在：{{path}}",
 		"openFile": "打开",
 		"revealInFinder": "在访达中显示",
+		"openLinkInVetta": "在 Vetta 中打开",
+		"openLinkInSystemBrowser": "在系统浏览器中打开",
+		"copyLink": "复制链接",
 		"revealInExplorer": "在资源管理器中显示",
 		"revealInFileManager": "在文件管理器中显示",
 		"preview": "预览",
@@ -76,7 +79,10 @@
 			"durationHour": "{{hr}} 小时 {{min}} 分",
 			"empty": "暂无后台任务",
 			"clearFinished": "清除已结束 ({{count}})",
-			"stop": "终止"
+			"stop": "终止",
+			"statusExited": "已退出",
+			"detachedBadge": "后台进程",
+			"detachedHint": "命令结束后仍在运行的进程（进程组 {{processGroupId}}）。关闭 Vetta 也不会停止，回到这个对话可以随时终止。"
 		},
 		"mcpTasks": {
 			"statusWorking": "处理中",
@@ -557,12 +563,13 @@
 		"releaseToRef": "松开以引用文件"
 	},
 	"editDiff": {
-		"anchor": {
-			"badge": "锚点编辑",
+		"block": {
+			"badge": "分块编辑",
 			"delete": "删除",
 			"insertAfter": "插入到其后",
 			"replace": "替换该行",
-			"replaceRange": "替换区间"
+			"replaceRange": "替换区间",
+			"unknownTarget": "未指定位置"
 		},
 		"netChangeLabel": "净 {{net}}",
 		"newTextEmpty": "空替换文本",
@@ -772,6 +779,8 @@
 	"messageList": {
 		"scrollToBottom": "滚动到底部",
 		"userMessage": {
+			"seeScreenshots": "请看截图",
+			"seeAttachments": "请看附件",
 			"expand": "展开消息",
 			"skillBadge": "技能",
 			"settingsAssist": {
@@ -1134,6 +1143,11 @@
 		"sendMessage": "发送消息",
 		"stopGenerating": "停止生成"
 	},
+	"sessionOpenFailed": {
+		"title": "对话没能打开",
+		"noModel": "当前没有可用模型。请在设置里添加模型服务商，或在 Magpie 里接入 Vetta。",
+		"openModelSettings": "去设置模型"
+	},
 	"session": {
 		"emptyMessageLabel": "(图片)"
 	},
@@ -1341,5 +1355,27 @@
 		"actionCreate": "新建页面",
 		"actionUpdate": "更新页面",
 		"originalLocation": "原位置：{{path}}"
+	},
+	"browserCapture": {
+		"save": "保存说明",
+		"select": "选择并截图",
+		"restartRequired": "截图功能尚未加载，请完整重启桌面应用后重试。开发环境需要重新启动 Electron，仅刷新页面无法更新截图接口。",
+		"element": "选择元素",
+		"region": "框选区域",
+		"confirm": "确认截图",
+		"close": "关闭",
+		"cancel": "取消",
+		"expand": "扩大选区",
+		"shrink": "缩小选区",
+		"add": "添加到对话",
+		"note": "注释（选填）",
+		"preview": "预览截图",
+		"remove": "删除截图",
+		"busy": "正在截图…",
+		"failed": "页面截图失败，请重试。",
+		"cancelled": "对话或工作空间已切换，当前截图操作已取消。",
+		"budget": "截图总体积过大，请移除部分截图后重试。",
+		"hint": "悬停高亮元素，单击选中，按住左键拖动框选区域，按 Esc 取消。",
+		"changed": "页面已变化，请重新选择目标。"
 	}
 }

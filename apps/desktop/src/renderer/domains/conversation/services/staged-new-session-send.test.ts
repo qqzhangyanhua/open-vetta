@@ -16,6 +16,20 @@ const {
 	stagePendingSessionSend,
 } = await import("./staged-new-session-send");
 
+const capture = {
+	version: 1 as const,
+	id: "capture-b",
+	imagePath: "C:/cache/capture-b.png",
+	url: "https://example.test/",
+	title: "Example",
+	mode: "region" as const,
+	width: 600,
+	height: 400,
+	viewport: { width: 600, height: 400 },
+	rect: { x: 10, y: 20, width: 100, height: 80 },
+	note: "newer",
+};
+
 describe("staged new-session send", () => {
 	beforeEach(() => {
 		const store = getDefaultStore();
@@ -27,6 +41,7 @@ describe("staged new-session send", () => {
 		store.set(atoms.appshotAttachmentAtom, null);
 		store.set(atoms.selectedModelAtom, "openai/test-model");
 		store.set(atoms.chatMessagesAtom, []);
+		store.set(atoms.sessionInputDraftMapAtom, {});
 	});
 
 	it("renders the first user bubble and clears the composer before a runtime exists", () => {
@@ -81,6 +96,20 @@ describe("staged new-session send", () => {
 		expect(getDefaultStore().get(atoms.mentionedFilesAtom)).toEqual(staged.mentionedFiles);
 	});
 
+	it("新会话发送失败时保留较新的编辑，丢弃未发出的消息", () => {
+		const store = getDefaultStore();
+		const staged = stageNewSessionSend(undefined, "interaction-1");
+		expect(staged).not.toBeNull();
+		if (!staged) return;
+		store.set(atoms.inputValueAtom, "newer edits");
+		store.set(atoms.inputSegmentsAtom, [{ kind: "text", text: "newer edits" }]);
+
+		restoreStagedNewSessionSend(staged);
+
+		expect(store.get(atoms.inputValueAtom)).toBe("newer edits");
+		expect(store.get(atoms.inputSegmentsAtom)).toEqual([{ kind: "text", text: "newer edits" }]);
+	});
+
 	it("appends an accepted pending-session send without replacing visible history", () => {
 		const store = getDefaultStore();
 		const history = createConversationAgentMessage({ id: "assistant-1", text: "ready", blocks: [] });
@@ -103,6 +132,29 @@ describe("staged new-session send", () => {
 
 		expect(store.get(atoms.chatMessagesAtom)).toEqual([]);
 		expect(store.get(atoms.inputValueAtom)).toBe("newer draft");
+	});
+
+	it("switching away preserves a newer saved capture draft over the failed send", () => {
+		const store = getDefaultStore();
+		const staged = stagePendingSessionSend(undefined, "interaction-1");
+		expect(staged).not.toBeNull();
+		if (!staged) return;
+		const newerCapture = capture;
+		const targetDraftKey = staged.draftKey as string;
+		store.set(atoms.activeInputDraftKeyAtom, "another-session");
+		atoms.persistSessionInputDraft(targetDraftKey, {
+			text: "newer draft",
+			segments: [{ kind: "text", text: "newer draft" }],
+			appshot: null,
+			captures: [newerCapture],
+		});
+
+		restoreStagedPendingSessionSend(staged);
+
+		expect(atoms.loadSessionInputDraft(targetDraftKey)).toMatchObject({
+			text: "newer draft",
+			captures: [newerCapture],
+		});
 	});
 
 	it("lets message editing cancel a send before Runtime dispatch", () => {

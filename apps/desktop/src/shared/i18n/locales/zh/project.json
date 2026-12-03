@@ -10,6 +10,8 @@
 		"name": "工作空间名称",
 		"icon": "工作空间图标",
 		"editorDescription": "为工作空间选择名称和图标。",
+		"siblingProjects": "对话能看见同空间的项目",
+		"siblingProjectsDescription": "这个空间里的会话会知道同空间还有哪些项目，读取其中的文件不再逐次确认，修改仍需你同意。关闭后不再告知，但这不是隔离。SSH 远程项目不在此列。",
 		"cancel": "取消",
 		"save": "保存",
 		"move": "移动到工作空间",
@@ -146,6 +148,15 @@
 			"scrollToTop": "滚动到顶部",
 			"scrollToBottom": "滚动到底部"
 		},
+		"view": {
+			"menu": "视图设置",
+			"grouping": "分组方式",
+			"groupByProject": "按项目分组",
+			"flat": "平铺展示",
+			"sort": "排序方式",
+			"sortUpdated": "回复时间",
+			"sortCreated": "创建时间"
+		},
 		"defaultConversation": {
 			"noConversations": "暂无对话",
 			"emptyTitle": "还没有对话",
@@ -211,6 +222,7 @@
 		"external": "外部工具"
 	},
 	"actions": {
+		"addProject": "添加项目",
 		"newProject": "新建项目",
 		"openProject": "打开项目",
 		"addFromRemoteHost": "从远程主机添加",
@@ -234,6 +246,7 @@
 		"hintClose": "Esc 关闭",
 		"hintCreate": "回车 创建",
 		"hintClone": "回车 克隆",
+		"hintAdd": "回车 添加",
 		"hintStop": "Esc 停止",
 		"hintBack": "Esc 返回"
 	},
@@ -400,6 +413,7 @@
 		"urlPlaceholder": "https://github.com/owner/repo.git",
 		"parentLabel": "存放到",
 		"choose": "选择…",
+		"clone": "克隆",
 		"stop": "停止",
 		"cloning": "克隆中…",
 		"registerFailedTitle": "克隆完成，但无法添加为项目",
@@ -460,7 +474,9 @@
 		"details": "技术详情",
 		"backToHosts": "换一台主机",
 		"cancel": "取消",
-		"confirm": "添加此目录为项目",
+		"confirm": "使用此目录",
+		"nameLabel": "项目名称",
+		"nameDescription": "{{location}}\n默认用目录名，可以改成更好认的名字；以后也能在侧边栏右键重命名。",
 		"failedTitle": "无法添加这个项目"
 	},
 	"orphanRemote": {

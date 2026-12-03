@@ -78,24 +78,28 @@ async function assertPluginEntryFetchable(plugin: InstalledPlugin): Promise<void
 }
 
 /**
- * Remote registration shape.
- * Module Federation treats an alias as a prefix of every other remote name.
- * Plugin id `git` is a prefix of `github_issue_board`, so registering Git after
- * the issue board used to reject the Git plugin and hide its panel.
- * The host loads remotes by remoteName, so the plugin id is not an alias.
+ * Describes the Module Federation remote of an installed plugin.
+ *
+ * The plugin id must never become the remote alias: federation rejects a remote
+ * whose alias is the prefix of another remote's name or alias at registration
+ * time, so `alias: plugin.id` let a plugin such as `github-workbench` or
+ * `github_issue_board` disable the system `git` plugin. The alias is not needed
+ * for lookup either, since modules are requested as `remoteName/expose`.
  */
-export function pluginFederationRemote(plugin: Pick<InstalledPlugin, "entryUrl" | "moduleFederation">): {
+export function createPluginFederationRemote(plugin: Pick<InstalledPlugin, "entryUrl" | "moduleFederation">): {
 	name: string;
 	entry: string;
 } {
 	return { name: plugin.moduleFederation.remoteName, entry: plugin.entryUrl };
 }
 
+export const pluginFederationRemote = createPluginFederationRemote;
+
 async function loadPluginModule(plugin: InstalledPlugin): Promise<unknown> {
 	const moduleFederation = plugin.moduleFederation;
 	await ensurePluginDevRuntime(plugin);
 	const host = getModuleFederationHost();
-	const remote = pluginFederationRemote(plugin);
+	const remote = createPluginFederationRemote(plugin);
 	const reloadToken = extractPluginReloadToken(plugin.entryUrl);
 	if (reloadToken) remoteReloadTokens.set(remote.name, reloadToken);
 	else remoteReloadTokens.delete(remote.name);

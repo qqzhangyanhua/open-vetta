@@ -15,6 +15,10 @@ export interface GeneralSettingsViewLabels {
 	readonly workspaceDescription: string;
 	readonly sandboxTitle: string;
 	readonly sandboxDescription: string;
+	readonly linkOpenTarget: string;
+	readonly linkOpenTargetDescription: string;
+	readonly linkOpenTargetBuiltin: string;
+	readonly linkOpenTargetSystem: string;
 	readonly debugMode: string;
 	readonly debugModeDescription: string;
 	readonly exportDiagnostics: string;
@@ -27,7 +31,6 @@ export interface GeneralSettingsViewLabels {
 	readonly fullAccess: string;
 	readonly useSandbox: string;
 	readonly export: string;
-	readonly exporting: string;
 	readonly reset: string;
 }
 
@@ -49,10 +52,12 @@ export interface GeneralSettingsViewProps {
 	readonly executionMode: string;
 	readonly onExecutionModeChange: (mode: string) => void;
 	readonly sandboxUnavailableReason: string | null;
+	/** 对话里网址链接的默认打开位置。 */
+	readonly linkOpenTarget: "builtin" | "system";
+	readonly onLinkOpenTargetChange: (target: "builtin" | "system") => void;
 	readonly notifications: Omit<NotificationSettingsViewProps, "section">;
 	readonly debugMode: boolean;
 	readonly onDebugChange: (checked: boolean) => void;
-	readonly exportingDiagnostics: boolean;
 	readonly onExportDiagnostics: () => void;
 	readonly onStartAppGuide: () => void;
 	/** 网络代理区块，由宿主注入（需要读 models.json 的服务商列表）。 */
@@ -81,10 +86,11 @@ export function GeneralSettingsView({
 	executionMode,
 	onExecutionModeChange,
 	sandboxUnavailableReason,
+	linkOpenTarget,
+	onLinkOpenTargetChange,
 	notifications,
 	debugMode,
 	onDebugChange,
-	exportingDiagnostics,
 	onExportDiagnostics,
 	onStartAppGuide,
 	networkSection,
@@ -129,6 +135,16 @@ export function GeneralSettingsView({
 						]}
 					/>
 				</SettingRow>
+				<SettingRow title={labels.linkOpenTarget} description={labels.linkOpenTargetDescription} border={false}>
+					<MotionSelect
+						value={linkOpenTarget}
+						onValueChange={(value) => onLinkOpenTargetChange(value === "system" ? "system" : "builtin")}
+						options={[
+							{ value: "builtin", label: labels.linkOpenTargetBuiltin },
+							{ value: "system", label: labels.linkOpenTargetSystem },
+						]}
+					/>
+				</SettingRow>
 			</SettingSection>
 
 			<NotificationSettingsView {...notifications} section={sections.notifications} />
@@ -161,8 +177,8 @@ export function GeneralSettingsView({
 					description={labels.exportDiagnosticsDescription}
 					border={false}
 				>
-					<Button variant="field" disabled={exportingDiagnostics} onClick={onExportDiagnostics}>
-						{exportingDiagnostics ? labels.exporting : labels.export}
+					<Button variant="field" onClick={onExportDiagnostics}>
+						{labels.export}
 					</Button>
 				</SettingRow>
 			</SettingSection>

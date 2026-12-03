@@ -30,9 +30,11 @@ import {
 	sidebarConversationIdentity,
 	sidebarConversationKey,
 } from "../services/sidebar-conversation-projection";
+import type { SidebarConversationOrigin } from "../services/sidebar-flat-conversations";
 import { buildSidebarSessionOrdering } from "../services/sidebar-session-order";
 import { externalSessionCaption } from "./external-session-caption";
 import { reuseUnchangedSessionViews } from "./stableSessionViews";
+import { useSidebarSessionOrder } from "./useSidebarSessionOrder";
 
 const DEFAULT_VISIBLE_DEFAULT_SESSIONS = 5;
 
@@ -69,6 +71,8 @@ export interface DefaultSessionListItemView extends AutomationGroupRowFields {
 	titleExtra?: string;
 	caption?: string;
 	tagColors?: readonly string[];
+	/** 平铺展示时项目会话所属的项目名；默认「对话」区的会话为空。 */
+	projectLabel?: string;
 	session: SidebarConversationInfo;
 }
 
@@ -80,8 +84,12 @@ interface UseDefaultSessionListModelArgs {
 	onNewSession?: () => void;
 	onRenameSession: (cwd: string, sessionPath: string, name: string) => void;
 	onSelectSession: (cwd: string, session: SidebarConversationInfo) => void;
+	/** 平铺展示时混入的项目会话，按 `sidebarConversationKey` 记录其所属项目；缺省表示全部来自 `cwd`。 */
+	projectOrigins?: ReadonlyMap<string, SidebarConversationOrigin>;
 	sessions: SidebarConversationInfo[];
 }
+
+const NO_PROJECT_ORIGINS: ReadonlyMap<string, SidebarConversationOrigin> = new Map();
 
 export function useDefaultSessionListModel({
 	activeSessionPath,
@@ -91,6 +99,7 @@ export function useDefaultSessionListModel({
 	onNewSession,
 	onRenameSession,
 	onSelectSession,
+	projectOrigins = NO_PROJECT_ORIGINS,
 	sessions,
 }: UseDefaultSessionListModelArgs) {
 	const { t, i18n } = useTranslation("project");
@@ -127,10 +136,17 @@ export function useDefaultSessionListModel({
 		[automationLinks, pinnedSessionPaths, taggedSessions],
 	);
 	const [expandedTaskIds, setExpandedTaskIds] = useState<ReadonlySet<string>>(() => new Set<string>());
+	const sessionOrder = useSidebarSessionOrder();
 	const ordering = useMemo(
 		() =>
-			buildSidebarSessionOrdering(collapsed.sessions, pinnedSessionPaths, DEFAULT_VISIBLE_DEFAULT_SESSIONS, showAll),
-		[collapsed.sessions, pinnedSessionPaths, showAll],
+			buildSidebarSessionOrdering(
+				collapsed.sessions,
+				pinnedSessionPaths,
+				DEFAULT_VISIBLE_DEFAULT_SESSIONS,
+				showAll,
+				sessionOrder,
+			),
+		[collapsed.sessions, pinnedSessionPaths, sessionOrder, showAll],
 	);
 	const revealedActiveSessionRef = useRef<string | null>(null);
 	const [prevFilter, setPrevFilter] = useState(filter);
@@ -144,12 +160,15 @@ export function useDefaultSessionListModel({
 		: activeSessionPath
 			? `conversation:${activeSessionPath}`
 			: "";
+	// 换了排序方式，正在看的会话位置随之改变，需要按新顺序再判断一次是否要展开；
+	// 同一排序下的普通刷新（运行状态变化等）不再重复展开，尊重用户手动收起。
+	const revealDecisionKey = activeConversationKey ? `${sessionOrder.sort}|${activeConversationKey}` : "";
 	useEffect(() => {
-		if (!activeConversationKey) {
+		if (!revealDecisionKey) {
 			revealedActiveSessionRef.current = null;
 			return;
 		}
-		if (revealedActiveSessionRef.current === activeConversationKey) return;
+		if (revealedActiveSessionRef.current === revealDecisionKey) return;
 		// 正在看的会话藏在会话组里时展开该组，并以组的位置判断是否要「显示更多」。
 		const groupTaskId = activeTeamSessionId
 			? undefined
@@ -161,16 +180,26 @@ export function useDefaultSessionListModel({
 			groupHeadPath ? session.path === groupHeadPath : sidebarConversationKey(session) === activeConversationKey,
 		);
 		if (activeIndex < 0) return;
-		revealedActiveSessionRef.current = activeConversationKey;
+		revealedActiveSessionRef.current = revealDecisionKey;
 		if (groupTaskId) setExpandedTaskIds((prev) => (prev.has(groupTaskId) ? prev : new Set(prev).add(groupTaskId)));
 		const collapsedOrdering = buildSidebarSessionOrdering(
 			collapsed.sessions,
 			pinnedSessionPaths,
 			DEFAULT_VISIBLE_DEFAULT_SESSIONS,
 			false,
+			sessionOrder,
 		);
 		if (activeIndex >= collapsedOrdering.visible.length) setShowAll(true);
-	}, [activeConversationKey, activeSessionPath, activeTeamSessionId, collapsed, ordering.all, pinnedSessionPaths]);
+	}, [
+		activeConversationKey,
+		revealDecisionKey,
+		activeSessionPath,
+		activeTeamSessionId,
+		collapsed,
+		ordering.all,
+		pinnedSessionPaths,
+		sessionOrder,
+	]);
 
 	const isClaw = filter === "claw";
 	const isExternal = filter === "external";
@@ -216,6 +245,7 @@ export function useDefaultSessionListModel({
 						)
 					: undefined,
 				tagColors: tagFilterId === null ? sessionTagColors(tags, tagColorById, session.path) : undefined,
+				projectLabel: projectOrigins.get(identity.key)?.projectLabel,
 				session,
 			};
 		};
@@ -259,6 +289,7 @@ export function useDefaultSessionListModel({
 		scheduledBasenames,
 		scheduledSessionPaths,
 		ordering.all,
+		projectOrigins,
 		tagColorById,
 		tagFilterId,
 		tags,
@@ -269,6 +300,11 @@ export function useDefaultSessionListModel({
 
 	const visibleViews = allViews.filter(({ key }) => visibleKeys.has(key));
 
+	// 项目会话的选中、重命名要用项目自己的 cwd 查 access，不能用默认区的 cwd。
+	const sessionCwd = useCallback(
+		(session: SidebarConversationInfo) => projectOrigins.get(sidebarConversationKey(session))?.cwd ?? cwd,
+		[cwd, projectOrigins],
+	);
 	// per-row 回调必须引用稳定，否则行组件的 memo 永远命中不了。
 	const openContextMenu = useCallback(
 		(event: React.MouseEvent, session: SidebarConversationInfo) => {
@@ -278,15 +314,16 @@ export function useDefaultSessionListModel({
 				session,
 				allowMutations: !isReadOnlySource,
 				canTag: !isReadOnlySource,
-				independent: !isReadOnlySource,
+				// 项目会话跟随项目归属工作空间，不能单独移动。
+				independent: !isReadOnlySource && !projectOrigins.has(sidebarConversationKey(session)),
 			});
 		},
-		[isReadOnlySource, setContextMenu],
+		[isReadOnlySource, projectOrigins, setContextMenu],
 	);
 	const rename = useCallback(
 		(session: SidebarConversationInfo, name: string) => {
 			if (session.kind === "conversation") {
-				onRenameSession(cwd, session.path, name);
+				onRenameSession(sessionCwd(session), session.path, name);
 				return;
 			}
 			void window.vetta.agentTeams
@@ -295,12 +332,12 @@ export function useDefaultSessionListModel({
 					notifyTeamSessionsChanged(session.teamId);
 				});
 		},
-		[cwd, onRenameSession],
+		[onRenameSession, sessionCwd],
 	);
 	const renameDone = useCallback(() => setRenamingSessionPath(null), [setRenamingSessionPath]);
 	const select = useCallback(
-		(session: SidebarConversationInfo) => onSelectSession(cwd, session),
-		[cwd, onSelectSession],
+		(session: SidebarConversationInfo) => onSelectSession(sessionCwd(session), session),
+		[onSelectSession, sessionCwd],
 	);
 	const toggleShowAll = useCallback(() => setShowAll((value) => !value), []);
 	const toggleGroup = useCallback((taskId: string) => {

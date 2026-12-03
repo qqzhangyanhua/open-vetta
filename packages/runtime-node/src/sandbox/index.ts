@@ -14,7 +14,6 @@ export {
 	buildLinuxSandboxArgs,
 	createLinuxBubblewrapCommandOperations,
 	type LinuxBubblewrapCommandOptions,
-	resolveLinuxBubblewrapPath,
 } from "./commands/linux-bubblewrap.js";
 export {
 	buildMacosSandboxProfile,
@@ -33,6 +32,12 @@ export {
 	type WindowsSandboxPolicyOptions,
 } from "./commands/windows-policy.js";
 export {
+	findLinuxBubblewrapBinary,
+	findUnixExecutableOnPath,
+	type LinuxSandboxBackend,
+	resolveLinuxBubblewrapPath,
+} from "./executables.js";
+export {
 	createNodeSandboxHost,
 	type NodeSandboxHost,
 	type NodeSandboxHostOptions,
@@ -43,6 +48,7 @@ export {
 	clearSessionGrants,
 	collectShellWritePermissionRequests,
 	findSessionGrant,
+	findSessionReadRoot,
 	getSandboxDenyRoots,
 	getSandboxShellGrant,
 	isDeniedSandboxPath,
@@ -53,6 +59,8 @@ export {
 	revokeAllSessionGrants,
 	revokeSessionGrant,
 	runWithSandboxShellGrant,
+	type SandboxSessionReadRootResolver,
+	setSandboxSessionReadRootResolver,
 } from "./sandbox-permissions.js";
 export {
 	type NodeWorkspacePathAccess,

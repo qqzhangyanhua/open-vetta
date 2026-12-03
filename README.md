@@ -11,6 +11,7 @@
 <p align="center">
   <a href="https://www.openvetta.com"><img src="https://img.shields.io/badge/website-openvetta.com-0b7285" alt="Website"></a>
   <a href="https://docs.openvetta.com"><img src="https://img.shields.io/badge/docs-docs.openvetta.com-f06449" alt="Documentation"></a>
+  <a href="https://t.me/openvetta"><img src="https://img.shields.io/badge/Telegram-@openvetta-26A5E4?logo=telegram&logoColor=white" alt="Open Vetta Telegram channel"></a>
   <a href="https://discord.gg/qGqkk22Vg9"><img src="https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white" alt="Join the Open Vetta Discord"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0 license"></a>
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey" alt="macOS, Windows, and Linux">
@@ -23,6 +24,7 @@
   <a href="https://www.openvetta.com/download">Download</a> ·
   <a href="https://docs.openvetta.com/getting-started/">Get started</a> ·
   <a href="https://github.com/openvetta/open-vetta/discussions">Discussions</a> ·
+  <a href="https://t.me/openvetta">Telegram</a> ·
   <a href="https://discord.gg/qGqkk22Vg9">Discord</a> ·
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
@@ -84,6 +86,161 @@ The development app uses `~/.vetta-dev` by default, keeping installed-app data i
 
 The public documentation has the current task guides and screenshots: [browse all product capabilities](https://docs.openvetta.com/product/overview/).
 
+## Git and code review
+
+Review what the agent changed, write the commit message, and commit without leaving the session.
+
+<p align="center">
+  <img src="docs/assets/git-graph.webp" alt="Git panel in Vetta with the conversation on the left, the commit graph in the middle, and a commit's files and diff on the right">
+</p>
+
+- **AI commit messages.** Click ✨ in the commit box and Vetta writes the message from your diff. It follows the rules in the project's `AGENTS.md` / `CLAUDE.md` first, then your own template, and matches the style of recent commits. Stop it at any time or edit the result, and pick the model it uses in settings. It never adds a session to your sidebar.
+- **Review each turn.** See only the files changed in the last turn. Revert or restore them one by one, comment on specific lines, and send all your comments back to the agent at once.
+- **Everyday Git in one panel.** Stage, discard, resolve conflicts, commit, amend, pull, and push. Switch branches and commit from the session's top bar too.
+- **Commit graph.** Browse local and remote branches, and open any commit to see its files and diffs. Right-click to create a branch, check out, or reset; checkout and reset ask for confirmation first.
+
+Staging only part of a file is not supported yet; use the built-in terminal for that.
+
+### GitHub Workbench
+
+The GitHub Workbench plugin lets you handle issues and pull requests without leaving Vetta. It is not preinstalled: open **Capabilities** in the sidebar, search for **GitHub Workbench**, and add it.
+
+<p align="center">
+  <img src="docs/assets/github-workbench.webp" width="49%" alt="GitHub Workbench page in Vetta with a list of items that need you and an open issue beside it">
+  <img src="docs/assets/github-repository.webp" width="49%" alt="GitHub tab in a Vetta project showing repository stats, the current branch, and open issues">
+</p>
+
+- **See what needs you.** Review requests, your own pull requests with failing CI or requested changes, mentions, and assignments, all in one list.
+- **Hand it to the AI.** Triage an issue, draft a reply, review a pull request, or fix CI in a new session inside your local clone. The AI is told to draft first and wait for your confirmation before it posts, merges, or pushes.
+- **Keep the repository beside your code.** The GitHub tab shows repository stats, the current branch's pull request and checks, and every issue. It can also draft a pull request with AI.
+- **Confirm before anything changes.** Commenting, approving, merging, labeling, and closing from the workbench show the exact command first.
+
+It needs Vetta 0.6.32 or later and the [GitHub CLI](https://cli.github.com/), signed in with `gh auth login`. See the [plugin README](https://github.com/openvetta/vetta-official-marketplace/blob/main/abilities/plugins/gh-workbench/README.md).
+
+## Remote development
+
+Open a folder on an SSH host as a project. The agent's commands, file edits, and searches run on that machine, while model keys and session history stay on your computer.
+
+<p align="center">
+  <img src="docs/assets/remote-development.webp" alt="Remote project in Vetta with the conversation and a remote terminal on the left and the port mapping panel on the right">
+</p>
+
+- **Uses your existing SSH setup.** If `ssh host` works in your terminal, Vetta can connect. Import aliases from `~/.ssh/config`; jump hosts keep working.
+- **Map remote ports to your computer.** The port mapping panel lists services running on the host with their process, command line, and start time. Map one with a click and preview it in the built-in browser, or stop the process holding a port.
+- **A terminal on the host.** The session terminal opens in the remote project folder, and the Git panel works on the remote repository.
+- **Background tasks keep running.** Dev servers the agent starts survive a dropped connection when Vetta's small helper can run on the host.
+
+Remote hosts need Linux or macOS; you can connect from macOS, Windows, or Linux. Remote projects have no sandbox, so commands run with the permissions of your login account. See [projects on a remote host](https://docs.openvetta.com/core/workspaces-and-sessions/#projects-on-a-remote-host) and [platform support](https://docs.openvetta.com/reference/compatibility/).
+
+<p align="center">
+  <img src="docs/assets/design-banner.webp" alt="Vetta Design">
+</p>
+
+## Vetta Design
+
+Vetta Design is the design canvas built into the desktop app. Describe the screens you need, and Vetta lays them out side by side. Every frame is a real React page rather than a picture.
+
+<p align="center">
+  <img src="docs/assets/design-gallery.webp" width="49%" alt="Vetta Design gallery with ready-made styles">
+  <img src="docs/assets/design-canvas.webp" width="49%" alt="Vetta Design canvas with the conversation on the left and a selected landing page frame on the right">
+</p>
+
+- **Design more than app screens.** Make mobile, watch, and desktop interfaces, landing pages, slides, and posters, and mix sizes in one design.
+- **Point at what to change.** Select a frame or a single element and say what you want, or pin notes on the canvas for Vetta to work through.
+- **Click through it.** Switch to interaction mode to follow real links between screens at preset device sizes.
+- **Go back to any version.** Vetta saves a version after each change it completes, and restoring one keeps your current state too.
+- **Take it with you.** Export images, PDF, or mockups, or send a `.vetdz` share file. The design itself is a `.vetd` folder of source files that can live in Git.
+
+Open **Design** in the sidebar to start from a blank design or a ready-made style. See the [Vetta Design guide](https://docs.openvetta.com/product/design/).
+
+### Made with Vetta Design
+
+These are release cards for Vetta itself, all designed in Vetta Design.
+
+<p align="center">
+  <img src="docs/assets/design-release-0.6.34.webp" width="49%" alt="Vetta 0.6.34 release card in a pixel game style">
+  <img src="docs/assets/design-release-0.6.35.webp" width="49%" alt="Vetta 0.6.35 release card in a bold pop style">
+  <img src="docs/assets/design-release-0.6.36.webp" width="49%" alt="Vetta 0.6.36 release card in a riso print style">
+  <img src="docs/assets/design-release-0.6.39.webp" width="49%" alt="Vetta 0.6.39 release card in a neon sign style">
+</p>
+
+### Designs for every device
+
+Vetta Design also covers multi-device work, with frames sized for each screen.
+
+**Watch**
+
+<p align="center">
+  <img src="docs/assets/design-watch-sleep.webp" width="49%" alt="Sleep summary screen on a watch, designed in Vetta Design">
+  <img src="docs/assets/design-watch-recorder.webp" width="49%" alt="Meeting recorder screen on a watch, designed in Vetta Design">
+</p>
+
+**iPad & iPhone**
+
+<p align="center">
+  <img src="docs/assets/design-ipad-meeting.webp" width="72%" alt="Meeting details on an iPad in Vetta Design interaction mode">
+  <img src="docs/assets/design-iphone-community.webp" width="25%" alt="Community app home screen on an iPhone, designed in Vetta Design">
+</p>
+
+### Posters
+
+These Vetta posters were designed in Vetta Design too.
+
+<p align="center">
+  <img src="docs/assets/design-poster-thanks-comic.webp" width="32%" alt="Thank-you poster for the LINUX DO community in a comic panel style">
+  <img src="docs/assets/design-poster-thanks-handheld.webp" width="32%" alt="Thank-you poster for the LINUX DO community styled as a retro handheld console">
+  <img src="docs/assets/design-poster-intro.webp" width="32%" alt="Open Vetta product poster with the app icon on a dark blue background">
+</p>
+
+### Logos
+
+Vetta Design works for logos and app icons as well.
+
+<p align="center">
+  <img src="docs/assets/design-logo-play.webp" width="49%" alt="App icon with a white play symbol on a blue gradient shape, designed in Vetta Design">
+  <img src="docs/assets/design-logo-hexagon.webp" width="49%" alt="App icon with a white letter G made of folded strips on a blue hexagon, designed in Vetta Design">
+  <img src="docs/assets/design-logo-vetta-plans.webp" width="98%" alt="Eight app icon proposals for Open Vetta, designed in Vetta Design">
+</p>
+
+## Automation and batch tasks
+
+Once a task works in a normal session, put it on a schedule or run it across many folders.
+
+<p align="center">
+  <img src="apps/docs-site/public/images/product/batch-tasks.webp" width="80%" alt="Batch Tasks in Vetta with 300 folders queued and three running at once">
+</p>
+
+**Automation: one task, on a schedule**
+
+- **Pick when it runs.** Once, every few minutes, hourly, daily, weekly, monthly, or with a cron expression.
+- **Start fresh or keep the context.** Each run can open a new session or continue in the same one.
+- **Get the result where you chat.** Send it to a Claw conversation or a group bot webhook.
+- **Check what happened.** The run history shows successes, failures, and skipped or missed runs, and opens the session behind each run.
+
+**Batch tasks: one prompt, many folders**
+
+- **Every folder gets its own session.** Set the prompt, model, and timeout once, and choose how many run at the same time.
+- **Check for real files.** List the files each folder must end up with; a task only counts as done when they exist.
+- **Rerun only the failures.** Reset the failed folders without touching the finished ones.
+
+Automations run on your computer, so Vetta must be open and the computer awake. Missed runs are recorded but not made up later. See the [automation](https://docs.openvetta.com/product/automation/) and [batch task](https://docs.openvetta.com/product/batch-tasks/) guides.
+
+## Plugins
+
+Plugins add new pages, panels, and agent tools to Vetta. Find them under **Capabilities** in the sidebar, next to skills, MCP connectors, and bundles.
+
+<p align="center">
+  <img src="docs/assets/abilities.webp" width="49%" alt="Abilities page in Vetta listing plugins, skills, and connectors to add">
+  <img src="docs/assets/plugin-detail.webp" width="49%" alt="Detail page of the Memory plugin with buttons to disable, reload, review permissions, and remove it">
+</p>
+
+- **Change more than the chat.** A plugin can add a full page, an activity or bottom panel, file previews, message cards, and top bar buttons.
+- **Give the agent new abilities.** Plugins can register tools and hooks, and bundle skills, MCP servers, agents, and teams. They can also connect model, image, video, and OCR services.
+- **You approve the permissions.** Each plugin declares what it needs. You grant permissions when you enable it and can review them later.
+- **Use your own sources.** Add a GitHub repository as an ability source, including private ones, or import a `.vettapkg` file.
+
+Git, Vetta Design, and the built-in browser are plugins too. To write your own, see [Build a plugin from any directory](#build-a-plugin-from-any-directory).
+
 ## Extension model
 
 Vetta exposes several extension levels so a simple workflow does not need to become a full plugin:
@@ -133,7 +290,7 @@ A source checkout produces the **lite** build by default. It has no dependency o
 
 Official installers may enable the optional Vetta Serv integration for accounts, subscriptions, and a hosted marketplace. That integration is selected at build time; it is not silently enabled in a lite build.
 
-Local-first does not mean zero network traffic. Model providers, MCP servers, plugins, webhooks, IM integrations, update sources, and optional telemetry can each create their own data boundary. Review:
+Local-first does not mean zero network traffic. Model providers, MCP servers, plugins, webhooks, IM integrations, and update sources can each create their own data boundary. Review:
 
 - [Security and data boundaries](https://docs.openvetta.com/reference/security-and-data/)
 - [Configuration paths](https://docs.openvetta.com/reference/configuration-paths/)
@@ -188,15 +345,16 @@ The documentation site also publishes [`llms.txt`](https://docs.openvetta.com/ll
 
 ## Community
 
-Join the Open Vetta Discord to ask questions, share workflows, skills, plugins and themes, follow release news, and talk to the maintainers.
+Join Open Vetta on Telegram and Discord to ask questions, share workflows, skills, plugins and themes, follow release news, and talk to the maintainers.
 
 <p align="center">
+  <a href="https://t.me/openvetta"><img src="https://img.shields.io/badge/Open%20Vetta-Telegram-26A5E4?logo=telegram&logoColor=white&style=for-the-badge" alt="Open Vetta Telegram channel"></a>
   <a href="https://discord.gg/qGqkk22Vg9"><img src="https://img.shields.io/badge/Open%20Vetta-Discord-5865F2?logo=discord&logoColor=white&style=for-the-badge" alt="Open Vetta Discord"></a>
 </p>
 
-**https://discord.gg/qGqkk22Vg9**
+**https://t.me/openvetta** · **https://discord.gg/qGqkk22Vg9**
 
-Longer, searchable threads still belong in [GitHub Discussions](https://github.com/openvetta/open-vetta/discussions), and vulnerabilities go through [GitHub Security Advisories](https://github.com/openvetta/open-vetta/security/advisories/new) — please do not report them on Discord.
+Longer, searchable threads still belong in [GitHub Discussions](https://github.com/openvetta/open-vetta/discussions), and vulnerabilities go through [GitHub Security Advisories](https://github.com/openvetta/open-vetta/security/advisories/new) — please do not report them on Telegram or Discord.
 
 ## Credits and license
 
@@ -207,6 +365,14 @@ Special thanks to [taste-skill](https://github.com/Leonxlnx/taste-skill) (MIT) a
 Licensed under [Apache-2.0](LICENSE).
 
 - **Friends & Links:** [LINUX DO](https://linux.do/) - A Chinese community for technology enthusiasts. This project is linked with and endorsed by LINUX DO.
+
+## Contributors
+
+Thanks to everyone who has contributed to Open Vetta. Want to join them? Start with [`CONTRIBUTING.md`](CONTRIBUTING.md).
+
+<a href="https://github.com/openvetta/open-vetta/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=openvetta/open-vetta" alt="Open Vetta contributors">
+</a>
 
 ## Star History
 

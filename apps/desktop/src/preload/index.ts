@@ -1,6 +1,4 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
-import { createMarkdownApi } from "./apis/markdown.js";
-import "./telemetry.js";
 import type { DesktopApi } from "./api.js";
 import { createAbilitiesApi } from "./apis/abilities.js";
 import { createActionApprovalApi } from "./apis/action-approval.js";
@@ -10,11 +8,13 @@ import { createAppLifecycleApi } from "./apis/app-lifecycle.js";
 import { createAppMonitorApi } from "./apis/app-monitor.js";
 import { createAppshotApi } from "./apis/appshot.js";
 import { createBatchTasksApi } from "./apis/batch-tasks.js";
+import { createBrowserCaptureApi } from "./apis/browser-capture.js";
 import { createConversationTagsApi } from "./apis/conversation-tags.js";
 import { createDownloadsApi } from "./apis/downloads.js";
 import { createExternalInvocationApi } from "./apis/external-invocation.js";
 import { createI18nApi } from "./apis/i18n.js";
 import { createImApi } from "./apis/im.js";
+import { createMarkdownApi } from "./apis/markdown.js";
 import { createMemoryApi } from "./apis/memory.js";
 import { createMessageAnnotationsApi } from "./apis/message-annotations.js";
 import { createNotificationApi } from "./apis/notification.js";
@@ -28,8 +28,8 @@ import { createSessionApi } from "./apis/session.js";
 import { createSessionPinsApi } from "./apis/session-pins.js";
 import { createSpeechInputApi } from "./apis/speech-input.js";
 import { createSshApi } from "./apis/ssh.js";
+import { createStorageApi } from "./apis/storage.js";
 import { createSystemApi } from "./apis/system.js";
-import { createTelemetryApi } from "./apis/telemetry.js";
 import { createTerminalApi } from "./apis/terminal.js";
 import { createThemesApi } from "./apis/themes.js";
 import { createUiZoomApi } from "./apis/ui-zoom.js";
@@ -44,6 +44,7 @@ for (const eventName of ["keydown", "mousedown", "mousemove", "touchstart", "whe
 }
 
 const rawApi: Omit<DesktopApi, "hostAccess"> = {
+	...createBrowserCaptureApi(ipcRenderer),
 	...createMessageAnnotationsApi(ipcRenderer),
 	...createMemoryApi(ipcRenderer),
 	...createAbilitiesApi(ipcRenderer),
@@ -67,6 +68,7 @@ const rawApi: Omit<DesktopApi, "hostAccess"> = {
 	...createSessionPinsApi(ipcRenderer),
 	...createProjectApi(ipcRenderer),
 	...createSshApi(ipcRenderer),
+	...createStorageApi(ipcRenderer),
 	...createTerminalApi(ipcRenderer),
 	...createExternalInvocationApi(ipcRenderer),
 	...createRuntimeConfigurationApi(ipcRenderer),
@@ -75,7 +77,6 @@ const rawApi: Omit<DesktopApi, "hostAccess"> = {
 	...createI18nApi(ipcRenderer),
 	...createUiZoomApi(ipcRenderer),
 	...createAppIconApi(ipcRenderer),
-	...createTelemetryApi(ipcRenderer),
 	...createSystemApi(ipcRenderer, webUtils),
 };
 

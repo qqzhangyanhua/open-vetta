@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import type { ModelsConfigData, PresetProviderInfo } from "@preload/api.js";
 import { confirmDialogAtom } from "@shared/store/atoms";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { getDefaultStore } from "jotai";
@@ -7,11 +8,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { GROK_PRESET_PROVIDER_ID } from "../../../../shared/grok-oauth.js";
 import { usePresetProvidersSectionModel } from "./usePresetProvidersSectionModel";
 
-const t = vi.hoisted(() => (key: string) => key);
-
-vi.mock("react-i18next", () => ({
-	useTranslation: () => ({ t, i18n: { language: "zh" } }),
-}));
+vi.mock("react-i18next", () => {
+	// 引用要稳定：t 每次渲染都换新，目录加载的 effect 会反复重跑。
+	const translation = { t: (key: string) => key, i18n: { language: "zh-CN" } };
+	return { useTranslation: () => translation };
+});
 
 vi.mock("@shared/store/toast-atoms", () => ({ showToast: vi.fn() }));
 
@@ -28,7 +29,7 @@ interface ModelsApiMock {
 	refreshPresetModels: ReturnType<typeof vi.fn>;
 }
 
-function grokPreset() {
+function grokPreset(): PresetProviderInfo {
 	return {
 		id: GROK_PRESET_PROVIDER_ID,
 		displayName: "Grok",
@@ -39,9 +40,28 @@ function grokPreset() {
 	};
 }
 
+const deepseekPreset: PresetProviderInfo = {
+	id: "deepseek",
+	displayName: "DeepSeek",
+	api: "openai-completions-deepseek",
+	baseUrl: "https://api.deepseek.com",
+	icon: "deepseek",
+	catalogModels: [],
+};
+
+const magpiePreset: PresetProviderInfo = {
+	id: "magpie",
+	displayName: "Magpie",
+	api: "openai-completions",
+	baseUrl: "http://127.0.0.1:3425/v1",
+	icon: "magpie",
+	managedBy: "magpie",
+	catalogModels: [],
+};
+
 function mockModels(overrides: Partial<ModelsApiMock> = {}): ModelsApiMock {
 	const models: ModelsApiMock = {
-		listPresets: vi.fn(async () => ({ providers: [grokPreset()], catalogSource: "live" })),
+		listPresets: vi.fn(async () => ({ providers: [grokPreset()], catalogSource: "live" as const })),
 		onPresetsUpdated: vi.fn(() => () => undefined),
 		oauthStatus: vi.fn(async () => ({ grok: false })),
 		loginOAuth: vi.fn(async () => ({ ok: true })),
@@ -57,11 +77,11 @@ function mockModels(overrides: Partial<ModelsApiMock> = {}): ModelsApiMock {
 	return models;
 }
 
-function grokConfig() {
+function grokConfig(): ModelsConfigData {
 	return {
 		providers: {
 			grok: {
-				source: "template" as const,
+				source: "template",
 				templateId: "grok",
 				api: "openai-completions",
 				baseUrl: "https://api.x.ai/v1",
@@ -168,5 +188,59 @@ describe("usePresetProvidersSectionModel SuperGrok login", () => {
 		});
 		expect(models.logoutOAuth).toHaveBeenCalledWith(GROK_PRESET_PROVIDER_ID);
 		expect(saveConfig).toHaveBeenCalled();
+	});
+});
+
+describe("预设服务商启用", () => {
+	it("改 key 重新启用时保留用户手加的请求头", async () => {
+		mockModels({
+			listPresets: vi.fn(async () => ({ providers: [deepseekPreset, magpiePreset], catalogSource: "live" as const })),
+			refreshPresetModels: vi.fn(async () => ({ models: [{ id: "deepseek-chat" }] })),
+		});
+		const saved: ModelsConfigData[] = [];
+		const saveConfig = async (next: ModelsConfigData) => {
+			saved.push(next);
+		};
+		const config: ModelsConfigData = {
+			providers: {
+				deepseek: { source: "template", templateId: "deepseek", apiKey: "old", headers: { "X-Trace": "1" } },
+			},
+		};
+		const { result } = renderHook(() => usePresetProvidersSectionModel({ config, saveConfig }));
+		await waitFor(() => expect(result.current.rows.some((row) => row.id === "deepseek")).toBe(true));
+		act(() => result.current.onDraftKeyChange("deepseek", "sk-new"));
+		const row = result.current.rows.find((item) => item.id === "deepseek");
+		if (!row) throw new Error("missing deepseek row");
+		await act(async () => {
+			await result.current.onAdopt(row);
+		});
+		expect(saved).toHaveLength(1);
+		expect(saved[0]?.providers.deepseek).toMatchObject({
+			apiKey: "sk-new",
+			headers: { "X-Trace": "1" },
+		});
+	});
+
+	it("Magpie 写进来的条目算已接入并展示它的模型,同名的自建条目不算", async () => {
+		mockModels({
+			listPresets: vi.fn(async () => ({ providers: [deepseekPreset, magpiePreset], catalogSource: "live" as const })),
+			refreshPresetModels: vi.fn(async () => ({ models: [{ id: "deepseek-chat" }] })),
+		});
+		const saveConfig = vi.fn(async (_next: ModelsConfigData) => {});
+		const connected: ModelsConfigData = {
+			providers: { magpie: { source: "magpie", apiKey: "***", models: [{ id: "codex/gpt-6.1-sol" }] } },
+		};
+		const { result, rerender } = renderHook(({ config }) => usePresetProvidersSectionModel({ config, saveConfig }), {
+			initialProps: { config: connected },
+		});
+		await waitFor(() => expect(result.current.rows.some((row) => row.id === "magpie")).toBe(true));
+		expect(result.current.rows.find((row) => row.id === "magpie")).toMatchObject({
+			managedBy: "magpie",
+			adopted: true,
+			models: [{ id: "codex/gpt-6.1-sol" }],
+		});
+
+		rerender({ config: { providers: { magpie: { baseUrl: "http://127.0.0.1:3425/v1", models: [{ id: "x" }] } } } });
+		expect(result.current.rows.find((row) => row.id === "magpie")).toMatchObject({ adopted: false, models: [] });
 	});
 });

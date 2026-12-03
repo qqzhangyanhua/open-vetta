@@ -10,6 +10,8 @@
 		"name": "Workspace name",
 		"icon": "Workspace icon",
 		"editorDescription": "Choose a name and icon for this workspace.",
+		"siblingProjects": "Conversations can see projects in this space",
+		"siblingProjectsDescription": "Sessions in this space know which other projects share it and can read their files without asking each time; changes still need your approval. Turning this off stops that, but doesn't isolate projects. SSH remote projects aren't included.",
 		"cancel": "Cancel",
 		"save": "Save",
 		"move": "Move to workspace",
@@ -146,6 +148,15 @@
 			"scrollToTop": "Scroll to top",
 			"scrollToBottom": "Scroll to bottom"
 		},
+		"view": {
+			"menu": "View options",
+			"grouping": "Group by",
+			"groupByProject": "Project",
+			"flat": "Flat list",
+			"sort": "Sort by",
+			"sortUpdated": "Last reply",
+			"sortCreated": "Created"
+		},
 		"defaultConversation": {
 			"noConversations": "No conversations",
 			"emptyTitle": "No conversations yet",
@@ -211,6 +222,7 @@
 		"external": "External tools"
 	},
 	"actions": {
+		"addProject": "Add Project",
 		"newProject": "New Project",
 		"openProject": "Open Project",
 		"addFromRemoteHost": "Add from remote host",
@@ -234,6 +246,7 @@
 		"hintClose": "Esc Close",
 		"hintCreate": "Enter Create",
 		"hintClone": "Enter Clone",
+		"hintAdd": "Enter Add",
 		"hintStop": "Esc Stop",
 		"hintBack": "Esc Back"
 	},
@@ -376,6 +389,7 @@
 		"urlPlaceholder": "https://github.com/owner/repo.git",
 		"parentLabel": "Save to",
 		"choose": "Choose…",
+		"clone": "Clone",
 		"stop": "Stop",
 		"cloning": "Cloning…",
 		"registerFailedTitle": "Cloned, but could not add it as a project",
@@ -436,7 +450,9 @@
 		"details": "Technical details",
 		"backToHosts": "Pick another host",
 		"cancel": "Cancel",
-		"confirm": "Add this folder as a project",
+		"confirm": "Use this folder",
+		"nameLabel": "Project name",
+		"nameDescription": "{{location}}\nDefaults to the folder name. Pick something easier to tell apart; you can also rename it later from the sidebar.",
 		"failedTitle": "Could not add this project"
 	},
 	"orphanRemote": {

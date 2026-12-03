@@ -21,8 +21,8 @@ export function SessionAgentMessage() {
 				<AgentMessage.ActionBar>
 					<AgentMessage.CopyAction />
 					<SessionGenerateMemoryAction />
-					<AgentMessage.Time />
 					<AgentMessage.TokenUsage />
+					<AgentMessage.Time />
 				</AgentMessage.ActionBar>
 				<AgentMessage.PredictingStatus />
 			</AgentMessage.Actions>

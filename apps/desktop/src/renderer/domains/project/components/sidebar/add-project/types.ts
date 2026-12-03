@@ -1,6 +1,10 @@
 export interface AddProjectMenuProps {
 	className?: string;
 	variant?: "icon" | "navItem" | "primary" | "secondary";
+	/** `icon` 变体的显示方式，见 AddProjectMenuTriggerView。 */
+	reveal?: "hover" | "always";
+	/** `icon` 变体的图标，缺省为「+」。 */
+	iconClassName?: string;
 }
 
 export type AddProjectMenuAction =

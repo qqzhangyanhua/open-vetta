@@ -11,6 +11,7 @@
 <p align="center">
   <a href="https://www.openvetta.com"><img src="https://img.shields.io/badge/官网-openvetta.com-0b7285" alt="官网"></a>
   <a href="https://docs.openvetta.com"><img src="https://img.shields.io/badge/文档-docs.openvetta.com-f06449" alt="文档"></a>
+  <a href="https://t.me/openvetta"><img src="https://img.shields.io/badge/Telegram-@openvetta-26A5E4?logo=telegram&logoColor=white" alt="Open Vetta Telegram 频道"></a>
   <a href="https://discord.gg/qGqkk22Vg9"><img src="https://img.shields.io/badge/Discord-加入社区-5865F2?logo=discord&logoColor=white" alt="加入 Open Vetta Discord"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/许可-Apache--2.0-blue" alt="Apache-2.0 许可"></a>
   <img src="https://img.shields.io/badge/平台-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey" alt="macOS、Windows 与 Linux">
@@ -23,6 +24,7 @@
   <a href="https://www.openvetta.com/download">下载</a> ·
   <a href="https://docs.openvetta.com/getting-started/">快速开始</a> ·
   <a href="https://github.com/openvetta/open-vetta/discussions">社区讨论</a> ·
+  <a href="https://t.me/openvetta">Telegram</a> ·
   <a href="https://discord.gg/qGqkk22Vg9">Discord</a> ·
   <a href="CONTRIBUTING.zh-CN.md">参与贡献</a>
 </p>
@@ -84,6 +86,167 @@ bun run dev
 
 公开文档持续维护当前任务指南与截图：[浏览全部产品能力](https://docs.openvetta.com/product/overview/)。
 
+## Git 与代码审阅
+
+看 Agent 改了什么、写提交信息、提交代码，都不用离开会话。
+
+<p align="center">
+  <img src="docs/assets/git-graph.webp" alt="Vetta 的 Git 面板，左侧是对话，中间是提交图，右侧是某次提交的文件和差异">
+</p>
+
+- **AI 写提交信息。** 点提交框里的 ✨，Vetta 根据改动写好提交信息。它先遵守项目 `AGENTS.md` / `CLAUDE.md` 里的要求，再参考你自己的模板，并贴合最近几条提交的风格。生成时随时能停，写完还能手改，用哪个模型可以在设置里选，也不会在侧栏多出一个会话。
+- **逐轮审阅。** 只看上一轮改动的文件，可以逐个撤回或恢复，也可以针对某几行写意见，再一次性发给 Agent。
+- **日常 Git 操作都在一个面板里。** 暂存、丢弃、处理冲突、提交、修补上一次提交、拉取和推送。切分支和提交也可以直接在会话顶栏完成。
+- **提交图。** 浏览本地和远端分支，点开任意提交查看文件和差异。右键可以建分支、检出或 reset，检出和 reset 会先让你确认。
+
+暂不支持只暂存文件里的一部分改动，需要时请用内置终端。
+
+### GitHub 工作台
+
+装上 GitHub 工作台插件，不用离开 Vetta 就能处理 Issue 和 PR。它不是预装的：点侧栏的 **能力**，在插件市场里搜索 **GitHub 工作台**，添加即可。
+
+<p align="center">
+  <img src="docs/assets/github-workbench.webp" width="49%" alt="Vetta 的 GitHub 工作台页面，左侧是需要你处理的事项，右侧是打开的 Issue">
+  <img src="docs/assets/github-repository.webp" width="49%" alt="Vetta 项目里的 GitHub 标签页，显示仓库数据、当前分支和未关闭的 Issue">
+</p>
+
+- **一眼看到要处理的事。** 等你审阅的 PR、你自己 CI 失败或被要求修改的 PR、提到你的和分配给你的，都在一个列表里。
+- **直接交给 AI。** 分诊 Issue、起草回复、审阅 PR、修 CI，都会在本地克隆目录里新开一个会话。插件会要求 AI 先出草稿，等你确认再发布、合并或推送。
+- **仓库信息就在代码旁边。** GitHub 标签页显示仓库数据、当前分支的 PR 和检查结果，以及全部 Issue，还能让 AI 起草 PR。
+- **改动前先确认。** 在工作台里评论、批准、合并、加标签和关闭，都会先显示将要执行的命令。
+
+需要 Vetta 0.6.32 或更高版本，并安装 [GitHub CLI](https://cli.github.com/)，用 `gh auth login` 登录。详见[插件说明](https://github.com/openvetta/vetta-official-marketplace/blob/main/abilities/plugins/gh-workbench/README.md)。
+
+## 远程开发
+
+把 SSH 主机上的目录当作项目打开。Agent 的命令、文件修改和搜索都在那台机器上执行，模型密钥和会话历史留在你的电脑上。
+
+<p align="center">
+  <img src="docs/assets/remote-development.webp" alt="Vetta 中的远程项目，左侧是对话和远端终端，右侧是端口映射面板">
+</p>
+
+- **沿用现有的 SSH 配置。** 终端里 `ssh 主机` 能连上，Vetta 就能连上。可以从 `~/.ssh/config` 导入别名，跳板机照常可用。
+- **把远端端口映射到本机。** 端口映射面板列出远端正在运行的服务，带进程名、命令行和启动时间。点一下就能映射，并在内置浏览器里预览；也可以终止占着端口的进程。
+- **终端直接开在远端。** 会话终端打开就在远端项目目录，Git 面板也直接操作远端仓库。
+- **后台任务不中断。** 只要 Vetta 的小程序能在远端运行，Agent 启动的开发服务器在断线后会继续跑。
+
+远端需要是 Linux 或 macOS，本机用 macOS、Windows、Linux 都能连接。远程项目没有沙盒，命令以登录账号的权限执行。详见[远程主机上的项目](https://docs.openvetta.com/core/workspaces-and-sessions/)和[平台支持](https://docs.openvetta.com/reference/compatibility/)。
+
+<p align="center">
+  <img src="docs/assets/design-banner.webp" alt="Vetta Design">
+</p>
+
+## Vetta Design
+
+Vetta Design 是桌面端自带的设计画布。说清楚要哪些页面，Vetta 就把它们并排画在画布上。每个画框都是真实的 React 页面，不是图片。
+
+<p align="center">
+  <img src="docs/assets/design-gallery.webp" width="49%" alt="Vetta Design 画廊，展示可选的现成风格">
+  <img src="docs/assets/design-canvas.webp" width="49%" alt="Vetta Design 设计画布，左侧是对话，右侧选中了一个落地页画框">
+</p>
+
+- **不只画 App 界面。** 手机、手表和桌面界面，落地页、幻灯片、海报都能做，同一份设计里可以混排不同尺寸。
+- **指着哪里改哪里。** 选中一个画框或某个元素，直接说怎么改；也可以把备注钉在画布上，让 Vetta 逐条处理。
+- **能点着走一遍。** 切到交互模式，按预设机型尺寸点击真实链接，在页面之间跳转。
+- **随时回到旧版本。** Vetta 每完成一次修改就存一个版本，恢复旧版本时，当前内容也会先存下来。
+- **方便带走。** 可导出图片、PDF 和渲染图，也可以发 `.vetdz` 分享包。设计稿本身是一个装着源码的 `.vetd` 目录，可以放进 Git。
+
+点侧栏的 **设计**，从空白设计或现成风格开始。详见 [Vetta Design 使用指南](https://docs.openvetta.com/product/design/)。
+
+### 用 Vetta Design 做的
+
+下面是 Vetta 自己的版本发布图，都是用 Vetta Design 设计的。
+
+<p align="center">
+  <img src="docs/assets/design-release-0.6.34.webp" width="49%" alt="Vetta 0.6.34 版本发布图，像素游戏风格">
+  <img src="docs/assets/design-release-0.6.35.webp" width="49%" alt="Vetta 0.6.35 版本发布图，波普风格">
+  <img src="docs/assets/design-release-0.6.36.webp" width="49%" alt="Vetta 0.6.36 版本发布图，Riso 印刷风格">
+  <img src="docs/assets/design-release-0.6.39.webp" width="49%" alt="Vetta 0.6.39 版本发布图，霓虹灯牌风格">
+</p>
+
+### 多设备设计
+
+Vetta Design 也能做多设备设计，画框按各自的屏幕尺寸来。
+
+**手表**
+
+<p align="center">
+  <img src="docs/assets/design-watch-sleep.webp" width="49%" alt="用 Vetta Design 设计的手表睡眠概览页面">
+  <img src="docs/assets/design-watch-recorder.webp" width="49%" alt="用 Vetta Design 设计的手表会议录音页面">
+</p>
+
+**iPad 与 iPhone**
+
+<p align="center">
+  <img src="docs/assets/design-ipad-meeting.webp" width="72%" alt="Vetta Design 交互模式下的 iPad 会议详情页面">
+  <img src="docs/assets/design-iphone-community.webp" width="25%" alt="用 Vetta Design 设计的 iPhone 社区应用首页">
+</p>
+
+### 海报设计
+
+这几张 Vetta 海报也是用 Vetta Design 设计的。
+
+<p align="center">
+  <img src="docs/assets/design-poster-thanks-comic.webp" width="32%" alt="感谢 LINUX DO 佬友的海报，漫画分格风格">
+  <img src="docs/assets/design-poster-thanks-handheld.webp" width="32%" alt="感谢 LINUX DO 佬友的海报，复古掌机风格">
+  <img src="docs/assets/design-poster-intro.webp" width="32%" alt="Open Vetta 产品海报，深蓝背景上是应用图标">
+</p>
+
+### Logo 设计
+
+Logo 和应用图标也可以用 Vetta Design 来做。
+
+<p align="center">
+  <img src="docs/assets/design-logo-play.webp" width="49%" alt="用 Vetta Design 设计的应用图标，蓝色渐变图形中间是白色播放符号">
+  <img src="docs/assets/design-logo-hexagon.webp" width="49%" alt="用 Vetta Design 设计的应用图标，蓝色六边形上是折带组成的白色字母 G">
+  <img src="docs/assets/design-logo-vetta-plans.webp" width="98%" alt="用 Vetta Design 设计的八个 Open Vetta 应用图标方案">
+</p>
+
+## 自动化与批量任务
+
+一个任务在普通会话里跑通之后，可以让它定时执行，也可以一次用到很多个目录上。
+
+<p align="center">
+  <img src="apps/docs-site/public/images/product/batch-tasks.webp" width="80%" alt="Vetta 批量任务页面，300 个目录排队，3 个同时运行">
+</p>
+
+**自动化：一个任务，按时执行**
+
+- **时间随你定。** 可以只执行一次，也可以每隔几分钟、每小时、每天、每周、每月执行，或者写 cron 表达式。
+- **新会话或接着聊。** 每次可以新建会话，也可以在同一个会话里接着运行，保留上下文。
+- **结果发到聊天里。** 可以发到 Claw 对话，也可以通过 Webhook 发给群机器人。
+- **执行情况有记录。** 历史里能看到成功、失败、跳过和错过的执行，点开就是对应的会话。
+
+**批量任务：一份提示词，处理很多目录**
+
+- **每个目录一个独立会话。** 提示词、模型和超时只设一次，同时跑几个由你定。
+- **检查文件是否真的生成。** 写明每个目录必须产出哪些文件，文件齐了才算完成。
+- **只重跑失败的。** 重置失败的目录，已完成的不受影响。
+
+自动化在你的电脑上执行，需要 Vetta 开着、电脑没有睡眠。错过的执行会记录下来，但不会补跑。详见[自动化](https://docs.openvetta.com/product/automation/)和[批量任务](https://docs.openvetta.com/product/batch-tasks/)指南。
+
+## 插件系统
+
+插件可以给 Vetta 增加新的页面、面板和 Agent 工具。点侧栏的 **能力** 就能找到，技能、MCP 连接器和套装也在这里。
+
+<p align="center">
+  <img src="docs/assets/abilities.webp" width="49%" alt="Vetta 能力页，列出可以添加的插件、技能和连接器">
+  <img src="docs/assets/plugin-detail.webp" width="49%" alt="Memory 插件详情页，可以停用、重载、查看权限和移除">
+</p>
+
+- **不只扩展对话。** 插件可以增加整页视图、活动面板和底部面板、文件预览、消息卡片和顶栏按钮。
+- **给 Agent 加本事。** 插件可以注册工具和 Hook，也可以自带技能、MCP 服务、智能体和团队，还能接入模型、图像、视频和 OCR 服务。
+- **权限由你批准。** 插件要声明自己需要什么权限，启用时由你授权，之后也能随时查看。
+- **可以用自己的来源。** 把 GitHub 仓库添加为能力来源，私有仓库也行；也可以直接导入 `.vettapkg` 文件。
+
+Git、Vetta Design 和内置浏览器本身也是插件。想自己写一个，不需要 Vetta 源码，用这条命令创建工程：
+
+```bash
+npx @vetta-org/plugin-cli init --id my-plugin --name "My Plugin"
+```
+
+后续步骤见[创建第一个插件](https://docs.openvetta.com/plugins/getting-started/)。
+
 ## 扩展模型
 
 Vetta 提供不同重量的扩展入口，简单流程不必被做成完整插件：
@@ -104,7 +267,7 @@ Vetta 提供不同重量的扩展入口，简单流程不必被做成完整插�
 
 官方安装包可能启用可选的 Vetta Serv 集成，用于账号、订阅和托管市场。该能力在构建期选择，不会在 lite 构建中被静默打开。
 
-本地优先不等于完全没有网络流量。模型 Provider、MCP、插件、Webhook、IM、更新源和可选遥测分别形成自己的数据边界。使用前请阅读：
+本地优先不等于完全没有网络流量。模型 Provider、MCP、插件、Webhook、IM 和更新源分别形成自己的数据边界。使用前请阅读：
 
 - [安全与数据边界](https://docs.openvetta.com/reference/security-and-data/)
 - [配置与数据路径](https://docs.openvetta.com/reference/configuration-paths/)
@@ -159,15 +322,16 @@ Pull Request 发往 **`dev`** 分支。贡献地图、测试要求与评审门�
 
 ## 社区
 
-欢迎加入 Open Vetta 的 Discord 服务器：提问、交流工作流，分享技能、插件与主题，获取版本发布动态，并直接和维护者对话。
+欢迎加入 Open Vetta 的 Telegram 与 Discord：提问、交流工作流，分享技能、插件与主题，获取版本发布动态，并直接和维护者对话。
 
 <p align="center">
+  <a href="https://t.me/openvetta"><img src="https://img.shields.io/badge/Open%20Vetta-Telegram-26A5E4?logo=telegram&logoColor=white&style=for-the-badge" alt="Open Vetta Telegram 频道"></a>
   <a href="https://discord.gg/qGqkk22Vg9"><img src="https://img.shields.io/badge/Open%20Vetta-Discord-5865F2?logo=discord&logoColor=white&style=for-the-badge" alt="Open Vetta Discord"></a>
 </p>
 
-**https://discord.gg/qGqkk22Vg9**
+**https://t.me/openvetta** · **https://discord.gg/qGqkk22Vg9**
 
-需要长期留存、便于检索的讨论仍请发到 [GitHub Discussions](https://github.com/openvetta/open-vetta/discussions)；安全漏洞请走 [GitHub Security Advisories](https://github.com/openvetta/open-vetta/security/advisories/new)，请勿在 Discord 中公开报告。
+需要长期留存、便于检索的讨论仍请发到 [GitHub Discussions](https://github.com/openvetta/open-vetta/discussions)；安全漏洞请走 [GitHub Security Advisories](https://github.com/openvetta/open-vetta/security/advisories/new)，请勿在 Telegram 或 Discord 中公开报告。
 
 ## 致谢与许可
 
@@ -178,6 +342,14 @@ Open Vetta 建立在广泛的开源生态之上，包括 pi、Codex CLI、MCP、
 本项目采用 [Apache-2.0](LICENSE) 许可。
 
 - **友情链接：** [LINUX DO](https://linux.do/) - 一个面向技术爱好者的中文社区，本项目链接并认可 LINUX DO，欢迎佬友交流和反馈。
+
+## 贡献者
+
+感谢每一位为 Open Vetta 做出贡献的人。想加入的话，从 [`CONTRIBUTING.zh-CN.md`](CONTRIBUTING.zh-CN.md) 开始。
+
+<a href="https://github.com/openvetta/open-vetta/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=openvetta/open-vetta" alt="Open Vetta 贡献者">
+</a>
 
 ## Star 趋势
 

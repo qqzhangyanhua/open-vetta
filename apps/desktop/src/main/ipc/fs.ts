@@ -43,6 +43,7 @@ import {
 	normalizeExperimental,
 	normalizeImageGeneration,
 	normalizeKnowledgeBase,
+	normalizeLinkOpenTarget,
 	normalizeSessionImport,
 	normalizeShortcuts,
 	type ProjectEntry,
@@ -516,6 +517,10 @@ export function registerFsIpc(): () => void {
 								},
 							})
 						: current.notificationPreferences,
+				linkOpenTarget:
+					patch.linkOpenTarget !== undefined
+						? normalizeLinkOpenTarget(patch.linkOpenTarget)
+						: current.linkOpenTarget,
 				language: patch.language ?? current.language,
 				experimental:
 					patch.experimental !== undefined

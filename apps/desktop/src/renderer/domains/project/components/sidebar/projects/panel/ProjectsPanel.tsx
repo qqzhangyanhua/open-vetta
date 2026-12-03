@@ -17,6 +17,7 @@ import { DefaultConversationSection } from "./DefaultConversationSection";
 import { ProjectGroupsSection } from "./ProjectGroupsSection";
 import { ProjectsPanelEmptyState } from "./ProjectsPanelEmptyState";
 import { ProjectsPanelMenus } from "./ProjectsPanelMenus";
+import { SessionViewMenuButton } from "./SessionViewMenuButton";
 import type { ProjectsPanelProps } from "./types";
 import { useProjectsPanelModel } from "./useProjectsPanelModel";
 
@@ -46,6 +47,20 @@ export function ProjectsPanel(props: ProjectsPanelProps): JSX.Element {
 		!model.defaultSessionsLoading &&
 		model.defaultSessions.length === 0 &&
 		model.defaultConversationFilter === "conversation";
+	// 「添加项目」必须始终可达（openvetta/open-vetta#94）：引导卡片不在时，
+	// 没有项目也要露出带「+」的项目区标题。
+	const showAddProjectHeader = !showStartCard && !model.defaultSessionsLoading;
+	// 平铺时项目会话已并入「对话」列表，项目区整体收起，「添加项目」改挂在「对话」标题行。
+	const showProjectsRegion =
+		model.sessionGrouping === "project" && (hasUserProjects || showEmptyProjectsSection || showAddProjectHeader);
+	const conversationHeaderActions =
+		model.sessionGrouping !== "project" && (hasUserProjects || showAddProjectHeader) ? (
+			<AddProjectMenu
+				className="shrink-0"
+				iconClassName="icon-[solar--add-folder-linear]"
+				reveal={hasUserProjects ? "hover" : "always"}
+			/>
+		) : undefined;
 
 	const defaultSection =
 		showDefaultRegion && model.defaultProject ? (
@@ -54,8 +69,10 @@ export function ProjectsPanel(props: ProjectsPanelProps): JSX.Element {
 					activeSessionPath={model.activeSessionPath}
 					activeTeamSessionId={model.activeTeamSessionId}
 					defaultConversationFilter={model.defaultConversationFilter}
+					headerActions={conversationHeaderActions}
 					listClassName={props.defaultSessionListClassName}
 					project={model.defaultProject}
+					projectOrigins={model.defaultProjectOrigins}
 					scrollParent={scrollEl}
 					sessionsCwd={model.defaultSessionsCwd}
 					sessions={model.defaultSessions}
@@ -74,11 +91,11 @@ export function ProjectsPanel(props: ProjectsPanelProps): JSX.Element {
 		<ProjectsPanelView
 			defaultSection={defaultSection}
 			emptyState={<ProjectsPanelEmptyState onNewConversation={newConversation} />}
-			menus={<ProjectsPanelMenus model={model} />}
+			menus={<ProjectsPanelMenus conversationMenuOwnsViewSettings={!showProjectsRegion} model={model} />}
 			onScrollRef={setScrollEl}
 			scrollElement={scrollEl}
 			projectsSection={
-				(hasUserProjects || showEmptyProjectsSection) && (
+				showProjectsRegion && (
 					<>
 						<div className={cn("group relative z-20 flex items-center gap-1 pb-1 pr-1", props.projectsToolbarClassName)}>
 							<SidebarProjectDisclosureTrigger
@@ -87,7 +104,10 @@ export function ProjectsPanel(props: ProjectsPanelProps): JSX.Element {
 								open={projectsOpen}
 								onOpenChange={setProjectsOpen}
 							/>
-							<AddProjectMenu className="ml-auto shrink-0" />
+							<div className="ml-auto flex shrink-0 items-center">
+								<SessionViewMenuButton />
+								<AddProjectMenu className="shrink-0" reveal={hasUserProjects ? "hover" : "always"} />
+							</div>
 						</div>
 						<SidebarProjectDisclosureContent id={projectsContentId} open={projectsOpen}>
 							<ProjectGroupsSection model={model} scrollParent={scrollEl} />
@@ -101,7 +121,7 @@ export function ProjectsPanel(props: ProjectsPanelProps): JSX.Element {
 			}}
 			showDefaultRegion={showDefaultRegion}
 			showEmpty={showEmpty}
-			showProjectsRegion={hasUserProjects || showEmptyProjectsSection}
+			showProjectsRegion={showProjectsRegion}
 		/>
 		</motion.div>
 	);

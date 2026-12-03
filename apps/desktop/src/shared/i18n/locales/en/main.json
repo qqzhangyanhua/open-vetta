@@ -105,7 +105,7 @@
 		"errors": {
 			"developmentUnsupported": "Automatic updates are unavailable in development mode",
 			"configurationUnavailable": "This build has no update source configured",
-			"checkFailed": "Failed to check for updates",
+			"checkFailed": "Couldn't reach the update server (GitHub). Check your network or proxy and try again, or download the latest version from GitHub.",
 			"downloadFailed": "Failed to download the update",
 			"installFailed": "Failed to install the update"
 		}
@@ -115,5 +115,8 @@
 	},
 	"markdown": {
 		"previewTitle": "HTML preview · closes after 30 seconds"
+	},
+	"runtime": {
+		"noAvailableModel": "No model is available, so this conversation can't continue yet. Add a model provider in Settings, or connect Vetta in Magpie, then try again."
 	}
 }

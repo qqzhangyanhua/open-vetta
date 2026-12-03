@@ -1,4 +1,3 @@
-import "./telemetry/bootstrap.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -85,7 +84,6 @@ import { initializeSandboxCapability } from "./sandbox/capability.js";
 import { createDesktopSchedulerDependencies } from "./scheduler/desktop-scheduler-wiring.js";
 import { initScheduler, shutdownScheduler } from "./scheduler/scheduler.js";
 import { initializeDesktopSchedulerService } from "./scheduler/scheduler-service.js";
-import { initializeMainTelemetry, shutdownMainTelemetry } from "./telemetry/index.js";
 import { registerThemeProtocol, THEME_PROTOCOL_PRIVILEGE } from "./themes/theme-protocol.js";
 import {
 	createTray,
@@ -105,6 +103,7 @@ import {
 	setMainWindow,
 	showMainWindow,
 } from "./window-manager.js";
+import { initWindowsTaskbarIdentity } from "./windows-taskbar-identity.js";
 
 configureRemoteVideoEncoding(app.commandLine, process.platform, process.versions.chrome ?? "");
 
@@ -150,8 +149,6 @@ const isCliMode =
 	actionCliCommand !== null ||
 	helpCliCommand !== null ||
 	agentRpcArgs !== null;
-
-initializeMainTelemetry({ enabled: !isCliMode });
 
 // 给 V8 老生代一个明确上限：超过会抛 `RangeError: Invalid string length` /
 // JS heap out of memory，能被 uncaughtException 接到并落盘栈；否则任 RSS 自然
@@ -312,6 +309,8 @@ if (!isCliMode) {
 		app.setAsDefaultProtocolClient(PROTOCOL);
 	}
 }
+
+const windowsTaskbarIdentity = isCliMode ? undefined : initWindowsTaskbarIdentity();
 
 /**
  * 深链入口（`vetta://pair/...` 等）：不解析具体路由，只负责把应用窗口叫回前台。
@@ -627,7 +626,11 @@ if (!gotSingleLock) {
 			getTray()?.setToolTip(tooltip);
 		});
 
-		// Dock 图标按用户在「设置 → 外观 → 应用图标」里的选择套用（默认仍是 icon-dock.png）。
+		windowsTaskbarIdentity?.repairShortcuts().catch((err) => {
+			mainLog.warn("failed to repair Windows shortcuts", err);
+		});
+
+		// Dock 图标按用户在「设置 → 外观 → 应用图标」里的选择套用（开发态默认图标用 icon-dock.png）。
 		if (process.platform === "darwin") applyAppIcon();
 
 		// 默认「对话」项目目录：保证一直存在。
@@ -948,7 +951,6 @@ setQuitCleanup(async () => {
 	} catch (err) {
 		mainLog.warn("app monitor shutdown failed", err);
 	}
-	await shutdownMainTelemetry();
 	mainLog.info("quit cleanup finished");
 });
 

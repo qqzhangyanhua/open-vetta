@@ -1,3 +1,4 @@
+import type { BrowserCaptureApi } from "../shared/browser-capture.js";
 import type { DesktopMarkdownApi } from "../shared/markdown-ipc.js";
 import type { DesktopMemoryApi } from "../shared/memory.js";
 import type { MessageAnnotationsApi } from "../shared/message-annotations.js";
@@ -34,6 +35,7 @@ import type { DesktopSessionPinsApi } from "./api-types/session-pins.js";
 import type { DesktopSkillsApi } from "./api-types/skills.js";
 import type { DesktopSpeechInputApi } from "./api-types/speech-input.js";
 import type { DesktopSshApi } from "./api-types/ssh.js";
+import type { DesktopStorageApi } from "./api-types/storage.js";
 import type {
 	DesktopClipboardApi,
 	DesktopPermissionsApi,
@@ -43,7 +45,6 @@ import type {
 	DesktopTrayApi,
 	DesktopWindowApi,
 } from "./api-types/system.js";
-import type { DesktopTelemetryApi } from "./api-types/telemetry.js";
 import type { DesktopTerminalApi } from "./api-types/terminal.js";
 import type { DesktopThemeApi } from "./api-types/theme.js";
 import type { DesktopThemesApi } from "./api-types/themes.js";
@@ -81,8 +82,8 @@ export type * from "./api-types/shared.js";
 export type * from "./api-types/skills.js";
 export type * from "./api-types/speech-input.js";
 export type * from "./api-types/ssh.js";
+export type * from "./api-types/storage.js";
 export type * from "./api-types/system.js";
-export type * from "./api-types/telemetry.js";
 export type * from "./api-types/terminal.js";
 export type * from "./api-types/theme.js";
 export type * from "./api-types/themes.js";
@@ -96,6 +97,7 @@ export interface DesktopHostAccessApi {
 }
 
 export interface DesktopApi {
+	browserCapture: BrowserCaptureApi;
 	markdown: DesktopMarkdownApi;
 	memory: DesktopMemoryApi;
 	messageAnnotations: MessageAnnotationsApi;
@@ -110,7 +112,6 @@ export interface DesktopApi {
 	dialog: DesktopDialogApi;
 	theme: DesktopThemeApi;
 	themes: DesktopThemesApi;
-	telemetry: DesktopTelemetryApi;
 	i18n: DesktopI18nApi;
 	uiZoom: DesktopUiZoomApi;
 	appIcon: DesktopAppIconApi;
@@ -136,6 +137,7 @@ export interface DesktopApi {
 	diagnostics: DesktopDiagnosticsApi;
 	project: DesktopProjectApi;
 	ssh: DesktopSshApi;
+	storage: DesktopStorageApi;
 	terminal: DesktopTerminalApi;
 	externalInvocations: DesktopExternalInvocationsApi;
 	webhook: DesktopWebhookApi;

@@ -26,13 +26,13 @@ import {
 	RUNTIME_HOST_LIFECYCLE_OBSERVATION,
 	RUNTIME_TURN_RETRY_LIFECYCLE_OBSERVATION,
 	type RuntimeAgentRuntime,
-	RuntimeHost,
 	type RuntimeHostSessionBackendRouteDecision,
 	RuntimeObservationHub,
 	type RuntimeObservationPublisher,
 } from "@vetta/runtime-core";
 import {
 	createDesktopHistoricalSessionFormat,
+	createDesktopHistoricalSessionPathResolver,
 	createDesktopResultArtifactRuntime,
 	createDesktopRuntimeHostPlatformServices,
 	createRuntimeSessionCompactionLogger,
@@ -52,6 +52,7 @@ import {
 	NodeTextFileStorage,
 } from "@vetta/runtime-node/host";
 import { loadVettaCredentials } from "@vetta/runtime-node/mcp";
+import { setSandboxSessionReadRootResolver } from "@vetta/runtime-node/sandbox";
 import { getModePrompt } from "../agent-modes/index.js";
 import { createDesktopAgentObservability } from "../agent-observability/composition.js";
 import {
@@ -62,6 +63,7 @@ import {
 import { resolveDesktopRuntimeSessionRoots } from "../conversations/session-catalog-roots.js";
 import { resolveSessionListCwd } from "../conversations/session-paths.js";
 import { getDesktopExternalSessionFormat } from "../external-sessions/desktop-external-session-format.js";
+import { mainT } from "../i18n/index.js";
 import { getKnowledgeRoot } from "../knowledge/knowledge-layout.js";
 import { getAppLogger } from "../logger.js";
 import { getDesktopMcpAppRegistry } from "../mcp/mcp-app-runtime.js";
@@ -71,10 +73,10 @@ import { createDesktopPluginHookAdapterFactory } from "../plugins/coding-agent-h
 import { pluginAgentContributionService } from "../plugins/plugin-catalog.js";
 import { getDesktopCodingAgentPluginRuntimeSource } from "../plugins/plugin-runtime-service.js";
 import { getDesktopRuntimeConfigurationService } from "../runtime-configuration/runtime-configuration-composition.js";
-import { getAvailableLinuxBubblewrapPath, getAvailableMacosSandboxExecPath } from "../sandbox/capability.js";
-import { resolveWindowsSandboxHostBinary } from "../sandbox/windows-binary-resolver.js";
+import { getSiblingProjectsService } from "../spaces/sibling-projects-instance.js";
 import { getSshConnection } from "../ssh/ssh-runtime.js";
 import { createCodingAgentObservationLogPort } from "./coding-agent-observation-log-port.js";
+import { createDesktopRuntimeHost } from "./desktop-runtime-host.js";
 import { createDesktopCodingAgentFunctionSource } from "./function-extension-source.js";
 import { getOrCreateSharedModelRuntime, readDesktopMcpDebug } from "./host-services.js";
 import { DesktopMcpResourceManager } from "./mcp-resource-manager.js";
@@ -131,9 +133,6 @@ export function createDesktopRuntimeComposition(): DesktopRuntimeComposition {
 	const runtimeConfiguration = getDesktopRuntimeConfigurationService();
 	const modelStream = createLoopbackSessionAffinityStream(providerObservationRuntime?.streamFn);
 	const getDefaultExecutionMode = async () => (await readDesktopConfig()).defaultExecutionMode;
-	const sandboxHostPath = resolveWindowsSandboxHostBinary()?.path;
-	const linuxBubblewrapPath = getAvailableLinuxBubblewrapPath();
-	const macosSandboxExecPath = getAvailableMacosSandboxExecPath();
 	const sessionExtensionFunctions = createDesktopCodingAgentFunctionSource();
 	const historicalFormat = createDesktopHistoricalSessionFormat();
 	const externalFormat = getDesktopExternalSessionFormat();
@@ -187,6 +186,7 @@ export function createDesktopRuntimeComposition(): DesktopRuntimeComposition {
 		});
 		const runtimeBackendPool = new DesktopRuntimeBackendPool({
 			observationPublisher,
+			readUnavailableModelMessage: () => mainT("runtime.noAvailableModel"),
 			compositionDefaults: {
 				tracer: observability.tracer,
 				tracing: { captureContent: false, detail: "standard" },
@@ -253,12 +253,11 @@ export function createDesktopRuntimeComposition(): DesktopRuntimeComposition {
 		});
 		return { mcpResources, runtimeBackendPool };
 	};
-	const runtime = new RuntimeHost({
+	const siblingProjects = getSiblingProjectsService();
+	const runtime = createDesktopRuntimeHost({
 		...platformServices,
+		decoratePromptRequest: (sessionId, request) => siblingProjects.decoratePrompt(sessionId, request),
 		getDefaultExecutionMode,
-		linuxBubblewrapPath,
-		macosSandboxExecPath,
-		sandboxHostPath,
 		observationPort: {
 			record: (record) => observationHub.record(record),
 			flush: () => observationHub.flush(),
@@ -295,6 +294,8 @@ export function createDesktopRuntimeComposition(): DesktopRuntimeComposition {
 				},
 			});
 		},
+		// 旧格式会话先换算成导入后的文件，已打开的同一会话直接复用，不会被组合第二次。
+		resolveSessionPath: createDesktopHistoricalSessionPathResolver(historicalFormat.sessionCatalog),
 		sessionCatalog: new CompositeRuntimeSessionCatalog(
 			[historicalFormat.sessionCatalog, conversationCatalog],
 			platformServices.pathServices.normalize,
@@ -341,6 +342,9 @@ export function createDesktopRuntimeComposition(): DesktopRuntimeComposition {
 		sessionErrorObserver: (event) => logRuntimeSessionError(event, log),
 		sessionCompactionObserver: createRuntimeSessionCompactionLogger(log),
 	});
+	// 同空间兄弟项目（ADR-0159）：prompt 前按变化告知，read 越界时实时放行。
+	siblingProjects.attachRuntime(runtime);
+	setSandboxSessionReadRootResolver((sessionId) => siblingProjects.readRoots(sessionId));
 	return { runtime };
 }
 

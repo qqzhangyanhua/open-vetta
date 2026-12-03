@@ -442,16 +442,20 @@ ctx.ui.registerActivityTab({
 ### openActivityTab
 
 ```ts
-ctx.ui.openActivityTab(tabId, options?: { width?: number | "max"; cwd?: string });
+ctx.ui.openActivityTab(tabId, options?: { width?: number | "max"; cwd?: string; sessionId?: string });
 ```
 
 编程方式 attach（如需）并激活本插件某个 tab；`width: "max"` 尽量拉满（宿主仍 clamp）。载荷经插件自己的内存状态传递。缺省作用于宿主当前显示的会话；tool handler 与后台任务应传入触发会话的 `cwd`，避免异步执行期间用户切换前台后串写到别的项目。
 
+tool handler 还应传 `sessionId: session.id`（Plugin API `^2.14.0`）。用户可能同时开着好几个会话，面板开合与宽度却是全局一份：请求来自用户正在看的会话时照常打开；来自后台会话时宿主只把 tab 上到那个会话的标签栏，不在用户眼前打开面板、切走标签卡或改宽度；用户之后切到那个会话也不会自动展开——切换会话从不替用户打开面板，需要引导时用 turn 卡放一个入口。用户在前台点按钮、菜单触发的打开不传 `sessionId`，总是立即打开。`setActivityPanelWidth(width, { sessionId })` 来自后台会话时直接忽略。
+
 ```ts
-ctx.ui.openActivityTab("preview", { width: "max", cwd: session.cwd });
+ctx.ui.openActivityTab("preview", { width: "max", cwd: session.cwd, sessionId: session.id });
 ```
 
-`width` **只在该 tab 首次 attach 时生效**：tab 已 attach 的重复调用（含 reload/热更新导致的 `activate()` 重放）只做激活，不会覆盖用户手动拖出的面板宽度。
+工具的其它副作用要不要落到用户眼前，用 `ctx.ui.isSessionInView?.(session.id)` 判断（普通会话即正在显示的那一个，团队会话含全部成员；旧宿主没有这个方法）。
+
+面板宽度跟着选中的标签卡走（Plugin API `^2.14.0`）：`width` 是这张卡的**默认宽度**，与注册时的 `defaultWidth` 同义（首选在注册时声明）。用户在这张卡上拖过就以用户为准，别的标签卡各用各的宽度；重复调用（含 `activate()` 重放）不会冲掉用户的宽度。没有声明宽度的卡共用用户给普通卡定的宽度（默认 360），双击分隔条回到默认。标签卡内部切换模式时的临时宽度用 `setActivityPanelWidth`：只对本插件正在显示的卡生效，切走即失效。
 
 示例：`packages/plugins/presets/git`、`externals/mobile-ui-preview`。
 
@@ -739,7 +743,7 @@ interface PluginNewSessionContext {
 
 - 权限：`ui.slot.header-action`（缺权限 = warn + noop）
 - 需要 Plugin API `^2.9.0`；`label` / `tone` / `disabledReason` / `promoteWhenActive`、菜单项类型、
-  气泡尺寸与 `dialog` 容器、`surfaces`、`pin` 需要 `^2.11.0`
+  气泡尺寸与 `dialog` 容器、`surfaces`、`pin` 需要 `^2.11.0`；`labelRole` 需要 `^2.13.0`
 - 出现在会话页与新会话页（由 `surfaces` 决定）
 
 ### 它是声明式的：你只决定「是什么」，不决定「长什么样」
@@ -751,6 +755,7 @@ interface PluginNewSessionContext {
 | `title`（必填） | 悬浮提示与无障碍名称。**默认按钮上没有文字**，用户靠图标 + 这条提示认出它；最长 40 字，超出截断 |
 | `icon`（必填） | 图标节点。宿主放进 16px 固定方框、忽略指针事件，建议用 iconify：`<span className="icon-[solar--folder-linear]" />` |
 | `label` | 图标右侧的文字（最长 24 字）。给「状态本身就是文字」的动作用，比如分支名、落后几个提交。只在顶栏上、且顶栏不超过 4 格、页头不拥挤时显示；被收纳或挤窄时自动退回纯图标 |
+| `labelRole` | `"caption"`（默认）/ `"readout"`。标成 `readout` 表示文字就是随时间变化的状态值（tok/s、费用、上下文占用），顶栏超过 4 格时仍显示，被 `promoteWhenActive` 露出时也显示；收纳与挤窄时照样只剩图标。**只给读数用**，把命令名称标成读数会挤占顶栏，用户会把你收起来 |
 | `badge` | 数字（≥ 1，超过 99 显示 `99+`）或 `true`（红点）；其它值被忽略 |
 | `tone` | `neutral`（默认）/ `info` / `success` / `warning` / `danger`，作用于角标与图标颜色。**别把所有数字都染成红色**：红色留给真正需要人处理的状态（冲突、失败） |
 | `active` / `disabled` | 选中态 / 禁用态 |
@@ -862,6 +867,8 @@ function useStatus({ cwd }) {
 - 被收纳的菜单 / 气泡动作点击后在托盘旁弹出，内容与在顶栏时一致。
 
 所以：不要依赖自己在顶栏上的位置，不要依赖相邻的是谁，也不要在文案里写「左边的按钮」。
+
+**状态读数（tok/s、费用、上下文占用这类）**：给 `label` 配上 `labelRole: "readout"`，顶栏超过 4 格时读数也不会收起（宿主用等宽数字渲染，数字变化时按钮不抖）。读数没有个数限制，顶栏真放不下时整排收进「更多」，由用户自己决定收起哪些。被收纳或挤窄时仍只剩图标，所以读数要同时写进 `title`（悬浮提示和「更多」菜单里看得到），需要细节的放进 `popover`；想默认就被看见再加 `pin: "prefer"`。旧宿主（低于 2.13.0）忽略 `labelRole`，读数按普通文字处理。生成速度的数据源见 [生成指标](./conversation-and-agent.md#生成指标)。
 
 官方示例：`packages/plugins/presets/open-in-app`（最小动作）与 `packages/plugins/presets/git`（状态 + 快捷操作气泡）。
 

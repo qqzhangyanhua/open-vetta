@@ -3,11 +3,45 @@ import {
 	activityPanelOpenAtom,
 	activityPanelTabByProjectAtom,
 	hiddenActivityTabsAtom,
-	setActivityPanelWidthAtom,
+	setActivityPanelWidthTabAtom,
 } from "./activity-atoms";
 import { activeSessionAtom } from "./chat-atoms";
 
 const BROWSER_TAB_KEY = "browser";
+
+export type LinkOpenTarget = "builtin" | "system";
+
+export const LINK_OPEN_TARGET_STORAGE_KEY = "vetta-link-open-target";
+
+function readCachedLinkOpenTarget(): LinkOpenTarget {
+	try {
+		return localStorage.getItem(LINK_OPEN_TARGET_STORAGE_KEY) === "system" ? "system" : "builtin";
+	} catch {
+		return "builtin";
+	}
+}
+
+/**
+ * 对话里网址链接的默认打开位置（设置 → 通用）。真相源是桌面配置文件，
+ * localStorage 只做首屏缓存，启动后由 useAppInit 用配置值覆盖。
+ */
+export const linkOpenTargetAtom = atom<LinkOpenTarget>(readCachedLinkOpenTarget());
+
+/** 写入内存与首屏缓存；落盘由调用方经 config.set 完成。 */
+export const setLinkOpenTargetAtom = atom(null, (_get, set, target: LinkOpenTarget) => {
+	set(linkOpenTargetAtom, target);
+	try {
+		localStorage.setItem(LINK_OPEN_TARGET_STORAGE_KEY, target);
+	} catch {
+		// 缓存写不进去不影响本次会话
+	}
+});
+
+/** 右键「另一种方式」或 ⌘/Ctrl+点击时取反。 */
+export function resolveLinkOpenTarget(preference: LinkOpenTarget, alternate: boolean): LinkOpenTarget {
+	if (!alternate) return preference;
+	return preference === "builtin" ? "system" : "builtin";
+}
 
 /**
  * 工作空间级内置浏览器：每个 workspace.id 当前预览的 URL。
@@ -32,9 +66,10 @@ export const openUrlInActivityWorkspaceAtom = atom(null, (get, set, input: { wor
 		next.set(input.workspaceId, input.url);
 		return next;
 	});
+	// 先按浏览器这张卡定宽度再翻开面板：浏览器默认拉满（用户拖过就用拖过的），
+	// 两次写入落在同一帧，面板一步以最终宽度滑出。不改用户给别的卡定的宽度。
+	set(setActivityPanelWidthTabAtom, BROWSER_TAB_KEY);
 	set(activityPanelOpenAtom, true);
-	// 从消息链接展开浏览器时默认拉到最大宽度，给预览页面足够空间。
-	set(setActivityPanelWidthAtom, "max");
 	// 用户把浏览器页签关进「+」之后，链接/端口预览仍要能把它带回来：
 	// 否则这里把激活 tab 设成 browser，面板打开了却看不到这个 tab。
 	const hiddenMap = get(hiddenActivityTabsAtom);

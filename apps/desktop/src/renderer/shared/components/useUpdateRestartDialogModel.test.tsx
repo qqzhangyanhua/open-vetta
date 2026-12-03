@@ -3,6 +3,7 @@
  */
 import type { UpdaterState } from "@preload/api";
 import {
+	filePreviewAtom,
 	updaterCurrentNotesDialogOpenAtom,
 	updaterRestartDialogOpenAtom,
 	updaterStateAtom,
@@ -11,12 +12,13 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { createStore, Provider, useAtomValue, useSetAtom } from "jotai";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { useUpdateRestartDialogModel } from "./useUpdateRestartDialogModel";
+import { releaseNoteImagePreviewItem, useUpdateRestartDialogModel } from "./useUpdateRestartDialogModel";
 
 vi.mock("react-i18next", () => ({
 	useTranslation: () => ({ t: (key: string) => key }),
 }));
-vi.mock("@shared/shortcuts", () => ({ useShortcutScope: () => undefined }));
+const useShortcutScope = vi.hoisted(() => vi.fn());
+vi.mock("@shared/shortcuts", () => ({ useShortcutScope }));
 
 const updater = {
 	check: vi.fn(),
@@ -43,6 +45,8 @@ function setup() {
 		setNotesOpen: useSetAtom(updaterCurrentNotesDialogOpenAtom),
 		updateOpen: useAtomValue(updaterRestartDialogOpenAtom),
 		notesOpen: useAtomValue(updaterCurrentNotesDialogOpenAtom),
+		preview: useAtomValue(filePreviewAtom),
+		setPreview: useSetAtom(filePreviewAtom),
 	}),
 		{ wrapper },
 	);
@@ -89,6 +93,34 @@ describe("useUpdateRestartDialogModel", () => {
 		expect(result.current.updateOpen).toBe(false);
 	});
 
+	it("跨多个版本更新：更早的各版折叠列出，可打开完整更新记录", () => {
+		const { result } = setup();
+		open(result, {
+			phase: "available",
+			currentVersion: "1.0.0",
+			latestVersion: "1.3.0",
+			releaseNote: "- 1.3",
+			earlierReleaseNotes: [
+				{ version: "1.2.0", note: "- 1.2" },
+				{ version: "1.1.0", note: "- 1.1" },
+			],
+		});
+		expect(result.current.model.releaseNote).toBe("- 1.3");
+		expect(result.current.model.earlierReleaseNotes).toEqual([
+			{ id: "1.2.0", note: "- 1.2", title: "updateDialog.versionHeading" },
+			{ id: "1.1.0", note: "- 1.1", title: "updateDialog.versionHeading" },
+		]);
+		expect(result.current.model.earlierTitle).toBe("updateDialog.earlierTitle");
+		expect(result.current.model.viewAll?.label).toBe("updateDialog.viewAll");
+	});
+
+	it("只跨一个版本时不显示更早的版本和完整记录入口", () => {
+		const { result } = setup();
+		open(result, { phase: "available", currentVersion: "1.0.0", latestVersion: "1.1.0", releaseNote: "- 新" });
+		expect(result.current.model.earlierReleaseNotes).toBeUndefined();
+		expect(result.current.model.viewAll).toBeUndefined();
+	});
+
 	it("下载中：进度条随进度变化，可后台继续", () => {
 		const { result } = setup();
 		open(result, { phase: "downloading", currentVersion: "1.0.0", latestVersion: "1.1.0", progress: 0.42 });
@@ -124,5 +156,33 @@ describe("useUpdateRestartDialogModel", () => {
 		expect(result.current.model.emptyText).toBe("updateDialog.currentEmpty");
 		act(() => result.current.model.onClose());
 		expect(result.current.notesOpen).toBe(false);
+	});
+
+	it("点说明里的配图在通用灯箱里打开，灯箱开着时弹窗让出 Esc", () => {
+		const { result } = setup();
+		act(() => result.current.setNotesOpen(true));
+		const lastScope = () => useShortcutScope.mock.calls.at(-1)?.[0] as { id: string; active: boolean };
+		expect(lastScope()).toMatchObject({ id: "modal:update-restart", active: true });
+
+		const src = "https://github.com/openvetta/open-vetta/releases/download/v0.6.34/whats-new-zh.webp";
+		act(() => result.current.model.onOpenImage?.({ src, alt: "本版介绍" }));
+
+		expect(result.current.preview).toEqual({ name: "whats-new-zh.webp", url: src, kind: "image" });
+		expect(result.current.notesOpen).toBe(true);
+		expect(lastScope()).toMatchObject({ id: "modal:update-restart", active: false });
+
+		act(() => result.current.setPreview(null));
+		expect(lastScope()).toMatchObject({ active: true });
+	});
+});
+
+describe("releaseNoteImagePreviewItem", () => {
+	it("开发态内嵌的 data URL 按说明文字与类型起名", () => {
+		expect(releaseNoteImagePreviewItem({ src: "data:image/webp;base64,UklGRg==", alt: "本版介绍" })).toEqual({
+			name: "本版介绍.webp",
+			url: "data:image/webp;base64,UklGRg==",
+			kind: "image",
+		});
+		expect(releaseNoteImagePreviewItem({ src: "data:image/png;base64,iVBO", alt: " " }).name).toBe("release-note.png");
 	});
 });

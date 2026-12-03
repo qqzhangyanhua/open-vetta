@@ -23,10 +23,17 @@ import {
 import { SkillTypeIcon } from "../skills/skill-icon";
 import { InlineTokenChip } from "./InlineTokenChip";
 import { FileLinkBadge } from "./FileLinkBadge";
+import { type OpenUrlHandler, UrlLinkBadge } from "./UrlLinkBadge";
 import { WebsiteIcon } from "./WebsiteIcon";
 import { useRenderSnapshot } from "./use-render-snapshot";
 import { chatUrlTransform, classifyMarkdownLink, normalizeLocalFileLinksInMarkdown } from "./markdown-link";
-import { useStreamingDisplayText, rehypeStreamingChunks } from "./streaming";
+import { useStreamingDisplayText } from "./streaming";
+import {
+	rehypeStreamingFade,
+	STREAMING_FADE_TAG,
+	StreamingFadeSpan,
+	type StreamingReveal,
+} from "./streaming-fade";
 import {
 	INLINE_TOKEN_TAG,
 	rehypeInlineTokens,
@@ -63,7 +70,8 @@ export interface MarkdownContentProps {
 	onOpenFile: (path: string) => void;
 	/** 在系统文件管理器中定位文件；传入后文件徽标右键出现「在访达中显示」。 */
 	onRevealFile?: (path: string) => void;
-	onOpenUrl: (url: string) => void;
+	/** `alternate` 为 true 时改用非默认的打开方式（右键第二项、⌘/Ctrl+点击）。 */
+	onOpenUrl: OpenUrlHandler;
 	/** 传入即启用行内 token 渲染；仅用户消息需要，助手 markdown 不受影响。 */
 	inlineTokens?: InlineTokenSupport;
 }
@@ -78,12 +86,14 @@ function basename(path: string): string {
 }
 
 interface MarkdownDocumentProps {
-	animateChunks: boolean;
 	components: Components;
 	definition: MarkdownDefinition;
 	inlineTokens?: InlineTokenSupport;
 	live: boolean;
 	text: string;
+	/** 流式尾块里仍在淡入的放出区间，与本文档在整段显示文本中的起始下标。 */
+	reveals?: readonly StreamingReveal[];
+	revealOffset?: number;
 }
 
 /**
@@ -91,21 +101,24 @@ interface MarkdownDocumentProps {
  * 已提交块不会跟着整篇重跑 remark；流式结束后分块结构保持不变，已提交块不会重挂。
  */
 const MarkdownDocument = memo(function MarkdownDocument({
-	animateChunks,
 	components,
 	definition,
 	inlineTokens,
 	live,
 	text,
+	reveals,
+	revealOffset = 0,
 }: MarkdownDocumentProps): JSX.Element {
 	const hasStructuredAnnotations = inlineTokens?.annotations !== undefined;
+	const markdownSource = useMemo(() => normalizeLocalFileLinksInMarkdown(text), [text]);
+	// 改写过本地文件链接的源码与显示文本坐标对不上，这时不淡入，免得包错位置。
+	const fadeReveals = reveals && reveals.length > 0 && markdownSource === text ? reveals : undefined;
 	const rehypePlugins = useMemo(() => {
 		const plugins: NonNullable<Options["rehypePlugins"]> = [...(definition.rehypePlugins ?? [])];
-		if (animateChunks) plugins.push(rehypeStreamingChunks);
+		if (fadeReveals) plugins.push(rehypeStreamingFade(fadeReveals, revealOffset));
 		if (inlineTokens && !hasStructuredAnnotations) plugins.push(() => rehypeInlineTokens(inlineTokens.parse));
 		return plugins.length > 0 ? plugins : undefined;
-	}, [animateChunks, hasStructuredAnnotations, inlineTokens, definition]);
-	const markdownSource = useMemo(() => normalizeLocalFileLinksInMarkdown(text), [text]);
+	}, [fadeReveals, revealOffset, hasStructuredAnnotations, inlineTokens, definition]);
 	const normalizedAnnotations = useMemo(
 		() =>
 			inlineTokens?.annotations
@@ -146,8 +159,8 @@ const MarkdownDocument = memo(function MarkdownDocument({
  * Memo'd markdown renderer for chat text blocks. Host injects file/url handlers and theme.
  *
  * `components` 映射的函数引用必须在 streaming 期间保持稳定：React 把 components.p 等
- * 当成元素类型；引用一变就会整树 remount，`.streaming-chunk` 的 CSS 入场动画对已有
- * 文本整段重播，表现为 text block 高频闪烁。labels / 回调通过 ref 读取，不进 deps。
+ * 当成元素类型；引用一变就会整树 remount，已有文本整段重挂，表现为 text block 高频闪烁。
+ * labels / 回调通过 ref 读取，不进 deps。
  */
 export const MarkdownContent = memo(function MarkdownContent({
 	text,
@@ -167,9 +180,7 @@ export const MarkdownContent = memo(function MarkdownContent({
 	const definition = definitionOverride ?? inheritedDefinition;
 	const definitionRef = useRef(definition);
 	definitionRef.current = definition;
-	const { displayText, animateChunks } = useStreamingDisplayText(text, isStreamingTail);
-	const chunkedRef = useRef(false);
-	if (animateChunks) chunkedRef.current = true;
+	const { text: displayText, reveals } = useStreamingDisplayText(text, isStreamingTail);
 	const frozenBlocksRef = useRef(false);
 	if (isStreamingTail && !inlineTokens) frozenBlocksRef.current = true;
 	const splitDocuments = frozenBlocksRef.current && !inlineTokens;
@@ -273,21 +284,34 @@ export const MarkdownContent = memo(function MarkdownContent({
 				}
 				if (kind.type === "url") {
 					return (
-						<a
-							href={kind.url}
-							title={kind.url}
+						<UrlLinkBadge
+							url={kind.url}
 							className={LINK_BADGE_CLASS}
-							onClick={(e) => {
-								e.preventDefault();
-								onOpenUrlRef.current(kind.url);
-							}}
+							menuLabels={labelsRef.current.urlLink}
+							onOpen={(...args) => onOpenUrlRef.current(...args)}
 						>
 							<WebsiteIcon href={kind.url} />
 							<span className="truncate">{children}</span>
+						</UrlLinkBadge>
+					);
+				}
+				// 邮件地址交给宿主（系统邮件客户端），不进内置浏览器。
+				if (/^mailto:/i.test(kind.href)) {
+					return (
+						<a
+							href={kind.href}
+							title={kind.href}
+							className="text-chart-2 underline decoration-chart-2/30"
+							onClick={(e) => {
+								e.preventDefault();
+								onOpenUrlRef.current(kind.href);
+							}}
+						>
+							{children}
 						</a>
 					);
 				}
-				// mailto / fragment / unknown: never target=_blank — that opens the OS browser
+				// fragment / unknown: never target=_blank — that opens the OS browser
 				// for misclassified local paths. Keep visible but non-navigating.
 				return (
 					<span className="text-chart-2 underline decoration-chart-2/30" title={kind.href || undefined}>
@@ -296,6 +320,7 @@ export const MarkdownContent = memo(function MarkdownContent({
 				);
 			},
 			strong: ({ children }) => <strong className="font-semibold text-foreground">{children}</strong>,
+			[STREAMING_FADE_TAG]: StreamingFadeSpan,
 			"vetta-svg": ({ node }: { node?: HastElement }) => {
 				const source = node?.properties?.source;
 				const rich = labelsRef.current.rich ?? defaultRichContentLabels;
@@ -377,10 +402,7 @@ export const MarkdownContent = memo(function MarkdownContent({
 		[theme],
 	);
 
-	// 分段 span 一旦挂上就保留到实例卸载：结束时若把 rehype 插件撤掉，整个尾块会重建 DOM，
-	// 表现为回复结尾「卡一下」。「最新短语略暗」只挂在包裹类上，撤掉包裹类就恢复全亮，DOM 不动。
-	// 切块一旦启用就保持到实例卸载：流式结束时 `animateChunks` 要等 settle 才关，若此刻把
-	// 已冻结块并回单一文档，已上屏的节点会整段重挂并再包成 `.streaming-chunk` 重放淡入。
+	// 切块一旦启用就保持到实例卸载：流式结束时若把已冻结块并回单一文档，已上屏的节点会整段重挂。
 	// 稳定块只按已闭合的顶层围栏切分，分块与整篇渲染结果一致，因此结束后不需要再合并。
 	const split = useMemo(
 		() => renderText === displayText ? candidateSplit : splitDocuments ? splitStableMarkdownBlocks(renderText) : null,
@@ -391,11 +413,10 @@ export const MarkdownContent = memo(function MarkdownContent({
 	const showTail = !split || tail.length > 0 || committed.length === 0;
 
 	return (
-		<MarkdownHostProvider host={host}><div className={cn("markdown-body break-words", animateChunks && "markdown-streaming-tail", className)}>
+		<MarkdownHostProvider host={host}><div className={cn("markdown-body break-words", className)}>
 			{committed.map((block, index) => (
 				<MarkdownDocument
 					key={`committed-${index}`}
-					animateChunks={false}
 					components={components}
 					definition={definition}
 					live={false}
@@ -405,12 +426,14 @@ export const MarkdownContent = memo(function MarkdownContent({
 			{showTail ? (
 				<MarkdownDocument
 					key="tail"
-					animateChunks={chunkedRef.current}
 					components={components}
 					definition={definition}
 					inlineTokens={inlineTokens}
 					live={isStreamingTail}
 					text={tail}
+					// 长尾块降频解析时不淡入：放出记录每次都变，会绕过降频逐次重解析。
+					reveals={renderInterval === 0 ? reveals : undefined}
+					revealOffset={renderText.length - tail.length}
 				/>
 			) : null}
 		</div></MarkdownHostProvider>

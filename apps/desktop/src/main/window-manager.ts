@@ -5,6 +5,7 @@ import { getWindowIconOverride } from "./app-icon/app-icon-service.js";
 import { setAppMonitorWindowVisible } from "./app-monitor/app-monitor-service.js";
 import { type RendererConsoleLevel, shouldPersistRendererConsoleMessage } from "./logger/renderer-console-policy.js";
 import { getAppLogger } from "./logger.js";
+import { isAppSelfNavigation } from "./main-window-navigation.js";
 import { openExternalUrl } from "./open-external.js";
 import { configureMainWindowMediaPermissions } from "./speech-input/media-permissions.js";
 import { attachUiZoom, getInitialTrafficLightPosition } from "./ui-zoom/ui-zoom-service.js";
@@ -26,9 +27,17 @@ export const iconPath: Record<string, string> = {
 	linux: join(buildDir, "icon.png"),
 };
 
-// macOS 状态栏图标：直接用彩色 PNG logo（icon.icns 在 Tray 上表现不佳）。
-// 不作为 template，故不跟随菜单栏深/浅色反相，但保留品牌色。
-export const macTrayIconPath = join(buildDir, "icon.png");
+// 彩色 PNG logo：用作原生拖拽图标等需要位图的场合。
+export const appIconPngPath = join(buildDir, "icon.png");
+
+// 托盘图标：单色线框水滴。
+// macOS 用模板图（文件名以 Template 结尾，同目录 @2x 自动加载），系统随菜单栏深浅反色。
+// Windows 按任务栏深浅二选一；Linux 仍用 iconPath.linux。
+export const trayIconPaths = {
+	macTemplate: join(buildDir, "tray", "mac", "trayTemplate.png"),
+	winLightTaskbar: join(buildDir, "tray", "win", "tray-light-taskbar.ico"),
+	winDarkTaskbar: join(buildDir, "tray", "win", "tray-dark-taskbar.ico"),
+};
 
 let mainWindow: BrowserWindow | null = null;
 
@@ -150,6 +159,18 @@ export function createWindow(): BrowserWindow {
 			windowLog.error("open external failed", { url, error });
 		});
 		return { action: "deny" };
+	});
+	const mainContents = mainWindow.webContents;
+	mainContents.on("will-navigate", (event) => {
+		const { url } = event;
+		if (isAppSelfNavigation(url, mainContents.getURL())) return;
+		event.preventDefault();
+		windowLog.warn("blocked main window navigation", { url });
+		if (/^(https?|mailto):/i.test(url)) {
+			void openExternalUrl(url).catch((error: unknown) => {
+				windowLog.error("open external failed", { url, error });
+			});
+		}
 	});
 
 	return mainWindow;

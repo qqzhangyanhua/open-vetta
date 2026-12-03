@@ -56,6 +56,13 @@ export type {
 	PluginConversationApi,
 	SendPromptResult,
 } from "./conversation.js";
+export type {
+	GenerationCallMetrics,
+	GenerationMetricsSnapshot,
+	GenerationPhase,
+	GenerationTokenUsage,
+	GenerationTurnMetrics,
+} from "./generation-metrics.js";
 
 // UI slots
 export type {
@@ -82,6 +89,7 @@ export type {
 	PluginActivityTabRetention,
 	PluginActivityTabTargetOptions,
 	PluginCaptureRegion,
+	PluginActivityPanelWidthOptions,
 	PluginOpenActivityTabOptions,
 	PluginPromptDecoration,
 	PluginInputActionContribution,
@@ -197,6 +205,8 @@ export type {
 	PluginOfficialImageGenerationSettings,
 	PluginOfficialImageGenerationSettingsUpdate,
 	PluginOfficialDownloadItem,
+	PluginOfficialStorageScan,
+	PluginOfficialStorageCleanResult,
 	PluginOfficialUpdaterState,
 	PluginOfficialWebhookKind,
 	PluginOfficialWebhookEndpoint,
@@ -459,6 +469,7 @@ export {
 	useTranslation,
 	useActiveConversation,
 	useConversationMessages,
+	useGenerationMetrics,
 	usePromptAttachment,
 	useSidebarState,
 } from "./hooks.js";

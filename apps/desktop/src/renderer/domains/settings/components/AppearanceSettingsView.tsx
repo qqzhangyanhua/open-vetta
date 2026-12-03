@@ -16,10 +16,9 @@ import { SettingsAiAssist } from "../ai-assist";
 import themeLock from "../assets/theme-lock.webp";
 import { SETTINGS_SECTION } from "../registry";
 import { MotionSelect, SettingHeading, SettingRow, SettingSection } from "@vetta-org/theme-ui/settings";
-import type { AppIconId } from "@/shared/app-icon";
+import { AppIconPicker } from "./AppIconPicker";
 import { ChatAppearanceSettings } from "./ChatAppearanceSettings";
 import type {
-	AppearanceAppIconOption,
 	AppearanceOrnamentOption,
 	AppearanceLanguageOption,
 	AppearanceModeOption,
@@ -321,97 +320,6 @@ const UiThemeCard = memo(function UiThemeCard({
 	);
 });
 
-/** 超椭圆（n=5）轮廓，与系统应用图标的形状一致；用 clip-path 裁，图片本身是满铺方形。 */
-const SQUIRCLE_CLIP = `polygon(${Array.from({ length: 72 }, (_, i) => {
-	const t = (i / 72) * Math.PI * 2;
-	const c = Math.cos(t);
-	const s = Math.sin(t);
-	const x = 50 + 50 * Math.sign(c) * Math.abs(c) ** (2 / 5);
-	const y = 50 + 50 * Math.sign(s) * Math.abs(s) ** (2 / 5);
-	return `${x.toFixed(2)}% ${y.toFixed(2)}%`;
-}).join(",")})`;
-
-function SquircleIcon({ className, src }: { className?: string; src: string }): JSX.Element {
-	return (
-		<img
-			alt=""
-			className={cn("pointer-events-none select-none object-cover", className)}
-			draggable={false}
-			src={src}
-			style={{ clipPath: SQUIRCLE_CLIP }}
-		/>
-	);
-}
-
-/** 单个入口：显示当前图标与名字，点开 popover 在里面挑。无背景卡片。 */
-function AppIconPicker({
-	onSelect,
-	options,
-}: {
-	onSelect: (id: AppIconId) => void;
-	options: AppearanceAppIconOption[];
-}): JSX.Element | null {
-	const [open, setOpen] = useState(false);
-	const current = options.find((option) => option.active) ?? options[0];
-	if (!current) return null;
-	return (
-		<Popover open={open} onOpenChange={setOpen}>
-			<PopoverTrigger asChild>
-				<button
-					type="button"
-					className={cn(
-						"group flex h-10 items-center gap-2 rounded-lg px-2 text-[12px] font-medium outline-none transition-colors",
-						SELECT_TRIGGER_CLASS,
-					)}
-				>
-					<SquircleIcon src={current.preview} className="h-6 w-6 shrink-0" />
-					<span className="min-w-0 flex-1 truncate text-left text-foreground">{current.label}</span>
-					<span className="icon-[mdi--chevron-down] ml-auto h-4 w-4 shrink-0 text-muted-foreground" />
-				</button>
-			</PopoverTrigger>
-			<PopoverContent align="end" className="w-[320px] p-3">
-				<div className="grid grid-cols-4 gap-x-3 gap-y-3">
-					{options.map((option) => (
-						<button
-							key={option.id}
-							type="button"
-							title={option.label}
-							onClick={() => {
-								onSelect(option.id);
-								setOpen(false);
-							}}
-							className="group flex flex-col items-center gap-1.5 outline-none"
-						>
-							<span className="relative">
-								<SquircleIcon
-									src={option.preview}
-									className={cn(
-										"h-14 w-14 transition-transform group-hover:scale-105",
-										option.active ? "" : "opacity-90 group-hover:opacity-100",
-									)}
-								/>
-								{option.active && (
-									<span className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-primary">
-										<span className="icon-[mdi--check] h-3 w-3 text-primary-foreground" />
-									</span>
-								)}
-							</span>
-							<span
-								className={cn(
-									"text-[11px]",
-									option.active ? "font-medium text-foreground" : "text-muted-foreground",
-								)}
-							>
-								{option.label}
-							</span>
-						</button>
-					))}
-				</div>
-			</PopoverContent>
-		</Popover>
-	);
-}
-
 /**
  * 装饰件预览：一枚 1:1 的方格，装饰件居中摆着，别的什么都不画。
  *
@@ -621,7 +529,11 @@ export function AppearanceSettingsView({ model }: { model: AppearanceSettingsMod
 					</div>
 					<div id={SETTINGS_SECTION["appearance-app-icon"].id} data-setting-section-id={SETTINGS_SECTION["appearance-app-icon"].id}>
 						<SettingRow title={model.labels.sections.appIcon} border={false}>
-							<AppIconPicker options={model.appIconOptions} onSelect={model.actions.setAppIcon} />
+							<AppIconPicker
+								options={model.appIconOptions}
+								labels={{ title: model.labels.sections.appIcon, ...model.labels.appIcon }}
+								onSelect={model.actions.setAppIcon}
+							/>
 						</SettingRow>
 					</div>
 				</SettingSection>

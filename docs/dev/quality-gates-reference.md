@@ -151,6 +151,46 @@ Root tsconfig path maps must explicitly point every workspace TypeScript package
 
 （源文件没有文件头 JSDoc）
 
+### `scripts/quality/check-test-assertion-depth.mjs`
+
+断言深度棘轮：`toHaveBeenCalled*` 只许降，不许升。
+
+为什么要管这一条：`expect(fn).toHaveBeenCalled()` 只证明「我调用了它」，
+不证明「用户目标成立」。它对实现细节上锁，重构时要么挂、要么被无脑刷新。
+但它是**成本最低的绿灯**——在红灯压力和上下文将满时，Agent 会稳定地选它。
+
+实测存量（2026-11-18）：2,858 次 / 620 个文件 / 占全部断言 10.4%。
+这个数字不完美（`expect(fetch).not.toHaveBeenCalled()` 其实是强断言），
+但作为**趋势盯防**足够：只要求它不涨。
+
+维护方式与 baselines/coding-agent-rewrite.json 一致：
+  - 删条目 = 该文件已清理干净（值得庆祝）
+  - 加条目或调高数值 = 必须说明理由
+  - 新增测试文件默认上限 0
+
+### `scripts/quality/check-test-assertion-depth.test.mjs`
+
+（源文件没有文件头 JSDoc）
+
+### `scripts/quality/check-test-hygiene.mjs`
+
+Keep the test suite from decaying into a green illusion.
+
+四类退化都会让红灯消失而不验证任何行为，成本却只有 1 行：
+  1. `it.skip` / `it.todo`        —— 直接关掉
+  2. `toMatchSnapshot`            —— 自动生成、永远绿、无人阅读
+  3. `it.only`                    —— 静默让其余用例不跑
+  4. 空用例体 `it("x", () => {})` —— 满足「存在测试」却零断言
+
+当前存量：0 快照、0 only、2 skip（均在 live 测试文件里）。趁存量接近 0 时立法，
+否则半年后要办一次「大赦」，门禁的公信力就没了。
+
+配套的断言深度治理见 check-test-assertion-depth.mjs。
+
+### `scripts/quality/check-test-hygiene.test.mjs`
+
+（源文件没有文件头 JSDoc）
+
 ### `scripts/quality/check-turbo-config.mjs`
 
 Validate the repository's Turborepo cache-safety and entry-point contracts.

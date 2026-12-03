@@ -34,7 +34,7 @@ import {
 } from "@vetta/coding-agent/session-extensions";
 import type { SessionEvent, SessionExecutionMode, SettingsPatch } from "@vetta/runtime-core";
 import { sessionExtensionObservation } from "@vetta/runtime-core/session-extensions";
-import { assertProjectSupportsExecutionMode } from "@vetta/runtime-desktop";
+import { assertProjectSupportsExecutionMode, isUnavailableModel } from "@vetta/runtime-desktop";
 import { isMcpJsonValue, type McpJsonObject } from "@vetta/runtime-mcp";
 import { BrowserWindow, ipcMain, type WebContents } from "electron";
 import type { DesktopMcpAppResourceRead, DesktopMcpAppToolCall } from "../../shared/mcp-app.js";
@@ -441,7 +441,12 @@ export function registerSessionIpc(webContents: WebContents): () => void {
 	const mcpElicitationMap = new Map<string, (result: DesktopMcpElicitationResponse) => void>();
 	const sandboxGrantMap = new Map<string, (decision: CodingAgentSandboxAuthorizationDecision) => void>();
 	const pluginToolMap = new Map<string, (result: unknown) => void>();
-	const pluginToolRendererHost = new PluginToolRendererHostLifecycle();
+	const pluginToolRendererHost = new PluginToolRendererHostLifecycle({
+		// 插件工具干活期间主窗口不节流，窗口在后台（切到别的应用、最小化）也照常推进。
+		onBusyChange: (busy) => {
+			if (!webContents.isDestroyed()) webContents.setBackgroundThrottling(!busy);
+		},
+	});
 	const pluginHookMap = new Map<string, (result: unknown) => void>();
 	const pluginContinuationMap = new Map<string, (result: unknown) => void>();
 	const pluginSystemPromptMap = new Map<string, (result: unknown) => void>();
@@ -1189,6 +1194,8 @@ export function registerSessionIpc(webContents: WebContents): () => void {
 		);
 		return {
 			...state,
+			// 没有模型时恢复的旧会话挂的是占位模型:不交给界面,免得模型选择器把它当成一个可选的模型显示。
+			model: isUnavailableModel(state.model) ? undefined : state.model,
 			scenario: productState.scenario,
 			...(productState.agentMode !== undefined ? { agentMode: productState.agentMode } : {}),
 		};

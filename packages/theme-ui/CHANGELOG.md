@@ -4,6 +4,29 @@ All notable changes to `@vetta-org/theme-ui` are documented in this file.
 
 ## [Unreleased]
 
+## [0.2.1] — 2026-12-03
+
+- `./plugin-ui` 新增 `StageDialogContent`（及 `StageDialogContentProps` 类型）：宿主「制作小票」「应用图标」同款的全屏舞台浮层开放给插件，外层搭配 `@vetta-org/ui` 的 `Dialog` 使用。运行时随 Desktop 0.6.39 起提供。
+- `StageDialogContent` 的 `children` 改为可选：不传时只展示 `artwork`，不留右侧说明列。
+- `StageDialogContent` 新增可选 `closeLabel`：传入后在窗口右上角显示圆形关闭按钮（已避开 Windows 窗口控制按钮），文字用作提示与读屏名称；不传时不显示。
+- `SegmentedControl` 换外观：去掉灰色底槽与描边，各项平铺，选中项垫一枚圆角胶囊（`secondary` 底色），计数改为小胶囊。API 不变，单项高度为 28px。
+- `ResizeHandle` 新增 `onReset`（双击把手触发），`ActivityPanelRoot` 新增 `onResizeReset` 并接到面板分隔条上：宿主据此实现「双击分隔条恢复默认宽度」。两者都是可选的，不传时行为不变。
+
+## [0.2.0] — 2026-11-27
+
+> 升到 0.2.0：下面「Removed」里的导出已删除，依赖改为 `@vetta-org/ui` `^0.1.2`、`@vetta-org/theme-sdk` `^0.2.0`。
+
+### Removed
+
+- 成就功能下线：`./plugin-ui` 与 `./settings` 删去 `AchievementCurtains`、`AchievementTitle`、`AchievementPromotionBadge3D`、`AchievementPromotionConfetti` 及成就设置、晋升弹窗、导航按钮等视图和相应类型，同时去掉 `three`、`canvas-confetti` 依赖。宿主从 Desktop 0.6.20 起已不提供这些组件，仍在用的插件需要删掉相关界面。
+- `./settings` 删去桌宠气泡样式选项（`PetBubbleStyleOptionView`、`PetBubbleStylePreviewView`）与快捷面板设置（`QuickPanelOptionView`、`QuickPanelSettingsSectionView`），对应功能已移除。
+
+### Added
+
+- `./plugin-ui` 新增 `SegmentedControl`（及 `SegmentedControlItem` / `SegmentedControlProps` 类型）：宿主设置页、能力页同款的分段控件开放给插件，选项可带中性计数 `count`（灰字，0 不显示），与红色未读徽标 `badge` 分开。运行时随 Desktop 0.6.21 起提供。
+
+## [0.1.2] — 2026-11-20
+
 ### Added
 
 - `./plugin-ui` 新增 `VettaKbd`（及 `VettaKbdProps` / `VettaKbdSize` / `VettaKbdKey` / `VettaKbdPlatform` 类型）：插件可以把快捷键绑定渲染成宿主同款浮雕键帽，平台符号由组件自己处理，插件不必自己维护 ⌘ / Ctrl 映射。按「只开放组件」的约定，键位解析函数（`resolveKbdKeys` / `describeKbdKeys`）仍在 `./shared`，不进插件合同。

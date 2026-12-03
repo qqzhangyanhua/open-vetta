@@ -29,6 +29,9 @@
 		"fileMissing": "File not found: {{path}}",
 		"openFile": "Open",
 		"revealInFinder": "Reveal in Finder",
+		"openLinkInVetta": "Open in Vetta",
+		"openLinkInSystemBrowser": "Open in system browser",
+		"copyLink": "Copy link",
 		"revealInExplorer": "Show in Explorer",
 		"revealInFileManager": "Show in File Manager",
 		"preview": "Preview",
@@ -76,7 +79,10 @@
 			"durationHour": "{{hr}}h {{min}}m",
 			"empty": "No background tasks",
 			"clearFinished": "Clear finished ({{count}})",
-			"stop": "Stop"
+			"stop": "Stop",
+			"statusExited": "Exited",
+			"detachedBadge": "Detached",
+			"detachedHint": "Processes still running after their command finished (process group {{processGroupId}}). They keep running when Vetta quits; come back to this conversation to stop them."
 		},
 		"mcpTasks": {
 			"statusWorking": "Working",
@@ -557,12 +563,13 @@
 		"releaseToRef": "Release to reference file"
 	},
 	"editDiff": {
-		"anchor": {
-			"badge": "Anchor edit",
+		"block": {
+			"badge": "Block edit",
 			"delete": "Delete",
 			"insertAfter": "Insert after",
 			"replace": "Replace line",
-			"replaceRange": "Replace range"
+			"replaceRange": "Replace range",
+			"unknownTarget": "No target"
 		},
 		"netChangeLabel": "Net {{net}}",
 		"newTextEmpty": "Empty replacement text",
@@ -772,6 +779,8 @@
 	"messageList": {
 		"scrollToBottom": "Scroll to bottom",
 		"userMessage": {
+			"seeScreenshots": "See the screenshots",
+			"seeAttachments": "See the attachments",
 			"expand": "Expand message",
 			"skillBadge": "Skill",
 			"settingsAssist": {
@@ -1134,6 +1143,11 @@
 		"sendMessage": "Send message",
 		"stopGenerating": "Stop generating"
 	},
+	"sessionOpenFailed": {
+		"title": "Couldn't open the conversation",
+		"noModel": "No model is available. Add a model provider in Settings, or connect Vetta in Magpie.",
+		"openModelSettings": "Set up models"
+	},
 	"session": {
 		"emptyMessageLabel": "(image)"
 	},
@@ -1341,5 +1355,27 @@
 		"actionCreate": "Create page",
 		"actionUpdate": "Update page",
 		"originalLocation": "Original: {{path}}"
+	},
+	"browserCapture": {
+		"save": "Save annotation",
+		"select": "Select and capture",
+		"restartRequired": "Screenshot support is not loaded. Fully restart the desktop app and try again. In development, restart Electron; refreshing the page does not update the screenshot bridge.",
+		"element": "Select element",
+		"region": "Select region",
+		"confirm": "Confirm screenshot",
+		"close": "Close",
+		"cancel": "Cancel",
+		"expand": "Expand selection",
+		"shrink": "Shrink selection",
+		"add": "Add to conversation",
+		"note": "Annotation (optional)",
+		"preview": "Preview screenshot",
+		"remove": "Remove screenshot",
+		"busy": "Capturing…",
+		"failed": "Could not capture the page. Please try again.",
+		"cancelled": "Screenshot selection cancelled because the conversation or workspace changed.",
+		"budget": "These screenshots are too large to send together. Remove some and try again.",
+		"hint": "Hover to highlight, click to select, or drag with the left mouse button to draw a region. Escape cancels.",
+		"changed": "The page changed. Select the target again."
 	}
 }
