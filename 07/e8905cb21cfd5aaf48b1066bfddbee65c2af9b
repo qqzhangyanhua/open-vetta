@@ -1,0 +1,1614 @@
+.agents/skills/vetta-release/SKILL.md
+  h_4132837b09b7e7 74,112-120,128,134,142,168,175,261-268,313
+.github/release-notes/README.md
+  h_4132837b09b7e7 62,66-88,104-105
+.github/release-notes/v0.6.23.md
+  h_4132837b09b7e7 2
+.github/release-notes/v0.6.24.md
+  h_4132837b09b7e7 1-30
+.github/release-notes/v0.6.25.md
+  h_4132837b09b7e7 1-26
+.github/release-notes/v0.6.26.md
+  h_4132837b09b7e7 1-16
+.github/release-notes/v0.6.27.md
+  h_4132837b09b7e7 1-44
+.github/release-notes/v0.6.28.md
+  h_4132837b09b7e7 1-34
+.github/release-notes/v0.6.29.md
+  h_4132837b09b7e7 1-38
+.github/release-notes/v0.6.30.md
+  h_4132837b09b7e7 1-16
+.github/release-notes/v0.6.31.md
+  h_4132837b09b7e7 1-26
+.github/release-notes/v0.6.32.md
+  h_4132837b09b7e7 1-26
+.github/release-notes/v0.6.33.md
+  h_4132837b09b7e7 1-2,4,6,8-10,12,14-15,17,19,21,23,25-27,29,31-32,34,36,38
+.github/release-notes/v0.6.34.md
+  h_4132837b09b7e7 1-42
+.github/release-notes/v0.6.35.md
+  h_4132837b09b7e7 1-42
+.github/release-notes/v0.6.36.md
+  h_4132837b09b7e7 1-40
+.github/release-notes/v0.6.37.md
+  h_4132837b09b7e7 1-16
+.github/release-notes/v0.6.38.md
+  h_4132837b09b7e7 1-26
+.github/release-notes/v0.6.39.md
+  h_4132837b09b7e7 1-42
+.github/release-notes/v0.6.40.md
+  h_4132837b09b7e7 1-20
+.gitignore
+  h_4132837b09b7e7 78-80
+CONTEXT.md
+  h_4132837b09b7e7 839-845
+CONTRIBUTING.md
+  h_4132837b09b7e7 79
+QUICKSTART.md
+  h_4132837b09b7e7 17-35
+QUICKSTART.zh-CN.md
+  h_4132837b09b7e7 17-35
+README.md
+  h_4132837b09b7e7 14,27,89-243,293,348,351,355,357,369-376
+README.zh-CN.md
+  h_4132837b09b7e7 14,27,89-249,270,325,328,332,334,346-353
+apps/cli-host/src/rpc/runtime-host/cli-session-assembly.ts
+  h_4132837b09b7e7 207-209
+apps/cli-host/test/agent-runtime-selection.test.ts
+  h_4132837b09b7e7 361-422
+apps/desktop/.env.example
+  h_4132837b09b7e7 68
+apps/desktop/README.md
+  h_4132837b09b7e7 28-62
+apps/desktop/build/icon.icon/icon.json
+  h_4132837b09b7e7 7-8
+apps/desktop/build/installer.iss
+  h_4132837b09b7e7 14-18,75-76
+apps/desktop/e2e/browser-capture.integration.ts
+  h_4132837b09b7e7 1-122
+apps/desktop/e2e/smoke.e2e.ts
+  h_4132837b09b7e7 34,42-44
+apps/desktop/e2e/updater.e2e.ts
+  h_4132837b09b7e7 1-4,36,39-41,43-45,47-50,55-57,59-61,65
+apps/desktop/nix/package.nix
+  h_4132837b09b7e7 1-73
+apps/desktop/nix/sandbox-test.nix
+  h_4132837b09b7e7 1-145
+apps/desktop/nix/sandbox.sh
+  h_4132837b09b7e7 1-109
+apps/desktop/package.json
+  h_4132837b09b7e7 3,6,14,265
+apps/desktop/scripts/README.md
+  h_4132837b09b7e7 185
+apps/desktop/scripts/build-inno-installer.mjs
+  h_4132837b09b7e7 9,97-98
+apps/desktop/scripts/build-resource-filters.mjs
+  h_4132837b09b7e7 7,16
+apps/desktop/scripts/build-resource-filters.node-test.mjs
+  h_4132837b09b7e7 6,17
+apps/desktop/scripts/desktop-build-environment.mjs
+  h_4132837b09b7e7 21-25,27-35,62,74,170-173,235
+apps/desktop/scripts/desktop-build-environment.test.mjs
+  h_4132837b09b7e7 63,69,137-147
+apps/desktop/scripts/prepare-pack.js
+  h_4132837b09b7e7 66,289,837
+apps/desktop/scripts/renderer-dev-syntax.node-test.mjs
+  h_4132837b09b7e7 1-12
+apps/desktop/scripts/verify-linux-packages.mjs
+  h_4132837b09b7e7 11-16,63-64
+apps/desktop/scripts/verify-linux-packages.node-test.mjs
+  h_4132837b09b7e7 18-19,21-23,26,29,31,34-36,40-42,47-64
+apps/desktop/scripts/verify-windows-packages.mjs
+  h_4132837b09b7e7 8,65-69,112-113
+apps/desktop/scripts/windows-executable-branding.mjs
+  h_4132837b09b7e7 1-44
+apps/desktop/scripts/windows-executable-branding.node-test.mjs
+  h_4132837b09b7e7 1-43
+apps/desktop/scripts/windows-version-layout.mjs
+  h_4132837b09b7e7 79-101,109
+apps/desktop/scripts/windows-version-layout.node-test.mjs
+  h_4132837b09b7e7 6,24-48
+apps/desktop/src/main/abilities/open-marketplace/marketplace-download-stats.test.ts
+  h_4132837b09b7e7 1-86
+apps/desktop/src/main/abilities/open-marketplace/marketplace-download-stats.ts
+  h_4132837b09b7e7 1-20,23-25,28-39,42-44,47-103
+apps/desktop/src/main/abilities/open-marketplace/open-marketplace-manager.test.ts
+  h_4132837b09b7e7 110-148
+apps/desktop/src/main/abilities/open-marketplace/open-marketplace-manager.ts
+  h_4132837b09b7e7 19-23,54-67,76-77,84,218-220,267-283,290
+apps/desktop/src/main/agent-runtime/composition.ts
+  h_4132837b09b7e7 35,55,66,76,79,189,256-257,259,297-298,345-347
+apps/desktop/src/main/agent-runtime/desktop-runtime-host.test.ts
+  h_4132837b09b7e7 1-60
+apps/desktop/src/main/agent-runtime/desktop-runtime-host.ts
+  h_4132837b09b7e7 1-10,12-22,25-33,36-67
+apps/desktop/src/main/agent-runtime/runtime-host-contract.test.ts
+  h_4132837b09b7e7 1,3,9,17,20-27,57,60-115,619-620
+apps/desktop/src/main/agent-teams/agent-team-file-repository.test.ts
+  h_4132837b09b7e7 283-299
+apps/desktop/src/main/agent-teams/agent-team-file-repository.ts
+  h_4132837b09b7e7 93-103
+apps/desktop/src/main/agent-teams/plugin-agent-preset-reconcile.test.ts
+  h_4132837b09b7e7 2,354-415
+apps/desktop/src/main/agent-teams/plugin-agent-preset-reconcile.ts
+  h_4132837b09b7e7 173-183,186,191,231-232,236-239,241-261,380,382-384
+apps/desktop/src/main/agent-teams/team-session-concurrency.test.ts
+  h_4132837b09b7e7 2282-2315
+apps/desktop/src/main/agent-teams/team-session-service.ts
+  h_4132837b09b7e7 368-372,375-376
+apps/desktop/src/main/browser-capture/capture-service.test.ts
+  h_4132837b09b7e7 1-31
+apps/desktop/src/main/browser-capture/capture-service.ts
+  h_4132837b09b7e7 1-118
+apps/desktop/src/main/capabilities/domain-providers.ts
+  h_4132837b09b7e7 18,23,39,57,64-68,462-482,719
+apps/desktop/src/main/capabilities/integrations/plugin/adapter.ts
+  h_4132837b09b7e7 20,64,244
+apps/desktop/src/main/capabilities/integrations/plugin/domain/storage-usage.ts
+  h_4132837b09b7e7 1-26
+apps/desktop/src/main/capabilities/integrations/plugin/grants.ts
+  h_4132837b09b7e7 21,233-235
+apps/desktop/src/main/capabilities/integrations/plugin/test/community-plugin.test.ts
+  h_4132837b09b7e7 146-148
+apps/desktop/src/main/capabilities/integrations/plugin/test/helpers/capability-outputs.ts
+  h_4132837b09b7e7 19,372-378
+apps/desktop/src/main/capabilities/integrations/plugin/test/official-domain.test.ts
+  h_4132837b09b7e7 16,46,150-156
+apps/desktop/src/main/config/desktop-config-store.test.ts
+  h_4132837b09b7e7 91-102
+apps/desktop/src/main/config/desktop-config-store.ts
+  h_4132837b09b7e7 55-56,210-215,387
+apps/desktop/src/main/conversations/prompt-request-schema.test.ts
+  h_4132837b09b7e7 2,8-29
+apps/desktop/src/main/conversations/prompt-request-schema.ts
+  h_4132837b09b7e7 5,45-64,72,82-91
+apps/desktop/src/main/current-release-note.test.ts
+  h_4132837b09b7e7 103-134
+apps/desktop/src/main/current-release-note.ts
+  h_4132837b09b7e7 2,8-36,55-61
+apps/desktop/src/main/diagnostics-bundle.ts
+  h_4132837b09b7e7 28,33-37
+apps/desktop/src/main/ipc/browser-capture.ts
+  h_4132837b09b7e7 1-17
+apps/desktop/src/main/ipc/diagnostics.test.ts
+  h_4132837b09b7e7 1-69
+apps/desktop/src/main/ipc/diagnostics.ts
+  h_4132837b09b7e7 1-4,14-53,57-77
+apps/desktop/src/main/ipc/fs.ts
+  h_4132837b09b7e7 46,520-523
+apps/desktop/src/main/ipc/index.ts
+  h_4132837b09b7e7 12,44,47,54,78,80,111,135,137,161,185,187
+apps/desktop/src/main/ipc/onboarding.ts
+  h_4132837b09b7e7 12,48
+apps/desktop/src/main/ipc/plugin-capabilities.ts
+  h_4132837b09b7e7 629-637
+apps/desktop/src/main/ipc/session.ts
+  h_4132837b09b7e7 37,444-449,1197-1198
+apps/desktop/src/main/ipc/settings.ts
+  h_4132837b09b7e7 4-5,73-77,81,84
+apps/desktop/src/main/ipc/spaces.test.ts
+  h_4132837b09b7e7 1-27
+apps/desktop/src/main/ipc/spaces.ts
+  h_4132837b09b7e7 1-3,9-18,21-34
+apps/desktop/src/main/ipc/storage.ts
+  h_4132837b09b7e7 1-27
+apps/desktop/src/main/main-window-navigation.test.ts
+  h_4132837b09b7e7 1-32
+apps/desktop/src/main/main-window-navigation.ts
+  h_4132837b09b7e7 1-18
+apps/desktop/src/main/main.ts
+  h_4132837b09b7e7 106,313-314,629-633
+apps/desktop/src/main/models/magpie-handover.test.ts
+  h_4132837b09b7e7 1-30
+apps/desktop/src/main/models/magpie-handover.ts
+  h_4132837b09b7e7 1-34
+apps/desktop/src/main/models/magpie-legacy-preset.test.ts
+  h_4132837b09b7e7 1-82
+apps/desktop/src/main/models/magpie-legacy-preset.ts
+  h_4132837b09b7e7 1-40
+apps/desktop/src/main/models/model-settings-host.ts
+  h_4132837b09b7e7 7,10,14,17,31-34,57-72
+apps/desktop/src/main/models/model-settings-service.test.ts
+  h_4132837b09b7e7 369-436
+apps/desktop/src/main/models/model-settings-service.ts
+  h_4132837b09b7e7 31-35,76,91-101,113,284-296,479,558,621-628
+apps/desktop/src/main/models/models-config-watcher.test.ts
+  h_4132837b09b7e7 1-67
+apps/desktop/src/main/models/models-config-watcher.ts
+  h_4132837b09b7e7 1-3,5-6,8-15,18-25,28-37,39-46,48-49,51-63,66-79,82-88
+apps/desktop/src/main/models/presets/catalog.ts
+  h_4132837b09b7e7 13-19,68-69,71,78-87,120,127,132-136
+apps/desktop/src/main/models/presets/fetch.test.ts
+  h_4132837b09b7e7 183,185
+apps/desktop/src/main/models/presets/sync.test.ts
+  h_4132837b09b7e7 8-13,34,45,89-113
+apps/desktop/src/main/models/presets/sync.ts
+  h_4132837b09b7e7 5,32-33,70,77,82,214
+apps/desktop/src/main/notifications/dock-attention-badge.test.ts
+  h_4132837b09b7e7 75-91
+apps/desktop/src/main/notifications/dock-attention-badge.ts
+  h_4132837b09b7e7 64-72
+apps/desktop/src/main/notifications/index.ts
+  h_4132837b09b7e7 6,8,30-33,40
+apps/desktop/src/main/notifications/notification-service.ts
+  h_4132837b09b7e7 15-16,111-114
+apps/desktop/src/main/plugins/offscreen-capture-deadline.test.ts
+  h_4132837b09b7e7 16
+apps/desktop/src/main/plugins/offscreen-capture-painting.test.ts
+  h_4132837b09b7e7 8,18
+apps/desktop/src/main/plugins/offscreen-capture-pixel-ratio.test.ts
+  h_4132837b09b7e7 1-142
+apps/desktop/src/main/plugins/plugin-api-version.ts
+  h_4132837b09b7e7 14-19,24
+apps/desktop/src/main/plugins/plugin-protocol.ts
+  h_4132837b09b7e7 112,148
+apps/desktop/src/main/plugins/plugin-tool-renderer-host-lifecycle.test.ts
+  h_4132837b09b7e7 46-103
+apps/desktop/src/main/plugins/plugin-tool-renderer-host-lifecycle.ts
+  h_4132837b09b7e7 9-19,27-29,52-55,58-61,65-71,89-90
+apps/desktop/src/main/release-notes-markdown.test.ts
+  h_4132837b09b7e7 28-43
+apps/desktop/src/main/release-notes-markdown.ts
+  h_4132837b09b7e7 29-32,66-73
+apps/desktop/src/main/sandbox/binary-resolver.ts
+  h_4132837b09b7e7 2,5-10
+apps/desktop/src/main/sandbox/capability.ts
+  h_4132837b09b7e7 6-7,130,135,480-482
+apps/desktop/src/main/shortcuts/shortcut-service.test.ts
+  h_4132837b09b7e7 67-84
+apps/desktop/src/main/shortcuts/shortcut-service.ts
+  h_4132837b09b7e7 6,42,64
+apps/desktop/src/main/spaces/sibling-projects-instance.ts
+  h_4132837b09b7e7 1-6,8-9,11,13-25,28-46,49-59
+apps/desktop/src/main/spaces/sibling-projects-service.test.ts
+  h_4132837b09b7e7 1-317
+apps/desktop/src/main/spaces/sibling-projects-service.ts
+  h_4132837b09b7e7 1-110
+apps/desktop/src/main/spaces/sibling-projects.test.ts
+  h_4132837b09b7e7 1-330
+apps/desktop/src/main/spaces/sibling-projects.ts
+  h_4132837b09b7e7 1-290
+apps/desktop/src/main/spaces/space-store-instance.test.ts
+  h_4132837b09b7e7 1-58
+apps/desktop/src/main/spaces/space-store-instance.ts
+  h_4132837b09b7e7 1-83
+apps/desktop/src/main/spaces/space-store.test.ts
+  h_4132837b09b7e7 1-302
+apps/desktop/src/main/spaces/space-store.ts
+  h_4132837b09b7e7 1-263
+apps/desktop/src/main/storage-scan-worker.ts
+  h_4132837b09b7e7 1-5
+apps/desktop/src/main/storage/host.ts
+  h_4132837b09b7e7 1-30
+apps/desktop/src/main/storage/process-usage.ts
+  h_4132837b09b7e7 1-52
+apps/desktop/src/main/storage/storage-cleaner.ts
+  h_4132837b09b7e7 1-226
+apps/desktop/src/main/storage/storage-rules.ts
+  h_4132837b09b7e7 1-43
+apps/desktop/src/main/storage/storage-scanner.ts
+  h_4132837b09b7e7 1-386
+apps/desktop/src/main/storage/storage-service.test.ts
+  h_4132837b09b7e7 1-326
+apps/desktop/src/main/storage/storage-service.ts
+  h_4132837b09b7e7 1-186
+apps/desktop/src/main/tray-manager.ts
+  h_4132837b09b7e7 1-2,5,81-105,108-115,118,121-131,147-154
+apps/desktop/src/main/updater-engine.test.ts
+  h_4132837b09b7e7 204-257
+apps/desktop/src/main/updater-engine.ts
+  h_4132837b09b7e7 6-10,17,19-20,101-114,132,175-176
+apps/desktop/src/main/updater-service.test.ts
+  h_4132837b09b7e7 103,117-141,144,174,189,217,251,270,285,305,324,358,381,398-402,404,406-408,410-411
+apps/desktop/src/main/updater-service.ts
+  h_4132837b09b7e7 4,68,75,96,114,124,137,149,165,175,177,187,286,310
+apps/desktop/src/main/updater.ts
+  h_4132837b09b7e7 20,133-134
+apps/desktop/src/main/window-manager.ts
+  h_4132837b09b7e7 8,30-40,163-174
+apps/desktop/src/main/windows-taskbar-identity.test.ts
+  h_4132837b09b7e7 1-99
+apps/desktop/src/main/windows-taskbar-identity.ts
+  h_4132837b09b7e7 1-152
+apps/desktop/src/preload/api-types/abilities.ts
+  h_4132837b09b7e7 204-205
+apps/desktop/src/preload/api-types/config.ts
+  h_4132837b09b7e7 74-75
+apps/desktop/src/preload/api-types/diagnostics.ts
+  h_4132837b09b7e7 1-3,6-10,12
+apps/desktop/src/preload/api-types/models.ts
+  h_4132837b09b7e7 17-21,100-101,150-155
+apps/desktop/src/preload/api-types/notification.ts
+  h_4132837b09b7e7 28-29
+apps/desktop/src/preload/api-types/plugins.ts
+  h_4132837b09b7e7 59-60,600-605,729,1127-1128
+apps/desktop/src/preload/api-types/project.ts
+  h_4132837b09b7e7 1,98-103
+apps/desktop/src/preload/api-types/storage.ts
+  h_4132837b09b7e7 1-14
+apps/desktop/src/preload/api-types/updater.ts
+  h_4132837b09b7e7 6,9-10
+apps/desktop/src/preload/api.ts
+  h_4132837b09b7e7 1,38,85,100,140
+apps/desktop/src/preload/apis/browser-capture.ts
+  h_4132837b09b7e7 1-12
+apps/desktop/src/preload/apis/notification.ts
+  h_4132837b09b7e7 11,21
+apps/desktop/src/preload/apis/plugins.ts
+  h_4132837b09b7e7 236-241
+apps/desktop/src/preload/apis/project.ts
+  h_4132837b09b7e7 2,4,36-38
+apps/desktop/src/preload/apis/storage.ts
+  h_4132837b09b7e7 4,6-10
+apps/desktop/src/preload/apis/system.ts
+  h_4132837b09b7e7 206,297
+apps/desktop/src/preload/index.ts
+  h_4132837b09b7e7 11,17,31,47,71
+apps/desktop/src/renderer/domains/abilities/components/AbilityCard.operation.test.tsx
+  h_4132837b09b7e7 57-65
+apps/desktop/src/renderer/domains/abilities/components/AbilityCard.tsx
+  h_4132837b09b7e7 15,170
+apps/desktop/src/renderer/domains/abilities/components/AbilityDownloadCount.tsx
+  h_4132837b09b7e7 1-18
+apps/desktop/src/renderer/domains/abilities/components/detail/AbilityDetailHeader.tsx
+  h_4132837b09b7e7 111-112
+apps/desktop/src/renderer/domains/abilities/lib/ability-catalog-query.test.ts
+  h_4132837b09b7e7 290-299
+apps/desktop/src/renderer/domains/abilities/lib/ability-catalog-query.ts
+  h_4132837b09b7e7 27-31,34-35
+apps/desktop/src/renderer/domains/abilities/lib/merge-ability-catalogs.test.ts
+  h_4132837b09b7e7 96-102
+apps/desktop/src/renderer/domains/abilities/lib/merge-ability-catalogs.ts
+  h_4132837b09b7e7 34
+apps/desktop/src/renderer/domains/abilities/lib/plugin-permission-labels.ts
+  h_4132837b09b7e7 28,280-285
+apps/desktop/src/renderer/domains/activity-panel/components/ActivityPanel.plugin-tabs.test.tsx
+  h_4132837b09b7e7 3,11,77-95
+apps/desktop/src/renderer/domains/activity-panel/components/ActivityPanel.tsx
+  h_4132837b09b7e7 78,82,84,87
+apps/desktop/src/renderer/domains/activity-panel/components/BrowserPanel.tsx
+  h_4132837b09b7e7 1,3-8,18-81
+apps/desktop/src/renderer/domains/activity-panel/components/BrowserPanelView.test.tsx
+  h_4132837b09b7e7 54-73
+apps/desktop/src/renderer/domains/activity-panel/components/BrowserSelectionView.test.tsx
+  h_4132837b09b7e7 1-157
+apps/desktop/src/renderer/domains/activity-panel/components/activity-panel/ActivityPanelView.tsx
+  h_4132837b09b7e7 96
+apps/desktop/src/renderer/domains/activity-panel/components/activity-panel/ActivityTabSurface.test.ts
+  h_4132837b09b7e7 34
+apps/desktop/src/renderer/domains/activity-panel/components/activity-panel/types.ts
+  h_4132837b09b7e7 61-62
+apps/desktop/src/renderer/domains/activity-panel/hooks/useActivityPanelModel.ts
+  h_4132837b09b7e7 18,20,27,189,192,206-207,212-213,284-289,434,452,475
+apps/desktop/src/renderer/domains/activity-panel/hooks/useActivityPanelModel.width.test.ts
+  h_4132837b09b7e7 4,146,155-196
+apps/desktop/src/renderer/domains/activity-panel/hooks/useBackgroundTasksTabPanelModel.ts
+  h_4132837b09b7e7 20
+apps/desktop/src/renderer/domains/activity-panel/hooks/useBrowserCapture.test.tsx
+  h_4132837b09b7e7 1-397
+apps/desktop/src/renderer/domains/activity-panel/hooks/useBrowserCapture.ts
+  h_4132837b09b7e7 1-267
+apps/desktop/src/renderer/domains/activity-panel/hooks/useBrowserPanelModel.ts
+  h_4132837b09b7e7 9,27,51,237
+apps/desktop/src/renderer/domains/activity-panel/hooks/useFileTabContentModel.test.tsx
+  h_4132837b09b7e7 3,36-37
+apps/desktop/src/renderer/domains/activity-panel/hooks/useFloatingActivityTabs.test.ts
+  h_4132837b09b7e7 5,203-204
+apps/desktop/src/renderer/domains/activity-panel/services/background-task-items.test.ts
+  h_4132837b09b7e7 1-55
+apps/desktop/src/renderer/domains/activity-panel/services/background-task-items.ts
+  h_4132837b09b7e7 1-3,5-10,12-14,16,18-20,22,24-26,28,30-32,36-80
+apps/desktop/src/renderer/domains/activity-panel/services/capture-image.test.ts
+  h_4132837b09b7e7 1-48
+apps/desktop/src/renderer/domains/activity-panel/services/capture-image.ts
+  h_4132837b09b7e7 1-29
+apps/desktop/src/renderer/domains/agent-teams/components/AgentProfileSheet.tsx
+  h_4132837b09b7e7 110,116,124,137
+apps/desktop/src/renderer/domains/agent-teams/components/TeamSettingsSheet.tsx
+  h_4132837b09b7e7 144,149,161,222,231,244,253,266,309,315,370,386-387,431,473,490,492,497,539,542,546,556,561,568,584,589,617,622,644,654
+apps/desktop/src/renderer/domains/command-menu/components/CommandMenu.tsx
+  h_4132837b09b7e7 40
+apps/desktop/src/renderer/domains/command-menu/components/CommandMenuView.test.tsx
+  h_4132837b09b7e7 20,63-75,266-279
+apps/desktop/src/renderer/domains/command-menu/hooks/useCommandMenuModel.test.tsx
+  h_4132837b09b7e7 80-85,87,108,119-130,166,170,172-174,176,178
+apps/desktop/src/renderer/domains/command-menu/hooks/useCommandMenuModel.ts
+  h_4132837b09b7e7 35,102-103,182-198,468,470,552-553,604,625
+apps/desktop/src/renderer/domains/command-menu/hooks/useSwitchToPreviousSession.test.tsx
+  h_4132837b09b7e7 1-71
+apps/desktop/src/renderer/domains/command-menu/hooks/useSwitchToPreviousSession.ts
+  h_4132837b09b7e7 1-44
+apps/desktop/src/renderer/domains/command-menu/lib/open-session-result.ts
+  h_4132837b09b7e7 1-47
+apps/desktop/src/renderer/domains/command-menu/lib/previous-session.test.ts
+  h_4132837b09b7e7 1-40
+apps/desktop/src/renderer/domains/command-menu/lib/previous-session.ts
+  h_4132837b09b7e7 1-22
+apps/desktop/src/renderer/domains/command-menu/lib/trigger-indicator.test.ts
+  h_4132837b09b7e7 1-76
+apps/desktop/src/renderer/domains/command-menu/lib/trigger-indicator.ts
+  h_4132837b09b7e7 1-38
+apps/desktop/src/renderer/domains/conversation/components/blocks/MarkdownContent.stable-blocks.test.tsx
+  h_4132837b09b7e7 49,60,66
+apps/desktop/src/renderer/domains/conversation/components/blocks/MarkdownUrlLink.test.tsx
+  h_4132837b09b7e7 1-80
+apps/desktop/src/renderer/domains/conversation/components/blocks/TextBlockView.streaming.test.tsx
+  h_4132837b09b7e7 80,82-87,89-92,135,139-140,144-145
+apps/desktop/src/renderer/domains/conversation/components/blocks/tool-views/EditDiffView.test.tsx
+  h_4132837b09b7e7 1-62
+apps/desktop/src/renderer/domains/conversation/components/blocks/tool-views/EditDiffView.tsx
+  h_4132837b09b7e7 13-20,27-29,32-49,87,92-93,96-99,101-102,104,106,108-112,118,152-154
+apps/desktop/src/renderer/domains/conversation/components/input-bar/DefaultInputBarConnector.tsx
+  h_4132837b09b7e7 5,79,113,132,167,249
+apps/desktop/src/renderer/domains/conversation/components/input-bar/InputBarAttachmentPreview.tsx
+  h_4132837b09b7e7 1-2,68,71-84
+apps/desktop/src/renderer/domains/conversation/components/input-bar/InputBarToolbar.test.tsx
+  h_4132837b09b7e7 176-183
+apps/desktop/src/renderer/domains/conversation/components/input-bar/InputBarToolbar.tsx
+  h_4132837b09b7e7 181-183
+apps/desktop/src/renderer/domains/conversation/components/input-bar/editor/inputEditorHandle.ts
+  h_4132837b09b7e7 62-65,74-77
+apps/desktop/src/renderer/domains/conversation/components/input-bar/editor/plugins/PasteImagePlugin.test.tsx
+  h_4132837b09b7e7 23-24,26,49-53,66-69,72-75,146-203
+apps/desktop/src/renderer/domains/conversation/components/input-bar/editor/plugins/PasteImagePlugin.tsx
+  h_4132837b09b7e7 3-4,10,13,15,20-27,65-84,89-94
+apps/desktop/src/renderer/domains/conversation/components/input-bar/editor/plugins/clipboard-images.ts
+  h_4132837b09b7e7 39-67
+apps/desktop/src/renderer/domains/conversation/components/input-bar/useInputBarAttachmentModel.ts
+  h_4132837b09b7e7 5,7,40,79,84
+apps/desktop/src/renderer/domains/conversation/components/message-list/MessageBrowserCapture.tsx
+  h_4132837b09b7e7 1-43
+apps/desktop/src/renderer/domains/conversation/components/message-list/MessageThumbnail.tsx
+  h_4132837b09b7e7 1-36
+apps/desktop/src/renderer/domains/conversation/components/message-list/UserMessage.browser-capture.test.tsx
+  h_4132837b09b7e7 1-95
+apps/desktop/src/renderer/domains/conversation/components/message-list/UserMessage.tsx
+  h_4132837b09b7e7 16-17,75-77,80-91,104,106-108,110,112-113,115-121,126-130,132-164,185
+apps/desktop/src/renderer/domains/conversation/components/message-list/UserMessageView.runtime-readiness.test.tsx
+  h_4132837b09b7e7 151,155-188
+apps/desktop/src/renderer/domains/conversation/components/message-list/userMessageProjection.test.ts
+  h_4132837b09b7e7 4,8-34
+apps/desktop/src/renderer/domains/conversation/components/message-list/userMessageProjection.ts
+  h_4132837b09b7e7 1,42-44,60,73-77,110,116-118
+apps/desktop/src/renderer/domains/conversation/components/new-session/useNewSessionSend.test.tsx
+  h_4132837b09b7e7 144
+apps/desktop/src/renderer/domains/conversation/components/new-session/useNewSessionSend.ts
+  h_4132837b09b7e7 67-76,80-110,112-113
+apps/desktop/src/renderer/domains/conversation/connectors/team/teamChatModel.test.ts
+  h_4132837b09b7e7 9,180-208
+apps/desktop/src/renderer/domains/conversation/connectors/team/teamChatModel.ts
+  h_4132837b09b7e7 302-324
+apps/desktop/src/renderer/domains/conversation/connectors/team/useTeamChatModel.test.tsx
+  h_4132837b09b7e7 1474-1506
+apps/desktop/src/renderer/domains/conversation/connectors/team/useTeamChatModel.ts
+  h_4132837b09b7e7 49,337-338,409-410,412-415,417,821
+apps/desktop/src/renderer/domains/conversation/conversation-view/agent-message.tsx
+  h_4132837b09b7e7 433,493
+apps/desktop/src/renderer/domains/conversation/hooks/session-open-failure.test.ts
+  h_4132837b09b7e7 1-46
+apps/desktop/src/renderer/domains/conversation/hooks/session-open-failure.ts
+  h_4132837b09b7e7 1-49
+apps/desktop/src/renderer/domains/conversation/hooks/useAppInit.ts
+  h_4132837b09b7e7 14,30,63,101
+apps/desktop/src/renderer/domains/conversation/hooks/useSessionEventController.retry-progress.test.tsx
+  h_4132837b09b7e7 1-95
+apps/desktop/src/renderer/domains/conversation/hooks/useSessionEventController.ts
+  h_4132837b09b7e7 38-42,184-185,200
+apps/desktop/src/renderer/domains/conversation/hooks/useSessionManager.queue.test.ts
+  h_4132837b09b7e7 57-60,280-579,977-1216
+apps/desktop/src/renderer/domains/conversation/hooks/useSessionManager.session-switch.test.ts
+  h_4132837b09b7e7 854-950
+apps/desktop/src/renderer/domains/conversation/hooks/useSessionManager.stale-instance-send.test.ts
+  h_4132837b09b7e7 3,8,103-110,185-237
+apps/desktop/src/renderer/domains/conversation/hooks/useSessionMessageSender.ts
+  h_4132837b09b7e7 4-8,15,32,41,46,58,65,73,102-103,122,154-157,159-161,172-173,188-249,270-287,311-312,429,498-522,524,594,598-601,603-619,634-641,735,756-758,786-788,790,792
+apps/desktop/src/renderer/domains/conversation/hooks/useSessionOpener.ts
+  h_4132837b09b7e7 46,67,387-395,397,413-414
+apps/desktop/src/renderer/domains/conversation/hooks/useUserMessageActions.ts
+  h_4132837b09b7e7 1,7,34,44-48,62,70-71
+apps/desktop/src/renderer/domains/conversation/services/browser-capture-flow.test.tsx
+  h_4132837b09b7e7 1-126
+apps/desktop/src/renderer/domains/conversation/services/chat-service.ts
+  h_4132837b09b7e7 25,632,658,695-698,824-827,839,846
+apps/desktop/src/renderer/domains/conversation/services/staged-new-session-send.test.ts
+  h_4132837b09b7e7 19-32,44,99-112,137-159
+apps/desktop/src/renderer/domains/conversation/services/staged-new-session-send.ts
+  h_4132837b09b7e7 8,12,14,21,27-38,61,63,66-73,101-102,104,141,143,175,177-178,180-185,191,198,207,210-212,217,221-222
+apps/desktop/src/renderer/domains/conversation/session-conversation/SessionAgentMessage.tsx
+  h_4132837b09b7e7 25
+apps/desktop/src/renderer/domains/header-actions/ConversationHeaderActions.tsx
+  h_4132837b09b7e7 39
+apps/desktop/src/renderer/domains/header-actions/HeaderActionBarView.narrow.test.tsx
+  h_4132837b09b7e7 99-110
+apps/desktop/src/renderer/domains/header-actions/normalize.test.ts
+  h_4132837b09b7e7 70-75,109-118
+apps/desktop/src/renderer/domains/header-actions/normalize.ts
+  h_4132837b09b7e7 62-63,194,249
+apps/desktop/src/renderer/domains/plugins/runtime/plugin-activity-tab-focus.test.ts
+  h_4132837b09b7e7 1-188
+apps/desktop/src/renderer/domains/plugins/runtime/plugin-activity-tab-focus.ts
+  h_4132837b09b7e7 1-39
+apps/desktop/src/renderer/domains/plugins/runtime/plugin-activity-tab-open-width.test.ts
+  h_4132837b09b7e7 11-12,21,23,26,40-45,53,55-59,62-63,77,79-82,84-85,87,89-92,95,97-100,102-107,109-112,115,117-120,122-128,130-133,135-148
+apps/desktop/src/renderer/domains/plugins/runtime/plugin-conversation-messages.test.ts
+  h_4132837b09b7e7 1-66
+apps/desktop/src/renderer/domains/plugins/runtime/plugin-generation-metrics-permission.test.ts
+  h_4132837b09b7e7 1-51
+apps/desktop/src/renderer/domains/plugins/runtime/plugin-generation-metrics.test.ts
+  h_4132837b09b7e7 1-407
+apps/desktop/src/renderer/domains/plugins/runtime/plugin-generation-metrics.ts
+  h_4132837b09b7e7 1-483
+apps/desktop/src/renderer/domains/plugins/runtime/plugin-header-action.test.tsx
+  h_4132837b09b7e7 295-348
+apps/desktop/src/renderer/domains/plugins/runtime/plugin-host-apis.ts
+  h_4132837b09b7e7 37-42,67-92
+apps/desktop/src/renderer/domains/plugins/runtime/plugin-host-bridge.generation-metrics.test.ts
+  h_4132837b09b7e7 1-118
+apps/desktop/src/renderer/domains/plugins/runtime/plugin-host-bridge.ts
+  h_4132837b09b7e7 2,26,50,52,111-118,265,268-271,794-813,851-875,880-883,888-891,904
+apps/desktop/src/renderer/domains/plugins/runtime/plugin-log-sink.ts
+  h_4132837b09b7e7 2
+apps/desktop/src/renderer/domains/plugins/runtime/plugin-module-loader.remote-conflict.test.ts
+  h_4132837b09b7e7 1-42
+apps/desktop/src/renderer/domains/plugins/runtime/plugin-module-loader.test.ts
+  h_4132837b09b7e7 5-9,11-13,19-25,33-52,54,70-74,79,83-105
+apps/desktop/src/renderer/domains/plugins/runtime/plugin-module-loader.ts
+  h_4132837b09b7e7 81-87,89,96-97,102
+apps/desktop/src/renderer/domains/plugins/runtime/plugin-official-api.ts
+  h_4132837b09b7e7 21,35
+apps/desktop/src/renderer/domains/plugins/runtime/plugin-official-shortcuts.test.ts
+  h_4132837b09b7e7 29
+apps/desktop/src/renderer/domains/plugins/runtime/plugin-official-shortcuts.ts
+  h_4132837b09b7e7 2,12
+apps/desktop/src/renderer/domains/plugins/runtime/plugin-official-storage-usage.ts
+  h_4132837b09b7e7 1-22
+apps/desktop/src/renderer/domains/plugins/runtime/plugin-runtime-log.ts
+  h_4132837b09b7e7 1
+apps/desktop/src/renderer/domains/plugins/runtime/plugin-ui-context.ts
+  h_4132837b09b7e7 10,21-22,30,62,158-160,162-170,189-192,213-216,227,245-259,419-431,928,939,944-952,1147-1150
+apps/desktop/src/renderer/domains/project/components/ProjectContextMenu.tsx
+  h_4132837b09b7e7 3,23-24,41,57-58
+apps/desktop/src/renderer/domains/project/components/SpaceEditorDialog.test.tsx
+  h_4132837b09b7e7 8,33-43,47,80-129
+apps/desktop/src/renderer/domains/project/components/SpaceEditorDialog.tsx
+  h_4132837b09b7e7 1-8,32,37-42,48-49,65-66,77,81
+apps/desktop/src/renderer/domains/project/components/sidebar/SidebarCommandMenuTrigger.test.tsx
+  h_4132837b09b7e7 1-71
+apps/desktop/src/renderer/domains/project/components/sidebar/SidebarCommandMenuTrigger.tsx
+  h_4132837b09b7e7 1-4,8-10,12-14,23-25,27-33,38-44,56-57,69-82
+apps/desktop/src/renderer/domains/project/components/sidebar/add-project/AddProjectGitStep.tsx
+  h_4132837b09b7e7 3,19-20,28,56,60-63,69-92
+apps/desktop/src/renderer/domains/project/components/sidebar/add-project/AddProjectMenu.tsx
+  h_4132837b09b7e7 7,13
+apps/desktop/src/renderer/domains/project/components/sidebar/add-project/AddProjectMenuTrigger.tsx
+  h_4132837b09b7e7 9-10,20
+apps/desktop/src/renderer/domains/project/components/sidebar/add-project/AddProjectNameStep.tsx
+  h_4132837b09b7e7 11-17,20-30,32,39-41,49-50,61-62,64-66,68
+apps/desktop/src/renderer/domains/project/components/sidebar/add-project/AddProjectRemoteStep.tsx
+  h_4132837b09b7e7 3,5,10,12-13,21-30,32,34-36,38,40,42-73,101
+apps/desktop/src/renderer/domains/project/components/sidebar/add-project/AddProjectSplash.test.tsx
+  h_4132837b09b7e7 50,62-83,178-221,266-306
+apps/desktop/src/renderer/domains/project/components/sidebar/add-project/AddProjectSplash.tsx
+  h_4132837b09b7e7 16,19,47-49
+apps/desktop/src/renderer/domains/project/components/sidebar/add-project/types.ts
+  h_4132837b09b7e7 4-7
+apps/desktop/src/renderer/domains/project/components/sidebar/add-project/useAddProjectMenuModel.ts
+  h_4132837b09b7e7 10,22-23,144,149,169,172
+apps/desktop/src/renderer/domains/project/components/sidebar/projects/panel/DefaultConversationSection.tsx
+  h_4132837b09b7e7 3,9,16-17,23-24,50,60
+apps/desktop/src/renderer/domains/project/components/sidebar/projects/panel/DefaultSessionList.tsx
+  h_4132837b09b7e7 10,67,86
+apps/desktop/src/renderer/domains/project/components/sidebar/projects/panel/ProjectsPanel.test.tsx
+  h_4132837b09b7e7 7,11,25,31,37-38,110,112,141,265-315,384-471
+apps/desktop/src/renderer/domains/project/components/sidebar/projects/panel/ProjectsPanel.tsx
+  h_4132837b09b7e7 20,50-63,72,75,94,98,107-110,124
+apps/desktop/src/renderer/domains/project/components/sidebar/projects/panel/ProjectsPanelMenus.tsx
+  h_4132837b09b7e7 5,12-13,16,18,58-60
+apps/desktop/src/renderer/domains/project/components/sidebar/projects/panel/SessionViewMenuButton.tsx
+  h_4132837b09b7e7 1-46
+apps/desktop/src/renderer/domains/project/components/sidebar/projects/panel/types.ts
+  h_4132837b09b7e7 6,9,28-29,41
+apps/desktop/src/renderer/domains/project/components/sidebar/projects/panel/useProjectsPanelModel.ts
+  h_4132837b09b7e7 18,28,115,577-584,604-605,619
+apps/desktop/src/renderer/domains/project/hooks/sidebar-session-sort-reveal.test.tsx
+  h_4132837b09b7e7 1-97
+apps/desktop/src/renderer/domains/project/hooks/stableSessionViews.ts
+  h_4132837b09b7e7 16,48
+apps/desktop/src/renderer/domains/project/hooks/useDefaultSessionListModel.ts
+  h_4132837b09b7e7 33,37,74-75,87-88,92-93,102,139,142-149,163-165,167,171,183,190,193-202,248,292,303-307,317-318,321,326,335,339-340
+apps/desktop/src/renderer/domains/project/hooks/useFlatSidebarConversations.ts
+  h_4132837b09b7e7 1-53
+apps/desktop/src/renderer/domains/project/hooks/useProjectGroupModel.ts
+  h_4132837b09b7e7 35,117,120-127,139-141,143,147,159,166,169-178
+apps/desktop/src/renderer/domains/project/hooks/useProjects.ts
+  h_4132837b09b7e7 76,287-290,292-293,315
+apps/desktop/src/renderer/domains/project/hooks/useSidebarSessionOrder.ts
+  h_4132837b09b7e7 1-20
+apps/desktop/src/renderer/domains/project/hooks/useSidebarSessionViewMenu.ts
+  h_4132837b09b7e7 1-58
+apps/desktop/src/renderer/domains/project/services/sidebar-flat-conversations.test.ts
+  h_4132837b09b7e7 1-46
+apps/desktop/src/renderer/domains/project/services/sidebar-flat-conversations.ts
+  h_4132837b09b7e7 1-47
+apps/desktop/src/renderer/domains/project/services/sidebar-session-order.test.ts
+  h_4132837b09b7e7 5-6,36-60
+apps/desktop/src/renderer/domains/project/services/sidebar-session-order.ts
+  h_4132837b09b7e7 1-9,21,31-33,43,45,57-61
+apps/desktop/src/renderer/domains/settings/components/AppIconHoneycomb.tsx
+  h_4132837b09b7e7 1-204
+apps/desktop/src/renderer/domains/settings/components/AppIconPicker.tsx
+  h_4132837b09b7e7 1-52
+apps/desktop/src/renderer/domains/settings/components/AppearanceSettingsView.test.tsx
+  h_4132837b09b7e7 6,12,14,56,65,109-122,273-279,281-285,287-323
+apps/desktop/src/renderer/domains/settings/components/AppearanceSettingsView.tsx
+  h_4132837b09b7e7 19,532-536
+apps/desktop/src/renderer/domains/settings/components/GeneralSettingsView.tsx
+  h_4132837b09b7e7 44-45,68
+apps/desktop/src/renderer/domains/settings/components/PresetProviderModelsList.test.tsx
+  h_4132837b09b7e7 43-45
+apps/desktop/src/renderer/domains/settings/components/PresetProviderRow.test.tsx
+  h_4132837b09b7e7 1-122
+apps/desktop/src/renderer/domains/settings/components/PresetProviderRow.tsx
+  h_4132837b09b7e7 23,45,61
+apps/desktop/src/renderer/domains/settings/components/PresetProvidersSectionView.test.tsx
+  h_4132837b09b7e7 92-94,137
+apps/desktop/src/renderer/domains/settings/components/PresetProvidersSectionView.tsx
+  h_4132837b09b7e7 25,36
+apps/desktop/src/renderer/domains/settings/components/SettingsPage.tsx
+  h_4132837b09b7e7 18
+apps/desktop/src/renderer/domains/settings/components/SquircleIcon.tsx
+  h_4132837b09b7e7 1-47
+apps/desktop/src/renderer/domains/settings/components/StorageSettings.test.tsx
+  h_4132837b09b7e7 1-214
+apps/desktop/src/renderer/domains/settings/components/StorageSettings.tsx
+  h_4132837b09b7e7 1-6
+apps/desktop/src/renderer/domains/settings/components/app-icon-honeycomb.test.ts
+  h_4132837b09b7e7 1-52
+apps/desktop/src/renderer/domains/settings/components/app-icon-honeycomb.ts
+  h_4132837b09b7e7 1-80
+apps/desktop/src/renderer/domains/settings/components/prefillStorageCleanupChat.ts
+  h_4132837b09b7e7 1-21
+apps/desktop/src/renderer/domains/settings/components/settings-tab-loaders.ts
+  h_4132837b09b7e7 26
+apps/desktop/src/renderer/domains/settings/components/usage/UsageSettings.test.tsx
+  h_4132837b09b7e7 149-161
+apps/desktop/src/renderer/domains/settings/components/usage/UsageTicketDialog.tsx
+  h_4132837b09b7e7 2,73-92,94-97,99-122
+apps/desktop/src/renderer/domains/settings/components/useAppearanceSettingsModel.ts
+  h_4132837b09b7e7 21-25,28,31-33,35-40,42-44,47,49-50,132,218-238,369
+apps/desktop/src/renderer/domains/settings/components/useGeneralSettingsModel.ts
+  h_4132837b09b7e7 12-13,16,19-20,30-31,47,63-66,108-110,176,229-240,254-257,308,331
+apps/desktop/src/renderer/domains/settings/components/useModelsSettingsModel.ts
+  h_4132837b09b7e7 523-529
+apps/desktop/src/renderer/domains/settings/components/usePresetProvidersSectionModel.test.tsx
+  h_4132837b09b7e7 3,11-15,32,43-61,64,80,84,193-246
+apps/desktop/src/renderer/domains/settings/components/usePresetProvidersSectionModel.ts
+  h_4132837b09b7e7 3,33-34,84-86,105-106,129,203,205-210,215-216,267-269,285-286,299,318,330,332,537-539,549,584
+apps/desktop/src/renderer/domains/settings/components/useShortcutsSettingsModel.ts
+  h_4132837b09b7e7 2,72
+apps/desktop/src/renderer/domains/settings/components/useStorageSettingsModel.ts
+  h_4132837b09b7e7 1-386
+apps/desktop/src/renderer/domains/settings/registry.ts
+  h_4132837b09b7e7 17,56,145-147
+apps/desktop/src/renderer/main.tsx
+  h_4132837b09b7e7 10,31
+apps/desktop/src/renderer/root-layout/RootOverlayViews.tsx
+  h_4132837b09b7e7 18-19,58-59
+apps/desktop/src/renderer/root-layout/useRootLayoutModel.ts
+  h_4132837b09b7e7 14,51,323-337,502-507,543-547,558
+apps/desktop/src/renderer/shared/action-approval/manage/DomainManageApprovals.tsx
+  h_4132837b09b7e7 56,140-141
+apps/desktop/src/renderer/shared/action-approval/manage/shortcuts/shortcutsApprovalShared.ts
+  h_4132837b09b7e7 2-8
+apps/desktop/src/renderer/shared/action-approval/manage/storage/StorageCleanApproval.test.tsx
+  h_4132837b09b7e7 1-91
+apps/desktop/src/renderer/shared/action-approval/manage/storage/StorageCleanApproval.tsx
+  h_4132837b09b7e7 1-44
+apps/desktop/src/renderer/shared/action-approval/manage/storage/index.ts
+  h_4132837b09b7e7 1
+apps/desktop/src/renderer/shared/action-approval/manage/storage/useStorageCleanApprovalModel.ts
+  h_4132837b09b7e7 1-88
+apps/desktop/src/renderer/shared/components/AttachmentThumbnail.tsx
+  h_4132837b09b7e7 1-53
+apps/desktop/src/renderer/shared/components/BrowserCaptureDialog.tsx
+  h_4132837b09b7e7 1-76
+apps/desktop/src/renderer/shared/components/BrowserCaptures.test.tsx
+  h_4132837b09b7e7 1-56
+apps/desktop/src/renderer/shared/components/BrowserCaptures.tsx
+  h_4132837b09b7e7 1-72
+apps/desktop/src/renderer/shared/components/DiagnosticsExportDialog.tsx
+  h_4132837b09b7e7 1-8
+apps/desktop/src/renderer/shared/components/MagpieHandoverDialog.tsx
+  h_4132837b09b7e7 1-17
+apps/desktop/src/renderer/shared/components/UpdateChecker.test.tsx
+  h_4132837b09b7e7 4-11,28-31,41-62
+apps/desktop/src/renderer/shared/components/message-feed/useMessageFeedScrollModel.test.tsx
+  h_4132837b09b7e7 8-18,273-277,298-302,305,310-311,314-437
+apps/desktop/src/renderer/shared/components/message-feed/useMessageFeedScrollModel.ts
+  h_4132837b09b7e7 4-13,73-76,152,218,222,225-226,230-231,234-240,242-243,246,253,261,441,445-449,452,528,530
+apps/desktop/src/renderer/shared/components/ui/Toaster.test.tsx
+  h_4132837b09b7e7 1-2,5-12,14,16-26
+apps/desktop/src/renderer/shared/components/ui/Toaster.tsx
+  h_4132837b09b7e7 2,6-8
+apps/desktop/src/renderer/shared/components/useDiagnosticsExportDialogModel.test.tsx
+  h_4132837b09b7e7 1-130
+apps/desktop/src/renderer/shared/components/useDiagnosticsExportDialogModel.ts
+  h_4132837b09b7e7 1-113
+apps/desktop/src/renderer/shared/components/useMagpieHandoverDialogModel.test.tsx
+  h_4132837b09b7e7 1-102
+apps/desktop/src/renderer/shared/components/useMagpieHandoverDialogModel.ts
+  h_4132837b09b7e7 1-100
+apps/desktop/src/renderer/shared/components/useUpdateRestartDialogModel.test.tsx
+  h_4132837b09b7e7 6,15,20-21,48-49,96-123,160-187
+apps/desktop/src/renderer/shared/components/useUpdateRestartDialogModel.ts
+  h_4132837b09b7e7 2-9,18-27,40,68,72,77-84,98-112,129,138,159
+apps/desktop/src/renderer/shared/conversation/attachment-only-text.ts
+  h_4132837b09b7e7 1-10
+apps/desktop/src/renderer/shared/conversation/index.ts
+  h_4132837b09b7e7 1
+apps/desktop/src/renderer/shared/conversation/types.ts
+  h_4132837b09b7e7 4,33
+apps/desktop/src/renderer/shared/hooks/useMarkdownLabels.ts
+  h_4132837b09b7e7 2,4,10,23-29,53
+apps/desktop/src/renderer/shared/hooks/useRendererMarkdownModel.test.tsx
+  h_4132837b09b7e7 1-56
+apps/desktop/src/renderer/shared/hooks/useRendererMarkdownModel.ts
+  h_4132837b09b7e7 10,14,44,95-104,106
+apps/desktop/src/renderer/shared/hooks/useUpdateCheckerModel.ts
+  h_4132837b09b7e7 23,48-55
+apps/desktop/src/renderer/shared/hooks/useUpdaterInit.ts
+  h_4132837b09b7e7 7,40-41,44,47-48,53-67,73-82
+apps/desktop/src/renderer/shared/lib/browser-capture-input.ts
+  h_4132837b09b7e7 1-27
+apps/desktop/src/renderer/shared/lib/shortcuts.ts
+  h_4132837b09b7e7 6,8,17-23,87
+apps/desktop/src/renderer/shared/store/activity-atoms.ts
+  h_4132837b09b7e7 37,39-40,54-69,71,73-81,83-97,99,101,104,106-108,114-117,130-131,133-155,180,185-203,213-214,220,224-228,232,235,238-240,244-245,252-255,258-306,309,333-335,337-343,346
+apps/desktop/src/renderer/shared/store/activity-panel-width.test.ts
+  h_4132837b09b7e7 23,36-54,60-147,149-155,157-164,166-171,174-177,179-181,183-184,186-190,192-193,196-199,204-205,208,211,214-218,220-222,248-249,252-255,258-259,262-278
+apps/desktop/src/renderer/shared/store/atoms.ts
+  h_4132837b09b7e7 10,26
+apps/desktop/src/renderer/shared/store/background-tasks-atoms.ts
+  h_4132837b09b7e7 17-21
+apps/desktop/src/renderer/shared/store/browser-atoms.ts
+  h_4132837b09b7e7 6,12-45,69-71
+apps/desktop/src/renderer/shared/store/browser-capture-atoms.ts
+  h_4132837b09b7e7 1-5
+apps/desktop/src/renderer/shared/store/chat-atoms.ts
+  h_4132837b09b7e7 15,362,540,551-552,586-587
+apps/desktop/src/renderer/shared/store/diagnostics-export-atoms.ts
+  h_4132837b09b7e7 1-4
+apps/desktop/src/renderer/shared/store/file-preview-atoms.ts
+  h_4132837b09b7e7 6-7,101-102,105,107,109-110,115,121-124,126
+apps/desktop/src/renderer/shared/store/magpie-handover-atoms.ts
+  h_4132837b09b7e7 1-12
+apps/desktop/src/renderer/shared/store/project-atoms.ts
+  h_4132837b09b7e7 78-79,280-335
+apps/desktop/src/renderer/shared/store/session-input-draft-logic.ts
+  h_4132837b09b7e7 8,16
+apps/desktop/src/renderer/shared/store/session-input-draft.ts
+  h_4132837b09b7e7 1-2,45,86,94,125
+apps/desktop/src/renderer/shared/store/sidebar-session-view.test.ts
+  h_4132837b09b7e7 1-38
+apps/desktop/src/renderer/shared/store/space-store-sync.test.ts
+  h_4132837b09b7e7 1-365
+apps/desktop/src/renderer/shared/store/space-store-sync.ts
+  h_4132837b09b7e7 1-213
+apps/desktop/src/renderer/shared/store/spaces.test.ts
+  h_4132837b09b7e7 1-30
+apps/desktop/src/renderer/shared/store/spaces.ts
+  h_4132837b09b7e7 75,80-89,172,176-183
+apps/desktop/src/renderer/shared/store/ui-atoms.ts
+  h_4132837b09b7e7 65
+apps/desktop/src/renderer/shared/theme/themes/default.ts
+  h_4132837b09b7e7 6-8
+apps/desktop/src/renderer/styles.css
+  h_4132837b09b7e7 75-78,678-688
+apps/desktop/src/renderer/styles.live-clock.test.ts
+  h_4132837b09b7e7 24-27
+apps/desktop/src/shared/app-icon.test.ts
+  h_4132837b09b7e7 4,14-60
+apps/desktop/src/shared/app-icon.ts
+  h_4132837b09b7e7 3-32,35-37
+apps/desktop/src/shared/browser-capture.test.ts
+  h_4132837b09b7e7 1-35
+apps/desktop/src/shared/browser-capture.ts
+  h_4132837b09b7e7 1-82
+apps/desktop/src/shared/i18n/locales/en/abilities.json
+  h_4132837b09b7e7 52,403,468
+apps/desktop/src/shared/i18n/locales/en/chat.json
+  h_4132837b09b7e7 32-34,82-85,566-567,571-572,782-783,1146-1150,1358-1379
+apps/desktop/src/shared/i18n/locales/en/common.json
+  h_4132837b09b7e7 637-663,1041,1048,1095-1097,1099-1142
+apps/desktop/src/shared/i18n/locales/en/main.json
+  h_4132837b09b7e7 108,118-120
+apps/desktop/src/shared/i18n/locales/en/project.json
+  h_4132837b09b7e7 13-14,151-159,225,249,392,453-455
+apps/desktop/src/shared/i18n/locales/en/settings.json
+  h_4132837b09b7e7 1170-1173,1291,1365-1368,1370-1390,1424-1426,1451,1502-1504,1566-1642,1942-1943
+apps/desktop/src/shared/i18n/locales/zh/abilities.json
+  h_4132837b09b7e7 52,403,468
+apps/desktop/src/shared/i18n/locales/zh/chat.json
+  h_4132837b09b7e7 32-34,82-85,566-567,571-572,782-783,1146-1150,1358-1379
+apps/desktop/src/shared/i18n/locales/zh/common.json
+  h_4132837b09b7e7 637-663,1041,1048,1095-1097,1099-1142
+apps/desktop/src/shared/i18n/locales/zh/main.json
+  h_4132837b09b7e7 108,118-120
+apps/desktop/src/shared/i18n/locales/zh/project.json
+  h_4132837b09b7e7 13-14,151-159,225,249,416,477-479
+apps/desktop/src/shared/i18n/locales/zh/settings.json
+  h_4132837b09b7e7 1170-1173,1291,1365-1368,1370-1390,1424-1426,1451,1502-1504,1566-1642,1942-1943
+apps/desktop/src/shared/plugin-capability-ipc.ts
+  h_4132837b09b7e7 103-105
+apps/desktop/src/shared/release-note-header.ts
+  h_4132837b09b7e7 13-35
+apps/desktop/src/shared/shortcuts.test.ts
+  h_4132837b09b7e7 1-11
+apps/desktop/src/shared/shortcuts.ts
+  h_4132837b09b7e7 19,31-32,61-68,99-101,103,106,113,121-124,169,174,179,201,217
+apps/desktop/src/shared/spaces-ipc.ts
+  h_4132837b09b7e7 1-72
+apps/desktop/src/shared/storage.ts
+  h_4132837b09b7e7 1-106
+apps/desktop/vite.config.ts
+  h_4132837b09b7e7 67,99
+apps/desktop/vite.main.config.ts
+  h_4132837b09b7e7 65,87,112
+apps/desktop/vite.preload.config.ts
+  h_4132837b09b7e7 2,11,26
+apps/docs-site/content/docs/core/context-tools-and-permissions.mdx
+  h_4132837b09b7e7 21,27,55,68-74,91,98
+apps/docs-site/content/docs/core/overview.mdx
+  h_4132837b09b7e7 15-16,22,29-30,32,41,75
+apps/docs-site/content/docs/core/progress-results-and-recovery.mdx
+  h_4132837b09b7e7 23-28,32,84
+apps/docs-site/content/docs/core/workspaces-and-sessions.mdx
+  h_4132837b09b7e7 3,9,14-17,20-21,23-28,31,43-66,70,81-82,85-93,104-112,131-137,140-147,155,157
+apps/docs-site/content/docs/developers/architecture.mdx
+  h_4132837b09b7e7 6,9,12-13,18-19,25-40,44-58,61
+apps/docs-site/content/docs/developers/cli-and-settings.mdx
+  h_4132837b09b7e7 8-18,44-49,64-66,68,81
+apps/docs-site/content/docs/developers/overview.mdx
+  h_4132837b09b7e7 23,25-28,37-38
+apps/docs-site/content/docs/developers/rpc.mdx
+  h_4132837b09b7e7 12-13,15-16,21-22,28,56
+apps/docs-site/content/docs/developers/sdk-reference.mdx
+  h_4132837b09b7e7 6-10,16-18,20,22-23,27-28,69,76
+apps/docs-site/content/docs/developers/sdk.mdx
+  h_4132837b09b7e7 8-11
+apps/docs-site/content/docs/en/core/context-tools-and-permissions.mdx
+  h_4132837b09b7e7 3,6-10,12,14,16-29,31,33,35-99
+apps/docs-site/content/docs/en/core/overview.mdx
+  h_4132837b09b7e7 3,6-10,12-33,37-68,71,74-78
+apps/docs-site/content/docs/en/core/progress-results-and-recovery.mdx
+  h_4132837b09b7e7 3,6-10,12,14,16-30,32,34-95
+apps/docs-site/content/docs/en/core/workspaces-and-sessions.mdx
+  h_4132837b09b7e7 2-3,6-10,12,14-16,18-37,39-67,69-76,78-83,85,87-92,96-128,130-138,140-148,150,152-159
+apps/docs-site/content/docs/en/developers/architecture.mdx
+  h_4132837b09b7e7 6,9,12-13,18-19,25-40,44-58,61
+apps/docs-site/content/docs/en/developers/cli-and-settings.mdx
+  h_4132837b09b7e7 8-18,44-49,64-66,68,81
+apps/docs-site/content/docs/en/developers/overview.mdx
+  h_4132837b09b7e7 3,6-10,12,14-51
+apps/docs-site/content/docs/en/developers/rpc.mdx
+  h_4132837b09b7e7 12-13,15-16,21-22,28,56
+apps/docs-site/content/docs/en/developers/sdk-reference.mdx
+  h_4132837b09b7e7 3,6-37,41-42,48-77,79-82
+apps/docs-site/content/docs/en/developers/sdk.mdx
+  h_4132837b09b7e7 7-10
+apps/docs-site/content/docs/en/examples/index.mdx
+  h_4132837b09b7e7 42,46
+apps/docs-site/content/docs/en/examples/review-and-fix-code.mdx
+  h_4132837b09b7e7 22
+apps/docs-site/content/docs/en/examples/scheduled-project-report.mdx
+  h_4132837b09b7e7 52-59,64,69,90,96
+apps/docs-site/content/docs/en/getting-started/first-task.mdx
+  h_4132837b09b7e7 3,12,14,16-43,47-50,58,62-123,125-127,129-134
+apps/docs-site/content/docs/en/getting-started/index.mdx
+  h_4132837b09b7e7 3,9,12-19,23-33,37-54,58-67,70,73-96,100-103,106-113
+apps/docs-site/content/docs/en/getting-started/installation-and-updates.mdx
+  h_4132837b09b7e7 3,6-11,14-18,20-24,26,42,44,46,48,50,52,54-62,64,66-89
+apps/docs-site/content/docs/en/index.mdx
+  h_4132837b09b7e7 24,33,46
+apps/docs-site/content/docs/en/plugins/capabilities.mdx
+  h_4132837b09b7e7 18-19,24-28,36-37,44-46,58-83,108
+apps/docs-site/content/docs/en/plugins/extension-points.mdx
+  h_4132837b09b7e7 24-25,35,39-64,152-153
+apps/docs-site/content/docs/en/plugins/getting-started.mdx
+  h_4132837b09b7e7 118,125,130,135,153,156
+apps/docs-site/content/docs/en/plugins/logging.mdx
+  h_4132837b09b7e7 35-51
+apps/docs-site/content/docs/en/plugins/manifest-and-permissions.mdx
+  h_4132837b09b7e7 49,101,119-163,205
+apps/docs-site/content/docs/en/plugins/meta.json
+  h_4132837b09b7e7 3
+apps/docs-site/content/docs/en/plugins/overview.mdx
+  h_4132837b09b7e7 22
+apps/docs-site/content/docs/en/plugins/ui-and-hooks.mdx
+  h_4132837b09b7e7 1-132
+apps/docs-site/content/docs/en/product/abilities.mdx
+  h_4132837b09b7e7 2-3,6,9-10,13,20,29,33,35-36,38,40,46,51,56-57,62,66,68,72-74,76-86,93,95,98
+apps/docs-site/content/docs/en/product/agent-teams.mdx
+  h_4132837b09b7e7 48,50,67,69,71,79,82,84,167-168,205-206,224,233,237-238,244,248,250,259-260,303,306
+apps/docs-site/content/docs/en/product/application-environment.mdx
+  h_4132837b09b7e7 17,54-56
+apps/docs-site/content/docs/en/product/automation.mdx
+  h_4132837b09b7e7 3,32-36,40-56,62,67,70,77,83-88,93-94,96,100-112
+apps/docs-site/content/docs/en/product/batch-tasks.mdx
+  h_4132837b09b7e7 70,77,82-83,124-126
+apps/docs-site/content/docs/en/product/browser.mdx
+  h_4132837b09b7e7 3,113-146
+apps/docs-site/content/docs/en/product/claw.mdx
+  h_4132837b09b7e7 16,21,31,37,44,48-57
+apps/docs-site/content/docs/en/product/design.mdx
+  h_4132837b09b7e7 3,12,18,22,25-34,42,49,69,74-75,77,85,88,94-97,99,101-108,112,116-118,120-122,126,131,135-136,139-142,144,167-168,173,176
+apps/docs-site/content/docs/en/product/desktop-pet.mdx
+  h_4132837b09b7e7 3,10,14-16,18-26,32,34,36,40-41,43
+apps/docs-site/content/docs/en/product/im.mdx
+  h_4132837b09b7e7 2-3,6,8,10,12-21,23,25-68
+apps/docs-site/content/docs/en/product/knowledge-base.mdx
+  h_4132837b09b7e7 12-37,54
+apps/docs-site/content/docs/en/product/mcp.mdx
+  h_4132837b09b7e7 3,6,8,10,12,31-121,124-126,129,131,133-135,137-141
+apps/docs-site/content/docs/en/product/models.mdx
+  h_4132837b09b7e7 3,6,8,10,12-132
+apps/docs-site/content/docs/en/product/overview.mdx
+  h_4132837b09b7e7 3,6-36,39-65,68-117
+apps/docs-site/content/docs/en/product/remote-control.mdx
+  h_4132837b09b7e7 76-84,100-102
+apps/docs-site/content/docs/en/product/settings.mdx
+  h_4132837b09b7e7 6,12-14,16-18,20,22-23,27-29,35-41
+apps/docs-site/content/docs/en/product/webhook.mdx
+  h_4132837b09b7e7 3,6,8,10,12,14-18,20,22,24-26,28,30-31,33,35-39
+apps/docs-site/content/docs/en/reference/compatibility.mdx
+  h_4132837b09b7e7 3,6,15,20,22,24,26-29,31-47,60-61
+apps/docs-site/content/docs/en/reference/configuration-paths.mdx
+  h_4132837b09b7e7 3,14-16,18,21-24,26-28,36-37,41-43
+apps/docs-site/content/docs/en/reference/security-and-data.mdx
+  h_4132837b09b7e7 3,6,11,25-27,36,39,44,48,50-62
+apps/docs-site/content/docs/en/themes/getting-started.mdx
+  h_4132837b09b7e7 2-3,6-7,10-12,14,22,27,29-42,44-86,88,90,92-93,95-108,110-111,113-119,121-124,126-137
+apps/docs-site/content/docs/en/themes/module-reference.mdx
+  h_4132837b09b7e7 3,6,8-9,11-62,64,66-82,84-94,96,98-126,128,132-134,136-138,141
+apps/docs-site/content/docs/en/themes/overview.mdx
+  h_4132837b09b7e7 3,6,11-13,15,18-29,33-34,37,42-43
+apps/docs-site/content/docs/en/troubleshooting.mdx
+  h_4132837b09b7e7 3,8,12,19,26-28,41,51,53,61,73,81-86,88,104,109
+apps/docs-site/content/docs/examples/index.mdx
+  h_4132837b09b7e7 46
+apps/docs-site/content/docs/examples/review-and-fix-code.mdx
+  h_4132837b09b7e7 21,42,75
+apps/docs-site/content/docs/examples/scheduled-project-report.mdx
+  h_4132837b09b7e7 52-59,64,69,90,96
+apps/docs-site/content/docs/getting-started/first-task.mdx
+  h_4132837b09b7e7 3,12,25,31,36,120-121,125-128,131
+apps/docs-site/content/docs/getting-started/index.mdx
+  h_4132837b09b7e7 3,9,12,17-18,27-28,30-31,46,48-50,52,58,63-64,75-76,78-79,81-82,84-86,88-89,93-95,100,102,109-110
+apps/docs-site/content/docs/getting-started/installation-and-updates.mdx
+  h_4132837b09b7e7 3,16-24,46,48,50,71,73,88
+apps/docs-site/content/docs/index.mdx
+  h_4132837b09b7e7 24,33,46
+apps/docs-site/content/docs/plugins/capabilities.mdx
+  h_4132837b09b7e7 18-19,24-28,36-37,44-46,58-83,108
+apps/docs-site/content/docs/plugins/extension-points.mdx
+  h_4132837b09b7e7 24-25,35,39-64,152-153
+apps/docs-site/content/docs/plugins/getting-started.mdx
+  h_4132837b09b7e7 112,119,124,129,146,149
+apps/docs-site/content/docs/plugins/logging.mdx
+  h_4132837b09b7e7 31-45
+apps/docs-site/content/docs/plugins/manifest-and-permissions.mdx
+  h_4132837b09b7e7 49,101,119-163,205
+apps/docs-site/content/docs/plugins/meta.json
+  h_4132837b09b7e7 3
+apps/docs-site/content/docs/plugins/overview.mdx
+  h_4132837b09b7e7 67
+apps/docs-site/content/docs/plugins/ui-and-hooks.mdx
+  h_4132837b09b7e7 1-4,6,8,10,12-22,24,26-27,29,31-35,38-72,76-122,125,127,129-132
+apps/docs-site/content/docs/product/abilities.mdx
+  h_4132837b09b7e7 10,33,35-36,38,46,56,73-74,76,78-88
+apps/docs-site/content/docs/product/agent-teams.mdx
+  h_4132837b09b7e7 48,50,67,69,71,79,82,84,167-168,205,224,233,244,248,250,259-260,303,306
+apps/docs-site/content/docs/product/application-environment.mdx
+  h_4132837b09b7e7 56
+apps/docs-site/content/docs/product/automation.mdx
+  h_4132837b09b7e7 3,32-36,40-56,62,67,70,72,77,83-88,92-94,96,100-112
+apps/docs-site/content/docs/product/batch-tasks.mdx
+  h_4132837b09b7e7 77,82-83,124-126
+apps/docs-site/content/docs/product/browser.mdx
+  h_4132837b09b7e7 3,113-146
+apps/docs-site/content/docs/product/claw.mdx
+  h_4132837b09b7e7 16,21,31,37,44,48-57
+apps/docs-site/content/docs/product/design.mdx
+  h_4132837b09b7e7 3,12,18,22,25-34,42,49,68,73-74,76,84,87,93-96,98,100-107,111,115-117,119-121,125,130,134-135,138-139,141,166,172,175
+apps/docs-site/content/docs/product/desktop-pet.mdx
+  h_4132837b09b7e7 3,15-16,18-26,34,43,45
+apps/docs-site/content/docs/product/im.mdx
+  h_4132837b09b7e7 6,16-18,20,42,51,53,56,59-61
+apps/docs-site/content/docs/product/knowledge-base.mdx
+  h_4132837b09b7e7 15-16,37,41,43-44
+apps/docs-site/content/docs/product/mcp.mdx
+  h_4132837b09b7e7 3,6,10-12,31,33,39,44,49,59,138
+apps/docs-site/content/docs/product/models.mdx
+  h_4132837b09b7e7 3,8,10,12-13,25-26,30,34,36,41,44,46,49,51,56,64,66,80-103,116,131
+apps/docs-site/content/docs/product/overview.mdx
+  h_4132837b09b7e7 12,14,32,46,55,57-63,72,107,109-110,112-113,116
+apps/docs-site/content/docs/product/remote-control.mdx
+  h_4132837b09b7e7 76-84,100-102
+apps/docs-site/content/docs/product/settings.mdx
+  h_4132837b09b7e7 6,12-14,16-18,20,22-23,27,29,35-41
+apps/docs-site/content/docs/product/webhook.mdx
+  h_4132837b09b7e7 3,6,25,37
+apps/docs-site/content/docs/reference/compatibility.mdx
+  h_4132837b09b7e7 3,6,15,20,22,24,26-29,31-47,60-61
+apps/docs-site/content/docs/reference/configuration-paths.mdx
+  h_4132837b09b7e7 3,14-16,21-24,26-28,36-37,41-43
+apps/docs-site/content/docs/reference/security-and-data.mdx
+  h_4132837b09b7e7 3,6,11,25-27,36,39,44,48-59,62
+apps/docs-site/content/docs/themes/getting-started.mdx
+  h_4132837b09b7e7 3,6,8-12,14-27,33-34,40,47,51-55,57,62,67,81-82,88,99-100,105-107,113,121,124,126,129,131,135-136
+apps/docs-site/content/docs/themes/module-reference.mdx
+  h_4132837b09b7e7 15,42,72-73,75-76,80-81,98,101,106-108,111-113,115,117,141
+apps/docs-site/content/docs/themes/overview.mdx
+  h_4132837b09b7e7 3,11-13,15,18-29,33-34,37,42
+apps/docs-site/content/docs/troubleshooting.mdx
+  h_4132837b09b7e7 3,8,12,26,28,41-42,51,53,61,73,83-88,104,109
+apps/docs-site/docs-coverage.json
+  h_4132837b09b7e7 6-7,15,21,29-43,70,88,92-98,121,139-140,163,169
+bun.lock
+  h_4132837b09b7e7 66,196,581,1169,1180,1196-1197,1246,3671,4115,4467,4509,4531,4571,4759,5435-5436,6249-6250,6289-6290,6609-6610,7315-7318,7341-7342,7749-7750,7771,7773
+docs/adr/0120-plugin-marketplace-releases-are-versioned-artifacts.md
+  h_4132837b09b7e7 29
+docs/adr/0155-desktop-workspaces.md
+  h_4132837b09b7e7 3-4
+docs/adr/0159-sibling-project-visibility-within-workspace.md
+  h_4132837b09b7e7 1-3,5,7,9,11,13,15-20,22-30,32,34-36,38,40-42
+docs/adr/0160-workspace-store-in-vetta-home.md
+  h_4132837b09b7e7 1-42
+docs/adr/0161-browser-capture-message-context.md
+  h_4132837b09b7e7 1-23
+docs/adr/0162-adopt-processes-left-running-by-commands.md
+  h_4132837b09b7e7 1-50
+docs/adr/0163-storage-cleanup-by-scanned-candidates.md
+  h_4132837b09b7e7 1-35
+docs/capabilities/README.md
+  h_4132837b09b7e7 160,637
+docs/capabilities/catalog.json
+  h_4132837b09b7e7 13467-13910
+docs/capabilities/catalog.md
+  h_4132837b09b7e7 140-142
+docs/desktop/windows-auto-update.md
+  h_4132837b09b7e7 587-595,721-722
+docs/dev/quality-gates-reference.md
+  h_4132837b09b7e7 154-193
+docs/open-marketplace.md
+  h_4132837b09b7e7 168
+docs/plugin/README.md
+  h_4132837b09b7e7 75
+docs/plugin/conversation-and-agent.md
+  h_4132837b09b7e7 62-124,546,552-553
+docs/plugin/permissions.md
+  h_4132837b09b7e7 56
+docs/plugin/styling-and-pitfalls.md
+  h_4132837b09b7e7 184,241-242,266-296
+docs/plugin/ui-slots.md
+  h_4132837b09b7e7 445,450-451,453,456-458,746,758,871-872
+docs/release/desktop-release-runbook.md
+  h_4132837b09b7e7 141,280
+flake.lock
+  h_4132837b09b7e7 1-27
+flake.nix
+  h_4132837b09b7e7 1-21
+packages/capability-sdk/CHANGELOG.md
+  h_4132837b09b7e7 7-10
+packages/capability-sdk/src/domain-catalog.ts
+  h_4132837b09b7e7 19,41
+packages/capability-sdk/src/domain.ts
+  h_4132837b09b7e7 296-302
+packages/capability-sdk/src/domain/storage-usage.ts
+  h_4132837b09b7e7 1-97
+packages/capability-sdk/test/catalog.test.ts
+  h_4132837b09b7e7 51-52
+packages/capability-sdk/test/domain/storage-usage.test.ts
+  h_4132837b09b7e7 1-34
+packages/coding-agent/CHANGELOG.md
+  h_4132837b09b7e7 5-6
+packages/coding-agent/src/composition/contracts/session-execution-environment.ts
+  h_4132837b09b7e7 27-31
+packages/coding-agent/src/execution/background/background-work-session-extension-contract.ts
+  h_4132837b09b7e7 71-73
+packages/coding-agent/src/execution/background/notification.ts
+  h_4132837b09b7e7 6-14
+packages/coding-agent/src/execution/sandbox/tool-utils.ts
+  h_4132837b09b7e7 67-75,123-137
+packages/coding-agent/src/extensions/events/tool-event-data.ts
+  h_4132837b09b7e7 27
+packages/coding-agent/src/model-context/system-prompt-policy.ts
+  h_4132837b09b7e7 325
+packages/coding-agent/src/sessions/legacy/catalog.ts
+  h_4132837b09b7e7 114,121-122
+packages/coding-agent/test/runtime-core/background-command-notification.test.ts
+  h_4132837b09b7e7 3,37-89
+packages/coding-agent/test/runtime-core/legacy-session-format.test.ts
+  h_4132837b09b7e7 45
+packages/coding-agent/test/runtime-core/prompt-request-host-context.test.ts
+  h_4132837b09b7e7 1-46
+packages/coding-agent/test/runtime-core/sandbox-tool-registrations.test.ts
+  h_4132837b09b7e7 1,15-20,27-32,36,185-323
+packages/plugins/plugin-cli/README.md
+  h_4132837b09b7e7 54
+packages/plugins/plugin-cli/src/command.ts
+  h_4132837b09b7e7 91
+packages/plugins/plugin-cli/src/init.ts
+  h_4132837b09b7e7 296
+packages/plugins/plugin-sdk/CHANGELOG.md
+  h_4132837b09b7e7 11-39
+packages/plugins/plugin-sdk/package.json
+  h_4132837b09b7e7 3
+packages/plugins/plugin-sdk/src/capture.ts
+  h_4132837b09b7e7 40-50,56-57
+packages/plugins/plugin-sdk/src/conversation.ts
+  h_4132837b09b7e7 2,18-23,117-126
+packages/plugins/plugin-sdk/src/generation-metrics.ts
+  h_4132837b09b7e7 1-111
+packages/plugins/plugin-sdk/src/hooks.ts
+  h_4132837b09b7e7 3,61-79
+packages/plugins/plugin-sdk/src/host-bridge.ts
+  h_4132837b09b7e7 3,19-20
+packages/plugins/plugin-sdk/src/index.ts
+  h_4132837b09b7e7 59-65,92,208-209,472
+packages/plugins/plugin-sdk/src/official.ts
+  h_4132837b09b7e7 50-81,565-571
+packages/plugins/plugin-sdk/src/permissions.ts
+  h_4132837b09b7e7 22
+packages/plugins/plugin-sdk/src/ui.ts
+  h_4132837b09b7e7 277-284,388-389,391-397,400-421,804-805,808-814,1022-1024,1040-1041,1043-1053,1055
+packages/plugins/plugin-sdk/test/generation-metrics-hook.test.ts
+  h_4132837b09b7e7 1-21
+packages/plugins/plugin-sdk/test/manifest-permissions.test.ts
+  h_4132837b09b7e7 29-37
+packages/plugins/presets/content-creation/src/index.tsx
+  h_4132837b09b7e7 31-32
+packages/plugins/presets/content-creation/src/plugin/tools/assets.ts
+  h_4132837b09b7e7 6,8,66,75,84
+packages/plugins/presets/content-creation/src/plugin/tools/edit.ts
+  h_4132837b09b7e7 7,9,45,49,52
+packages/plugins/presets/content-creation/src/plugin/tools/execute.ts
+  h_4132837b09b7e7 70,72
+packages/plugins/presets/content-creation/src/plugin/tools/shared.ts
+  h_4132837b09b7e7 1-2,24-37
+packages/plugins/presets/content-creation/test/register-tools.test.ts
+  h_4132837b09b7e7 53-57,111,311-341
+packages/plugins/presets/content-creation/test/workspace-tab-width.test.tsx
+  h_4132837b09b7e7 1-38
+packages/plugins/presets/git/README.md
+  h_4132837b09b7e7 3-15
+packages/plugins/presets/git/ability.json
+  h_4132837b09b7e7 5,21-25,80-84
+packages/plugins/presets/git/locales/en.json
+  h_4132837b09b7e7 141-142,174-214
+packages/plugins/presets/git/locales/zh.json
+  h_4132837b09b7e7 141-142,174-214
+packages/plugins/presets/git/plugin.json
+  h_4132837b09b7e7 5,20
+packages/plugins/presets/git/src/components/GitPanel.tsx
+  h_4132837b09b7e7 9,17-18,20,36,38-54,110,112,115,118,122,135,144,157,159-160
+packages/plugins/presets/git/src/components/GitTurnCard.tsx
+  h_4132837b09b7e7 2-7,9-12,15-18,21,23-26,31-33,44-59,62-63,65-74,77,79,81,85-90,97-102,105-107,109-110,115-125,129,137-163,165,168-169
+packages/plugins/presets/git/src/components/PatchContent.tsx
+  h_4132837b09b7e7 1,44,48-50,55-62,66,73-80,82,96-105
+packages/plugins/presets/git/src/components/ReviewAnnotations.tsx
+  h_4132837b09b7e7 1-107
+packages/plugins/presets/git/src/components/TurnFileRow.tsx
+  h_4132837b09b7e7 1-87
+packages/plugins/presets/git/src/components/TurnReviewView.tsx
+  h_4132837b09b7e7 1-387
+packages/plugins/presets/git/src/components/icons.tsx
+  h_4132837b09b7e7 204-252
+packages/plugins/presets/git/src/components/useTurnFileActions.tsx
+  h_4132837b09b7e7 1-86
+packages/plugins/presets/git/src/components/useTurnReview.ts
+  h_4132837b09b7e7 1-12
+packages/plugins/presets/git/src/git/reviewPrompt.ts
+  h_4132837b09b7e7 1-70
+packages/plugins/presets/git/src/git/runtime.ts
+  h_4132837b09b7e7 1-9,30,36-41,66,71-73,106-119,122-124,127-131,134-135,138-141
+packages/plugins/presets/git/src/git/turnReview.ts
+  h_4132837b09b7e7 1-366
+packages/plugins/presets/git/src/git/turnReviewStore.ts
+  h_4132837b09b7e7 1-3,5-12,14,16-23,26-28,31-32,35-58,61-70,72-74,76-92,95-125
+packages/plugins/presets/git/src/git/turnSnapshot.ts
+  h_4132837b09b7e7 1-212
+packages/plugins/presets/git/src/index.tsx
+  h_4132837b09b7e7 13,23,39-42,53,58-59
+packages/plugins/presets/git/src/style.css
+  h_4132837b09b7e7 126-132
+packages/plugins/presets/git/test/reviewPrompt.test.ts
+  h_4132837b09b7e7 1-92
+packages/plugins/presets/git/test/turnReview.test.ts
+  h_4132837b09b7e7 1-256
+packages/plugins/presets/git/test/turnReviewUi.test.tsx
+  h_4132837b09b7e7 1-199
+packages/plugins/presets/image-gen/src/image-tools.test.ts
+  h_4132837b09b7e7 30,48-52,86,170-171,277
+packages/plugins/presets/image-gen/src/image-tools.ts
+  h_4132837b09b7e7 264-271,293,355
+packages/plugins/presets/remotion-renderer/src/index.ts
+  h_4132837b09b7e7 18-19
+packages/plugins/presets/remotion-renderer/src/studio/RemotionStudioPanel.tsx
+  h_4132837b09b7e7 28
+packages/plugins/presets/remotion-renderer/test/studio-tab-width.test.ts
+  h_4132837b09b7e7 1-31
+packages/plugins/presets/vetta-actions/README.md
+  h_4132837b09b7e7 8,12,23-26
+packages/plugins/presets/vetta-actions/ability.json
+  h_4132837b09b7e7 5
+packages/plugins/presets/vetta-actions/agent/skills/vetta-storage-cleanup/SKILL.md
+  h_4132837b09b7e7 1-67
+packages/plugins/presets/vetta-actions/plugin.json
+  h_4132837b09b7e7 5,12-15
+packages/plugins/presets/vetta-actions/src/action-usage.test.ts
+  h_4132837b09b7e7 20-21
+packages/plugins/presets/vetta-actions/src/action-usage.ts
+  h_4132837b09b7e7 100-105
+packages/plugins/presets/vetta-actions/src/domains/storage.test.ts
+  h_4132837b09b7e7 1-86
+packages/plugins/presets/vetta-actions/src/domains/storage.ts
+  h_4132837b09b7e7 1-141
+packages/plugins/presets/vetta-actions/src/index.ts
+  h_4132837b09b7e7 17,26
+packages/plugins/presets/vetta-actions/test/storage-cleanup-skill.test.ts
+  h_4132837b09b7e7 1,3,5-6,8-22
+packages/plugins/presets/vetta-ui-design/engine/src/main.tsx
+  h_4132837b09b7e7 24,26-27,46,62
+packages/plugins/presets/vetta-ui-design/engine/vite.config.mjs
+  h_4132837b09b7e7 66-109,118-120,211,236
+packages/plugins/presets/vetta-ui-design/locales/en.json
+  h_4132837b09b7e7 125,148,383-384
+packages/plugins/presets/vetta-ui-design/locales/zh.json
+  h_4132837b09b7e7 125,148,383-384
+packages/plugins/presets/vetta-ui-design/plugin.json
+  h_4132837b09b7e7 22
+packages/plugins/presets/vetta-ui-design/src/assets/assets-tool.ts
+  h_4132837b09b7e7 12,71,207,214-221
+packages/plugins/presets/vetta-ui-design/src/canvas/CanvasTab.tsx
+  h_4132837b09b7e7 15,26,46-51,153-154,209
+packages/plugins/presets/vetta-ui-design/src/canvas/DesignCanvas.tsx
+  h_4132837b09b7e7 16-18,65-66,157-158,1280,1296-1312,1465-1472,1492,1510-1511,1515-1518,1605-1610,1879-1880,1882,1884
+packages/plugins/presets/vetta-ui-design/src/canvas/FrameContextMenu.tsx
+  h_4132837b09b7e7 3,14-15,17,38-43,88,97-98,150-157
+packages/plugins/presets/vetta-ui-design/src/canvas/delivery-capture.ts
+  h_4132837b09b7e7 1-47
+packages/plugins/presets/vetta-ui-design/src/canvas/design-runtime.ts
+  h_4132837b09b7e7 3,14-15,53-89
+packages/plugins/presets/vetta-ui-design/src/canvas/frame-extent.ts
+  h_4132837b09b7e7 21-28
+packages/plugins/presets/vetta-ui-design/src/canvas/offscreen-raster.ts
+  h_4132837b09b7e7 59-65,329,331,403-405
+packages/plugins/presets/vetta-ui-design/src/canvas/open-canvas-tab.ts
+  h_4132837b09b7e7 4-13,15,17-18,20-27
+packages/plugins/presets/vetta-ui-design/src/cards/TemplateGalleryDialog.tsx
+  h_4132837b09b7e7 4,39-40,114,123-124
+packages/plugins/presets/vetta-ui-design/src/direction/direction-tool.ts
+  h_4132837b09b7e7 10,57,159,166-170,172-173
+packages/plugins/presets/vetta-ui-design/src/engine/engine-manager.ts
+  h_4132837b09b7e7 22,427-438,443-466,511,522,524-527,535-536
+packages/plugins/presets/vetta-ui-design/src/engine/server-holds.ts
+  h_4132837b09b7e7 1-106
+packages/plugins/presets/vetta-ui-design/src/gallery/DesignSystemGrid.tsx
+  h_4132837b09b7e7 7,34,48
+packages/plugins/presets/vetta-ui-design/src/gallery/use-demo-dwell.ts
+  h_4132837b09b7e7 1-43
+packages/plugins/presets/vetta-ui-design/src/history/history-tools.ts
+  h_4132837b09b7e7 11,17-21,53,102
+packages/plugins/presets/vetta-ui-design/src/index.tsx
+  h_4132837b09b7e7 11,25,27-28,30,81-86,109-112,140,157-159,185-186,209-210,214-217
+packages/plugins/presets/vetta-ui-design/src/materials/capture-full-frame.ts
+  h_4132837b09b7e7 62-63,128
+packages/plugins/presets/vetta-ui-design/src/materials/capture-material.ts
+  h_4132837b09b7e7 20-35,40,46-53
+packages/plugins/presets/vetta-ui-design/src/materials/copy-frame-image.ts
+  h_4132837b09b7e7 1-32
+packages/plugins/presets/vetta-ui-design/src/materials/export-tool.ts
+  h_4132837b09b7e7 14,16-24,33,83,98,112-116,118-123,146-168,170
+packages/plugins/presets/vetta-ui-design/src/tools.ts
+  h_4132837b09b7e7 49-62,95,165,289-291,299-300,302,340,359,368-376,378-379,389-390,412,424,439,446,448,458,461-462,470,487,510-524,587,593,595,597-621,624-626,629-664,666,714-716,769-774,807,869,878-887,921,959
+packages/plugins/presets/vetta-ui-design/src/turn-card/OpenCanvasTurnCard.tsx
+  h_4132837b09b7e7 1-158
+packages/plugins/presets/vetta-ui-design/src/vetd/design-session.ts
+  h_4132837b09b7e7 115-116,195-206,326,702
+packages/plugins/presets/vetta-ui-design/src/vetd/design-target.ts
+  h_4132837b09b7e7 1-203
+packages/plugins/presets/vetta-ui-design/src/vetd/design-work.ts
+  h_4132837b09b7e7 1-20
+packages/plugins/presets/vetta-ui-design/src/vetd/tool-gate.ts
+  h_4132837b09b7e7 26-30,32
+packages/plugins/presets/vetta-ui-design/test/assets-tool.test.ts
+  h_4132837b09b7e7 23,74,79-80,82
+packages/plugins/presets/vetta-ui-design/test/auto-open-canvas.test.ts
+  h_4132837b09b7e7 1-3
+packages/plugins/presets/vetta-ui-design/test/canvas-open-request.test.tsx
+  h_4132837b09b7e7 14,22,76,153-172
+packages/plugins/presets/vetta-ui-design/test/copy-frame-image.test.ts
+  h_4132837b09b7e7 1-7,9,11-72,74-132
+packages/plugins/presets/vetta-ui-design/test/create-activity-tab-target.test.ts
+  h_4132837b09b7e7 2,7,10,12,17-59,62-63,68-72,85,91-92,96-100,102,105-115,118-136,142,144,148-150
+packages/plugins/presets/vetta-ui-design/test/delivery-capture.test.ts
+  h_4132837b09b7e7 1-96
+packages/plugins/presets/vetta-ui-design/test/design-target.test.ts
+  h_4132837b09b7e7 1-202
+packages/plugins/presets/vetta-ui-design/test/direction-tool.test.ts
+  h_4132837b09b7e7 13,37-39,41,53,56
+packages/plugins/presets/vetta-ui-design/test/engine-cross-drive.test.ts
+  h_4132837b09b7e7 1-26
+packages/plugins/presets/vetta-ui-design/test/engine-recovery-ui.test.tsx
+  h_4132837b09b7e7 87-91
+packages/plugins/presets/vetta-ui-design/test/export-tool.test.ts
+  h_4132837b09b7e7 11-34,36-65,67,76,82-86,95-107,110-115,134-135,137,160,165-171,184,207,234,242,247,255-333,335-337
+packages/plugins/presets/vetta-ui-design/test/frame-context-menu.test.tsx
+  h_4132837b09b7e7 1-67
+packages/plugins/presets/vetta-ui-design/test/frame-extent.test.tsx
+  h_4132837b09b7e7 10,35-41
+packages/plugins/presets/vetta-ui-design/test/open-canvas-tab.test.ts
+  h_4132837b09b7e7 1,5-43,45-49,51,56-62,66-88
+packages/plugins/presets/vetta-ui-design/test/open-canvas-turn-card.test.tsx
+  h_4132837b09b7e7 1-217
+packages/plugins/presets/vetta-ui-design/test/screenshot-batch-tool.test.ts
+  h_4132837b09b7e7 9-10,14-20,23-68,72-111,114-124,126,173-174,215,224-226,229-291
+packages/plugins/presets/vetta-ui-design/test/server-holds.test.ts
+  h_4132837b09b7e7 1-159
+packages/plugins/presets/vetta-ui-design/test/template-gallery-dialog.test.tsx
+  h_4132837b09b7e7 4,10-23,41,87-136
+packages/plugins/presets/vetta-ui-design/test/tool-gate.test.ts
+  h_4132837b09b7e7 78,80,86-93
+packages/runtime-core/src/contracts.ts
+  h_4132837b09b7e7 366-370
+packages/runtime-core/src/index.ts
+  h_4132837b09b7e7 206
+packages/runtime-core/src/runtime-host/index.ts
+  h_4132837b09b7e7 237
+packages/runtime-core/src/runtime-host/runtime-host-session-lifecycle.ts
+  h_4132837b09b7e7 9,15-16,49-56,58-85,88-96,100-103,105,113,117-127
+packages/runtime-core/src/runtime-host/runtime-host.ts
+  h_4132837b09b7e7 166
+packages/runtime-core/src/runtime-host/types.ts
+  h_4132837b09b7e7 139-144,168-173
+packages/runtime-core/test/conversation/document-entry-persistence.test.ts
+  h_4132837b09b7e7 60-82
+packages/runtime-core/test/runtime-host/session-backend-routing.test.ts
+  h_4132837b09b7e7 43-129
+packages/runtime-desktop/src/backend-pool.test.ts
+  h_4132837b09b7e7 29,797-875,894-905
+packages/runtime-desktop/src/backend-pool.ts
+  h_4132837b09b7e7 39,86-87,116-117,166-170,175-176,180,262-263,285-288,323,508,511-512
+packages/runtime-desktop/src/coding-agent-tool-environment.ts
+  h_4132837b09b7e7 20,37-38,112-116
+packages/runtime-desktop/src/historical-session-import-backend.test.ts
+  h_4132837b09b7e7 4-11,13,15,76-161,193-210
+packages/runtime-desktop/src/historical-session-import-backend.ts
+  h_4132837b09b7e7 10,12,23-54,62-65,68-69,73-76
+packages/runtime-desktop/src/index.ts
+  h_4132837b09b7e7 20
+packages/runtime-desktop/src/unavailable-model.test.ts
+  h_4132837b09b7e7 1-54
+packages/runtime-desktop/src/unavailable-model.ts
+  h_4132837b09b7e7 1-55
+packages/runtime-node/CHANGELOG.md
+  h_4132837b09b7e7 9-12
+packages/runtime-node/src/coding/host/detached-process-group.ts
+  h_4132837b09b7e7 1-137
+packages/runtime-node/src/coding/host/detached-process-registry.ts
+  h_4132837b09b7e7 1-84
+packages/runtime-node/src/coding/host/index.ts
+  h_4132837b09b7e7 13-16
+packages/runtime-node/src/coding/host/local-command-host.ts
+  h_4132837b09b7e7 3,12,15,33-40,43-44,60,157-158,162,165,170-201,205,220,226-230,245-258
+packages/runtime-node/src/coding/host/session-command-environment.ts
+  h_4132837b09b7e7 3,19-20,47
+packages/runtime-node/src/coding/index.ts
+  h_4132837b09b7e7 71-74,80
+packages/runtime-node/src/coding/shared/background-command-executor.ts
+  h_4132837b09b7e7 200,207-217
+packages/runtime-node/src/coding/shared/background-command-host.ts
+  h_4132837b09b7e7 5-25,33-34,39-45,57-75,81
+packages/runtime-node/src/coding/shared/background-command-lifecycle.ts
+  h_4132837b09b7e7 5-6,31-32,42,44-45,81,118-223,232-233,236,266-269,371,373-375,379,383-386
+packages/runtime-node/src/coding/shared/background-command-service.ts
+  h_4132837b09b7e7 3
+packages/runtime-node/src/coding/tools/edit/block-edit.ts
+  h_4132837b09b7e7 107
+packages/runtime-node/src/coding/tools/edit/description.ts
+  h_4132837b09b7e7 8,13,21
+packages/runtime-node/src/coding/tools/edit/edit-text.ts
+  h_4132837b09b7e7 35-36,42-48,55,62,151-164,172,174-176,200-216,219-222,225-231,242
+packages/runtime-node/src/coding/tools/edit/edit-tool.ts
+  h_4132837b09b7e7 69,97,109-111,136,143-147,156-164
+packages/runtime-node/src/coding/tools/edit/schema.ts
+  h_4132837b09b7e7 32-37
+packages/runtime-node/src/conversation/file-conversation-session-services.ts
+  h_4132837b09b7e7 374
+packages/runtime-node/src/sandbox/commands/linux-bubblewrap.ts
+  h_4132837b09b7e7 1,8,57
+packages/runtime-node/src/sandbox/executables.ts
+  h_4132837b09b7e7 1-52
+packages/runtime-node/src/sandbox/index.ts
+  h_4132837b09b7e7 34-39,51,62-63
+packages/runtime-node/src/sandbox/node-sandbox-host.test.ts
+  h_4132837b09b7e7 1,3,6,8,32-60
+packages/runtime-node/src/sandbox/node-sandbox-host.ts
+  h_4132837b09b7e7 16,40-41,58
+packages/runtime-node/src/sandbox/sandbox-permissions.ts
+  h_4132837b09b7e7 3,114-162
+packages/runtime-node/test/coding-suite/detached-process-groups.test.ts
+  h_4132837b09b7e7 1-220
+packages/runtime-node/test/coding-suite/edit/edit-runtime-contract.test.ts
+  h_4132837b09b7e7 237-342
+packages/runtime-node/test/coding-suite/shared/tool-path-host.test.ts
+  h_4132837b09b7e7 3,17,32-35
+packages/runtime-node/test/conversation/file-conversation-session-services.test.ts
+  h_4132837b09b7e7 106-125
+packages/runtime-tools/src/coding/host/background-command-service.ts
+  h_4132837b09b7e7 4-11,24-29
+packages/runtime-tools/src/coding/host/index.ts
+  h_4132837b09b7e7 3
+packages/theme-sdk/CHANGELOG.md
+  h_4132837b09b7e7 5-17
+packages/theme-sdk/package.json
+  h_4132837b09b7e7 3
+packages/theme-ui/CHANGELOG.md
+  h_4132837b09b7e7 7-29
+packages/theme-ui/package.json
+  h_4132837b09b7e7 3,825-828,866-867
+packages/theme-ui/src/action-approval/StorageCleanListView.test.tsx
+  h_4132837b09b7e7 1-36
+packages/theme-ui/src/action-approval/StorageCleanListView.tsx
+  h_4132837b09b7e7 1-52
+packages/theme-ui/src/action-approval/index.ts
+  h_4132837b09b7e7 82-83
+packages/theme-ui/src/activity/ActivityPanel.tsx
+  h_4132837b09b7e7 24,41-42,57,101,202,210
+packages/theme-ui/src/activity/BackgroundTasksTabPanelView.tsx
+  h_4132837b09b7e7 22-24,132-140,143,218-222
+packages/theme-ui/src/activity/BrowserPanelView.tsx
+  h_4132837b09b7e7 2,19-20,51-52,127-135,157
+packages/theme-ui/src/activity/BrowserSelectionView.tsx
+  h_4132837b09b7e7 1-199
+packages/theme-ui/src/activity/index.ts
+  h_4132837b09b7e7 44
+packages/theme-ui/src/chat/EditDiffView.tsx
+  h_4132837b09b7e7 20,61,70,76
+packages/theme-ui/src/chat/HeaderActionBarView.tsx
+  h_4132837b09b7e7 67-71,237-242,547-549,662,811
+packages/theme-ui/src/chat/streaming-reveal.test.ts
+  h_4132837b09b7e7 2
+packages/theme-ui/src/file-preview/FilePreviewDialogView.tsx
+  h_4132837b09b7e7 67-68
+packages/theme-ui/src/image-assets.d.ts
+  h_4132837b09b7e7 1-3
+packages/theme-ui/src/layout/ResizeHandle.tsx
+  h_4132837b09b7e7 14-15,63,130
+packages/theme-ui/src/layout/resize-handle-reset.test.tsx
+  h_4132837b09b7e7 1-50
+packages/theme-ui/src/markdown/MarkdownContent.tsx
+  h_4132837b09b7e7 26,30-36,73-74,94-96,109-110,113-115,118,121,162-163,183,287-288,290-304,307,310,314,323,405,416,434-436
+packages/theme-ui/src/markdown/UrlLinkBadge.tsx
+  h_4132837b09b7e7 1-84
+packages/theme-ui/src/markdown/index.ts
+  h_4132837b09b7e7 13
+packages/theme-ui/src/markdown/nodes.ts
+  h_4132837b09b7e7 1-5,9
+packages/theme-ui/src/markdown/rich-labels.ts
+  h_4132837b09b7e7 2,55-56
+packages/theme-ui/src/markdown/streaming-fade.test.ts
+  h_4132837b09b7e7 3,5-6,9-10,13-21,24-34,36,39-45,48-49,51-81
+packages/theme-ui/src/markdown/streaming-fade.tsx
+  h_4132837b09b7e7 1-141
+packages/theme-ui/src/markdown/streaming.ts
+  h_4132837b09b7e7 2-3,28-35,37-38,40,42,44-45,57-58,60-100,102,108,124,128,143
+packages/theme-ui/src/overlays/CommandMenuRow.tsx
+  h_4132837b09b7e7 81-83,85
+packages/theme-ui/src/overlays/CommandMenuView.tsx
+  h_4132837b09b7e7 44-45,62,189,197-203
+packages/theme-ui/src/overlays/DiagnosticsExportDialogView.tsx
+  h_4132837b09b7e7 1-236
+packages/theme-ui/src/overlays/MagpieHandoverDialogView.tsx
+  h_4132837b09b7e7 1-217
+packages/theme-ui/src/overlays/ReleaseNoteImage.test.tsx
+  h_4132837b09b7e7 1-105
+packages/theme-ui/src/overlays/ReleaseNoteMarkdown.test.tsx
+  h_4132837b09b7e7 1-49
+packages/theme-ui/src/overlays/ReleaseNoteMarkdown.tsx
+  h_4132837b09b7e7 1-2,5-83,91-93,98-112,118-121,123-130,132-140
+packages/theme-ui/src/overlays/UpdateCheckerView.tsx
+  h_4132837b09b7e7 34,64-79
+packages/theme-ui/src/overlays/UpdateRestartDialogView.tsx
+  h_4132837b09b7e7 4,22-27,38-43,50-51,61-62,66,73,141,145-167,212-244
+packages/theme-ui/src/overlays/command-menu-types.ts
+  h_4132837b09b7e7 58-59
+packages/theme-ui/src/overlays/index.ts
+  h_4132837b09b7e7 20-25,29-34,66
+packages/theme-ui/src/plugin-ui/index.ts
+  h_4132837b09b7e7 35-36
+packages/theme-ui/src/project/DefaultConversationSectionView.tsx
+  h_4132837b09b7e7 3,13-14,21,31,40,49-52,54-55,57-59,61-62
+packages/theme-ui/src/project/DefaultSessionRowView.tsx
+  h_4132837b09b7e7 30-31,65,158-162
+packages/theme-ui/src/settings/GeneralSettingsView.tsx
+  h_4132837b09b7e7 18-21,55-57,89-90,138-147,180-181
+packages/theme-ui/src/settings/PresetProviderRowView.tsx
+  h_4132837b09b7e7 1,18-19,43-48,64-65,91,96-97,99,138-145,151-162,186,221
+packages/theme-ui/src/settings/SpaceEditorDialogView.tsx
+  h_4132837b09b7e7 11,13,28-29,39-40,44,54,58,69-101,103-154
+packages/theme-ui/src/settings/StorageBar.tsx
+  h_4132837b09b7e7 1-70
+packages/theme-ui/src/settings/StorageExplorer.tsx
+  h_4132837b09b7e7 1-488
+packages/theme-ui/src/settings/StorageReadout.tsx
+  h_4132837b09b7e7 1-64
+packages/theme-ui/src/settings/StorageSettingsView.test.tsx
+  h_4132837b09b7e7 1-181
+packages/theme-ui/src/settings/StorageSettingsView.tsx
+  h_4132837b09b7e7 1-458
+packages/theme-ui/src/settings/index.ts
+  h_4132837b09b7e7 206-215
+packages/theme-ui/src/settings/storage-treemap-layout.test.ts
+  h_4132837b09b7e7 1-32
+packages/theme-ui/src/settings/storage-treemap-layout.ts
+  h_4132837b09b7e7 1-55
+packages/theme-ui/src/shared/SegmentedControl.tsx
+  h_4132837b09b7e7 15,41,51-52,58,67,71,74-76
+packages/theme-ui/src/shared/StageDialogContent.test.tsx
+  h_4132837b09b7e7 1-61
+packages/theme-ui/src/shared/StageDialogContent.tsx
+  h_4132837b09b7e7 1-2,4,6-21,24-79
+packages/theme-ui/src/shared/index.ts
+  h_4132837b09b7e7 37-38
+packages/theme-ui/src/sidebar/AddProjectMenuTriggerView.tsx
+  h_4132837b09b7e7 3,13-16,21,51,53-58
+packages/theme-ui/src/sidebar/SidebarSectionActionButton.test.tsx
+  h_4132837b09b7e7 1-91
+packages/theme-ui/src/sidebar/SidebarSectionActionButton.tsx
+  h_4132837b09b7e7 1-52
+packages/theme-ui/src/styles.css
+  h_4132837b09b7e7 69-73
+packages/ui/CHANGELOG.md
+  h_4132837b09b7e7 7-16
+packages/ui/package.json
+  h_4132837b09b7e7 3
+packages/ui/src/button-group.test.tsx
+  h_4132837b09b7e7 78,101,138-149
+packages/ui/src/button-group.tsx
+  h_4132837b09b7e7 61,137,139
+scripts/quality/test-impact.mjs
+  h_4132837b09b7e7 66,68-69,71-80,90-95,141-144
+scripts/release/check-plugin-marketplace-publication.mjs
+  h_4132837b09b7e7 101-122,188,202
+scripts/release/check-plugin-marketplace-publication.test.mjs
+  h_4132837b09b7e7 141-197
+scripts/release/release-notes-format.mjs
+  h_4132837b09b7e7 24-25,28-50,91,109,160-167,210-213,216-232,286-296,305-306
+scripts/release/release-notes-format.test.mjs
+  h_4132837b09b7e7 4-5,128-191
+scripts/release/release-notes.mjs
+  h_4132837b09b7e7 11-12,15,19-22,111-170,191,193-205,232,235
+scripts/release/release-notes.test.mjs
+  h_4132837b09b7e7 9,15,136-186
+scripts/release/release-preflight.mjs
+  h_4132837b09b7e7 18,79-80,131-133,140-141
+scripts/release/release-preflight.test.mjs
+  h_4132837b09b7e7 118-123
+scripts/release/release-version.mjs
+  h_4132837b09b7e7 23,138-140,143-145
+scripts/release/release-version.test.mjs
+  h_4132837b09b7e7 144-153
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "development:1.6.23",
+  "base_commit_sha": "07e8905cb21cfd5aaf48b1066bfddbee65c2af9b",
+  "prompts": {},
+  "humans": {
+    "h_4132837b09b7e7": {
+      "author": "张艳华 <939593210@qq.com>"
+    }
+  }
+}
