@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { EXTERNAL_INVOCATION_CUSTOM_TYPE } from "@vetta/runtime-core/conversation";
 import { isSshProjectUri } from "@vetta/ssh-transport/project-uri";
@@ -144,6 +145,19 @@ const INTERRUPT_MESSAGE = {
 	cancelled: "已中断（已取消）",
 } as const;
 
+const DEFAULT_OUTPUT_FLUSH_DEBOUNCE_MS = 250;
+
+interface ActiveCaptureState {
+	readonly sessionId: string;
+	readonly invocationId: string;
+	readonly outputPath: string;
+	readonly capture: ExternalInvocationOutputCapture;
+	dirty: boolean;
+	deleted: boolean;
+	timer: ReturnType<typeof setTimeout> | undefined;
+	writing: Promise<void> | undefined;
+}
+
 export function createExternalInvocationService(deps: {
 	processes: ExternalInvocationProcesses;
 	entries: ExternalInvocationEntryStore;
@@ -151,6 +165,7 @@ export function createExternalInvocationService(deps: {
 	clock: { now(): number };
 	ids: { next(): string };
 	outputLimitBytes?: number;
+	outputFlushDebounceMs?: number;
 	sessionsDirectory?(agentId: string): string | null;
 }): ExternalInvocationService {
 	const listeners = new Map<string, Set<(event: ExternalInvocationEvent) => void>>();
@@ -158,6 +173,8 @@ export function createExternalInvocationService(deps: {
 		string,
 		{ sessionId: string; invocationId: string; head: string; tail: string; discardedBytes: number }
 	>();
+	const activeCaptures = new Map<string, ActiveCaptureState>();
+	const flushDebounceMs = deps.outputFlushDebounceMs ?? DEFAULT_OUTPUT_FLUSH_DEBOUNCE_MS;
 	const processes = new Map<string, ExternalInvocationProcess>();
 	const open = new Map<string, { sessionId: string; data: ExternalInvocationEntryData }>();
 	const settled = new Set<string>();
@@ -309,6 +326,75 @@ export function createExternalInvocationService(deps: {
 		pump(current);
 	}
 
+	function flushActiveCaptureAsync(active: ActiveCaptureState): Promise<void> {
+		if (active.timer !== undefined) {
+			clearTimeout(active.timer);
+			active.timer = undefined;
+		}
+		if (active.deleted || !active.dirty) return active.writing ?? Promise.resolve();
+		const run = async (): Promise<void> => {
+			while (active.dirty && !active.deleted) {
+				active.dirty = false;
+				const snapshot = active.capture.snapshot();
+				const parts = active.capture.parts();
+				try {
+					await writeFile(active.outputPath, snapshot.body);
+					if (active.deleted) return;
+					await writeFile(
+						`${active.outputPath}.meta.json`,
+						JSON.stringify({ discardedBytes: parts.discardedBytes, headBytes: parts.headBytes }),
+					);
+				} catch {
+					return;
+				}
+			}
+		};
+		const next = (active.writing ?? Promise.resolve()).then(run, run);
+		active.writing = next;
+		void next.finally(() => {
+			if (active.writing === next) active.writing = undefined;
+		});
+		return next;
+	}
+
+	function scheduleActiveCaptureFlush(active: ActiveCaptureState): void {
+		if (active.deleted || active.timer !== undefined) return;
+		if (flushDebounceMs <= 0) {
+			void flushActiveCaptureAsync(active);
+			return;
+		}
+		active.timer = setTimeout(() => {
+			active.timer = undefined;
+			void flushActiveCaptureAsync(active);
+		}, flushDebounceMs);
+		active.timer.unref?.();
+	}
+
+	function flushActiveCaptureSync(active: ActiveCaptureState): void {
+		if (active.timer !== undefined) {
+			clearTimeout(active.timer);
+			active.timer = undefined;
+		}
+		const parts = active.capture.parts();
+		savedOutput.set(active.invocationId, {
+			sessionId: active.sessionId,
+			invocationId: active.invocationId,
+			...parts,
+		});
+		if (active.deleted || !active.dirty) return;
+		active.dirty = false;
+		try {
+			const snapshot = active.capture.snapshot();
+			writeFileSync(active.outputPath, snapshot.body);
+			writeFileSync(
+				`${active.outputPath}.meta.json`,
+				JSON.stringify({ discardedBytes: parts.discardedBytes, headBytes: parts.headBytes }),
+			);
+		} catch {
+			// Directory may already have been deleted during teardown.
+		}
+	}
+
 	async function launch(invocationId: string): Promise<void> {
 		const current = open.get(invocationId);
 		if (!current || settled.has(invocationId)) return;
@@ -381,26 +467,21 @@ export function createExternalInvocationService(deps: {
 		const capture = new ExternalInvocationOutputCapture(
 			deps.outputLimitBytes ?? EXTERNAL_INVOCATION_OUTPUT_LIMIT_BYTES,
 		);
-		savedOutput.set(invocationId, {
+		const activeCapture: ActiveCaptureState = {
 			sessionId: current.sessionId,
 			invocationId,
-			head: "",
-			tail: "",
-			discardedBytes: 0,
-		});
-		const flush = (): void => {
-			const snapshot = capture.snapshot();
-			writeFileSync(data.outputPath, snapshot.body);
-			const parts = capture.parts();
-			writeFileSync(
-				`${data.outputPath}.meta.json`,
-				JSON.stringify({ discardedBytes: parts.discardedBytes, headBytes: parts.headBytes }),
-			);
-			savedOutput.set(invocationId, { sessionId: current.sessionId, invocationId, ...parts });
+			outputPath: data.outputPath,
+			capture,
+			dirty: false,
+			deleted: false,
+			timer: undefined,
+			writing: undefined,
 		};
+		activeCaptures.set(invocationId, activeCapture);
 		process.onData((chunk) => {
 			capture.push(chunk);
-			flush();
+			activeCapture.dirty = true;
+			scheduleActiveCaptureFlush(activeCapture);
 			emit({ type: "output", sessionId: current.sessionId, invocationId, chunk });
 		});
 		process.onExit((event) => {
@@ -408,8 +489,11 @@ export function createExternalInvocationService(deps: {
 			settled.add(invocationId);
 			processes.delete(invocationId);
 			notifyRunning();
-			flush();
 			const snapshot = capture.snapshot();
+			// 若进程退出前仍有未落盘的尾部输出，在终态落盘一次（热路径 onData 全程走异步防抖）。
+			if (!activeCapture.dirty && !existsSync(activeCapture.outputPath)) activeCapture.dirty = true;
+			flushActiveCaptureSync(activeCapture);
+			if (activeCaptures.get(invocationId) === activeCapture) activeCaptures.delete(invocationId);
 			const endedAt = timestamp();
 			const failed = event.exitCode !== 0;
 			const externalSessionId = locatedExternalSessionId(data);
@@ -461,6 +545,11 @@ export function createExternalInvocationService(deps: {
 		sessionId: string,
 		invocationId: string,
 	): { head: string; tail: string; discardedBytes: number } | null {
+		const active = activeCaptures.get(invocationId);
+		if (active && active.sessionId === sessionId) {
+			const parts = active.capture.parts();
+			return { head: parts.head, tail: parts.tail, discardedBytes: parts.discardedBytes };
+		}
 		const saved = savedOutput.get(invocationId);
 		if (saved && saved.sessionId === sessionId) {
 			return { head: saved.head, tail: saved.tail, discardedBytes: saved.discardedBytes };
@@ -490,8 +579,28 @@ export function createExternalInvocationService(deps: {
 			for (const status of statusEvents.values()) {
 				if (status.sessionId === sessionId) listener(status);
 			}
+			const replayed = new Set<string>();
+			for (const active of activeCaptures.values()) {
+				if (active.sessionId !== sessionId) continue;
+				replayed.add(active.invocationId);
+				const parts = active.capture.parts();
+				if (parts.head.length > 0) {
+					listener({ type: "output", sessionId, invocationId: active.invocationId, chunk: parts.head });
+				}
+				if (parts.discardedBytes > 0) {
+					listener({
+						type: "truncated",
+						sessionId,
+						invocationId: active.invocationId,
+						discardedBytes: parts.discardedBytes,
+					});
+				}
+				if (parts.tail.length > 0) {
+					listener({ type: "output", sessionId, invocationId: active.invocationId, chunk: parts.tail });
+				}
+			}
 			for (const saved of savedOutput.values()) {
-				if (saved.sessionId !== sessionId) continue;
+				if (saved.sessionId !== sessionId || replayed.has(saved.invocationId)) continue;
 				if (saved.head.length > 0) {
 					listener({ type: "output", sessionId, invocationId: saved.invocationId, chunk: saved.head });
 				}
@@ -563,6 +672,11 @@ export function createExternalInvocationService(deps: {
 			settled.add(invocationId);
 			proc.kill();
 			processes.delete(invocationId);
+			const active = activeCaptures.get(invocationId);
+			if (active) {
+				flushActiveCaptureSync(active);
+				activeCaptures.delete(invocationId);
+			}
 			notifyRunning();
 			const endedAt = timestamp();
 			const message = INTERRUPT_MESSAGE.user;
@@ -602,8 +716,20 @@ export function createExternalInvocationService(deps: {
 				const lock = lockOf.get(id);
 				if (lock) locks.add(lock);
 			}
+			const inFlightWrites: Promise<void>[] = [];
 			for (const id of doomed) {
 				settled.add(id);
+				const active = activeCaptures.get(id);
+				if (active) {
+					active.deleted = true;
+					active.dirty = false;
+					if (active.timer !== undefined) {
+						clearTimeout(active.timer);
+						active.timer = undefined;
+					}
+					if (active.writing) inFlightWrites.push(active.writing);
+					activeCaptures.delete(id);
+				}
 				const proc = processes.get(id);
 				if (proc) {
 					proc.kill();
@@ -615,6 +741,7 @@ export function createExternalInvocationService(deps: {
 				savedOutput.delete(id);
 				statusEvents.delete(id);
 			}
+			if (inFlightWrites.length > 0) await Promise.allSettled(inFlightWrites);
 			for (const [lock, waiting] of queues) {
 				const next = waiting.filter((id) => !doomed.includes(id));
 				if (next.length > 0) queues.set(lock, next);
@@ -634,6 +761,10 @@ export function createExternalInvocationService(deps: {
 				proc.kill();
 			}
 			processes.clear();
+			for (const active of activeCaptures.values()) {
+				flushActiveCaptureSync(active);
+			}
+			activeCaptures.clear();
 			notifyRunning();
 		},
 		async recover() {

@@ -250,19 +250,17 @@ export function ChatView(props: ChatViewProps): JSX.Element {
 			exportState={model.exporting ? { title: model.exportTitle, onFinished: actions.finishExport } : undefined}
 			surface={surface}
 		>
-			{surface === "conversation" ? (
-				<MemoryReviewStartProvider start={memory.actions.start}>
-					<SessionFeed
-						workspace={workspace}
-						pendingLabel={model.pendingLabel}
-						sessionId={model.sessionId}
-						onSend={props.onSend}
-						onAbort={onAbort}
-					/>
-					{sessionMemoryElements(memory).panel}
-					<DefaultChatComposer {...props} workSurface={model.workSurface} />
-				</MemoryReviewStartProvider>
-			) : null}
+			<MemoryReviewStartProvider start={memory.actions.start}>
+				<SessionFeed
+					workspace={workspace}
+					pendingLabel={model.pendingLabel}
+					sessionId={model.sessionId}
+					onSend={props.onSend}
+					onAbort={onAbort}
+				/>
+				{sessionMemoryElements(memory).panel}
+				<DefaultChatComposer {...props} workSurface={model.workSurface} />
+			</MemoryReviewStartProvider>
 		</DefaultChatView>
 	);
 }

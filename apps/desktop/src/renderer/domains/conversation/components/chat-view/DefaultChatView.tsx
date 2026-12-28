@@ -159,14 +159,25 @@ export function DefaultChatView({
 							}}
 						/>
 						{subHeader}
-						{surface === "conversation" ? children : null}
+						{/*
+						 * 企鹅对话与外部智能体终端互切时保持 children 挂在同一节点位置、只切显隐，
+						 * 避免卸载重挂整棵消息列表（Virtuoso）与编辑器。
+						 */}
+						{children != null ? (
+							<div
+								className={surface === "conversation" ? "contents" : "hidden"}
+								hidden={surface !== "conversation"}
+								aria-hidden={surface !== "conversation" ? true : undefined}
+							>
+								{children}
+							</div>
+						) : null}
 						{/*
 						 * 底部面板始终挂着：铺满主区只改 fill，不换成另一份实例。
 						 * 切走会卸掉 xterm，readOutput 回来时 _renderService 已空，报 dimensions。
 						 * 宽度跟着消息列走，不伸到活动面板下方。
 						 */}
 						<BottomPanelHost scope={workSurface} fill={surface === "external-terminal"} />
-						{surface === "external-terminal" ? children : null}
 					</div>
 					{surface === "external-terminal" ? null : (
 						<ActivityColumn workspace={workspace} activity={activity} />

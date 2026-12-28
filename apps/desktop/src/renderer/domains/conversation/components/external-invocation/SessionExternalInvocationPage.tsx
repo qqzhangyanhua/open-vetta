@@ -133,6 +133,30 @@ export function applyExternalInvocationEvent(
 	);
 }
 
+type DetectedAgentItem = { id: string; label: string; processForm?: "one-shot" | "interactive" };
+
+/** 按 client 实例缓存已探测的外部智能体：同一渲染进程切换会话或顶栏/输入栏切换时无需重复 IPC 闪烁。 */
+const detectedAgentsByClient = new WeakMap<ExternalInvocationClient, readonly DetectedAgentItem[]>();
+const pendingAgentsByClient = new WeakMap<ExternalInvocationClient, Promise<readonly DetectedAgentItem[]>>();
+
+function readDetectedAgents(client: ExternalInvocationClient): Promise<readonly DetectedAgentItem[]> {
+	const cached = detectedAgentsByClient.get(client);
+	if (cached) return Promise.resolve(cached);
+	const inFlight = pendingAgentsByClient.get(client);
+	if (inFlight) return inFlight;
+	const pending = client
+		.listAgents()
+		.then((agents) => {
+			detectedAgentsByClient.set(client, agents);
+			return agents;
+		})
+		.finally(() => {
+			if (pendingAgentsByClient.get(client) === pending) pendingAgentsByClient.delete(client);
+		});
+	pendingAgentsByClient.set(client, pending);
+	return pending;
+}
+
 export function SessionExternalInvocationPage({
 	session,
 	client,
@@ -177,9 +201,9 @@ export function SessionExternalInvocationPage({
 	readonly onHideComposer?: (hide: boolean) => void;
 }): JSX.Element {
 	const { t } = useTranslation("chat");
-	const [detected, setDetected] = useState<
-		readonly { id: string; label: string; processForm?: "one-shot" | "interactive" }[]
-	>([]);
+	const [detected, setDetected] = useState<readonly DetectedAgentItem[]>(() =>
+		client ? (detectedAgentsByClient.get(client) ?? []) : [],
+	);
 	const detectedRef = useRef(detected);
 	detectedRef.current = detected;
 	const historyResume = useSyncExternalStore(
@@ -232,11 +256,21 @@ export function SessionExternalInvocationPage({
 		cards.some((card) => card.live && card.agentId === recipientId) &&
 		!newSession;
 	useEffect(() => {
-		if (!client) return;
+		if (!client) {
+			setDetected([]);
+			return;
+		}
+		const cached = detectedAgentsByClient.get(client);
+		if (cached) {
+			setDetected(cached);
+			return;
+		}
 		let cancelled = false;
-		void client.listAgents().then((agents) => {
-			if (!cancelled) setDetected(agents);
-		});
+		void readDetectedAgents(client)
+			.then((agents) => {
+				if (!cancelled) setDetected(agents);
+			})
+			.catch(() => undefined);
 		return () => {
 			cancelled = true;
 		};

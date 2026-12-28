@@ -12,6 +12,7 @@ import {
 import { useAtomValue, useSetAtom } from "jotai";
 import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
+import { releaseExternalInvocationTerminal } from "../builtins/external-invocation-terminal-pool";
 import { bottomPanelCloseGuardsAtom } from "../registry/instance-atoms";
 import { canOpenBottomPanelComponent } from "../registry/resolve-bottom-panel-tabs";
 import { resolveCloseDecision } from "../registry/resolve-close-decision";
@@ -75,7 +76,11 @@ export function useBottomPanelTabs(
 				});
 				if (outcome.kind === "cancel") return;
 				if (outcome.kind === "close") {
+					const tab = findBottomPanelTab(state.root, tabId);
 					dispatch({ type: "close-tab", tabId });
+					if (tab?.tab.componentId === EXTERNAL_INVOCATION_COMPONENT_ID) {
+						releaseExternalInvocationTerminal(tabId);
+					}
 					return;
 				}
 				setConfirmDialog({
@@ -89,6 +94,7 @@ export function useBottomPanelTabs(
 						const tab = findBottomPanelTab(state.root, tabId);
 						dispatch({ type: "close-tab", tabId });
 						if (tab?.tab.componentId === EXTERNAL_INVOCATION_COMPONENT_ID) {
+							releaseExternalInvocationTerminal(tabId);
 							const payload = tab.tab.payload as ExternalInvocationPanelPayload | undefined;
 							void window.vetta?.externalInvocations?.stop(payload?.invocationId ?? tabId);
 						}

@@ -44,4 +44,30 @@ describe("DefaultChatView external terminal surface", () => {
 		expect(screen.queryByTestId("input-bar")).toBeNull();
 		expect(screen.queryByTestId("activity-panel")).toBeNull();
 	});
+
+	it("keeps the conversation feed mounted but hidden when toggling to external-terminal and back", () => {
+		const { rerender } = render(
+			<DefaultChatView surface="conversation" messages={[]} workspace={workspace} workSurface={null}>
+				<div data-testid="message-list" />
+			</DefaultChatView>,
+		);
+		const feedNode = screen.getByTestId("message-list");
+		expect(feedNode.closest("[hidden]")).toBeNull();
+
+		rerender(
+			<DefaultChatView surface="external-terminal" messages={[]} workspace={workspace} workSurface={null}>
+				<div data-testid="message-list" />
+			</DefaultChatView>,
+		);
+		expect(screen.getByTestId("message-list")).toBe(feedNode);
+		expect(feedNode.closest("[hidden]")).not.toBeNull();
+
+		rerender(
+			<DefaultChatView surface="conversation" messages={[]} workspace={workspace} workSurface={null}>
+				<div data-testid="message-list" />
+			</DefaultChatView>,
+		);
+		expect(screen.getByTestId("message-list")).toBe(feedNode);
+		expect(feedNode.closest("[hidden]")).toBeNull();
+	});
 });

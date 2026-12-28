@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -54,7 +54,7 @@ class FakeProcess implements ExternalInvocationProcess {
 	}
 }
 
-function harness(options?: { failStart?: Error; limit?: number }) {
+function harness(options?: { failStart?: Error; limit?: number; outputFlushDebounceMs?: number }) {
 	const entries: ExternalInvocationEntry[] = [];
 	const events: ExternalInvocationEvent[] = [];
 	const started: Array<{ file: string; args: readonly string[]; cwd: string }> = [];
@@ -90,6 +90,7 @@ function harness(options?: { failStart?: Error; limit?: number }) {
 		clock: { now: () => now },
 		ids: { next: () => `id-${nextId++}` },
 		outputLimitBytes: options?.limit,
+		outputFlushDebounceMs: options?.outputFlushDebounceMs,
 		sessionsDirectory: () => sessionsRoot,
 	});
 	const unsubscribe = service.subscribe("session-1", (event) => events.push(event));
@@ -194,7 +195,7 @@ describe("external invocation service", () => {
 		expect(seen).toEqual(["saved", " live"]);
 	});
 
-	it("reads the saved output back after the service is recreated", async () => {
+	it("reads the saved output back after shutdown and service recreation", async () => {
 		const h = harness();
 		const started = await h.service.start({
 			sessionId: "session-1",
@@ -203,6 +204,7 @@ describe("external invocation service", () => {
 			agentId: "grok",
 		});
 		h.procs[0]?.emitData("HEADTAIL");
+		h.service.shutdown();
 		const again = createExternalInvocationService({
 			processes: {
 				async start() {
@@ -219,6 +221,40 @@ describe("external invocation service", () => {
 			tail: "",
 			discardedBytes: 0,
 		});
+	});
+
+	it("debounces disk persistence for rapid PTY chunks while keeping live readOutput up to date", async () => {
+		const h = harness({ outputFlushDebounceMs: 30 });
+		const started = await h.service.start({
+			sessionId: "session-1",
+			cwd: "/work/app",
+			prompt: "burst",
+			agentId: "grok",
+		});
+		const file = join(h.directory, "session-1", `${started.invocationId}.pty`);
+		for (let i = 0; i < 20; i += 1) h.procs[0]?.emitData(`chunk-${i};`);
+
+		// 内存读即时可见，但不会在每次 onData 同步刷盘阻塞主进程。
+		expect(h.service.readOutput("session-1", started.invocationId)?.head).toContain("chunk-19;");
+		expect(existsSync(file)).toBe(false);
+
+		await new Promise((resolve) => setTimeout(resolve, 70));
+		expect(readFileSync(file, "utf8")).toContain("chunk-19;");
+	});
+
+	it("cancels pending debounced output flush when the session is deleted", async () => {
+		const h = harness({ outputFlushDebounceMs: 30 });
+		const started = await h.service.start({
+			sessionId: "session-1",
+			cwd: "/work/app",
+			prompt: "ephemeral",
+			agentId: "grok",
+		});
+		const file = join(h.directory, "session-1", `${started.invocationId}.pty`);
+		h.procs[0]?.emitData("temporary output");
+		await h.service.deleteSession("session-1");
+		await new Promise((resolve) => setTimeout(resolve, 60));
+		expect(existsSync(file)).toBe(false);
 	});
 
 	it("passes @ path lines in front of the question to the CLI", async () => {

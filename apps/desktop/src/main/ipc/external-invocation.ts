@@ -1,9 +1,14 @@
-import { accessSync, constants } from "node:fs";
+import { constants } from "node:fs";
+import { access } from "node:fs/promises";
 import { join } from "node:path";
 import { getAgentDir } from "@vetta/coding-agent/config";
 import { EXTERNAL_INVOCATION_CUSTOM_TYPE } from "@vetta/runtime-core/conversation";
 import { ipcMain } from "electron";
-import { detectExternalAgentsOnPath, readLoginShellPath } from "../external-invocation/detect-agents.js";
+import {
+	createCachedExternalAgentDetector,
+	detectExternalAgentsOnPathAsync,
+	readLoginShellPathAsync,
+} from "../external-invocation/detect-agents.js";
 import { createExternalInvocationEntryLedger } from "../external-invocation/entry-ledger.js";
 import { findExternalAgentAdapter } from "../external-invocation/grok-adapter.js";
 import { parseExternalInvocationStart } from "../external-invocation/parse-start.js";
@@ -83,17 +88,23 @@ export function externalInvocationService(): ExternalInvocationService {
 export function registerExternalInvocationIpc(): () => void {
 	const subscriptions = new Map<string, { count: number; unsubscribe: () => void }>();
 	const runningWatches = new Map<number, () => void>();
-	void externalInvocationService().recover();
-	ipcMain.handle(EXTERNAL_INVOCATION_CHANNELS.listAgents, () => {
-		return detectExternalAgentsOnPath(readLoginShellPath(), (candidate) => {
-			try {
-				accessSync(candidate, constants.X_OK);
-				return true;
-			} catch {
-				return false;
-			}
-		});
+	const agentDetector = createCachedExternalAgentDetector({
+		detect: async () => {
+			const pathValue = await readLoginShellPathAsync();
+			return detectExternalAgentsOnPathAsync(pathValue, async (candidate) => {
+				try {
+					await access(candidate, constants.X_OK);
+					return true;
+				} catch {
+					return false;
+				}
+			});
+		},
 	});
+	// 后台预热一次外部 CLI 列表，首次打开「发给」菜单时直接命中缓存。
+	void agentDetector.list().catch(() => {});
+	void externalInvocationService().recover();
+	ipcMain.handle(EXTERNAL_INVOCATION_CHANNELS.listAgents, () => agentDetector.list());
 	ipcMain.handle(EXTERNAL_INVOCATION_CHANNELS.start, async (_event, request: unknown) => {
 		return externalInvocationService().start(parseExternalInvocationStart(request));
 	});
