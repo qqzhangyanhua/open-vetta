@@ -4,6 +4,7 @@ package server
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"runtime"
@@ -24,12 +25,13 @@ type Options struct {
 }
 
 type Server struct {
-	stateDir string
-	watcher  *watcher
-	ptys     *ptyManager
-	writeMu  sync.Mutex
-	out      *bufio.Writer
-	methods  map[string]func(json.RawMessage) (any, *protocol.Error)
+	stateDir    string
+	watcher     *watcher
+	ptys        *ptyManager
+	writeMu     sync.Mutex
+	writeFailed bool
+	out         *bufio.Writer
+	methods     map[string]func(json.RawMessage) (any, *protocol.Error)
 }
 
 func New(options Options) *Server {
@@ -44,6 +46,7 @@ func New(options Options) *Server {
 	s.ptys = newPtyManager(s.send)
 	s.methods = map[string]func(json.RawMessage) (any, *protocol.Error){
 		"hello":             bind(s.hello),
+		"ping":              bind(s.ping),
 		"fs.stat":           bind(fsStat),
 		"fs.readDir":        bind(fsReadDir),
 		"fs.readFile":       bind(fsReadFile),
@@ -97,10 +100,20 @@ func (s *Server) hello(_ struct{}) (any, *protocol.Error) {
 	}, nil
 }
 
+func (s *Server) ping(_ struct{}) (any, *protocol.Error) {
+	return map[string]any{
+		"ok":    true,
+		"nowMs": time.Now().UnixMilli(),
+	}, nil
+}
+
 // Serve reads requests until the input closes. Each request runs on its own
 // goroutine: a long-polling proc.read must not hold up a file read behind it.
 func (s *Server) Serve(in io.Reader, out io.Writer) error {
+	s.writeMu.Lock()
 	s.out = bufio.NewWriter(out)
+	s.writeFailed = false
+	s.writeMu.Unlock()
 	defer s.watcher.close()
 	// 通道断了就回收全部终端：pty 是连接作用域的，留着只会在远端变成孤儿 shell。
 	defer s.ptys.closeAll()
@@ -122,6 +135,19 @@ func (s *Server) Serve(in io.Reader, out io.Writer) error {
 	return scanner.Err()
 }
 
+func (s *Server) invoke(
+	handler func(json.RawMessage) (any, *protocol.Error),
+	params json.RawMessage,
+) (result any, perr *protocol.Error) {
+	defer func() {
+		if r := recover(); r != nil {
+			result = nil
+			perr = protocol.Errorf(protocol.CodeInternal, fmt.Sprintf("internal handler panic: %v", r))
+		}
+	}()
+	return handler(params)
+}
+
 func (s *Server) handle(line []byte) {
 	var request protocol.Request
 	if err := json.Unmarshal(line, &request); err != nil {
@@ -132,7 +158,7 @@ func (s *Server) handle(line []byte) {
 	handler, known := s.methods[request.Method]
 	if !known {
 		response.Error = protocol.Errorf(protocol.CodeUnknownMethod, "unknown method: "+request.Method)
-	} else if result, err := handler(request.Params); err != nil {
+	} else if result, err := s.invoke(handler, request.Params); err != nil {
 		response.Error = err
 	} else {
 		response.Result = result
@@ -147,7 +173,18 @@ func (s *Server) send(message any) {
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	_, _ = s.out.Write(data)
-	_ = s.out.WriteByte('\n')
-	_ = s.out.Flush()
+	if s.writeFailed || s.out == nil {
+		return
+	}
+	if _, err := s.out.Write(data); err != nil {
+		s.writeFailed = true
+		return
+	}
+	if err := s.out.WriteByte('\n'); err != nil {
+		s.writeFailed = true
+		return
+	}
+	if err := s.out.Flush(); err != nil {
+		s.writeFailed = true
+	}
 }

@@ -930,4 +930,85 @@ describe("退出清理与连接销毁（#158）", () => {
 		expect(forwardKilled).toBe(true);
 		server?.close();
 	});
+
+	it("clears helper pending entries immediately when a single viaHelper call is aborted while keeping helper alive", async () => {
+		const { createHash } = await import("node:crypto");
+		const { mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
+		const { tmpdir } = await import("node:os");
+		const { join } = await import("node:path");
+		const tempDir = mkdtempSync(join(tmpdir(), "vetta-abort-helper-"));
+		const binaryPath = join(tempDir, "vetta-ssh-helper");
+		const payload = Buffer.from("abort-helper");
+		writeFileSync(binaryPath, payload);
+		const digest = createHash("sha256").update(payload).digest("hex");
+
+		let helperFinish: (result: { exitCode: number | null; stderr: string }) => void = () => {};
+		let buffer = "";
+		const runner: SshProcessRunner = {
+			run: async (invocation) => {
+				const cmd = commandOf(invocation);
+				const reply = (result: SshProcessResult): SshProcessResult => {
+					if (invocation.onStdout && result.stdout.byteLength > 0) invocation.onStdout(result.stdout);
+					return result;
+				};
+				if (cmd.includes("uname -s")) return reply(ok("Linux\nx86_64\n"));
+				if (cmd.includes("HOME:?no home")) return reply(ok("/home/dev"));
+				if (cmd.includes("sha256sum")) {
+					return reply(ok(`${digest}  /home/dev/.cache/vetta/helper/1.1.0/vetta-ssh-helper\n`));
+				}
+				return reply(ok(""));
+			},
+			open: (invocation) => ({
+				write: (chunk) => {
+					buffer += new TextDecoder().decode(chunk);
+					let newline = buffer.indexOf("\n");
+					while (newline !== -1) {
+						const req = JSON.parse(buffer.slice(0, newline)) as { id: number; method: string };
+						buffer = buffer.slice(newline + 1);
+						if (req.method === "hello") {
+							invocation.onStdout(
+								encode(
+									`${JSON.stringify({ id: req.id, result: { protocolVersion: "1.1.0", os: "linux", arch: "amd64", home: "/home/dev" } })}\n`,
+								),
+							);
+						} else if (req.method === "ping") {
+							invocation.onStdout(encode(`${JSON.stringify({ id: req.id, result: { ok: true, nowMs: 1 } })}\n`));
+						}
+						// Intentionally do not reply to fs.stat to simulate a slow RPC.
+						newline = buffer.indexOf("\n");
+					}
+				},
+				end: () => helperFinish({ exitCode: 0, stderr: "" }),
+				kill: () => helperFinish({ exitCode: null, stderr: "" }),
+				exited: new Promise((resolve) => {
+					helperFinish = resolve;
+				}),
+			}),
+		};
+
+		const connection = new SshConnection(host, {
+			runner,
+			helper: { resolveBinary: () => binaryPath },
+		});
+		try {
+			const helper = await connection.helper();
+			expect(helper).toBeDefined();
+
+			const controller = new AbortController();
+			const pendingStat = connection.stat("/slow/file", controller.signal);
+			await Promise.resolve();
+			expect(helper?.pendingCount).toBe(1);
+
+			controller.abort();
+			await expect(pendingStat).rejects.toSatisfy(
+				(error: unknown) => error instanceof SshOperationAbortedError && error.reason === "aborted",
+			);
+			expect(helper?.pendingCount).toBe(0);
+			expect(helper?.isClosed).toBe(false);
+			await expect(helper?.ping()).resolves.toBeUndefined();
+		} finally {
+			connection.dispose();
+			rmSync(tempDir, { recursive: true, force: true });
+		}
+	});
 });

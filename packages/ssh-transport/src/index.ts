@@ -17,6 +17,8 @@ export {
 export {
 	HELPER_PROTOCOL_VERSION,
 	isCompatibleHelperVersion,
+	SshHelperCallAbortedError,
+	type SshHelperCallOptions,
 	SshHelperClient,
 	SshHelperClosedError,
 	SshHelperError,

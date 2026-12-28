@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"vetta-ssh-helper/internal/protocol"
 )
 
 // client drives a Server over in-memory pipes — the same framing a real SSH
@@ -475,6 +477,74 @@ func TestAVanishedTaskIsUnverifiableNotExited(t *testing.T) {
 	c.mustCall("proc.status", map[string]any{"id": "deadbeef00"}, &status)
 	if status.State != "unverifiable" || status.ExitCode != nil {
 		t.Fatalf("want unverifiable with no exit code, got %+v", status)
+	}
+}
+
+func TestPingRepliesWithOkAndTimestamp(t *testing.T) {
+	c := startServer(t, t.TempDir())
+	var result struct {
+		OK    bool  `json:"ok"`
+		NowMs int64 `json:"nowMs"`
+	}
+	c.mustCall("ping", nil, &result)
+	if !result.OK || result.NowMs <= 0 {
+		t.Fatalf("unexpected ping result: %+v", result)
+	}
+}
+
+func TestHandlerPanicReturnsInternalErrorAndKeepsServerAlive(t *testing.T) {
+	requestReader, requestWriter := io.Pipe()
+	responseReader, responseWriter := io.Pipe()
+	c := &client{
+		t:        t,
+		in:       requestWriter,
+		waiting:  map[uint64]chan rawResponse{},
+		notified: make(chan rawNotification, 16),
+		done:     make(chan struct{}),
+	}
+	srv := New(Options{StateDir: t.TempDir(), WatchInterval: 20 * time.Millisecond})
+	srv.methods["test.panic"] = func(_ json.RawMessage) (any, *protocol.Error) {
+		panic("unexpected nil deref")
+	}
+	go func() {
+		_ = srv.Serve(requestReader, responseWriter)
+		responseWriter.Close()
+	}()
+	go func() {
+		defer close(c.done)
+		scanner := bufio.NewScanner(responseReader)
+		scanner.Buffer(make([]byte, 0, 64<<10), maxFrameBytes)
+		for scanner.Scan() {
+			var probe struct {
+				ID *uint64 `json:"id"`
+			}
+			line := append([]byte(nil), scanner.Bytes()...)
+			if json.Unmarshal(line, &probe) != nil || probe.ID == nil {
+				continue
+			}
+			var response rawResponse
+			_ = json.Unmarshal(line, &response)
+			c.mu.Lock()
+			channel := c.waiting[response.ID]
+			delete(c.waiting, response.ID)
+			c.mu.Unlock()
+			if channel != nil {
+				channel <- response
+			}
+		}
+	}()
+	t.Cleanup(c.close)
+
+	resp := c.call("test.panic", nil, nil)
+	if resp.Error == nil || resp.Error.Code != protocol.CodeInternal {
+		t.Fatalf("want EIO response after handler panic, got %+v", resp)
+	}
+	var pingResult struct {
+		OK bool `json:"ok"`
+	}
+	c.mustCall("ping", nil, &pingResult)
+	if !pingResult.OK {
+		t.Fatalf("expected server to stay alive after handler panic")
 	}
 }
 

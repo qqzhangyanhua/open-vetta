@@ -30,6 +30,24 @@ export class SshHelperClosedError extends Error {
 	}
 }
 
+/** 单次 helper RPC 调用被调用方主动取消或超时。 */
+export class SshHelperCallAbortedError extends Error {
+	readonly verdict = "unverifiable" as const;
+
+	constructor(
+		message: string,
+		readonly reason: "aborted" | "timeout",
+	) {
+		super(message);
+		this.name = "SshHelperCallAbortedError";
+	}
+}
+
+export interface SshHelperCallOptions {
+	readonly signal?: AbortSignal;
+	readonly timeoutMs?: number;
+}
+
 export interface SshHelperHello {
 	readonly protocolVersion: string;
 	readonly os: string;
@@ -40,6 +58,7 @@ export interface SshHelperHello {
 interface Pending {
 	readonly resolve: (value: unknown) => void;
 	readonly reject: (error: Error) => void;
+	readonly cleanup: () => void;
 }
 
 type NotificationListener = (params: unknown) => void;
@@ -84,13 +103,68 @@ export class SshHelperClient {
 		return this.closed !== undefined;
 	}
 
-	call<Result>(method: string, params?: unknown): Promise<Result> {
+	get pendingCount(): number {
+		return this.pending.size;
+	}
+
+	call<Result>(method: string, params?: unknown, options?: SshHelperCallOptions): Promise<Result> {
 		if (this.closed) return Promise.reject(this.closed);
+		if (options?.signal?.aborted) {
+			return Promise.reject(new SshHelperCallAbortedError(`Helper call "${method}" was cancelled.`, "aborted"));
+		}
 		const id = this.nextId++;
 		return new Promise<Result>((resolve, reject) => {
-			this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject });
-			this.channel.write(new TextEncoder().encode(`${JSON.stringify({ id, method, params })}\n`));
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			const onAbort = (): void => {
+				const entry = this.pending.get(id);
+				if (!entry) return;
+				this.pending.delete(id);
+				entry.cleanup();
+				reject(new SshHelperCallAbortedError(`Helper call "${method}" was cancelled.`, "aborted"));
+			};
+			const cleanup = (): void => {
+				if (timer !== undefined) {
+					clearTimeout(timer);
+					timer = undefined;
+				}
+				options?.signal?.removeEventListener("abort", onAbort);
+			};
+			if (options?.timeoutMs !== undefined && options.timeoutMs > 0) {
+				timer = setTimeout(() => {
+					const entry = this.pending.get(id);
+					if (!entry) return;
+					this.pending.delete(id);
+					entry.cleanup();
+					reject(new SshHelperCallAbortedError(`Helper call "${method}" timed out.`, "timeout"));
+				}, options.timeoutMs);
+				timer.unref?.();
+			}
+			options?.signal?.addEventListener("abort", onAbort, { once: true });
+			this.pending.set(id, {
+				resolve: resolve as (value: unknown) => void,
+				reject,
+				cleanup,
+			});
+			try {
+				this.channel.write(new TextEncoder().encode(`${JSON.stringify({ id, method, params })}\n`));
+			} catch (error) {
+				const detail = error instanceof Error ? error.message : String(error);
+				this.fail(new SshHelperClosedError(`Failed to write to remote helper: ${detail}`));
+			}
 		});
+	}
+
+	/** 轻量探活；遇到尚未支持 `ping` 的旧版 helper（ENOSYS）自动回落到只读 `hello`。 */
+	async ping(options?: SshHelperCallOptions): Promise<void> {
+		try {
+			await this.call<{ ok?: boolean }>("ping", undefined, options);
+		} catch (error) {
+			if (error instanceof SshHelperError && error.code === "ENOSYS") {
+				await this.call<SshHelperHello>("hello", undefined, options);
+				return;
+			}
+			throw error;
+		}
 	}
 
 	/** 订阅通知；返回取消订阅的函数。 */
@@ -154,6 +228,7 @@ export class SshHelperClient {
 			const pending = this.pending.get(message.id);
 			if (!pending) return;
 			this.pending.delete(message.id);
+			pending.cleanup();
 			if (message.error) {
 				pending.reject(new SshHelperError(message.error.code ?? "EIO", message.error.message ?? "helper error"));
 			} else {
@@ -170,7 +245,10 @@ export class SshHelperClient {
 	private fail(error: Error): void {
 		if (this.closed) return;
 		this.closed = error;
-		for (const pending of this.pending.values()) pending.reject(error);
+		for (const pending of this.pending.values()) {
+			pending.cleanup();
+			pending.reject(error);
+		}
 		this.pending.clear();
 		for (const listener of this.closeListeners) listener();
 		this.closeListeners.clear();
