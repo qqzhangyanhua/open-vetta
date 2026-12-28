@@ -21,7 +21,13 @@ export interface ExternalInvocationProcess {
 }
 
 export interface ExternalInvocationProcesses {
-	start(options: { file: string; args: readonly string[]; cwd: string }): Promise<ExternalInvocationProcess>;
+	start(options: {
+		file: string;
+		args: readonly string[];
+		cwd: string;
+		cols?: number;
+		rows?: number;
+	}): Promise<ExternalInvocationProcess>;
 }
 
 export interface ExternalInvocationEntry {
@@ -124,8 +130,14 @@ export interface ExternalInvocationService {
 		externalSessionId?: string | null;
 		newSession?: boolean;
 		historyResume?: { readonly externalSessionId: string; readonly cwd: string };
+		cols?: number;
+		rows?: number;
 	}): Promise<{ invocationId: string }>;
-	subscribe(sessionId: string, listener: (event: ExternalInvocationEvent) => void): () => void;
+	subscribe(
+		sessionId: string,
+		listener: (event: ExternalInvocationEvent) => void,
+		options?: { readonly replayOutput?: boolean },
+	): () => void;
 	subscribeRunning(listener: (sessionIds: readonly string[]) => void): () => void;
 	writeInput(invocationId: string, data: string): void;
 	resize(invocationId: string, cols: number, rows: number): void;
@@ -183,6 +195,8 @@ export function createExternalInvocationService(deps: {
 	const queues = new Map<string, string[]>();
 	const lockOf = new Map<string, string>();
 	const referencedPathsOf = new Map<string, readonly string[]>();
+	const initialSizeOf = new Map<string, { readonly cols?: number; readonly rows?: number }>();
+	const entryChains = new Map<string, Promise<void>>();
 
 	function runningSessionIds(): readonly string[] {
 		const ids = new Set<string>();
@@ -209,6 +223,20 @@ export function createExternalInvocationService(deps: {
 
 	async function append(entry: ExternalInvocationEntry): Promise<void> {
 		await deps.entries.append(entry);
+	}
+
+	/** 同一 invocation 的账本写入按因果顺序串行化，同时不让异步 metadata 持久化阻塞 PTY 进程启动。 */
+	function appendForInvocation(invocationId: string, entry: ExternalInvocationEntry): Promise<void> {
+		const previous = entryChains.get(invocationId);
+		const run = async (): Promise<void> => {
+			await append(entry);
+		};
+		const next = previous ? previous.then(run, run) : run();
+		entryChains.set(invocationId, next);
+		void next.finally(() => {
+			if (entryChains.get(invocationId) === next) entryChains.delete(invocationId);
+		});
+		return next;
 	}
 
 	function lockKey(agentId: string, externalSessionId: string): string {
@@ -404,13 +432,13 @@ export function createExternalInvocationService(deps: {
 		if (data.status === "queued") {
 			data = { ...data, status: "running" };
 			open.set(invocationId, { sessionId: current.sessionId, data });
-			await append({
+			void appendForInvocation(invocationId, {
 				sessionId: current.sessionId,
 				entryId: deps.ids.next(),
 				customType: EXTERNAL_INVOCATION_CUSTOM_TYPE,
 				timestamp: timestamp(),
 				data,
-			});
+			}).catch(() => {});
 		}
 		emit({
 			type: "running",
@@ -423,6 +451,7 @@ export function createExternalInvocationService(deps: {
 			startedAt: data.startedAt,
 		});
 		const paths = referencedPathsOf.get(invocationId) ?? [];
+		const initialSize = initialSizeOf.get(invocationId);
 		let process: ExternalInvocationProcess;
 		try {
 			process = await deps.processes.start({
@@ -431,12 +460,14 @@ export function createExternalInvocationService(deps: {
 					? adapter.resumeArgs(data.prompt, data.externalSessionId, paths)
 					: adapter.singleInstructionArgs(data.prompt, paths),
 				cwd: data.cwd,
+				...(initialSize?.cols !== undefined ? { cols: initialSize.cols } : {}),
+				...(initialSize?.rows !== undefined ? { rows: initialSize.rows } : {}),
 			});
 		} catch (error) {
 			const reason = error instanceof Error ? error.message : String(error);
 			const endedAt = timestamp();
 			settled.add(invocationId);
-			await append({
+			await appendForInvocation(invocationId, {
 				sessionId: current.sessionId,
 				entryId: deps.ids.next(),
 				customType: EXTERNAL_INVOCATION_CUSTOM_TYPE,
@@ -531,7 +562,7 @@ export function createExternalInvocationService(deps: {
 				}
 				release(invocationId, externalSessionId);
 			};
-			void append({
+			void appendForInvocation(invocationId, {
 				sessionId: current.sessionId,
 				entryId: deps.ids.next(),
 				customType: EXTERNAL_INVOCATION_CUSTOM_TYPE,
@@ -572,48 +603,50 @@ export function createExternalInvocationService(deps: {
 	}
 
 	return {
-		subscribe(sessionId, listener) {
+		subscribe(sessionId, listener, options) {
 			const set = listeners.get(sessionId) ?? new Set();
 			set.add(listener);
 			listeners.set(sessionId, set);
 			for (const status of statusEvents.values()) {
 				if (status.sessionId === sessionId) listener(status);
 			}
-			const replayed = new Set<string>();
-			for (const active of activeCaptures.values()) {
-				if (active.sessionId !== sessionId) continue;
-				replayed.add(active.invocationId);
-				const parts = active.capture.parts();
-				if (parts.head.length > 0) {
-					listener({ type: "output", sessionId, invocationId: active.invocationId, chunk: parts.head });
+			if (options?.replayOutput !== false) {
+				const replayed = new Set<string>();
+				for (const active of activeCaptures.values()) {
+					if (active.sessionId !== sessionId) continue;
+					replayed.add(active.invocationId);
+					const parts = active.capture.parts();
+					if (parts.head.length > 0) {
+						listener({ type: "output", sessionId, invocationId: active.invocationId, chunk: parts.head });
+					}
+					if (parts.discardedBytes > 0) {
+						listener({
+							type: "truncated",
+							sessionId,
+							invocationId: active.invocationId,
+							discardedBytes: parts.discardedBytes,
+						});
+					}
+					if (parts.tail.length > 0) {
+						listener({ type: "output", sessionId, invocationId: active.invocationId, chunk: parts.tail });
+					}
 				}
-				if (parts.discardedBytes > 0) {
-					listener({
-						type: "truncated",
-						sessionId,
-						invocationId: active.invocationId,
-						discardedBytes: parts.discardedBytes,
-					});
-				}
-				if (parts.tail.length > 0) {
-					listener({ type: "output", sessionId, invocationId: active.invocationId, chunk: parts.tail });
-				}
-			}
-			for (const saved of savedOutput.values()) {
-				if (saved.sessionId !== sessionId || replayed.has(saved.invocationId)) continue;
-				if (saved.head.length > 0) {
-					listener({ type: "output", sessionId, invocationId: saved.invocationId, chunk: saved.head });
-				}
-				if (saved.discardedBytes > 0) {
-					listener({
-						type: "truncated",
-						sessionId,
-						invocationId: saved.invocationId,
-						discardedBytes: saved.discardedBytes,
-					});
-				}
-				if (saved.tail.length > 0) {
-					listener({ type: "output", sessionId, invocationId: saved.invocationId, chunk: saved.tail });
+				for (const saved of savedOutput.values()) {
+					if (saved.sessionId !== sessionId || replayed.has(saved.invocationId)) continue;
+					if (saved.head.length > 0) {
+						listener({ type: "output", sessionId, invocationId: saved.invocationId, chunk: saved.head });
+					}
+					if (saved.discardedBytes > 0) {
+						listener({
+							type: "truncated",
+							sessionId,
+							invocationId: saved.invocationId,
+							discardedBytes: saved.discardedBytes,
+						});
+					}
+					if (saved.tail.length > 0) {
+						listener({ type: "output", sessionId, invocationId: saved.invocationId, chunk: saved.tail });
+					}
 				}
 			}
 			return () => set.delete(listener);
@@ -644,7 +677,7 @@ export function createExternalInvocationService(deps: {
 					);
 				const endedAt = timestamp();
 				const message = INTERRUPT_MESSAGE.cancelled;
-				void append({
+				void appendForInvocation(invocationId, {
 					sessionId: current.sessionId,
 					entryId: deps.ids.next(),
 					customType: EXTERNAL_INVOCATION_CUSTOM_TYPE,
@@ -657,7 +690,7 @@ export function createExternalInvocationService(deps: {
 						interruptReason: "cancelled",
 						endedAt,
 					},
-				});
+				}).catch(() => {});
 				emit({
 					type: "interrupted",
 					sessionId: current.sessionId,
@@ -681,7 +714,7 @@ export function createExternalInvocationService(deps: {
 			const endedAt = timestamp();
 			const message = INTERRUPT_MESSAGE.user;
 			const externalSessionId = locatedExternalSessionId(current.data);
-			void append({
+			void appendForInvocation(invocationId, {
 				sessionId: current.sessionId,
 				entryId: deps.ids.next(),
 				customType: EXTERNAL_INVOCATION_CUSTOM_TYPE,
@@ -695,7 +728,7 @@ export function createExternalInvocationService(deps: {
 					interruptReason: "user",
 					endedAt,
 				},
-			});
+			}).catch(() => {});
 			emit({
 				type: "interrupted",
 				sessionId: current.sessionId,
@@ -738,6 +771,8 @@ export function createExternalInvocationService(deps: {
 				open.delete(id);
 				lockOf.delete(id);
 				referencedPathsOf.delete(id);
+				initialSizeOf.delete(id);
+				entryChains.delete(id);
 				savedOutput.delete(id);
 				statusEvents.delete(id);
 			}
@@ -859,16 +894,20 @@ export function createExternalInvocationService(deps: {
 				discardedBytes: 0,
 				endedAt: null,
 			};
-			await append({
+			open.set(invocationId, { sessionId: request.sessionId, data });
+			referencedPathsOf.set(invocationId, request.referencedPaths ?? []);
+			if (request.cols !== undefined || request.rows !== undefined) {
+				initialSizeOf.set(invocationId, { cols: request.cols, rows: request.rows });
+			}
+			const initialEntry: ExternalInvocationEntry = {
 				sessionId: request.sessionId,
 				entryId: deps.ids.next(),
 				customType: EXTERNAL_INVOCATION_CUSTOM_TYPE,
 				timestamp: startedAt,
 				data,
-			});
-			open.set(invocationId, { sessionId: request.sessionId, data });
-			referencedPathsOf.set(invocationId, request.referencedPaths ?? []);
+			};
 			if (shouldQueue) {
+				await appendForInvocation(invocationId, initialEntry);
 				enqueue(lock, invocationId);
 				emit({
 					type: "queued",
@@ -882,6 +921,9 @@ export function createExternalInvocationService(deps: {
 				return { invocationId };
 			}
 			lockOf.set(invocationId, lock);
+			// 立即发起账本写入（本地 jsonl 同步落盘）与 PTY 启动并发：
+			// 不等待 runtime metadata 异步持久化，消除外部 CLI 启动前的串行延迟。
+			void appendForInvocation(invocationId, initialEntry).catch(() => {});
 
 			await launch(invocationId);
 			return { invocationId };

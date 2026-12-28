@@ -713,6 +713,84 @@ describe("external invocation service", () => {
 			externalSessionId: "sess-9",
 		});
 	});
+
+	it("starts the PTY immediately without blocking on slow async metadata append and forwards optional cols/rows", async () => {
+		const order: string[] = [];
+		const entries: ExternalInvocationEntry[] = [];
+		let releaseAppend: (() => void) | undefined;
+		const startedRequests: Array<{
+			file: string;
+			args: readonly string[];
+			cwd: string;
+			cols?: number;
+			rows?: number;
+		}> = [];
+		const procs: FakeProcess[] = [];
+		const directory = mkdtempSync(join(tmpdir(), "vetta-external-fast-"));
+		const service = createExternalInvocationService({
+			processes: {
+				async start(request) {
+					order.push("process.start");
+					startedRequests.push(request);
+					const proc = new FakeProcess();
+					procs.push(proc);
+					return proc;
+				},
+			},
+			entries: {
+				async append(entry) {
+					order.push(`append.begin:${entry.data.status}`);
+					if (entry.data.status === "running") {
+						await new Promise<void>((resolve) => {
+							releaseAppend = resolve;
+						});
+					}
+					entries.push(entry);
+					order.push(`append.end:${entry.data.status}`);
+				},
+				list: () => entries,
+				forget: () => {},
+			},
+			artifactDirectory: (sessionId) => join(directory, sessionId),
+			clock: { now: () => Date.parse("2026-12-28T06:00:00.000Z") },
+			ids: { next: () => `id-${order.length}` },
+		});
+
+		const started = await service.start({
+			sessionId: "session-1",
+			cwd: "/work/app",
+			prompt: "hi",
+			agentId: "codex",
+			cols: 140,
+			rows: 42,
+		});
+		// process.start 与 start() 返回不等待慢速 running append 完成。
+		expect(started.invocationId).toBeTruthy();
+		expect(order).toEqual(["append.begin:running", "process.start"]);
+		expect(startedRequests[0]).toMatchObject({ file: "codex", cols: 140, rows: 42 });
+
+		// 进程先退出时，completed 写入严格排在 running 写入完成之后。
+		procs[0]?.emitExit(0);
+		releaseAppend?.();
+		await viWait();
+		await viWait();
+		expect(entries.map((entry) => entry.data.status)).toEqual(["running", "completed"]);
+		rmSync(directory, { recursive: true, force: true });
+	});
+
+	it("skips historical output replay when subscribe is called with replayOutput: false", async () => {
+		const h = harness();
+		await h.service.start({ sessionId: "session-1", cwd: "/work/app", prompt: "hi", agentId: "grok" });
+		h.procs[0]?.emitData("earlier-output");
+
+		const lateEvents: ExternalInvocationEvent[] = [];
+		const unsub = h.service.subscribe("session-1", (event) => lateEvents.push(event), { replayOutput: false });
+		expect(lateEvents.map((event) => event.type)).toEqual(["running"]);
+
+		h.procs[0]?.emitData("live-only");
+		expect(lateEvents.filter((event) => event.type === "output").map((event) => event.chunk)).toEqual(["live-only"]);
+		unsub();
+	});
 });
 
 async function viWait(): Promise<void> {

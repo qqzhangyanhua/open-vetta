@@ -145,15 +145,26 @@ export function useNewSessionSend(options: NewSessionSendOptions): {
 		try {
 			const targetCwd = prepareCwd ? await prepareCwd() : cwd;
 			if (!targetCwd) return null;
-			let created: { sessionId: string; cwd: string } | null = null;
-			await openSession(targetCwd, undefined, executionMode, {
-				navigateBeforeCreate: true,
-				onPromptReady: () => {
-					const active = getDefaultStore().get(activeSessionAtom);
-					created = active ? { sessionId: active.runtimeId, cwd: active.cwd } : null;
-				},
+			// 不等待 openSession 尾部的 getState / getQueueState / loadSessions：
+			// 一旦 onPromptReady 就绪立刻返回给外部 Agent 发车，消除数百毫秒的串行启动延迟。
+			return await new Promise<{ sessionId: string; cwd: string } | null>((resolve) => {
+				let settled = false;
+				const finish = (value: { sessionId: string; cwd: string } | null): void => {
+					if (settled) return;
+					settled = true;
+					resolve(value);
+				};
+				void openSession(targetCwd, undefined, executionMode, {
+					navigateBeforeCreate: true,
+					onPromptReady: (sessionId) => {
+						const active = getDefaultStore().get(activeSessionAtom);
+						finish(active ? { sessionId: active.runtimeId, cwd: active.cwd } : { sessionId, cwd: targetCwd });
+					},
+				}).then(
+					() => finish(null),
+					() => finish(null),
+				);
 			});
-			return created;
 		} finally {
 			sendingRef.current = false;
 		}

@@ -27,6 +27,8 @@ export interface DesktopExternalInvocationsApi {
 		externalSessionId?: string | null;
 		newSession?: boolean;
 		historyResume?: { readonly externalSessionId: string; readonly cwd: string };
+		cols?: number;
+		rows?: number;
 	}): Promise<{ invocationId: string }>;
 	subscribe(sessionId: string, listener: (event: DesktopExternalInvocationEvent) => void): () => void;
 	subscribeRunning(listener: (sessionIds: readonly string[]) => void): () => void;

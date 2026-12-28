@@ -56,21 +56,23 @@ export async function detectExternalAgentsOnPathAsync(
 ): Promise<readonly DetectedExternalAgent[]> {
 	const directories = uniquePathDirectories(pathValue);
 	if (directories.length === 0) return [];
+	// 每个 adapter 内所有候选路径并行检查，避免未安装 CLI 在长 PATH 上做 20+ 次串行 fs.access。
 	const matches = await Promise.all(
 		externalAgentAdapters.map(async (adapter) => {
+			const candidates: string[] = [];
 			for (const name of detectNames(adapter)) {
 				for (const directory of directories) {
-					if (await canExecute(join(directory, name))) {
-						return {
-							id: adapter.id,
-							label: adapter.label,
-							executable: adapter.executable,
-							processForm: adapter.processForm,
-						} satisfies DetectedExternalAgent;
-					}
+					candidates.push(join(directory, name));
 				}
 			}
-			return null;
+			const results = await Promise.all(candidates.map((candidate) => canExecute(candidate)));
+			if (!results.some(Boolean)) return null;
+			return {
+				id: adapter.id,
+				label: adapter.label,
+				executable: adapter.executable,
+				processForm: adapter.processForm,
+			} satisfies DetectedExternalAgent;
 		}),
 	);
 	return matches.filter((agent): agent is DetectedExternalAgent => agent !== null);

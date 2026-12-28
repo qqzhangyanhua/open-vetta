@@ -96,6 +96,7 @@ interface IpcTeardown {
 	teardownPet: () => void;
 	teardownTerminal: () => void;
 	teardownExternalInvocation: () => void;
+	warmExternalInvocations: () => void;
 	teardownConversationTags: () => void;
 	teardownSessionArchives: () => void;
 	teardownSessionPins: () => void;
@@ -118,6 +119,7 @@ export function registerAllIpc(
 ): IpcTeardown {
 	const sessionIpc = registerSessionIpc(webContents);
 	const speechInputIpc = registerSpeechInputIpc(webContents);
+	const externalInvocationIpc = registerExternalInvocationIpc();
 	return {
 		teardownBrowserCapture: registerBrowserCaptureIpc(webContents),
 		teardownMessageAnnotations: registerMessageAnnotationsIpc(webContents, getMessageAnnotationService()),
@@ -159,7 +161,8 @@ export function registerAllIpc(
 		teardownNotifications: registerNotificationIpc(webContents),
 		teardownPet: registerPetIpc(),
 		teardownTerminal: registerTerminalIpc(),
-		teardownExternalInvocation: registerExternalInvocationIpc(),
+		teardownExternalInvocation: externalInvocationIpc.teardown,
+		warmExternalInvocations: externalInvocationIpc.warm,
 		teardownConversationTags: registerConversationTagsIpc(webContents),
 		teardownSessionArchives: registerSessionArchivesIpc(webContents),
 		teardownSessionPins: registerSessionPinsIpc(webContents),

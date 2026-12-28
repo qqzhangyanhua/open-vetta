@@ -7,6 +7,8 @@ export function parseExternalInvocationStart(value: unknown): {
 	externalSessionId: string | null;
 	newSession: boolean;
 	historyResume?: { externalSessionId: string; cwd: string };
+	cols?: number;
+	rows?: number;
 } {
 	if (typeof value !== "object" || value === null) throw new Error("external invocation: request must be an object");
 	const input = value as Record<string, unknown>;
@@ -23,6 +25,8 @@ export function parseExternalInvocationStart(value: unknown): {
 			? input.externalSessionId
 			: null;
 	const historyResume = parseHistoryResume(input.historyResume);
+	const cols = parseOptionalDimension(input.cols);
+	const rows = parseOptionalDimension(input.rows);
 	return {
 		sessionId,
 		cwd,
@@ -32,7 +36,16 @@ export function parseExternalInvocationStart(value: unknown): {
 		externalSessionId: historyResume?.externalSessionId ?? externalSessionId,
 		newSession: input.newSession === true,
 		...(historyResume ? { historyResume } : {}),
+		...(cols !== undefined ? { cols } : {}),
+		...(rows !== undefined ? { rows } : {}),
 	};
+}
+
+function parseOptionalDimension(value: unknown): number | undefined {
+	if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
+	const rounded = Math.round(value);
+	if (rounded < 2 || rounded > 1000) return undefined;
+	return rounded;
 }
 
 function parseHistoryResume(value: unknown): { externalSessionId: string; cwd: string } | undefined {

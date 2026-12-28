@@ -929,8 +929,9 @@ if (!gotSingleLock) {
 				createTray();
 				void cleanupOldImageCaches();
 
-				// 共享 runtime 懒初始化 + 应用级 MCP 预热放在首屏内容绘制后，避免阻塞 markReady()。
+				// 共享 runtime 懒初始化 + 应用级 MCP 预热 + 外部 CLI 预热放在首屏内容绘制后，避免阻塞 markReady()。
 				ipcTeardown?.warmSessionRuntime();
+				ipcTeardown?.warmExternalInvocations();
 				void prewarmDesktopApplicationMcp();
 
 				// 预设服务商模型列表每 12 小时自动同步一次，延后到首屏内容绘制后启动。

@@ -19,4 +19,14 @@ describe("parse external invocation start", () => {
 	it("still requires a string prompt", () => {
 		expect(() => parseExternalInvocationStart({ ...base })).toThrow(/prompt must be a string/);
 	});
+
+	it("accepts valid optional terminal cols and rows while ignoring out-of-range values", () => {
+		expect(parseExternalInvocationStart({ ...base, prompt: "", cols: 132.4, rows: 42 })).toMatchObject({
+			cols: 132,
+			rows: 42,
+		});
+		const ignored = parseExternalInvocationStart({ ...base, prompt: "", cols: 0, rows: 9999 });
+		expect(ignored.cols).toBeUndefined();
+		expect(ignored.rows).toBeUndefined();
+	});
 });

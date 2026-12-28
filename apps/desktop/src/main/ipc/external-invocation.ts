@@ -7,13 +7,13 @@ import { ipcMain } from "electron";
 import {
 	createCachedExternalAgentDetector,
 	detectExternalAgentsOnPathAsync,
-	readLoginShellPathAsync,
 } from "../external-invocation/detect-agents.js";
 import { createExternalInvocationEntryLedger } from "../external-invocation/entry-ledger.js";
 import { findExternalAgentAdapter } from "../external-invocation/grok-adapter.js";
 import { parseExternalInvocationStart } from "../external-invocation/parse-start.js";
 import { createExternalInvocationService, type ExternalInvocationService } from "../external-invocation/service.js";
 import { detectExternalSessionDirectory } from "../external-sessions/grok-session-locator.js";
+import { resolveLoginShellPathAsync } from "../fix-path.js";
 import { getSharedRuntime } from "../runtime.js";
 import { createLocalPtyBackendFactory } from "../terminal/local-pty-backend.js";
 
@@ -51,8 +51,8 @@ export function externalInvocationService(): ExternalInvocationService {
 						file: options.file,
 						args: options.args,
 						cwd: options.cwd,
-						cols: 80,
-						rows: 24,
+						cols: options.cols ?? 80,
+						rows: options.rows ?? 24,
 					});
 					return {
 						onData: (listener) => backend.onData(listener),
@@ -85,12 +85,19 @@ export function externalInvocationService(): ExternalInvocationService {
 	return service;
 }
 
-export function registerExternalInvocationIpc(): () => void {
+export interface ExternalInvocationIpcHandle {
+	readonly teardown: () => void;
+	/** 延后到首屏内容绘制后执行：预热外部 CLI 列表并恢复上次意外中断的调用记录。 */
+	readonly warm: () => void;
+}
+
+export function registerExternalInvocationIpc(): ExternalInvocationIpcHandle {
 	const subscriptions = new Map<string, { count: number; unsubscribe: () => void }>();
 	const runningWatches = new Map<number, () => void>();
 	const agentDetector = createCachedExternalAgentDetector({
 		detect: async () => {
-			const pathValue = await readLoginShellPathAsync();
+			// 复用启动早期 fixPathAsync() 的单飞登录 shell PATH，不再重复拉起第二个 `$SHELL -ilc`。
+			const pathValue = await resolveLoginShellPathAsync();
 			return detectExternalAgentsOnPathAsync(pathValue, async (candidate) => {
 				try {
 					await access(candidate, constants.X_OK);
@@ -101,9 +108,15 @@ export function registerExternalInvocationIpc(): () => void {
 			});
 		},
 	});
-	// 后台预热一次外部 CLI 列表，首次打开「发给」菜单时直接命中缓存。
-	void agentDetector.list().catch(() => {});
-	void externalInvocationService().recover();
+	let warmed = false;
+	const warm = (): void => {
+		if (warmed) return;
+		warmed = true;
+		void agentDetector.list().catch(() => {});
+		void externalInvocationService()
+			.recover()
+			.catch(() => {});
+	};
 	ipcMain.handle(EXTERNAL_INVOCATION_CHANNELS.listAgents, () => agentDetector.list());
 	ipcMain.handle(EXTERNAL_INVOCATION_CHANNELS.start, async (_event, request: unknown) => {
 		return externalInvocationService().start(parseExternalInvocationStart(request));
@@ -120,9 +133,15 @@ export function registerExternalInvocationIpc(): () => void {
 			return;
 		}
 		const invocation = externalInvocationService();
-		const unsubscribe = invocation.subscribe(sessionId, (update) => {
-			if (!event.sender.isDestroyed()) event.sender.send(EXTERNAL_INVOCATION_CHANNELS.event, update);
-		});
+		// 渲染端终端按 invocationId 经 readOutput 精准拉取历史输出；attach 不再全量重放整条会话的
+		// 历史 PTY chunk，避免切会话 IPC 冗余传输及首次挂终端时与 readOutput 重叠双写。
+		const unsubscribe = invocation.subscribe(
+			sessionId,
+			(update) => {
+				if (!event.sender.isDestroyed()) event.sender.send(EXTERNAL_INVOCATION_CHANNELS.event, update);
+			},
+			{ replayOutput: false },
+		);
 		subscriptions.set(key, { count: 1, unsubscribe });
 		event.sender.once("destroyed", () => {
 			unsubscribe();
@@ -191,7 +210,7 @@ export function registerExternalInvocationIpc(): () => void {
 		}
 		return externalInvocationService().readOutput(sessionId, invocationId);
 	});
-	return () => {
+	const teardown = (): void => {
 		for (const subscription of subscriptions.values()) subscription.unsubscribe();
 		subscriptions.clear();
 		for (const unsubscribe of runningWatches.values()) unsubscribe();
@@ -208,4 +227,5 @@ export function registerExternalInvocationIpc(): () => void {
 		ipcMain.removeHandler(EXTERNAL_INVOCATION_CHANNELS.recordedDirectory);
 		ipcMain.removeHandler(EXTERNAL_INVOCATION_CHANNELS.origins);
 	};
+	return { teardown, warm };
 }

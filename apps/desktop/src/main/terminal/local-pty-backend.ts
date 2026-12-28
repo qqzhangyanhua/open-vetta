@@ -2,6 +2,7 @@ import { accessSync, constants, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { delimiter, join } from "node:path";
 import type * as NodePty from "@lydell/node-pty";
+import { whenPathFixed } from "../fix-path.js";
 import { getAppLogger } from "../logger.js";
 import { createTerminalEnvironment, resolveTerminalShellAsync } from "./resolve-terminal-shell.js";
 import type {
@@ -262,8 +263,25 @@ export function createLocalPtyBackendFactory(): LocalPtyBackendFactory {
 
 		async openCommand(options: OpenLocalPtyCommandOptions): Promise<TerminalBackend> {
 			const pty = loadNodePty();
-			const env = commandEnvironment(options.env);
-			const file = resolveCommandFile(options.file, env);
+			let env = commandEnvironment(options.env);
+			let file: string;
+			try {
+				file = resolveCommandFile(options.file, env);
+			} catch (error) {
+				const callerOverrodePath = Boolean(options.env && ("PATH" in options.env || "Path" in options.env));
+				if (
+					!(error instanceof LocalPtyCommandError) ||
+					callerOverrodePath ||
+					options.file.includes("/") ||
+					options.file.includes("\\")
+				) {
+					throw error;
+				}
+				// 冷启动极早期登录 shell PATH 可能尚未写回 process.env：等待单飞修复完成后再解析一次。
+				await whenPathFixed();
+				env = commandEnvironment(options.env);
+				file = resolveCommandFile(options.file, env);
+			}
 			const spawned = pty.spawn(file, [...(options.args ?? [])], {
 				cwd: options.cwd,
 				cols: options.cols,

@@ -8,12 +8,17 @@ const log = getAppLogger("fix-path");
 const MARKER = "__VETTA_PATH_MARKER__";
 const FIX_PATH_TIMEOUT_MS = 5000;
 
+let inFlightFixPath: Promise<void> | null = null;
+let fixPathSettled = false;
+let cachedLoginShellPath: string | null = null;
+
 function extractAndApplyPath(stdout: string, shell: string): void {
 	const start = stdout.indexOf(MARKER);
 	const end = stdout.indexOf(MARKER, start + MARKER.length);
 	if (start === -1 || end === -1 || end <= start) return;
 	const resolved = stdout.slice(start + MARKER.length, end).trim();
 	if (!resolved) return;
+	cachedLoginShellPath = resolved;
 
 	const pathKey = Object.keys(process.env).find((k) => k.toLowerCase() === "path") ?? "PATH";
 	const existing = (process.env[pathKey] ?? "").split(delimiter).filter(Boolean);
@@ -33,18 +38,26 @@ function extractAndApplyPath(stdout: string, shell: string): void {
  * 而 coding-agent 的 bash 工具用的是 `bash -c`(非登录非交互),不会 source 任何
  * profile,也补不回这些路径,导致 brew 及一切 brew 安装的命令找不到。
  *
- * 幂等:重复调用安全(已存在的路径不会重复追加)。失败静默,不影响启动。
+ * 进程级单飞且幂等：启动早期与外部 CLI 探测共享同一次登录 shell 探测，不再重复拉起
+ * 多个 `$SHELL -ilc` 竞争冷启动 CPU。失败静默，不影响启动。
  */
-export async function fixPathAsync(): Promise<void> {
+export function fixPathAsync(): Promise<void> {
 	// Windows GUI 进程能正常继承系统 PATH,无需修复。
-	if (process.platform === "win32") return;
+	if (process.platform === "win32") {
+		fixPathSettled = true;
+		return Promise.resolve();
+	}
+	if (fixPathSettled) return Promise.resolve();
+	if (inFlightFixPath) return inFlightFixPath;
 
 	const shell = process.env.SHELL || "/bin/zsh";
-	await new Promise<void>((resolve) => {
+	const pending = new Promise<void>((resolve) => {
 		let settled = false;
 		const done = (): void => {
 			if (settled) return;
 			settled = true;
+			fixPathSettled = true;
+			if (inFlightFixPath === pending) inFlightFixPath = null;
 			resolve();
 		};
 		try {
@@ -83,6 +96,39 @@ export async function fixPathAsync(): Promise<void> {
 			done();
 		}
 	});
+	inFlightFixPath = pending;
+	return pending;
+}
+
+/** 等待正在进行的冷启动 PATH 修复完成；若尚未启动或已完成则立即返回。 */
+export function whenPathFixed(): Promise<void> {
+	return inFlightFixPath ?? Promise.resolve();
+}
+
+/**
+ * 复用冷启动的单飞登录 shell PATH 结果，避免外部 CLI 探测重复启动第二个 `$SHELL -ilc`。
+ * 合并缓存的登录 PATH 与当前进程 PATH（例如托管运行时动态注入的 bin 目录）。
+ */
+export async function resolveLoginShellPathAsync(env: NodeJS.ProcessEnv = process.env): Promise<string> {
+	if (process.platform === "win32") return env.PATH ?? env.Path ?? "";
+	if (!fixPathSettled) await fixPathAsync();
+	const current = env.PATH ?? env.Path ?? "";
+	if (!cachedLoginShellPath) return current;
+	const parts: string[] = [];
+	const seen = new Set<string>();
+	for (const segment of `${cachedLoginShellPath}${delimiter}${current}`.split(delimiter)) {
+		if (!segment || seen.has(segment)) continue;
+		seen.add(segment);
+		parts.push(segment);
+	}
+	return parts.join(delimiter);
+}
+
+/** 仅供测试重置单飞缓存。 */
+export function resetFixPathCacheForTests(): void {
+	inFlightFixPath = null;
+	fixPathSettled = false;
+	cachedLoginShellPath = null;
 }
 
 /**

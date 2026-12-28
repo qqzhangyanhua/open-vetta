@@ -7,10 +7,15 @@ export function createExternalInvocationEntryLedger(
 	persist: (entry: ExternalInvocationEntry) => Promise<void> | void,
 ): ExternalInvocationEntryStore & { retry(sessionId: string): Promise<void> } {
 	const pending: ExternalInvocationEntry[] = [];
+	let cachedEntries: ExternalInvocationEntry[] | null = null;
 
-	function read(): ExternalInvocationEntry[] {
-		if (!existsSync(file)) return [];
-		return readFileSync(file, "utf8")
+	function load(): ExternalInvocationEntry[] {
+		if (cachedEntries !== null) return cachedEntries;
+		if (!existsSync(file)) {
+			cachedEntries = [];
+			return cachedEntries;
+		}
+		cachedEntries = readFileSync(file, "utf8")
 			.split("\n")
 			.filter((line) => line.length > 0)
 			.flatMap((line) => {
@@ -20,19 +25,23 @@ export function createExternalInvocationEntryLedger(
 					return [];
 				}
 			});
+		return cachedEntries;
 	}
 
 	return {
-		list: read,
+		list: load,
 		forget(sessionId) {
-			const kept = read().filter((entry) => entry.sessionId !== sessionId);
+			const kept = load().filter((entry) => entry.sessionId !== sessionId);
+			cachedEntries = kept;
 			if (!existsSync(file) && kept.length === 0) return;
 			mkdirSync(dirname(file), { recursive: true });
 			writeFileSync(file, kept.length === 0 ? "" : `${kept.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
 		},
 		async append(entry) {
+			const entries = load();
 			mkdirSync(dirname(file), { recursive: true });
 			appendFileSync(file, `${JSON.stringify(entry)}\n`);
+			entries.push(entry);
 			try {
 				await persist(entry);
 			} catch {

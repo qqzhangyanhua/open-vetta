@@ -374,17 +374,25 @@ describe("useNewSessionSend", () => {
 
 	it("opens a session without sending a penguin prompt so the first message can go to Grok", async () => {
 		const store = getDefaultStore();
-		const openSession = vi.fn(
-			async (_cwd: string, _path?: string, _mode?: SessionExecutionMode, options?: OpenSessionOptions) => {
-				store.set(activeSessionAtom, {
-					cwd: "C:/workspace",
-					sessionPath: "/sessions/new.jsonl",
-					runtimeId: "runtime-1",
-				});
-				options?.onPromptReady?.("runtime-1");
-			},
-		);
-		const sendMessage = vi.fn();
+		const openedCalls: Array<{ cwd: string; mode?: SessionExecutionMode; options?: OpenSessionOptions }> = [];
+		let sentPrompts = 0;
+		const openSession = async (
+			cwd: string,
+			_path?: string,
+			mode?: SessionExecutionMode,
+			options?: OpenSessionOptions,
+		) => {
+			openedCalls.push({ cwd, mode, options });
+			store.set(activeSessionAtom, {
+				cwd: "C:/workspace",
+				sessionPath: "/sessions/new.jsonl",
+				runtimeId: "runtime-1",
+			});
+			options?.onPromptReady?.("runtime-1");
+		};
+		const sendMessage = async () => {
+			sentPrompts += 1;
+		};
 		const { result } = renderHook(() =>
 			useNewSessionSend({
 				cwd: "C:/workspace",
@@ -400,15 +408,49 @@ describe("useNewSessionSend", () => {
 		});
 
 		expect(created).toEqual({ sessionId: "runtime-1", cwd: "C:/workspace" });
-		expect(sendMessage).not.toHaveBeenCalled();
-		expect(stagedSend.stage).not.toHaveBeenCalled();
-		expect(openSession).toHaveBeenCalledWith(
-			"C:/workspace",
-			undefined,
-			"sandbox",
-			expect.objectContaining({ navigateBeforeCreate: true }),
+		expect(sentPrompts).toBe(0);
+		expect(stagedSend.stage.mock.calls).toHaveLength(0);
+		expect(openedCalls).toEqual([
+			{
+				cwd: "C:/workspace",
+				mode: "sandbox",
+				options: expect.objectContaining({ navigateBeforeCreate: true }),
+			},
+		]);
+		expect(openedCalls[0]?.options).not.toHaveProperty("preserveMessagesBeforeCreate");
+		store.set(activeSessionAtom, null);
+	});
+
+	it("resolves ensureSession immediately at onPromptReady without waiting for trailing hydration", async () => {
+		const store = getDefaultStore();
+		const trailingHydration = deferred<void>();
+		const openSession = vi.fn(
+			(_cwd: string, _path?: string, _mode?: SessionExecutionMode, options?: OpenSessionOptions) => {
+				store.set(activeSessionAtom, {
+					cwd: "C:/workspace",
+					sessionPath: "/sessions/fast.jsonl",
+					runtimeId: "runtime-fast",
+				});
+				options?.onPromptReady?.("runtime-fast");
+				return trailingHydration.promise;
+			},
 		);
-		expect(openSession.mock.calls[0]?.[3]).not.toHaveProperty("preserveMessagesBeforeCreate");
+		const { result } = renderHook(() =>
+			useNewSessionSend({
+				cwd: "C:/workspace",
+				executionMode: "sandbox",
+				openSession,
+				sendMessage: vi.fn(),
+			}),
+		);
+
+		let created: { sessionId: string; cwd: string } | null = null;
+		await act(async () => {
+			created = await result.current.ensureSession();
+		});
+		// 即使 openSession 尾部仍在等待 getState/loadSessions，ensureSession 已先行返回，外部 CLI 可立即启动。
+		expect(created).toEqual({ sessionId: "runtime-fast", cwd: "C:/workspace" });
+		trailingHydration.resolve(undefined);
 		store.set(activeSessionAtom, null);
 	});
 
