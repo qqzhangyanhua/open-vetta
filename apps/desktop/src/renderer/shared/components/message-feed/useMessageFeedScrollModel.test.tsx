@@ -991,4 +991,60 @@ describe("useMessageFeedScrollModel", () => {
 		});
 		second.unmount();
 	});
+
+	it("preserves the previous session scroll snapshot under its own key when switching sessions in place", () => {
+		vi.useFakeTimers();
+		vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
+		vi.stubGlobal("cancelAnimationFrame", vi.fn());
+		vi.stubGlobal(
+			"ResizeObserver",
+			class {
+				observe() {}
+				disconnect() {}
+			},
+		);
+		const keyA = `feed-switch-a-${Math.random()}`;
+		const keyB = `feed-switch-b-${Math.random()}`;
+		const itemsA = [{ id: "a-1" }, { id: "a-2" }];
+		const itemsB = [{ id: "b-1" }, { id: "b-2" }];
+		const snapshotA = {
+			scrollTop: 310,
+			ranges: [{ startIndex: 0, endIndex: 1, size: 220 }],
+		};
+
+		const hook = renderHook(
+			({ resetKey, items }) =>
+				useMessageFeedScrollModel({
+					active: false,
+					items,
+					resetKey,
+					getItemKey: (item) => item.id,
+				}),
+			{ initialProps: { resetKey: keyA, items: itemsA } },
+		);
+		(hook.result.current.virtuosoRef as { current: VirtuosoHandle | null }).current = {
+			getState: (callback: (state: typeof snapshotA) => void) => callback(snapshotA),
+		} as unknown as VirtuosoHandle;
+		const elementA = document.createElement("div");
+		act(() => hook.result.current.scrollerRef(elementA));
+		// User scrolls up in session A and immediately switches to session B before the 180ms settle timer fires.
+		act(() => {
+			elementA.dispatchEvent(new WheelEvent("wheel", { deltaY: -120 }));
+			elementA.dispatchEvent(new Event("scroll"));
+		});
+
+		hook.rerender({ resetKey: keyB, items: itemsB });
+		// Session B must NOT inherit session A's scroll snapshot.
+		expect(hook.result.current.restoreStateFrom).toBeUndefined();
+		expect(hook.result.current.followOutput).toBe("auto");
+
+		// Switching back to session A with its cached items restores session A's exact snapshot.
+		hook.rerender({ resetKey: keyA, items: itemsA });
+		expect(hook.result.current).toMatchObject({
+			followOutput: false,
+			restoreStateFrom: snapshotA,
+			initialTopMostItemIndex: undefined,
+		});
+		hook.unmount();
+	});
 });

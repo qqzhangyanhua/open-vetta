@@ -37,6 +37,7 @@ import type { ConversationScenario } from "@vetta-org/plugin-sdk";
 import { useAtomValue, useSetAtom } from "jotai";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { snapshotActiveSessionToSwitchCache } from "../../hooks/useSessionOpener";
 import { useSkillList } from "../../hooks/useSkillList";
 import { releaseActiveSessionStream } from "../../services/chat-service";
 import { resetConversationFeed } from "../../services/conversation-feed-store";
@@ -227,6 +228,8 @@ export function useNewSessionPageModel(): NewSessionPageModel {
 	// 进入页面：草稿按 `new:${cwd}` 隔离恢复；其它上下文仍重置，避免串会话。
 	// 用 layout effect 在首帧绘制前清掉旧会话状态，欢迎页不会先闪一下旧 ContextRing。
 	useLayoutEffect(() => {
+		// 切到新会话页前把当前会话快照存进热缓存，用户马上点回原会话时可零闪屏瞬切。
+		snapshotActiveSessionToSwitchCache();
 		// 离开上一个会话：拆掉旧订阅并作废在途水合，旧会话后续的事件不能写回新页面。
 		releaseActiveSessionStream();
 		// 消息流也要清空：插件的 conversation.getMessages 直接读它，残留会把上一个项目的对话

@@ -1263,3 +1263,231 @@ it("启动恢复指向已删除的会话时清掉旧位置并静默退回", { ti
 	expect(store.get(spacesAtom).locations).toEqual({});
 	expect(store.get(toastsAtom)).toEqual([]);
 });
+
+it("在会话 A 与 B 之间往返切换时命中热缓存：零空屏闪动并跳过二次 openViewer", { timeout: 10_000 }, async () => {
+	const { activeSessionAtom, activeToolNamesAtom, chatMessagesAtom, currentScenarioAtom } = await import(
+		"@shared/store/atoms"
+	);
+	const { clearSessionSwitchCache } = await import("@shared/store/session-switch-cache");
+	const { useSessionManager } = await import("./useSessionManager");
+	clearSessionSwitchCache();
+	const store = getDefaultStore();
+	const createSecond = deferred<{ cwd: string; sessionId: string; sessionPath: string }>();
+	const createReturnFirst = deferred<{ cwd: string; sessionId: string; sessionPath: string }>();
+	const openViewerPaths: string[] = [];
+	let createCount = 0;
+
+	const sessionApi = {
+		autoTitle: vi.fn(),
+		create: vi.fn(async (config: { sessionPath?: string }) => {
+			createCount += 1;
+			if (createCount === 1) {
+				return { cwd, sessionId: "runtime-first", sessionPath: firstCanonicalPath };
+			}
+			if (config.sessionPath === secondSessionPath) return createSecond.promise;
+			return createReturnFirst.promise;
+		}),
+		getFullHistory: vi.fn(async (sessionId: string) =>
+			sessionId === "runtime-first"
+				? userHistory("message from A", "entry-a")
+				: userHistory("message from B", "entry-b"),
+		),
+		getQueueState: vi.fn(async () => ({ paused: false, entries: [] })),
+		getSessionPath: vi.fn(async (sessionId: string) =>
+			sessionId === "runtime-first" ? firstCanonicalPath : secondSessionPath,
+		),
+		openViewer: async (path: string) => {
+			openViewerPaths.push(path);
+			return {
+				history:
+					path === firstCanonicalPath
+						? userHistory("message from A", "entry-a")
+						: userHistory("message from B", "entry-b"),
+			};
+		},
+		getState: vi.fn(async (sessionId: string) => ({
+			activeToolNames: sessionId === "runtime-first" ? ["read_file", "bash"] : ["read_file"],
+			contextPercent: 18,
+			contextWindow: 128_000,
+			executionMode: "full-access" as const,
+			isStreaming: false,
+			messageCount: 1,
+			model: null,
+			scenario: sessionId === "runtime-first" ? ("project" as const) : ("conversation" as const),
+		})),
+		prompt: vi.fn(),
+		subscribe: vi.fn(async () => vi.fn()),
+		updateSettings: vi.fn(async () => undefined),
+	};
+	Object.defineProperty(window, "vetta", {
+		configurable: true,
+		value: {
+			batchTasks: { resumeTaskWithText: vi.fn() },
+			config: { get: vi.fn() },
+			dialog: { persistImages: vi.fn() },
+			session: withSessionAttach(sessionApi),
+		},
+	});
+	store.set(activeSessionAtom, null);
+	store.set(chatMessagesAtom, []);
+
+	function Probe() {
+		manager = useSessionManager();
+		return null;
+	}
+
+	await act(async () => {
+		root = createRoot(container as HTMLDivElement);
+		root.render(createElement(Probe));
+	});
+
+	// 1. 首次冷打开会话 A
+	await act(async () => {
+		await manager?.openSession(cwd, firstCanonicalPath, undefined, { interactionId: "open-a-cold" });
+		await new Promise((resolve) => setTimeout(resolve, 0));
+	});
+	expect(visibleTexts(store.get(chatMessagesAtom))).toEqual(["message from A"]);
+	expect(store.get(currentScenarioAtom)).toBe("project");
+	expect(store.get(activeToolNamesAtom)).toEqual(new Set(["read_file", "bash"]));
+	expect(openViewerPaths).toEqual([firstCanonicalPath]);
+
+	// 2. 切到会话 B（冷打开会触发第二次 openViewer，同时把 A 写入 LRU 热缓存）
+	let openB: Promise<void> | undefined;
+	await act(async () => {
+		openB = manager?.openSession(cwd, secondSessionPath, undefined, { interactionId: "open-b-cold" });
+		createSecond.resolve({ cwd, sessionId: "runtime-second", sessionPath: secondSessionPath });
+		await openB;
+		await new Promise((resolve) => setTimeout(resolve, 0));
+	});
+	expect(visibleTexts(store.get(chatMessagesAtom))).toEqual(["message from B"]);
+	expect(openViewerPaths).toEqual([firstCanonicalPath, secondSessionPath]);
+
+	// 3. 切回会话 A：session.create 尚未返回时，A 的消息和状态已同步从缓存恢复，不出现空列表闪动，也不再调 openViewer
+	const observedCountsDuringReturn: number[] = [];
+	const unsubObserved = store.sub(chatMessagesAtom, () => {
+		observedCountsDuringReturn.push(store.get(chatMessagesAtom).length);
+	});
+	let openAReturn: Promise<void> | undefined;
+	await act(async () => {
+		openAReturn = manager?.openSession(cwd, firstCanonicalPath, undefined, { interactionId: "open-a-warm" });
+		await Promise.resolve();
+	});
+	unsubObserved();
+
+	expect(observedCountsDuringReturn).not.toContain(0);
+	expect(visibleTexts(store.get(chatMessagesAtom))).toEqual(["message from A"]);
+	expect(store.get(currentScenarioAtom)).toBe("project");
+	expect(store.get(activeToolNamesAtom)).toEqual(new Set(["read_file", "bash"]));
+	expect(openViewerPaths).toEqual([firstCanonicalPath, secondSessionPath]);
+	expect(mocks.perfSessionSwitchMark.mock.calls).toContainEqual(["session-cache-hit", "open-a-warm"]);
+
+	await act(async () => {
+		createReturnFirst.resolve({ cwd, sessionId: "runtime-first", sessionPath: firstCanonicalPath });
+		await openAReturn;
+		await new Promise((resolve) => setTimeout(resolve, 0));
+	});
+	expect(store.get(activeSessionAtom)?.runtimeId).toBe("runtime-first");
+	expect(visibleTexts(store.get(chatMessagesAtom))).toEqual(["message from A"]);
+});
+
+it("attach 快照携带 state 时单次 IPC 完成水合并跳过单独的 getState", { timeout: 10_000 }, async () => {
+	const { activeSessionAtom, activeToolNamesAtom, chatMessagesAtom, currentScenarioAtom, pendingSessionOpenAtom } =
+		await import("@shared/store/atoms");
+	const { clearSessionSwitchCache } = await import("@shared/store/session-switch-cache");
+	const { useSessionManager } = await import("./useSessionManager");
+	clearSessionSwitchCache();
+	const store = getDefaultStore();
+	const attachedSessionIds: string[] = [];
+	let getStateCalls = 0;
+
+	const sessionApi = {
+		autoTitle: vi.fn(),
+		create: vi.fn(async () => ({
+			cwd,
+			sessionId: "runtime-merged",
+			sessionPath: firstCanonicalPath,
+		})),
+		attach: async (
+			sessionId: string,
+			handlers: {
+				onSnapshot: (snapshot: {
+					history: ReturnType<typeof userHistory>;
+					state: {
+						activeToolNames: string[];
+						contextPercent: number;
+						contextWindow: number;
+						executionMode: "full-access";
+						isStreaming: boolean;
+						messageCount: number;
+						model: null;
+						scenario: "project";
+					};
+				}) => void;
+			},
+		) => {
+			attachedSessionIds.push(sessionId);
+			handlers.onSnapshot({
+				history: userHistory("merged attach history", "entry-merged"),
+				state: {
+					activeToolNames: ["read_file", "edit"],
+					contextPercent: 25,
+					contextWindow: 128_000,
+					executionMode: "full-access",
+					isStreaming: false,
+					messageCount: 1,
+					model: null,
+					scenario: "project",
+				},
+			});
+			return vi.fn();
+		},
+		getFullHistory: vi.fn(async () => userHistory("merged attach history", "entry-merged")),
+		getQueueState: vi.fn(async () => ({ paused: false, entries: [] })),
+		getSessionPath: vi.fn(async () => firstCanonicalPath),
+		openViewer: vi.fn(async () => ({ history: userHistory("merged attach history", "entry-merged") })),
+		getState: async () => {
+			getStateCalls += 1;
+			throw new Error("getState must not be called when attach snapshot already carries state");
+		},
+		prompt: vi.fn(),
+		subscribe: vi.fn(async () => vi.fn()),
+		updateSettings: vi.fn(async () => undefined),
+	};
+	Object.defineProperty(window, "vetta", {
+		configurable: true,
+		value: {
+			batchTasks: { resumeTaskWithText: vi.fn() },
+			config: { get: vi.fn() },
+			dialog: { persistImages: vi.fn() },
+			session: sessionApi,
+		},
+	});
+	store.set(activeSessionAtom, null);
+	store.set(chatMessagesAtom, []);
+
+	function Probe() {
+		manager = useSessionManager();
+		return null;
+	}
+
+	await act(async () => {
+		root = createRoot(container as HTMLDivElement);
+		root.render(createElement(Probe));
+	});
+	await act(async () => {
+		await manager?.openSession(cwd, firstCanonicalPath, undefined, { interactionId: "open-merged-attach" });
+		await new Promise((resolve) => setTimeout(resolve, 0));
+	});
+
+	expect(attachedSessionIds).toEqual(["runtime-merged"]);
+	expect(getStateCalls).toBe(0);
+	expect(store.get(activeSessionAtom)).toMatchObject({
+		cwd,
+		runtimeId: "runtime-merged",
+		sessionPath: firstCanonicalPath,
+	});
+	expect(store.get(currentScenarioAtom)).toBe("project");
+	expect(store.get(activeToolNamesAtom)).toEqual(new Set(["read_file", "edit"]));
+	expect(store.get(pendingSessionOpenAtom)).toBeNull();
+	expect(visibleTexts(store.get(chatMessagesAtom))).toEqual(["merged attach history"]);
+});

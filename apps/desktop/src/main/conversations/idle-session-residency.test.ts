@@ -70,53 +70,52 @@ describe("selectIdleSessionsToEvict", () => {
 describe("InteractiveSessionResidencyTracker", () => {
 	it("evicts idle sessions beyond the default warm window after later touches", () => {
 		const tracker = new InteractiveSessionResidencyTracker();
-		tracker.touch("s1", 1);
-		tracker.touch("s2", 2);
-		tracker.touch("s3", 3);
-		tracker.touch("s4", 4);
-		tracker.touch("s2", 5);
+		for (let index = 1; index <= IDLE_RESIDENT_SESSION_LIMIT + 1; index += 1) {
+			tracker.touch(`s${index}`, index);
+		}
+		tracker.touch("s2", IDLE_RESIDENT_SESSION_LIMIT + 2);
 
 		expect(tracker.idsToEvict(new Set())).toEqual(["s1"]);
-		expect(IDLE_RESIDENT_SESSION_LIMIT).toBe(3);
+		expect(IDLE_RESIDENT_SESSION_LIMIT).toBe(8);
 	});
 
 	it("orders same-tick opens by call order so the newest session stays warm", () => {
 		const tracker = new InteractiveSessionResidencyTracker();
-		tracker.touch("s1");
-		tracker.touch("s2");
-		tracker.touch("s3");
-		tracker.touch("s4");
+		for (let index = 1; index <= IDLE_RESIDENT_SESSION_LIMIT + 1; index += 1) {
+			tracker.touch(`s${index}`);
+		}
 
 		expect(tracker.idsToEvict(new Set())).toEqual(["s1"]);
 	});
 
 	it("stops tracking a forgotten session so it cannot be selected again", () => {
 		const tracker = new InteractiveSessionResidencyTracker();
-		tracker.touch("s1", 1);
-		tracker.touch("s2", 2);
-		tracker.touch("s3", 3);
-		tracker.touch("s4", 4);
+		const sessionIds = Array.from({ length: IDLE_RESIDENT_SESSION_LIMIT + 1 }, (_, index) => `s${index + 1}`);
+		for (const [index, sessionId] of sessionIds.entries()) {
+			tracker.touch(sessionId, index + 1);
+		}
 		tracker.forget("s1");
 
 		expect(tracker.has("s1")).toBe(false);
 		expect(tracker.idsToEvict(new Set())).toEqual([]);
-		expect(tracker.trackedIds()).toEqual(["s2", "s3", "s4"]);
+		expect(tracker.trackedIds()).toEqual(sessionIds.slice(1));
 	});
 
 	it("does not evict a tracked session that is currently running", () => {
 		const tracker = new InteractiveSessionResidencyTracker();
 		tracker.touch("old-running", 1);
-		tracker.touch("a", 2);
-		tracker.touch("b", 3);
-		tracker.touch("c", 4);
+		for (let index = 1; index <= IDLE_RESIDENT_SESSION_LIMIT; index += 1) {
+			tracker.touch(`idle-${index}`, index + 1);
+		}
 
 		expect(tracker.idsToEvict(new Set(["old-running"]))).toEqual([]);
 	});
 });
 
 describe("reconcileIdleInteractiveSessions user flows", () => {
-	it("after opening four idle conversations, only the three most recent stay live", async () => {
-		const host = createInteractiveHost(["s1", "s2", "s3", "s4"]);
+	it("after opening more idle conversations than the warm window, only the most recent stay live", async () => {
+		const sessionIds = Array.from({ length: IDLE_RESIDENT_SESSION_LIMIT + 1 }, (_, index) => `s${index + 1}`);
+		const host = createInteractiveHost(sessionIds);
 		for (const sessionId of host.live.keys()) host.tracker.touch(sessionId);
 
 		await reconcileIdleInteractiveSessions({
@@ -125,12 +124,13 @@ describe("reconcileIdleInteractiveSessions user flows", () => {
 			dispose: (sessionId) => host.dispose(sessionId),
 		});
 
-		expect([...host.live.keys()]).toEqual(["s2", "s3", "s4"]);
-		expect(host.tracker.trackedIds()).toEqual(["s2", "s3", "s4"]);
+		expect([...host.live.keys()]).toEqual(sessionIds.slice(1));
+		expect(host.tracker.trackedIds()).toEqual(sessionIds.slice(1));
 	});
 
 	it("keeps a background-running conversation even if it is the oldest", async () => {
-		const host = createInteractiveHost(["old-running", "a", "b", "c", "d"]);
+		const idleIds = Array.from({ length: IDLE_RESIDENT_SESSION_LIMIT + 1 }, (_, index) => `idle-${index + 1}`);
+		const host = createInteractiveHost(["old-running", ...idleIds]);
 		for (const sessionId of host.live.keys()) host.tracker.touch(sessionId);
 		host.running.add("old-running");
 
@@ -140,12 +140,13 @@ describe("reconcileIdleInteractiveSessions user flows", () => {
 			dispose: (sessionId) => host.dispose(sessionId),
 		});
 
-		expect([...host.live.keys()]).toEqual(["old-running", "b", "c", "d"]);
+		expect([...host.live.keys()]).toEqual(["old-running", ...idleIds.slice(1)]);
 		expect(host.running.has("old-running")).toBe(true);
 	});
 
 	it("switching back to an older idle conversation keeps it in the warm window", async () => {
-		const host = createInteractiveHost(["s1", "s2", "s3", "s4"]);
+		const sessionIds = Array.from({ length: IDLE_RESIDENT_SESSION_LIMIT + 1 }, (_, index) => `s${index + 1}`);
+		const host = createInteractiveHost(sessionIds);
 		for (const sessionId of host.live.keys()) host.tracker.touch(sessionId);
 		host.tracker.touch("s1");
 
@@ -155,11 +156,12 @@ describe("reconcileIdleInteractiveSessions user flows", () => {
 			dispose: (sessionId) => host.dispose(sessionId),
 		});
 
-		expect([...host.live.keys()]).toEqual(["s1", "s3", "s4"]);
+		expect([...host.live.keys()]).toEqual(["s1", ...sessionIds.slice(2)]);
 	});
 
 	it("does not drop a session from tracking when dispose fails, so a later reconcile can retry", async () => {
-		const host = createInteractiveHost(["s1", "s2", "s3", "s4"]);
+		const sessionIds = Array.from({ length: IDLE_RESIDENT_SESSION_LIMIT + 1 }, (_, index) => `s${index + 1}`);
+		const host = createInteractiveHost(sessionIds);
 		for (const sessionId of host.live.keys()) host.tracker.touch(sessionId);
 		const errors: string[] = [];
 

@@ -75,6 +75,8 @@ export interface DesktopSessionAttachmentSnapshot {
 	readonly history: HistoryEntry[];
 	/** Messages of this Turn are rebuilt from the replayed events, not from `history`. */
 	readonly runningTurnId?: string;
+	/** Runtime + product state captured in the same attach round-trip, avoiding a serial getState IPC. */
+	readonly state?: DesktopSessionStateSnapshot;
 }
 
 export interface DesktopSessionStateSnapshot extends SessionStateSnapshot {

@@ -9,7 +9,7 @@
  * 不回收正在跑的会话，也不在每次切换时立刻 dispose，避免打断后台回合或打回
  * 已有会话的热恢复。
  */
-export const IDLE_RESIDENT_SESSION_LIMIT = 3;
+export const IDLE_RESIDENT_SESSION_LIMIT = 8;
 
 export interface InteractiveSessionResidency {
 	readonly sessionId: string;

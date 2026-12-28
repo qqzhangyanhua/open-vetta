@@ -1,4 +1,4 @@
-import { conversationFeedAtom, createConversationFeedState } from "@shared/store/chat-atoms";
+import { type ChatConversationItem, conversationFeedAtom, createConversationFeedState } from "@shared/store/chat-atoms";
 import { atom, getDefaultStore } from "jotai";
 import {
 	type ConversationFeedAction,
@@ -24,20 +24,42 @@ export function dispatchConversationFeed(action: ConversationFeedAction, store: 
 	store.set(conversationFeedAtom, (state) => reduceConversationFeed(state, action));
 }
 
+function suspendCurrentFeedOutbox(store: JotaiStore): void {
+	const current = store.get(conversationFeedAtom);
+	if (!current.runtimeId) return;
+	const outbox = conversationFeedOutbox(current);
+	const runtimeId = current.runtimeId;
+	store.set(suspendedOutboxesAtom, (previous) => {
+		const next = new Map(previous);
+		if (outbox.visible.length > 0 || outbox.queued.length > 0) next.set(runtimeId, outbox);
+		else next.delete(runtimeId);
+		return next;
+	});
+}
+
 /** Show an empty, unbound feed. Unconfirmed sends of the previous Runtime wait for it to be bound again. */
 export function resetConversationFeed(store: JotaiStore = getDefaultStore()): void {
-	const current = store.get(conversationFeedAtom);
-	if (current.runtimeId) {
-		const outbox = conversationFeedOutbox(current);
-		const runtimeId = current.runtimeId;
-		store.set(suspendedOutboxesAtom, (previous) => {
-			const next = new Map(previous);
-			if (outbox.visible.length > 0 || outbox.queued.length > 0) next.set(runtimeId, outbox);
-			else next.delete(runtimeId);
-			return next;
-		});
-	}
+	suspendCurrentFeedOutbox(store);
 	store.set(conversationFeedAtom, createConversationFeedState());
+}
+
+/**
+ * Swap directly to a cached session's presentation in one write (zero empty-screen flash),
+ * while still suspending unconfirmed sends of the outgoing Runtime.
+ */
+export function restoreConversationFeedFromCache(
+	items: readonly ChatConversationItem[],
+	durableIds: ReadonlySet<string>,
+	revision: number,
+	store: JotaiStore = getDefaultStore(),
+): void {
+	suspendCurrentFeedOutbox(store);
+	store.set(conversationFeedAtom, {
+		...createConversationFeedState(),
+		items,
+		durableIds: new Set(durableIds),
+		historyRevision: revision,
+	});
 }
 
 /**

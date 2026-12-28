@@ -938,6 +938,107 @@ describe("DesktopRuntimeBackendPool", () => {
 		expect(capturedSettings?.getFallbackModels?.()).toEqual(["backup/backup-b", "backup/backup-a"]);
 	});
 
+	it("keeps workspace composition and MCP source warm during idleCompositionGraceMs and disposes after expiry", async () => {
+		const cwd = await temporaryDirectory("desktop-runtime-grace-period-");
+		let createCompositionCount = 0;
+		let createMcpCount = 0;
+		let disposeMcpCount = 0;
+		const pool = new DesktopRuntimeBackendPool({
+			idleCompositionGraceMs: 5_000,
+			compositionDefaults: {
+				modelRegistry: modelRegistry(),
+				initialModel: MODEL,
+				initialThinkingLevel: "off",
+				resolveSystemPromptOptions: resolveTestSystemPromptOptions,
+			},
+			createMcpRuntimeSource: async () => {
+				createMcpCount += 1;
+				return {
+					source: { refresh: async () => ({ tools: [] }) },
+					dispose: async () => {
+						disposeMcpCount += 1;
+					},
+				};
+			},
+			createComposition: async (options: CodingAgentRuntimeCompositionOptions) => {
+				createCompositionCount += 1;
+				return await createCodingAgentRuntimeComposition(options);
+			},
+		});
+		const runtime = new RuntimeHost({ sessionBackend: pool, getDefaultExecutionMode: () => "full-access" });
+		pools.push(pool);
+		runtimes.push(runtime);
+
+		vi.useFakeTimers();
+		try {
+			const first = await runtime.createSession({ cwd, model: MODEL, scenario: "batch" });
+			await runtime.disposeSession(first.sessionId);
+
+			// 宽限期内工作区后端与 MCP 源仍保持存活，不被立即销毁。
+			expect(pool.readScopeCount()).toBe(1);
+			expect(pool.readMcpScopeCount()).toBe(1);
+			expect(disposeMcpCount).toBe(0);
+
+			// 宽限期内再次打开同一工作区会话：直接复用原 composition 与 MCP 源，不重建。
+			await vi.advanceTimersByTimeAsync(2_000);
+			const second = await runtime.createSession({ cwd, model: MODEL, scenario: "batch" });
+			expect(createCompositionCount).toBe(1);
+			expect(createMcpCount).toBe(1);
+
+			// 销毁后再推进超过宽限期：自动释放 composition 与 MCP 源。
+			await runtime.disposeSession(second.sessionId);
+			expect(pool.readScopeCount()).toBe(1);
+			await vi.advanceTimersByTimeAsync(5_000);
+			expect(pool.readScopeCount()).toBe(0);
+			expect(pool.readMcpScopeCount()).toBe(0);
+			expect(disposeMcpCount).toBe(1);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("cancels pending grace timers and disposes retained compositions immediately on pool.dispose()", async () => {
+		const cwd = await temporaryDirectory("desktop-runtime-grace-dispose-");
+		let disposeMcpCount = 0;
+		const pool = new DesktopRuntimeBackendPool({
+			idleCompositionGraceMs: 60_000,
+			compositionDefaults: {
+				modelRegistry: modelRegistry(),
+				initialModel: MODEL,
+				initialThinkingLevel: "off",
+				resolveSystemPromptOptions: resolveTestSystemPromptOptions,
+			},
+			createMcpRuntimeSource: async () => ({
+				source: { refresh: async () => ({ tools: [] }) },
+				dispose: async () => {
+					disposeMcpCount += 1;
+				},
+			}),
+		});
+		const runtime = new RuntimeHost({ sessionBackend: pool, getDefaultExecutionMode: () => "full-access" });
+		pools.push(pool);
+		runtimes.push(runtime);
+
+		vi.useFakeTimers();
+		try {
+			const first = await runtime.createSession({ cwd, model: MODEL, scenario: "batch" });
+			await runtime.disposeSession(first.sessionId);
+			expect(pool.readScopeCount()).toBe(1);
+			expect(disposeMcpCount).toBe(0);
+
+			await pool.dispose();
+			expect(pool.readScopeCount()).toBe(0);
+			expect(pool.readMcpScopeCount()).toBe(0);
+			expect(disposeMcpCount).toBe(1);
+
+			// 推进超过原定宽限期不应重复触发 dispose。
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(disposeMcpCount).toBe(1);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	function createPool(): DesktopRuntimeBackendPool {
 		return new DesktopRuntimeBackendPool({
 			compositionDefaults: {

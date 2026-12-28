@@ -103,6 +103,8 @@ import { createRuntimeRetryLogPort } from "./runtime-retry-log-port.js";
 import { createSessionInitializationLogPort } from "./session-initialization-log-port.js";
 
 const log = getAppLogger("runtime");
+/** 工作区最后一个交互式会话退出后的后端宽限保活时间，避免跨工作区切回时重建 composition 与 MCP。 */
+const IDLE_COMPOSITION_GRACE_MS = 90_000;
 
 let activeMcpResources: DesktopMcpResourceManager | undefined;
 let applicationMcpPrewarmRequested = false;
@@ -220,6 +222,7 @@ export function createDesktopRuntimeComposition(): DesktopRuntimeComposition {
 		});
 		const runtimeBackendPool = new DesktopRuntimeBackendPool({
 			observationPublisher,
+			idleCompositionGraceMs: IDLE_COMPOSITION_GRACE_MS,
 			readUnavailableModelMessage: () => mainT("runtime.noAvailableModel"),
 			compositionDefaults: {
 				tracer: observability.tracer,

@@ -164,6 +164,39 @@ export function useMessageFeedScrollModel<T>({
 }: MessageFeedScrollModelInput<T>): MessageFeedScrollModel {
 	const virtuosoRef = useRef<VirtuosoHandle>(null);
 	const itemIdentity = getItemIdentity(items, getItemKey);
+	const scrollSettleTimerRef = useRef<number | null>(null);
+	const stateKeyRef = useRef(resetKey);
+	const stateItemCountRef = useRef(items.length);
+	const stateItemIdentityRef = useRef(itemIdentity);
+	const shouldFollowBottomRef = useRef<boolean | null>(null);
+	// 在同一组件实例内切换 resetKey 时，旧 Virtuoso 会在本次 commit 被卸载；
+	// 必须在覆盖 stateKeyRef/shouldFollowBottomRef 之前先按旧键拍下快照，
+	// 既避免丢失刚向上翻阅的滚动位置，也避免旧 scroller 卸载时错写进新会话的缓存键。
+	if (stateKeyRef.current !== resetKey) {
+		if (scrollSettleTimerRef.current !== null) {
+			window.clearTimeout(scrollSettleTimerRef.current);
+			scrollSettleTimerRef.current = null;
+		}
+		const prevKey = stateKeyRef.current;
+		const prevCount = stateItemCountRef.current;
+		const prevIdentity = stateItemIdentityRef.current;
+		if (prevKey && prevCount > 0) {
+			if (shouldFollowBottomRef.current) {
+				feedStateCache.delete(prevKey);
+			} else {
+				const handle = virtuosoRef.current;
+				if (handle && typeof handle.getState === "function") {
+					handle.getState((snapshot) => cacheFeedState(prevKey, prevCount, prevIdentity, snapshot));
+				}
+			}
+		}
+		stateKeyRef.current = resetKey;
+		stateItemCountRef.current = items.length;
+		stateItemIdentityRef.current = itemIdentity;
+	} else {
+		stateItemCountRef.current = items.length;
+		stateItemIdentityRef.current = itemIdentity;
+	}
 	const initialViewportSelectionRef = useRef<InitialViewportSelection | null>(null);
 	if (initialViewportSelectionRef.current === null || initialViewportSelectionRef.current.resetKey !== resetKey) {
 		// Virtuoso 的 restoreStateFrom 是初始化输入。会话先以空列表挂载、随后再补齐历史时，
@@ -194,7 +227,6 @@ export function useMessageFeedScrollModel<T>({
 	}));
 	const followOutputEnabled =
 		followOutputState.resetKey === resetKey ? followOutputState.enabled : shouldInitiallyFollowBottom;
-	const shouldFollowBottomRef = useRef(followOutputEnabled);
 	shouldFollowBottomRef.current = followOutputEnabled;
 	const lerpAnimationFrameRef = useRef<number | null>(null);
 	const snapAnimationFrameRef = useRef<number | null>(null);
@@ -259,7 +291,6 @@ export function useMessageFeedScrollModel<T>({
 	const stageRef = useRef<TailStage>(null as unknown as TailStage);
 	stageRef.current ??= createTailStage();
 	const skipNextLerpRef = useRef(false);
-	const scrollSettleTimerRef = useRef<number | null>(null);
 	const interactionResetKeyRef = useRef(resetKey);
 	if (interactionResetKeyRef.current !== resetKey) {
 		interactionResetKeyRef.current = resetKey;
@@ -267,12 +298,6 @@ export function useMessageFeedScrollModel<T>({
 		lastUserScrollDirectionRef.current = null;
 		pointerScrollingRef.current = false;
 	}
-	const stateKeyRef = useRef(resetKey);
-	const stateItemCountRef = useRef(items.length);
-	const stateItemIdentityRef = useRef(itemIdentity);
-	stateKeyRef.current = resetKey;
-	stateItemCountRef.current = items.length;
-	stateItemIdentityRef.current = itemIdentity;
 	const setShouldFollowBottom = useCallback((shouldFollow: boolean) => {
 		shouldFollowBottomRef.current = shouldFollow;
 		const currentResetKey = stateKeyRef.current;
@@ -688,6 +713,7 @@ export function useMessageFeedScrollModel<T>({
 	useEffect(() => {
 		const element = scrollerElement;
 		if (!element) return;
+		const boundResetKey = stateKeyRef.current;
 		element.addEventListener("wheel", onWheel, { passive: true });
 		element.addEventListener("touchstart", onTouchStart, { passive: true });
 		element.addEventListener("touchmove", onTouchMove, { passive: true });
@@ -730,7 +756,8 @@ export function useMessageFeedScrollModel<T>({
 				window.clearTimeout(scrollSettleTimerRef.current);
 				scrollSettleTimerRef.current = null;
 			}
-			captureState();
+			// 切会话时新 resetKey 已先在渲染期按旧键拍完快照；这里只在同键卸载时补拍，防止污染新键。
+			if (stateKeyRef.current === boundResetKey) captureState();
 			if (snapAnimationFrameRef.current !== null) {
 				cancelAnimationFrame(snapAnimationFrameRef.current);
 				snapAnimationFrameRef.current = null;

@@ -1,6 +1,6 @@
 import { useProjectActions } from "@domains/project/hooks/useProjects";
 import { applyActiveTagFilterToNewConversation } from "@domains/project/services/new-conversation-tagging";
-import type { DesktopSessionAttachmentSnapshot } from "@preload/api";
+import type { DesktopSessionAttachmentSnapshot, DesktopSessionStateSnapshot } from "@preload/api";
 import { i18n } from "@shared/i18n";
 import { waitForCommittedPaint } from "@shared/lib/committed-paint";
 import { resolveConversationScenario } from "@shared/lib/conversation-scenario";
@@ -44,6 +44,7 @@ import {
 } from "@shared/store/atoms";
 import { setQueueForSessionAtom, setQueuePausedAtom } from "@shared/store/message-queue-atoms";
 import { forgetRemovedSessionReferences } from "@shared/store/session-reference-cleanup";
+import { readCachedSessionPresentation, writeCachedSessionPresentation } from "@shared/store/session-switch-cache";
 import { assignSpace, spacesAtom } from "@shared/store/spaces";
 import { dismissToast, showToast } from "@shared/store/toast-atoms";
 import { useNavigate } from "@tanstack/react-router";
@@ -68,8 +69,9 @@ import {
 	dispatchConversationFeed,
 	nextConversationHistoryRevision,
 	resetConversationFeed,
+	restoreConversationFeedFromCache,
 } from "../services/conversation-feed-store";
-import { applySessionHydrationStateAtom } from "../services/session-hydration-state";
+import { applySessionHydrationStateAtom, captureSessionHydrationState } from "../services/session-hydration-state";
 import { isMissingSessionError, isNoAvailableModelError, sessionOpenFailureToast } from "./session-open-failure";
 import { persistSelectedModel } from "./useModelSelectorModel";
 import { useSessionEventController } from "./useSessionEventController";
@@ -121,6 +123,25 @@ function sameActiveSession(left: ActiveSession | null, right: ActiveSession): bo
 		left.parentSessionPath === right.parentSessionPath &&
 		left.parentEntryId === right.parentEntryId
 	);
+}
+
+/** 离开当前会话前把已渲染消息与会话水合快照记入 LRU 缓存，切回时可零闪屏瞬切。 */
+export function snapshotActiveSessionToSwitchCache(): void {
+	const store = getDefaultStore();
+	const outgoing = store.get(activeSessionAtom);
+	const feed = store.get(conversationFeedAtom);
+	if (!outgoing?.sessionPath || feed.runtimeId !== outgoing.runtimeId || feed.items.length === 0) return;
+	// 过滤掉未进入 Runtime 的本地占位项（local:*），避免切回后被 attachFeed 当成新本地草稿保留。
+	const cacheableItems = feed.items.filter((item) => !item.id.startsWith("local:"));
+	if (cacheableItems.length === 0) return;
+	const hydration = captureSessionHydrationState(store);
+	writeCachedSessionPresentation({
+		sessionPath: outgoing.sessionPath,
+		cwd: outgoing.cwd,
+		items: cacheableItems,
+		durableIds: feed.durableIds,
+		...(hydration ? { hydration } : {}),
+	});
 }
 
 export function useSessionOpener(): SessionOpenerController {
@@ -180,9 +201,11 @@ export function useSessionOpener(): SessionOpenerController {
 			// subscribe() 若已完成还会立即释放旧操作刚建好的 IPC 订阅，避免泄漏。
 			const myOpenToken = bumpOpenSessionToken();
 			const commitActiveSession = (session: ActiveSession): void => {
-				if (!sameActiveSession(activeSessionRef.current, session)) setActiveSession(session);
+				if (!sameActiveSession(getDefaultStore().get(activeSessionAtom), session)) setActiveSession(session);
 				activeSessionRef.current = session;
 			};
+			// 切走前先记住当前会话的展示态，之后切回时无需白屏等待 openViewer。
+			snapshotActiveSessionToSwitchCache();
 			// 消息流所有权即刻释放：下面的 navigate / session.create 都是 await，
 			// 期间上一个会话仍在流式输出，而视图（乐观用户气泡 + 路由）已经切到新会话。
 			// 不在这里断开归属，旧会话的 tool.phase / delta 会写进新会话的消息流。
@@ -212,6 +235,8 @@ export function useSessionOpener(): SessionOpenerController {
 					return;
 				}
 				console.error("[useSessionOpener] session hydration failed", { interactionId, stage, error });
+				currentUnsubscribe?.();
+				setCurrentUnsubscribe(null);
 				clearOwnPendingTransition();
 				const message = error instanceof Error ? error.message : String(error);
 				dispatchConversationFeed({ type: "error.appended", message, timestamp: Date.now() });
@@ -259,20 +284,35 @@ export function useSessionOpener(): SessionOpenerController {
 			setActiveSessionStreaming(false);
 			setIsCompacting(false);
 			setRetryProgress(null);
-			// Clear messages immediately so the user sees the switch take effect
-			// instead of staring at the old session while history loads. Sends the
-			// previous Runtime has not confirmed come back when it is shown again.
-			if (!options?.preserveMessagesBeforeCreate) resetConversationFeed();
+			const cachedPresentation = stageExistingSessionOpen ? readCachedSessionPresentation(sessionPath) : undefined;
+			// Clear messages immediately on a cold open so the user sees the switch take effect
+			// instead of staring at the old session while history loads. On a warm cache hit, swap
+			// straight to the cached presentation in the same batch (zero blank flash, scroll snapshot hits frame 1).
+			if (!options?.preserveMessagesBeforeCreate) {
+				if (cachedPresentation) {
+					restoreConversationFeedFromCache(
+						cachedPresentation.items,
+						cachedPresentation.durableIds,
+						nextConversationHistoryRevision(),
+					);
+				} else {
+					resetConversationFeed();
+				}
+			}
 			getDefaultStore().set(pendingMessageEditAtom, null);
-			// 切会话先把激活工具集置未知（null）→ badge 回退显示，等 getState 回填真实集合。
-			setActiveToolNames(null);
-			// 场景同样置未知（null）→ 插件插槽 fail-closed 暂不显示，等 getState 回填后按场景显隐。
-			setCurrentScenario(null);
+			if (cachedPresentation?.hydration) {
+				applySessionHydrationState(cachedPresentation.hydration);
+			} else {
+				// 切会话先把激活工具集置未知（null）→ badge 回退显示，等 getState 回填真实集合。
+				setActiveToolNames(null);
+				// 场景同样置未知（null）→ 插件插槽 fail-closed 暂不显示，等 getState 回填后按场景显隐。
+				setCurrentScenario(null);
+			}
 			if (stageExistingSessionOpen) {
 				setActiveSession(null);
 				activeSessionRef.current = null;
 			}
-			markSessionSwitch("renderer-reset-complete");
+			markSessionSwitch(cachedPresentation ? "session-cache-hit" : "renderer-reset-complete");
 			if (navigateBeforeCreate) {
 				const paintBarrierResult = await waitForCommittedPaint();
 				perfSendMark("session-route-painted", interactionId);
@@ -290,14 +330,10 @@ export function useSessionOpener(): SessionOpenerController {
 
 			// Existing-session history is a presentation concern and does not depend on
 			// acquiring the interactive Runtime handle. Read the file through the existing
-			// lock-free viewer path so the first meaningful content can render before Runtime
-			// capabilities, state and the live subscription begin restoring.
-			// Runtime hydration below remains canonical and will reconcile streaming drafts.
-			// The whole history is presented at once: the virtualized list sizes and places
-			// rows from the items it starts with, and history inserted above shown rows later
-			// cannot be placed without visible corrections while scrolling up (ADR-0147).
+			// lock-free viewer path on cold opens; warm cache hits already rendered their
+			// last known presentation above and go straight to session.create + attach.
 			let previewPresentation: Promise<void> | undefined;
-			if (stageExistingSessionOpen) {
+			if (stageExistingSessionOpen && !cachedPresentation) {
 				markSessionSwitch("session-preview-history-start");
 				const previewRevision = nextConversationHistoryRevision();
 				previewPresentation = window.vetta.session
@@ -616,10 +652,82 @@ export function useSessionOpener(): SessionOpenerController {
 			}
 			const cachedKey = resolvedSessionPath;
 			if (!canonicalSessionPath) assignNewConversation(cachedKey);
-			let subscribed = false;
+			let attachedState: DesktopSessionStateSnapshot | undefined;
+			let runtimeStateApplied = false;
+			let resolvedParentSessionPath: string | undefined;
+			let resolvedParentEntryId: string | undefined;
+
+			const applyRuntimeState = (state: DesktopSessionStateSnapshot): void => {
+				if (runtimeStateApplied) return;
+				runtimeStateApplied = true;
+				perfSendMark("session-state-loaded", interactionId);
+				markSessionSwitch("session-state-loaded");
+				const contextComposition = resolveSessionContextComposition(resolvedSessionPath, state.contextComposition);
+				// Fork lineage from session header (parentSession / parentEntryId).
+				resolvedParentSessionPath = state.parentSessionPath;
+				resolvedParentEntryId = state.parentEntryId;
+
+				// 打开「已有」会话（sessionPath 有值）：真相源为后端会话 settings，把后端模型 pull
+				// 到前端镜像，避免用全局 atom 的旧值 push 覆盖本会话（会污染其它会话已选的模型）。
+				// 「新建」会话（sessionPath 为 undefined，如欢迎页）：后端刚建出的会话用的是
+				// 默认模型，而前端 selectedModel 才是用户刚在欢迎页选好的真相源。此时若 pull 回填会把
+				// 用户的选择覆盖成默认模型（显示与本轮实际发送的模型不一致），所以反过来把前端选择
+				// push 到后端会话 settings，两端保持一致。
+				const backendModelKey = state.model ? `${state.model.provider}/${state.model.id}` : null;
+				const recentModelKey =
+					sessionPath === undefined ? (selectedModelRef.current ?? backendModelKey) : backendModelKey;
+				if (recentModelKey) persistSelectedModel(recentModelKey);
+				if (sessionPath === undefined) {
+					const desired = selectedModelRef.current;
+					if (desired && desired !== backendModelKey && desired !== options?.initialGoalModelKey) {
+						void window.vetta.session.updateSettings(sessionId, { modelKey: desired });
+					}
+				}
+
+				applySessionHydrationState({
+					activeToolNames: state.activeToolNames,
+					contextUsage: {
+						percent: state.contextPercent,
+						contextTokens: state.contextTokens ?? null,
+						contextWindow: state.contextWindow,
+						...(contextComposition ? { composition: contextComposition } : {}),
+					},
+					executionMode: state.executionMode,
+					lastTurnUsage: turnStatsCache.get(cachedKey) ?? null,
+					modelSupportsImages: state.model?.input?.includes("image") ?? false,
+					scenario: state.scenario,
+					...(sessionPath !== undefined && backendModelKey ? { selectedModel: backendModelKey } : {}),
+				});
+
+				// The running Turn's messages come from the attach replay; only the busy state is set here.
+				if (state.isStreaming) setActiveSessionStreaming(true);
+
+				// 现有会话到这里才一次性发布完整 Runtime identity；新会话若血缘等字段
+				// 未变化则复用早期 identity，不制造第二次全局订阅更新。
+				commitActiveSession({
+					cwd: effectiveCwd,
+					sessionPath: cachedKey,
+					runtimeId: sessionId,
+					parentSessionPath: resolvedParentSessionPath,
+					parentEntryId: resolvedParentEntryId,
+				});
+
+				// 输入草稿按 sessionPath 隔离：打开已有会话装入该会话草稿；
+				// 新建会话保留工作集（随即 sendMessage），只把归属从 new:cwd 迁到真实 path。
+				if (sessionPath !== undefined) {
+					claimExistingSessionInputDraft(cachedKey, sessionPath);
+				}
+			};
+
 			// History and the running Turn's replay arrive as one snapshot (ADR-0146). The
 			// Turn is rebuilt from its events alone, so the snapshot has no gap or overlap.
 			const applyAttachSnapshot = (snapshot: DesktopSessionAttachmentSnapshot): void => {
+				if (myOpenToken !== getOpenSessionToken()) return;
+				if (snapshot.state) {
+					attachedState = snapshot.state;
+					// 已有会话在重放事件进入前即完成状态水合，避免单独再等一次 getState IPC。
+					if (sessionPath !== undefined) applyRuntimeState(snapshot.state);
+				}
 				const revision = nextConversationHistoryRevision();
 				const attach = (): void => {
 					const store = getDefaultStore();
@@ -669,6 +777,9 @@ export function useSessionOpener(): SessionOpenerController {
 			const subscribeForPrompt = async (): Promise<boolean> => {
 				perfSendMark("session-subscribe-start", interactionId);
 				markSessionSwitch("session-subscribe-start");
+				// attach 会在 onSnapshot 后同步重放运行中回合事件；先把非响应式的 ref 指向目标 runtime，
+				// 确保即便回放先于回退的 getState 抵达也不会被事件控制器丢弃。
+				if (sessionPath !== undefined) activeSessionRef.current = earlySessionInfo;
 				let unsubscribeFn: () => void;
 				try {
 					unsubscribeFn = await window.vetta.session.attach(sessionId, {
@@ -690,7 +801,6 @@ export function useSessionOpener(): SessionOpenerController {
 					return false;
 				}
 				setCurrentUnsubscribe(unsubscribeFn);
-				subscribed = true;
 				perfSendMark("open-session-ready", interactionId);
 				if (cachedKey) setLastActiveSession({ cwd, sessionPath: cachedKey });
 				// 只派发首条 Prompt，绝不等它跑完：session.prompt 的 IPC 要到整轮 turn
@@ -722,89 +832,34 @@ export function useSessionOpener(): SessionOpenerController {
 					getDefaultStore().set(renameBottomPanelScopeAtom, fromKey, cachedKey);
 				}
 				if (!(await subscribeForPrompt())) return;
+			} else {
+				// 已有会话直接走 attach 一次 IPC 拿齐历史快照、运行中回合重放与 state；
+				// 仅当调用方/测试替身未随 attach 返回 state 时才回退单独调用 getState。
+				markSessionSwitch("session-hydration-start");
+				if (!(await subscribeForPrompt())) return;
 			}
 
-			// Start canonical history and Runtime state together, but only state belongs to
-			// readiness. Full-history mapping and presentation are deferred until after the
-			// session is interactive; the history read from its file already owns the first screen.
-			perfSendMark("session-state-load-start", interactionId);
-			markSessionSwitch("session-hydration-start");
-			const statePromise = window.vetta.session.getState(sessionId);
-			let state: Awaited<typeof statePromise>;
-			try {
-				state = await statePromise;
-			} catch (error) {
-				failSessionHydration("state", error);
-				return;
-			}
-			if (myOpenToken !== getOpenSessionToken()) {
-				finishCancelledOpen();
-				return;
-			}
-
-			perfSendMark("session-state-loaded", interactionId);
-			markSessionSwitch("session-state-loaded");
-			const contextComposition = resolveSessionContextComposition(resolvedSessionPath, state.contextComposition);
-			// Fork lineage from session header (parentSession / parentEntryId).
-			const parentSessionPath = state.parentSessionPath;
-			const parentEntryId = state.parentEntryId;
-
-			// 打开「已有」会话（sessionPath 有值）：真相源为后端会话 settings，把后端模型 pull
-			// 到前端镜像，避免用全局 atom 的旧值 push 覆盖本会话（会污染其它会话已选的模型）。
-			// 「新建」会话（sessionPath 为 undefined，如欢迎页）：后端刚建出的会话用的是
-			// 默认模型，而前端 selectedModel 才是用户刚在欢迎页选好的真相源。此时若 pull 回填会把
-			// 用户的选择覆盖成默认模型（显示与本轮实际发送的模型不一致），所以反过来把前端选择
-			// push 到后端会话 settings，两端保持一致。
-			const backendModelKey = state.model ? `${state.model.provider}/${state.model.id}` : null;
-			const recentModelKey =
-				sessionPath === undefined ? (selectedModelRef.current ?? backendModelKey) : backendModelKey;
-			if (recentModelKey) persistSelectedModel(recentModelKey);
-			if (sessionPath === undefined) {
-				const desired = selectedModelRef.current;
-				if (desired && desired !== backendModelKey && desired !== options?.initialGoalModelKey) {
-					void window.vetta.session.updateSettings(sessionId, { modelKey: desired });
+			if (!runtimeStateApplied) {
+				if (attachedState) {
+					applyRuntimeState(attachedState);
+				} else {
+					perfSendMark("session-state-load-start", interactionId);
+					if (sessionPath === undefined) markSessionSwitch("session-hydration-start");
+					let state: DesktopSessionStateSnapshot;
+					try {
+						state = await window.vetta.session.getState(sessionId);
+					} catch (error) {
+						failSessionHydration("state", error);
+						return;
+					}
+					if (myOpenToken !== getOpenSessionToken()) {
+						finishCancelledOpen();
+						return;
+					}
+					applyRuntimeState(state);
 				}
 			}
 
-			applySessionHydrationState({
-				activeToolNames: state.activeToolNames,
-				contextUsage: {
-					percent: state.contextPercent,
-					contextTokens: state.contextTokens ?? null,
-					contextWindow: state.contextWindow,
-					...(contextComposition ? { composition: contextComposition } : {}),
-				},
-				executionMode: state.executionMode,
-				lastTurnUsage: turnStatsCache.get(cachedKey) ?? null,
-				modelSupportsImages: state.model?.input?.includes("image") ?? false,
-				scenario: state.scenario,
-				...(sessionPath !== undefined && backendModelKey ? { selectedModel: backendModelKey } : {}),
-			});
-
-			// The running Turn's messages come from the attach replay; only the busy state is set here.
-			if (state.isStreaming) setActiveSessionStreaming(true);
-
-			// 现有会话到这里才一次性发布完整 Runtime identity；新会话若血缘等字段
-			// 未变化则复用早期 identity，不制造第二次全局订阅更新。
-			{
-				const sessionInfo: ActiveSession = {
-					cwd: effectiveCwd,
-					sessionPath: cachedKey,
-					runtimeId: sessionId,
-					parentSessionPath,
-					parentEntryId,
-				};
-				commitActiveSession(sessionInfo);
-			}
-
-			// 输入草稿按 sessionPath 隔离：打开已有会话装入该会话草稿；
-			// 新建会话保留工作集（随即 sendMessage），只把归属从 new:cwd 迁到真实 path。
-			if (sessionPath !== undefined) {
-				claimExistingSessionInputDraft(cachedKey, sessionPath);
-			}
-
-			// 已有会话必须先完成历史/流式草稿恢复，再接入实时事件；新会话已在上方订阅。
-			if (!subscribed && !(await subscribeForPrompt())) return;
 			markSessionSwitch("session-hydration-committed");
 			if (stageExistingSessionOpen) clearOwnPendingTransition();
 			if (isExistingSessionOpen) perfSessionSwitchComplete("completed", interactionId);
@@ -853,8 +908,8 @@ export function useSessionOpener(): SessionOpenerController {
 						cwd: effectiveCwd,
 						firstMessage,
 						modifiedAt: Date.now(),
-						parentSessionPath,
-						parentEntryId,
+						parentSessionPath: resolvedParentSessionPath,
+						parentEntryId: resolvedParentEntryId,
 					});
 				})
 				.catch((err) => {

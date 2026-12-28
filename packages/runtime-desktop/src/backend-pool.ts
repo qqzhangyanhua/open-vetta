@@ -89,6 +89,11 @@ export interface DesktopRuntimeBackendPoolOptions {
 	readonly createCodingToolResultPolicy?: (scope: DesktopMcpRuntimeScope) => CodingToolResultPolicy;
 	/** 没有可用模型时,恢复的旧会话一发请求就报这句;由宿主按界面语言给出。 */
 	readonly readUnavailableModelMessage?: () => string;
+	/**
+	 * 某工作区最后一个活跃会话销毁后，保留其 composition 与 MCP source 的宽限期（毫秒）。
+	 * 默认为 0（立即释放）；宿主可开启宽限期，避免跨工作区往返切换时反复重建 MCP 与工作区后端。
+	 */
+	readonly idleCompositionGraceMs?: number;
 }
 
 export interface DesktopRuntimeHookScope {
@@ -132,6 +137,7 @@ interface DesktopRuntimeBackendEntry {
 export class DesktopRuntimeBackendPool implements RuntimeHostSessionBackend {
 	private readonly entries = new Map<string, Promise<DesktopRuntimeBackendEntry>>();
 	private readonly resolvedEntries = new Map<string, DesktopRuntimeBackendEntry>();
+	private readonly pendingIdleDisposals = new Map<string, ReturnType<typeof setTimeout>>();
 	private readonly mcpSources = new Map<string, Promise<DesktopManagedMcpRuntimeSource>>();
 	private readonly mcpCompositionCounts = new Map<string, number>();
 	private readonly createComposition: (
@@ -140,11 +146,13 @@ export class DesktopRuntimeBackendPool implements RuntimeHostSessionBackend {
 	private readonly cleanup = new RetryableCleanup();
 	private readonly closeController: RetryableCloseController;
 	private readonly agentId: string;
+	private readonly idleCompositionGraceMs: number;
 	private cleanupPrepared = false;
 	private disposed = false;
 
 	constructor(private readonly options: DesktopRuntimeBackendPoolOptions) {
 		this.createComposition = options.createComposition ?? createCodingAgentRuntimeComposition;
+		this.idleCompositionGraceMs = Math.max(0, options.idleCompositionGraceMs ?? 0);
 		this.agentId =
 			options.compositionDefaults.agentRuntime?.agentId ??
 			options.compositionDefaults.agentRuntime?.definition?.id ??
@@ -152,6 +160,7 @@ export class DesktopRuntimeBackendPool implements RuntimeHostSessionBackend {
 		this.closeController = new RetryableCloseController({
 			cleanup: () => this.cleanup.run("Desktop Runtime backend pool disposal failed"),
 			onCompleted: () => {
+				this.clearAllPendingIdleDisposals();
 				this.entries.clear();
 				this.resolvedEntries.clear();
 				this.mcpSources.clear();
@@ -214,6 +223,7 @@ export class DesktopRuntimeBackendPool implements RuntimeHostSessionBackend {
 	private prepareCleanup(): void {
 		if (this.cleanupPrepared) return;
 		this.cleanupPrepared = true;
+		this.clearAllPendingIdleDisposals();
 		for (const [index, entry] of [...this.entries.values()].entries()) {
 			this.cleanup.add({
 				id: `composition:${index}`,
@@ -242,7 +252,10 @@ export class DesktopRuntimeBackendPool implements RuntimeHostSessionBackend {
 	): Promise<DesktopRuntimeBackendEntry> {
 		const key = runtimeScopeKey(scope);
 		const existing = this.entries.get(key);
-		if (existing) return existing;
+		if (existing) {
+			this.cancelPendingIdleDisposal(key);
+			return existing;
+		}
 
 		const created = this.createEntry(scope, request).then(
 			(entry) => {
@@ -342,6 +355,46 @@ export class DesktopRuntimeBackendPool implements RuntimeHostSessionBackend {
 		if (this.disposed) return;
 		if (entry.liveAssemblies > 0) entry.liveAssemblies -= 1;
 		if (entry.liveAssemblies > 0) return;
+		if (this.idleCompositionGraceMs > 0 && this.resolvedEntries.get(scopeKey) === entry) {
+			this.scheduleIdleEntryDisposal(scopeKey, entry);
+			return;
+		}
+		await this.disposeEntryNow(scopeKey, entry);
+	}
+
+	private scheduleIdleEntryDisposal(scopeKey: string, entry: DesktopRuntimeBackendEntry): void {
+		this.cancelPendingIdleDisposal(scopeKey);
+		const timer = setTimeout(() => {
+			if (this.pendingIdleDisposals.get(scopeKey) === timer) {
+				this.pendingIdleDisposals.delete(scopeKey);
+			}
+			if (this.disposed || entry.liveAssemblies > 0 || this.resolvedEntries.get(scopeKey) !== entry) {
+				return;
+			}
+			void this.disposeEntryNow(scopeKey, entry).catch(() => {
+				// 后台宽限期到期释放失败时，entry 会留在池中，由 pool.dispose() 重试清理。
+			});
+		}, this.idleCompositionGraceMs);
+		timer.unref?.();
+		this.pendingIdleDisposals.set(scopeKey, timer);
+	}
+
+	private cancelPendingIdleDisposal(scopeKey: string): void {
+		const timer = this.pendingIdleDisposals.get(scopeKey);
+		if (timer === undefined) return;
+		clearTimeout(timer);
+		this.pendingIdleDisposals.delete(scopeKey);
+	}
+
+	private clearAllPendingIdleDisposals(): void {
+		for (const timer of this.pendingIdleDisposals.values()) {
+			clearTimeout(timer);
+		}
+		this.pendingIdleDisposals.clear();
+	}
+
+	private async disposeEntryNow(scopeKey: string, entry: DesktopRuntimeBackendEntry): Promise<void> {
+		this.cancelPendingIdleDisposal(scopeKey);
 		// 先摘 key 再销毁：销毁是异步的，这段窗口里同 scope 的新会话必须拿到一套
 		// 新 composition，不能复用正在关闭的这套。
 		const owned = this.resolvedEntries.get(scopeKey) === entry;

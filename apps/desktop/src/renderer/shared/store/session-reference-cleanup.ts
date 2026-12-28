@@ -1,5 +1,6 @@
 import type { getDefaultStore } from "jotai";
 import { lastActiveSessionAtom } from "./chat-atoms";
+import { invalidateCachedSessions, invalidateCachedSessionsInDirectory } from "./session-switch-cache";
 import { forgetRemovedConversationPaths, spacesAtom } from "./spaces";
 
 type JotaiStore = ReturnType<typeof getDefaultStore>;
@@ -21,6 +22,7 @@ export function forgetRemovedSessionReferences(store: JotaiStore, sessionPaths: 
 	const paths = new Set(sessionPaths);
 	if (paths.size === 0) return;
 	store.set(spacesAtom, (state) => forgetRemovedConversationPaths(state, paths));
+	invalidateCachedSessions(paths);
 	const lastActive = store.get(lastActiveSessionAtom);
 	if (lastActive && paths.has(lastActive.sessionPath)) store.set(lastActiveSessionAtom, null);
 }
@@ -38,6 +40,7 @@ export function forgetRemovedSessionReferencesInDirectory(store: JotaiStore, dir
 		}
 		return forgetRemovedConversationPaths(state, paths);
 	});
+	invalidateCachedSessionsInDirectory(directory);
 	const lastActive = store.get(lastActiveSessionAtom);
 	if (lastActive && isInsideDirectory(lastActive.cwd, normalized)) store.set(lastActiveSessionAtom, null);
 }
