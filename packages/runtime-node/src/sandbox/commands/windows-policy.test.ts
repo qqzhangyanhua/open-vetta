@@ -225,3 +225,42 @@ describe("Windows sandbox network", () => {
 		expect({ ...online, allowNetwork: false }).toEqual(offline);
 	});
 });
+
+describe("Windows sandbox scope", () => {
+	it("makes cwd read-only and narrows writable roots when scope.writableRoots is provided", () => {
+		const workspace = join(tmpdir(), "vetta-win-scope-workspace");
+		const claimed = join(workspace, "claimed");
+		const tempRoot = join(tmpdir(), "vetta-win-scope-temp");
+		const homeDir = join(tmpdir(), "vetta-win-scope-home");
+		const sessionResultDir = join(homeDir, ".vetta", "agent", "tool-results", "s1");
+
+		const narrowed = buildWindowsSandboxPolicy({
+			cwd: workspace,
+			shellCommandPath: join(tmpdir(), "shell", "pwsh.exe"),
+			tempRoot,
+			env: { USERPROFILE: homeDir },
+			scope: {
+				writableRoots: [claimed],
+				readOnlyPaths: ["~/.tool-login", sessionResultDir],
+			},
+		});
+
+		expect(narrowed.allowReadRoots).toContain(workspace);
+		expect(narrowed.allowWriteRoots).not.toContain(workspace);
+		expect(narrowed.allowWriteRoots).toContain(claimed);
+		expect(narrowed.allowReadRoots).toContain(join(homeDir, ".tool-login"));
+		expect(narrowed.allowWriteRoots).not.toContain(join(homeDir, ".tool-login"));
+		expect(narrowed.allowReadRoots).toContain(sessionResultDir);
+		expect(narrowed.allowWriteRoots).not.toContain(sessionResultDir);
+
+		const readOnlyVerifier = buildWindowsSandboxPolicy({
+			cwd: workspace,
+			shellCommandPath: join(tmpdir(), "shell", "pwsh.exe"),
+			tempRoot,
+			env: { USERPROFILE: homeDir },
+			scope: { writableRoots: [] },
+		});
+		expect(readOnlyVerifier.allowReadRoots).toContain(workspace);
+		expect(readOnlyVerifier.allowWriteRoots).not.toContain(workspace);
+	});
+});

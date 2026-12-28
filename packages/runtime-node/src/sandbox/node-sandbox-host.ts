@@ -32,7 +32,7 @@ export interface NodeSandboxHostOptions {
 	readonly macosSandboxExecPath?: string;
 	readonly resolveShell?: () => NodeSandboxShell;
 	readonly commandOperations?: ForegroundCommandOperations;
-	/** Narrows what this session's commands may write and adds what they may read (macOS and Linux). */
+	/** Narrows what this session's commands may write and adds what they may read across platforms. */
 	readonly scope?: NodeSandboxScope;
 	/**
 	 * 本会话的大结果目录。它们在敏感拒绝列表里的 agent 目录下，但路径是应用自己告诉模型的，
@@ -115,12 +115,12 @@ function createPlatformCommandOperations(
 	options: NodeSandboxHostOptions,
 ): ForegroundCommandOperations {
 	const resolveShell = options.resolveShell;
+	const scope = commandScope(options);
 	// Windows 的沙盒宿主同样接受注入的 shell：用户选了 Git Bash 时，沙盒不该悄悄换回
 	// PowerShell（那会让「沙盒里能跑」和「沙盒外能跑」用两种命令语言）。
 	if (platform === "win32") {
-		return createWindowsSandboxCommandOperations(options.windowsSandboxHostPath, resolveShell);
+		return createWindowsSandboxCommandOperations(options.windowsSandboxHostPath, resolveShell, scope);
 	}
-	const scope = commandScope(options);
 	if (!resolveShell) throw new Error(`${platform} sandbox requires an injected shell resolver`);
 	if (platform === "linux") {
 		return createLinuxBubblewrapCommandOperations({

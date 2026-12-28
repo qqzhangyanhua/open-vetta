@@ -1,8 +1,8 @@
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { buildLinuxSandboxArgs } from "./linux-bubblewrap.js";
+import { buildLinuxSandboxArgs, createLinuxBubblewrapCommandOperations } from "./linux-bubblewrap.js";
 
 const SHELL = { executable: "/bin/sh", args: ["-c"] };
 
@@ -80,5 +80,42 @@ describe("Linux bubblewrap sandbox scope", () => {
 		expect(at(["--bind", cwd, cwd])).toBeGreaterThan(at(["--ro-bind", home, home]));
 		expect(at(["--bind", data, data])).toBeGreaterThan(at(["--ro-bind", home, home]));
 		expect(at(["--ro-bind", data, data])).toBe(-1);
+	});
+
+	it("read-only mounts a custom shell outside standard roots while rejecting shells in sensitive paths", async () => {
+		const customBinDir = join(home, "custom-toolchain", "bin");
+		const customShell = join(customBinDir, "zsh");
+		await mkdir(customBinDir, { recursive: true });
+		await writeFile(customShell, "#!/bin/sh\n");
+		await chmod(customShell, 0o755);
+
+		const bwrapFake = join(home, "bwrap");
+		await writeFile(bwrapFake, "#!/bin/sh\n");
+		await chmod(bwrapFake, 0o755);
+
+		expect(() =>
+			createLinuxBubblewrapCommandOperations({
+				bubblewrapPath: bwrapFake,
+				resolveShell: () => ({ executable: customShell, args: ["-c"] }),
+			}),
+		).not.toThrow();
+
+		const args = mounts(
+			buildLinuxSandboxArgs("true", cwd, { executable: customShell, args: ["-c"] }, {}, undefined, undefined),
+		);
+		expect(args).toContainEqual(["--ro-bind", customBinDir, customBinDir]);
+		expect(args).not.toContainEqual(["--bind", customBinDir, customBinDir]);
+
+		const sshDir = join(home, ".ssh");
+		const sensitiveShell = join(sshDir, "sh");
+		await mkdir(sshDir, { recursive: true });
+		await writeFile(sensitiveShell, "#!/bin/sh\n");
+		await chmod(sensitiveShell, 0o755);
+		expect(() =>
+			createLinuxBubblewrapCommandOperations({
+				bubblewrapPath: bwrapFake,
+				resolveShell: () => ({ executable: sensitiveShell, args: ["-c"] }),
+			}),
+		).toThrow(/sensitive/i);
 	});
 });

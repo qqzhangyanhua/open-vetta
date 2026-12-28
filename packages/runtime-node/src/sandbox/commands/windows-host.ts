@@ -13,7 +13,7 @@ import {
 } from "../../coding/host/node-shell.js";
 import { lowerChildProcessPriority } from "../../coding/host/process-tree.js";
 import { getSandboxShellGrant } from "../sandbox-permissions.js";
-import type { NodeSandboxEnvironment, NodeSandboxShell } from "./contracts.js";
+import type { NodeSandboxEnvironment, NodeSandboxScope, NodeSandboxShell } from "./contracts.js";
 import type { WindowsToolchainInfo } from "./windows-policy.js";
 import {
 	buildWindowsSandboxPolicy,
@@ -202,6 +202,7 @@ export function shellInstallReadRoots(shellCommandPath: string): string[] {
 export function createWindowsSandboxCommandOperations(
 	sandboxHostPath?: string,
 	resolveShell?: () => NodeSandboxShell,
+	scope?: NodeSandboxScope,
 ): ForegroundCommandOperations {
 	const resolvedSandboxHostPath = resolveWindowsSandboxHostPath(sandboxHostPath);
 	return {
@@ -215,6 +216,12 @@ export function createWindowsSandboxCommandOperations(
 					const baseEnv = env ?? process.env;
 					const vettaShimDir = await createVettaCliShim(tempRoot, env);
 					const shellCommand = resolveWindowsShellCommand(resolveShell);
+					const resolvedScope = scope
+						? {
+								...(scope.writableRoots ? { writableRoots: scope.writableRoots({ command, cwd }) } : {}),
+								...(scope.readOnlyPaths ? { readOnlyPaths: scope.readOnlyPaths } : {}),
+							}
+						: undefined;
 					const policy = buildWindowsSandboxPolicy({
 						cwd,
 						shellCommandPath: shellCommand.command,
@@ -222,6 +229,7 @@ export function createWindowsSandboxCommandOperations(
 						grant: getSandboxShellGrant(cwd),
 						env: baseEnv,
 						extraReadRoots: shellInstallReadRoots(shellCommand.command),
+						...(resolvedScope ? { scope: resolvedScope } : {}),
 					});
 					const toolchainInfo = collectWindowsToolchainInfo(baseEnv, policy.denyReadRoots);
 					const args = [

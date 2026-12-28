@@ -1,13 +1,13 @@
 import { spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { delimiter, isAbsolute, join, relative, resolve as resolvePath } from "node:path";
+import { delimiter, dirname, isAbsolute, join, relative, resolve as resolvePath } from "node:path";
 import { getVettaHomePath } from "@vetta/action-rpc";
 import type { SandboxShellGrant } from "@vetta/runtime-core/sandbox";
 import type { ForegroundCommandOperations } from "@vetta/runtime-tools";
 import { lowerChildProcessPriority } from "../../coding/host/process-tree.js";
 import { findUnixExecutableOnPath, resolveLinuxBubblewrapPath } from "../executables.js";
-import { getSandboxShellGrant } from "../sandbox-permissions.js";
+import { getSandboxShellGrant, isDeniedSandboxPath } from "../sandbox-permissions.js";
 import type { NodeSandboxEnvironment, NodeSandboxScope, NodeSandboxShell } from "./contracts.js";
 import { resolveGitGlobalConfig } from "./git-config.js";
 
@@ -70,18 +70,38 @@ function resolveLinuxShellCommand(resolveShell: () => NodeSandboxShell): NodeSan
 	return { executable, args: shell.args };
 }
 
-function ensureShellIsWithinMountedRoots(shellPath: string): void {
-	const normalizedShellPath = resolvePath(shellPath);
-	const allowed = STANDARD_READ_ONLY_ROOTS.some((root) => {
-		const normalizedRoot = resolvePath(root);
-		return normalizedShellPath === normalizedRoot || normalizedShellPath.startsWith(`${normalizedRoot}/`);
-	});
-	if (!allowed) {
-		throw new Error(
-			`Linux sandbox cannot run shell outside standard system roots: ${normalizedShellPath}` +
-				"\nConfigure shellPath to a binary under /usr, /bin, /sbin, /lib, /lib64, or /etc.",
-		);
+function resolveRealOrSelf(path: string): string {
+	try {
+		return realpathSync(path);
+	} catch {
+		return resolvePath(path);
 	}
+}
+
+function ensureShellIsSafeForSandbox(shellPath: string): void {
+	const normalizedShellPath = resolvePath(shellPath);
+	const realShellPath = resolveRealOrSelf(normalizedShellPath);
+	if (isDeniedSandboxPath(normalizedShellPath) || isDeniedSandboxPath(realShellPath)) {
+		throw new Error(`Linux sandbox refuses to run shell inside a sensitive directory: ${normalizedShellPath}`);
+	}
+}
+
+function collectCustomShellReadOnlyRoots(shellPath: string): string[] {
+	const normalizedShellPath = resolvePath(shellPath);
+	const realShellPath = resolveRealOrSelf(normalizedShellPath);
+	const roots: string[] = [];
+	for (const candidate of new Set([normalizedShellPath, realShellPath])) {
+		if (isUnderStandardReadOnlyRoot(candidate)) continue;
+		if (candidate.startsWith("/nix/store/") && existsSync("/nix/store")) {
+			roots.push("/nix/store");
+			continue;
+		}
+		const binDir = dirname(candidate);
+		if (existsSync(binDir) && !isUnderStandardReadOnlyRoot(binDir) && !isDeniedSandboxPath(binDir)) {
+			roots.push(binDir);
+		}
+	}
+	return Array.from(new Set(roots));
 }
 
 function appendParentDirs(args: string[], targetPath: string, createdDirs: Set<string>): void {
@@ -218,7 +238,9 @@ export function buildLinuxSandboxArgs(
 	const vettaCliAppPath = resolveVettaCliAppPath(env);
 	const vettaDesktopExeDir = vettaDesktopExe ? resolvePath(vettaDesktopExe, "..") : undefined;
 	const vettaCliAppDir = vettaCliAppPath ? resolvePath(vettaCliAppPath, "..") : undefined;
-	for (const root of Array.from(new Set([...collectPathDirs(env), ...readOnlyMounts.dirs]))) {
+	for (const root of Array.from(
+		new Set([...collectCustomShellReadOnlyRoots(shell.executable), ...collectPathDirs(env), ...readOnlyMounts.dirs]),
+	)) {
 		if (mountedRoots.has(root)) continue;
 		appendParentDirs(args, root, createdDirs);
 		args.push("--ro-bind", root, root);
@@ -312,7 +334,7 @@ export function createLinuxBubblewrapCommandOperations(
 ): ForegroundCommandOperations {
 	const bubblewrapPath = resolveLinuxBubblewrapPath(options.bubblewrapPath);
 	const shell = resolveLinuxShellCommand(options.resolveShell);
-	ensureShellIsWithinMountedRoots(shell.executable);
+	ensureShellIsSafeForSandbox(shell.executable);
 	return {
 		exec: (command, cwd, { onData, signal, timeout, env }) =>
 			new Promise<{ exitCode: number | null }>((resolve, reject) => {

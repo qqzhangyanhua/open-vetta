@@ -15,6 +15,13 @@ export interface WindowsSandboxPolicy {
 	readonly allowNetwork: boolean;
 }
 
+export interface WindowsSandboxScope {
+	/** Replaces the working directory as the writable root; the working directory stays read-only. */
+	readonly writableRoots?: readonly string[];
+	/** Extra read-only paths (absolute or `~/…`) visible to commands. */
+	readonly readOnlyPaths?: readonly string[];
+}
+
 export interface WindowsSandboxPolicyOptions {
 	readonly cwd: string;
 	readonly shellCommandPath: string;
@@ -23,6 +30,8 @@ export interface WindowsSandboxPolicyOptions {
 	readonly env?: HostEnvironment;
 	/** shell 自身运行所需要的额外只读根（例如 Git Bash 的安装根）。 */
 	readonly extraReadRoots?: readonly string[];
+	/** Session-level narrowed writable roots and extra read-only paths. */
+	readonly scope?: WindowsSandboxScope;
 }
 
 function uniqueResolved(paths: readonly string[]): string[] {
@@ -237,6 +246,13 @@ export function buildWindowsSandboxPolicy(options: WindowsSandboxPolicyOptions):
 		optionalEnvPath(options.env, "VETTA_MANAGED_PYTHON_SITE_PACKAGES"),
 		optionalEnvPath(options.env, "VETTA_MANAGED_PYTHON_SCRIPTS"),
 	]);
+	const homeDir = readEnvValue(options.env, "USERPROFILE") ?? homedir();
+	const expandScopeHome = (path: string): string =>
+		path === "~" ? homeDir : path.startsWith("~/") || path.startsWith("~\\") ? join(homeDir, path.slice(2)) : path;
+	const scopeReadOnlyRoots = compactPaths((options.scope?.readOnlyPaths ?? []).map(expandScopeHome));
+	const scopeWriteRoots =
+		options.scope?.writableRoots !== undefined ? compactPaths(options.scope.writableRoots) : [options.cwd];
+
 	const allowReadRoots = uniqueResolved([
 		options.cwd,
 		options.tempRoot,
@@ -247,10 +263,11 @@ export function buildWindowsSandboxPolicy(options: WindowsSandboxPolicyOptions):
 		...packageManagerWriteRoots,
 		...actionRpcReadRoots,
 		...toolchainInfo.readRoots,
+		...scopeReadOnlyRoots,
 		...(options.grant?.allowReadRoots ?? []),
 	]);
 	const allowWriteRoots = uniqueResolved([
-		options.cwd,
+		...scopeWriteRoots,
 		options.tempRoot,
 		...packageManagerWriteRoots,
 		...(options.grant?.allowWriteRoots ?? []),
