@@ -114,4 +114,37 @@ describe("PetSessionPresentationController", () => {
 
 		controller.dispose();
 	});
+
+	it("remembers started tool args so bash git commit triggers penguin_commit_success on tool.end", () => {
+		const commands: PetCommand[] = [];
+		const controller = new PetSessionPresentationController({ send: (command) => commands.push(command) });
+
+		controller.handleSessionEvent({
+			...eventBase,
+			type: "tool.start",
+			toolCallId: "commit-1",
+			toolName: "bash",
+			args: { command: 'git commit -m "chore: test"' },
+			startedAt: 1,
+			source: "tool",
+		});
+		vi.advanceTimersByTime(PET_PRESENTATION_MIN_HOLD_MS);
+		controller.handleSessionEvent({
+			...eventBase,
+			type: "tool.end",
+			toolCallId: "commit-1",
+			toolName: "bash",
+			isError: false,
+			result: "[main abc] chore: test",
+			startedAt: 1,
+			durationMs: 10,
+			phases: [],
+			source: "tool",
+		});
+
+		const actions = stateCommands(commands).map((command) => command.actionId);
+		expect(actions).toContain("penguin_commit_success");
+
+		controller.dispose();
+	});
 });

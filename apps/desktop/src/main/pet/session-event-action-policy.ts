@@ -24,9 +24,79 @@ export interface PetPresentation {
 	readonly actionId?: PetActionId;
 }
 
+export interface PetSessionEventContext {
+	readonly startedToolArgs?: unknown;
+}
+
 interface SessionPetActionRule {
 	readonly name: string;
-	resolve(event: SessionEvent): PetPresentationIntent | null;
+	resolve(event: SessionEvent, context?: PetSessionEventContext): PetPresentationIntent | null;
+}
+
+const SEARCH_TOOL_NAMES = new Set([
+	"grep",
+	"glob",
+	"find",
+	"dir_tree",
+	"ls",
+	"tool_search",
+	"recall",
+	"kb_filter_by_tags",
+	"kb_list_available_tags",
+	"web_search",
+]);
+
+const DISCUSSION_TOOL_NAMES = new Set(["ask_user_question", "enter_plan_mode", "exit_plan_mode"]);
+const COMMAND_TOOL_NAMES = new Set(["bash", "shell", "command", "run_command"]);
+
+const DEBUG_COMMAND_RE = /(?:--inspect(?:-brk)?\b|\b(?:gdb|lldb|dlv|pdb|debugpy|ndb)\b)/i;
+const DEPLOY_COMMAND_RE = /\b(?:git\s+push|deploy|publish|release)\b/i;
+const COMMIT_COMMAND_RE = /\bgit\s+commit\b/i;
+const TEST_COMMAND_RE =
+	/\b(?:vitest|jest|pytest|go\s+test|cargo\s+test|swift\s+test|(?:bun|npm|pnpm|yarn)\s+(?:run\s+)?test(?::\S+)?)\b/i;
+const WATCH_LOG_COMMAND_RE = /\b(?:tail\s+-f|journalctl)\b/i;
+const COMPILE_COMMAND_RE =
+	/\b(?:tsc|tsgo|vite\s+build|webpack|cargo\s+build|go\s+build|swift\s+build|gradle|make|(?:bun|npm|pnpm|yarn)\s+(?:run\s+build|install)|pip\s+install|compile|build)\b/i;
+
+function extractCommandText(args: unknown): string | undefined {
+	if (typeof args === "string") return args;
+	if (!args || typeof args !== "object") return undefined;
+	const record = args as Record<string, unknown>;
+	if (typeof record.command === "string") return record.command;
+	if (typeof record.cmd === "string") return record.cmd;
+	return undefined;
+}
+
+function resolveCommandStartAction(command: string | undefined): PetActionId | undefined {
+	if (!command) return undefined;
+	if (DEBUG_COMMAND_RE.test(command)) return "penguin_breakpoint";
+	if (DEPLOY_COMMAND_RE.test(command)) return "penguin_ship_deploy";
+	if (TEST_COMMAND_RE.test(command) || WATCH_LOG_COMMAND_RE.test(command)) return "penguin_watch_terminal";
+	if (COMPILE_COMMAND_RE.test(command)) return "penguin_wait_for_compile";
+	return undefined;
+}
+
+function resolveCommandEndAction(command: string | undefined): PetActionId | undefined {
+	if (!command) return undefined;
+	if (COMMIT_COMMAND_RE.test(command)) return "penguin_commit_success";
+	if (DEPLOY_COMMAND_RE.test(command)) return "penguin_ship_deploy";
+	if (TEST_COMMAND_RE.test(command)) return "penguin_tests_passed_cheer";
+	return resolveCommandStartAction(command);
+}
+
+function resolveToolStartAction(toolName: string, args: unknown): PetActionId | undefined {
+	const normalized = toolName.trim().toLowerCase();
+	if (SEARCH_TOOL_NAMES.has(normalized)) return "penguin_search_code";
+	if (DISCUSSION_TOOL_NAMES.has(normalized)) return "penguin_rubber_duck";
+	if (COMMAND_TOOL_NAMES.has(normalized)) return resolveCommandStartAction(extractCommandText(args));
+	return undefined;
+}
+
+function resolveToolPhaseAction(toolName: string, label: string, args: unknown): PetActionId | undefined {
+	if (/\b(?:debug|breakpoint|inspect)\b/i.test(label)) return "penguin_breakpoint";
+	if (/\b(?:compile|build|install)\b/i.test(label)) return "penguin_wait_for_compile";
+	if (/\b(?:test|log|watch)\b/i.test(label)) return "penguin_watch_terminal";
+	return resolveToolStartAction(toolName, args);
 }
 
 const DEFAULT_ACTION_BY_GROUP = {
@@ -113,35 +183,45 @@ const sessionPetActionRules: readonly SessionPetActionRule[] = [
 	},
 	{
 		name: "tool-start",
-		resolve: (event) =>
-			event.type === "tool.start"
-				? {
-						state: "working",
-						action: { groupId: "working" },
-					}
-				: null,
+		resolve: (event) => {
+			if (event.type !== "tool.start") return null;
+			const actionId = resolveToolStartAction(event.toolName, event.args);
+			return {
+				state: "working",
+				action: actionId ? { groupId: "working", actionId } : { groupId: "working" },
+			};
+		},
 	},
 	{
 		name: "tool-phase",
-		resolve: (event) =>
-			event.type === "tool.phase"
-				? {
-						state: "working",
-						action: { groupId: "working" },
-					}
-				: null,
+		resolve: (event, context) => {
+			if (event.type !== "tool.phase") return null;
+			const actionId = resolveToolPhaseAction(event.toolName, event.label, context?.startedToolArgs);
+			return {
+				state: "working",
+				action: actionId ? { groupId: "working", actionId } : { groupId: "working" },
+			};
+		},
 	},
 	{
 		name: "tool-end",
-		resolve: (event) =>
-			event.type === "tool.end"
-				? {
-						state: event.isError ? "error" : "working",
-						action: event.isError
-							? { groupId: "feedback", actionId: "penguin_review_facepalm" }
-							: { groupId: "working" },
-					}
-				: null,
+		resolve: (event, context) => {
+			if (event.type !== "tool.end") return null;
+			if (event.isError) {
+				return {
+					state: "error",
+					action: { groupId: "feedback", actionId: "penguin_review_facepalm" },
+				};
+			}
+			const normalized = event.toolName.trim().toLowerCase();
+			const actionId = COMMAND_TOOL_NAMES.has(normalized)
+				? resolveCommandEndAction(extractCommandText(context?.startedToolArgs))
+				: resolveToolStartAction(event.toolName, context?.startedToolArgs);
+			return {
+				state: "working",
+				action: actionId ? { groupId: "working", actionId } : { groupId: "working" },
+			};
+		},
 	},
 	{
 		name: "retry",
@@ -189,14 +269,17 @@ export function createPetStatePresentation(
 	};
 }
 
-export function mapSessionEventToPetPresentation(event: SessionEvent): PetPresentation | null {
+export function mapSessionEventToPetPresentation(
+	event: SessionEvent,
+	context?: PetSessionEventContext,
+): PetPresentation | null {
 	for (const rule of sessionPetActionRules) {
-		const intent = rule.resolve(event);
+		const intent = rule.resolve(event, context);
 		if (intent) return resolvePetPresentationIntent(intent);
 	}
 	return null;
 }
 
-export function mapSessionEventToPetAction(event: SessionEvent): PetActionId | null {
-	return mapSessionEventToPetPresentation(event)?.actionId ?? null;
+export function mapSessionEventToPetAction(event: SessionEvent, context?: PetSessionEventContext): PetActionId | null {
+	return mapSessionEventToPetPresentation(event, context)?.actionId ?? null;
 }

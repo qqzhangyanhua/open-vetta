@@ -12,6 +12,7 @@ export const PET_PRESENTATION_MIN_HOLD_MS = 3_000;
 interface SessionPresentationRecord {
 	base: PetPresentation & { state: PetActivityState; actionId: PetActionId };
 	waiting: Set<string>;
+	activeToolArgs: Map<string, unknown>;
 	failed: boolean;
 	aborted: boolean;
 	updatedAt: number;
@@ -68,8 +69,22 @@ export class PetSessionPresentationController {
 		const record = this.getRecord(event.sessionId);
 		if (event.type === "session.lifecycle" && event.phase === "agent_start") {
 			this.clearTerminalTimer(record);
+			record.activeToolArgs.clear();
 			record.failed = false;
 			record.aborted = false;
+		}
+
+		let startedToolArgs: unknown;
+		if (event.type === "tool.start") {
+			record.activeToolArgs.set(event.toolCallId, event.args);
+			startedToolArgs = event.args;
+		} else if (event.type === "tool.phase") {
+			startedToolArgs = record.activeToolArgs.get(event.toolCallId);
+		} else if (event.type === "tool.end") {
+			startedToolArgs = record.activeToolArgs.get(event.toolCallId);
+			record.activeToolArgs.delete(event.toolCallId);
+		} else if (event.type === "session.lifecycle" && (event.phase === "agent_end" || event.phase === "aborted")) {
+			record.activeToolArgs.clear();
 		}
 
 		const stopReason = assistantStopReason(event);
@@ -81,7 +96,7 @@ export class PetSessionPresentationController {
 		const presentation =
 			event.type === "session.lifecycle" && event.phase === "agent_end"
 				? createPetStatePresentation(record.failed ? "error" : record.aborted ? "paused" : "success")
-				: mapSessionEventToPetPresentation(event);
+				: mapSessionEventToPetPresentation(event, { startedToolArgs });
 
 		if (presentation?.state && presentation.actionId) {
 			this.setBase(record, presentation.state, presentation.actionId);
@@ -124,6 +139,7 @@ export class PetSessionPresentationController {
 		const created: SessionPresentationRecord = {
 			base: createPetStatePresentation("idle"),
 			waiting: new Set(),
+			activeToolArgs: new Map(),
 			failed: false,
 			aborted: false,
 			updatedAt: ++this.sequence,

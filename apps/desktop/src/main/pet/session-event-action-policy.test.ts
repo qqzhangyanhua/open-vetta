@@ -117,4 +117,66 @@ describe("mapSessionEventToPetPresentation", () => {
 
 		expect(mapSessionEventToPetPresentation(event)?.actionId).toBe("penguin_review_facepalm");
 	});
+
+	it.each<[string, string, unknown, string]>([
+		["grep search", "grep", { pattern: "foo" }, "penguin_search_code"],
+		["glob search", "glob", { pattern: "*.ts" }, "penguin_search_code"],
+		["tool_search", "tool_search", { query: "git" }, "penguin_search_code"],
+		["memory recall", "recall", { keyword: "bun" }, "penguin_search_code"],
+		["ask user", "ask_user_question", { questions: [] }, "penguin_rubber_duck"],
+		["plan mode", "enter_plan_mode", {}, "penguin_rubber_duck"],
+		["debug bash", "bash", { command: "node --inspect-brk index.js" }, "penguin_breakpoint"],
+		["compile bash", "bash", { command: "bun run build" }, "penguin_wait_for_compile"],
+		["test bash", "bash", { command: "bun run test:pkg ai" }, "penguin_watch_terminal"],
+		["deploy bash", "bash", { command: "git push origin dev" }, "penguin_ship_deploy"],
+	])("maps tool.start (%s) to semantic penguin action", (_label, toolName, args, expectedActionId) => {
+		const event: SessionEvent = {
+			...eventBase,
+			type: "tool.start",
+			toolCallId: "tool-semantic",
+			toolName,
+			args,
+			startedAt: 1,
+			source: "tool",
+		};
+
+		expect(mapSessionEventToPetPresentation(event)).toEqual({
+			state: "working",
+			actionId: expectedActionId,
+		});
+	});
+
+	it("maps tool.phase labels and tool.end completions using started tool context", () => {
+		const phaseEvent: SessionEvent = {
+			...eventBase,
+			type: "tool.phase",
+			toolCallId: "tool-2",
+			toolName: "grep",
+			label: "scanning",
+			atMs: 50,
+			source: "tool",
+		};
+		expect(mapSessionEventToPetPresentation(phaseEvent)?.actionId).toBe("penguin_search_code");
+
+		const commitEnd: SessionEvent = {
+			...eventBase,
+			type: "tool.end",
+			toolCallId: "tool-3",
+			toolName: "bash",
+			isError: false,
+			result: "[dev 1234] feat: demo",
+			startedAt: 1,
+			durationMs: 20,
+			phases: [],
+			source: "tool",
+		};
+		expect(
+			mapSessionEventToPetPresentation(commitEnd, { startedToolArgs: { command: 'git commit -m "feat: demo"' } })
+				?.actionId,
+		).toBe("penguin_commit_success");
+
+		expect(
+			mapSessionEventToPetPresentation(commitEnd, { startedToolArgs: { command: "bun run test:pkg ai" } })?.actionId,
+		).toBe("penguin_tests_passed_cheer");
+	});
 });
