@@ -67,11 +67,6 @@ export default defineConfig(({ mode }) => {
 		esbuild: { target: "chrome138" },
 		define: {
 			"process.env.VETTA_SHOW_UI_THEME": JSON.stringify(showUiTheme),
-			// 云服务构建期开关：默认 false（lite）；只有 VETTA_CLOUD_ENABLED=true 才产出完全体。
-			// cloud 分支经常量折叠被整体裁掉（含动态 import 的 chunk）。
-			"process.env.VETTA_CLOUD_ENABLED": JSON.stringify(
-				(process.env.VETTA_CLOUD_ENABLED ?? env.VETTA_CLOUD_ENABLED) === "true" ? "true" : "false",
-			),
 			[`process.env.${SPEECH_INPUT_ENABLED_ENV}`]: JSON.stringify(String(speechInputBuildConfig.enabled)),
 		},
 		plugins: [
@@ -85,7 +80,6 @@ export default defineConfig(({ mode }) => {
 			alias: {
 				"@shared": path.resolve(__dirname, "./src/renderer/shared"),
 				"@domains": path.resolve(__dirname, "./src/renderer/domains"),
-				"@cloud": path.resolve(__dirname, "./src/renderer/cloud"),
 				"@vetta/remote-desktop": path.resolve(__dirname, "../../packages/remote-desktop/src/index.ts"),
 				"@": path.resolve(__dirname, "./src"),
 			},

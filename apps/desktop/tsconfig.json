@@ -16,7 +16,6 @@
 			"@/*": ["./src/*"],
 			"@shared/*": ["./src/renderer/shared/*"],
 			"@domains/*": ["./src/renderer/domains/*"],
-			"@cloud/*": ["./src/renderer/cloud/*"],
 			"@preload/*": ["./src/preload/*"],
 			"@vetta-org/capability-sdk": ["../../packages/capability-sdk/src/index.ts"],
 			"@vetta-org/capability-sdk/*": ["../../packages/capability-sdk/src/*"],

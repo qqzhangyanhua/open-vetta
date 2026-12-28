@@ -12,6 +12,7 @@
  *   bun run scripts/quality/check-package-boundaries.mjs
  */
 
+import { existsSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,7 +20,7 @@ import { Worker } from "node:worker_threads";
 import { evaluateBoundaryFile, evaluateBoundaryManifest, loadBoundaryDocument } from "./arch-engine/boundary-rules.mjs";
 import { evaluateBoundaryJob, mergeBoundaryItems, partitionBoundaryJobs } from "./arch-engine/boundary-scan.mjs";
 import { createAstCache } from "./arch-engine/cache.mjs";
-import { CheckViolation, fail, isDirectRun, ok, readText, rel, repoRoot, walkFiles } from "./lib.mjs";
+import { CheckViolation, fail, isDirectRun, ok, readText, rel, repoRoot, toPosix, walkFiles } from "./lib.mjs";
 
 const documentPath = join(repoRoot, "scripts/quality/rules/package-boundaries.yml");
 let document;
@@ -68,25 +69,50 @@ export function boundaryWorkerCount(jobCount, cores = availableParallelism()) {
 /**
  * Entry files and root files, plus manifest findings already in walk order.
  * `inline` items use the same index sequence as `jobs`.
+ * When `selectedFiles` is non-empty, only those repository-relative paths are queued
+ * so `check:quick` does not walk and parse the entire tree.
  */
-export function collectBoundaryScan(spec = rules()) {
+export function collectBoundaryScan(spec = rules(), selectedFiles = []) {
+	const selected =
+		selectedFiles.length > 0 ? new Set(selectedFiles.map((file) => toPosix(file).replace(/^\.\//u, ""))) : null;
 	const jobs = [];
 	const inline = [];
 	let index = 0;
 	for (const entry of spec.scan.entryPaths) {
-		jobs.push({ index, file: entry, manifest: null, entry: true });
-		index += 1;
+		if (!selected || selected.has(entry)) {
+			jobs.push({ index, file: entry, manifest: null, entry: true });
+			index += 1;
+		}
 	}
 	for (const root of spec.scan.roots) {
+		const rootPrefix = `${root}/`;
+		const manifestPath = `${root}/package.json`;
+		const selectedUnderRoot = selected
+			? [...selected].filter((file) => file === manifestPath || file.startsWith(rootPrefix)).sort()
+			: null;
+		if (selectedUnderRoot && selectedUnderRoot.length === 0) continue;
+
 		let manifest = null;
 		try {
 			manifest = JSON.parse(readText(join(repoRoot, root, "package.json")));
 		} catch {
 			manifest = null;
 		}
-		for (const finding of evaluateBoundaryManifest(spec, manifest)) {
-			inline.push({ index, scanned: 0, findings: [manifestRecord(finding)] });
-			index += 1;
+		if (!selected || selected.has(manifestPath)) {
+			for (const finding of evaluateBoundaryManifest(spec, manifest)) {
+				inline.push({ index, scanned: 0, findings: [manifestRecord(finding)] });
+				index += 1;
+			}
+		}
+		if (selectedUnderRoot) {
+			for (const posixPath of selectedUnderRoot) {
+				if (posixPath === manifestPath) continue;
+				if (spec.scan.skipContains.some((part) => posixPath.includes(part))) continue;
+				if (!existsSync(join(repoRoot, posixPath))) continue;
+				jobs.push({ index, file: posixPath, manifest, entry: false });
+				index += 1;
+			}
+			continue;
 		}
 		for (const file of walkFiles(join(repoRoot, root))) {
 			const posixPath = rel(file);
@@ -178,13 +204,14 @@ export async function evaluateBoundaryFileJobs(jobs, options = {}) {
 	return parts.flat();
 }
 
-async function scanBoundaries() {
+async function scanBoundaries(selectedFiles = []) {
 	const spec = rules();
-	const { jobs, inline } = collectBoundaryScan(spec);
+	const { jobs, inline } = collectBoundaryScan(spec, selectedFiles);
 	const fileItems = await evaluateBoundaryFileJobs(jobs, { document: spec, cache: createAstCache() });
 	const { findings, scanned } = mergeBoundaryItems([...inline, ...fileItems]);
+	const suffix = selectedFiles.length > 0 ? ", selected" : "";
 	if (findings.length === 0) {
-		ok(`[package-boundaries] ok (${scanned} file(s) scanned)`);
+		ok(`[package-boundaries] ok (${scanned} file(s) scanned${suffix})`);
 		return 0;
 	}
 	for (const finding of findings) {
@@ -196,9 +223,10 @@ async function scanBoundaries() {
 	return 1;
 }
 
-export async function main() {
+export async function main(args = process.argv.slice(2)) {
 	try {
-		return await scanBoundaries();
+		const selectedFiles = args.filter((arg) => arg && arg !== "--");
+		return await scanBoundaries(selectedFiles);
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
 		fail(`[package-boundaries] internal error: ${message}`);

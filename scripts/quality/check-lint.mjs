@@ -4,7 +4,15 @@
 
 import { existsSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
-import { changedFiles, isDirectRun, parseFileSelectionArgs, repoRoot, runBun } from "./lib.mjs";
+import {
+	changedFiles,
+	isDirectRun,
+	parseFileSelectionArgs,
+	repoRoot,
+	runBun,
+	toPosix,
+	WORKSPACE_PACKAGES,
+} from "./lib.mjs";
 
 const MAX_BATCH_CHARS = 16_000;
 
@@ -18,18 +26,24 @@ const ROOT_TARGETS = [
 ];
 
 export function collectBiomeTargets() {
-	const targets = [...ROOT_TARGETS];
+	const targets = new Set(ROOT_TARGETS);
+	const addPackageSubdirs = (packageDir) => {
+		for (const subdir of PACKAGE_SUBDIRS) {
+			const target = join(packageDir, subdir);
+			if (existsSync(target)) targets.add(toPosix(relative(repoRoot, target)));
+		}
+	};
+	for (const pkg of WORKSPACE_PACKAGES) {
+		addPackageSubdirs(join(repoRoot, pkg.dir));
+	}
 	for (const workspaceRoot of ["packages", "apps"]) {
 		const workspaceDir = join(repoRoot, workspaceRoot);
 		for (const entry of readdirSync(workspaceDir, { withFileTypes: true })) {
 			if (!entry.isDirectory()) continue;
-			for (const subdir of PACKAGE_SUBDIRS) {
-				const target = join(workspaceDir, entry.name, subdir);
-				if (existsSync(target)) targets.push(relative(repoRoot, target));
-			}
+			addPackageSubdirs(join(workspaceDir, entry.name));
 		}
 	}
-	return targets.sort();
+	return [...targets].sort();
 }
 
 export function isBiomeGlobalTrigger(file) {

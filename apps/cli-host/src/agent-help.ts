@@ -23,7 +23,6 @@ ${chalk.bold("Commands:")}
   ${APP_NAME} remove <source> [-l]     Remove extension source from settings
   ${APP_NAME} update [source]          Update installed extensions (skips pinned sources)
   ${APP_NAME} list                     List installed extensions from settings
-  ${APP_NAME} config                   Open TUI to enable/disable package resources
   ${APP_NAME} <command> --help         Show help for install/remove/update/list
 
 ${chalk.bold("Options:")}

@@ -5,7 +5,7 @@
 ## 职责范围
 
 **终端宿主，不是 Agent 本身。** 本包只负责命令分发、进程生命周期与 binary 打包；
-交互式 TUI 在 `packages/coding-agent/src/modes/interactive/`，Agent Loop 在 `packages/agent`。
+交互式终端 TUI 已移除（仅保留 `--print` / `--mode rpc` 与桌面端图形界面），Agent Loop 在 `packages/agent`。
 在这里找「对话界面怎么渲染」「工具怎么执行」会找错地方。
 
 承载三类入口：

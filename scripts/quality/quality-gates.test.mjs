@@ -16,6 +16,7 @@ import {
 } from "./check-conflict-markers.mjs";
 import { createFastCheckPlan } from "./check-fast.mjs";
 import { createQuickGuardPlan } from "./check-guards.mjs";
+import { collectBiomeTargets } from "./check-lint.mjs";
 import {
 	boundaryWorkerCount,
 	collectBoundaryScan,
@@ -1773,5 +1774,24 @@ describe("package boundary parallel scan", () => {
 
 		expect(mergeBoundaryItems(serial).findings.length).toBeGreaterThan(0);
 		expect(mergeBoundaryItems(parallel)).toEqual(mergeBoundaryItems(serial));
+	});
+
+	it("scopes package boundary scan to explicitly selected files without walking the whole repo", () => {
+		const target = "packages/ai/src/index.ts";
+		const scoped = collectBoundaryScan(undefined, [target]);
+
+		expect(scoped.jobs.map((job) => job.file)).toEqual([target]);
+		expect(scoped.jobs[0].manifest?.name).toBe("@vetta/ai");
+		expect(scoped.inline).toEqual([]);
+
+		const withEntry = collectBoundaryScan(undefined, ["tsconfig.json", target]);
+		expect(withEntry.jobs.map((job) => job.file)).toEqual(["tsconfig.json", target]);
+	});
+
+	it("includes nested plugin workspaces in full Biome lint targets", () => {
+		const targets = collectBiomeTargets();
+
+		expect(targets).toContain("packages/plugins/plugin-sdk/src");
+		expect(targets).toContain("packages/plugins/presets/git/src");
 	});
 });

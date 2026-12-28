@@ -53,7 +53,6 @@ function archive(includeX: boolean): Response {
 }
 
 beforeEach(() => {
-	vi.stubEnv("VETTA_CLOUD_ENABLED", "true");
 	vi.stubEnv("VETTA_BUILD_ENV", "development");
 	vi.stubEnv("VETTA_OPEN_MARKETPLACE_REPOSITORY", repository);
 	vi.stubEnv("VETTA_OPEN_MARKETPLACE_REF", "main");

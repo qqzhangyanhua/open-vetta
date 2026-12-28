@@ -25,7 +25,6 @@ let getCount = 0;
 let fetchRemoteCount = 0;
 
 beforeEach(() => {
-	vi.stubEnv("VETTA_CLOUD_ENABLED", "true");
 	vi.useFakeTimers({ shouldAdvanceTime: true });
 	vi.setSystemTime(new Date("2026-08-20T00:00:00Z"));
 	currentConfig = localCatalog("qwen-old");
@@ -111,8 +110,7 @@ describe("模型目录与选择器的同步", () => {
 		expect(result.current.options).toEqual([]);
 	});
 
-	it("lite 构建窗口重新获得焦点时不请求远程目录", async () => {
-		vi.stubEnv("VETTA_CLOUD_ENABLED", "false");
+	it("窗口重新获得焦点时不请求远程目录", async () => {
 		modelCatalog.reset();
 		renderHook(() => {
 			useModelCatalogSync();

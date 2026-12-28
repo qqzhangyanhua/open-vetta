@@ -1,0 +1,67 @@
+# CI for apps/ssh-helper (Go).
+#
+# Triggered only on changes touching apps/ssh-helper or this workflow so TS-only
+# PRs do not pay Go CI cost.
+
+name: ssh-helper
+
+on:
+  push:
+    branches:
+      - "**"
+    paths:
+      - "apps/ssh-helper/**"
+      - ".github/workflows/ssh-helper.yml"
+  pull_request:
+    paths:
+      - "apps/ssh-helper/**"
+      - ".github/workflows/ssh-helper.yml"
+
+jobs:
+  build-test:
+    name: build + test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/ssh-helper
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+          cache-dependency-path: apps/ssh-helper/go.sum
+
+      - name: Verify go.mod is tidy
+        run: |
+          cp go.mod go.mod.bak
+          cp go.sum go.sum.bak
+          go mod tidy
+          diff -u go.mod.bak go.mod
+          diff -u go.sum.bak go.sum
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go build
+        run: go build ./...
+
+      - name: go test (-race)
+        run: go test -race -count=1 ./...
+
+  golangci-lint:
+    name: golangci-lint
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+          cache-dependency-path: apps/ssh-helper/go.sum
+      - uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.13.1
+          working-directory: apps/ssh-helper

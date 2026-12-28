@@ -10,7 +10,6 @@ const temporaryRoots: string[] = [];
 const originalRepository = process.env.VETTA_OPEN_MARKETPLACE_REPOSITORY;
 const originalRef = process.env.VETTA_OPEN_MARKETPLACE_REF;
 const originalArchiveUrl = process.env.VETTA_OPEN_MARKETPLACE_ARCHIVE_URL;
-const originalCloudEnabled = process.env.VETTA_CLOUD_ENABLED;
 
 beforeEach(() => {
 	vi.stubEnv("VETTA_BUILD_ENV", "development");
@@ -50,12 +49,10 @@ afterEach(async () => {
 	restoreEnvironment("VETTA_OPEN_MARKETPLACE_REPOSITORY", originalRepository);
 	restoreEnvironment("VETTA_OPEN_MARKETPLACE_REF", originalRef);
 	restoreEnvironment("VETTA_OPEN_MARKETPLACE_ARCHIVE_URL", originalArchiveUrl);
-	restoreEnvironment("VETTA_CLOUD_ENABLED", originalCloudEnabled);
 });
 
 describe("MarketplaceSourceStore", () => {
-	it("creates a GitHub source in cloud builds without an extra flag", async () => {
-		process.env.VETTA_CLOUD_ENABLED = "true";
+	it("creates a GitHub source from environment repository without an extra flag", async () => {
 		process.env.VETTA_OPEN_MARKETPLACE_REPOSITORY = "https://github.com/example/environment-market";
 		delete process.env.VETTA_OPEN_MARKETPLACE_REF;
 		delete process.env.VETTA_OPEN_MARKETPLACE_ARCHIVE_URL;
@@ -65,8 +62,7 @@ describe("MarketplaceSourceStore", () => {
 		]);
 	});
 
-	it("derives the GitHub archive URL in cloud development", async () => {
-		process.env.VETTA_CLOUD_ENABLED = "true";
+	it("derives the GitHub archive URL in development", async () => {
 		process.env.VETTA_OPEN_MARKETPLACE_REPOSITORY = "https://github.com/example/environment-market";
 		process.env.VETTA_OPEN_MARKETPLACE_REF = "main";
 		delete process.env.VETTA_OPEN_MARKETPLACE_ARCHIVE_URL;
@@ -82,14 +78,12 @@ describe("MarketplaceSourceStore", () => {
 
 	it.each(["production", "test", "opensource"])("keeps GitHub sources independent in %s mode", async (mode) => {
 		vi.stubEnv("VETTA_BUILD_ENV", mode);
-		process.env.VETTA_CLOUD_ENABLED = "true";
 		process.env.VETTA_OPEN_MARKETPLACE_REPOSITORY = "example/environment-market";
 
 		expect(new MarketplaceSourceStore({ filePath: await temporaryFile() }).list()).toHaveLength(1);
 	});
 
-	it("upgrades an empty cloud catalog and preserves user switches across editions", async () => {
-		process.env.VETTA_CLOUD_ENABLED = "true";
+	it("upgrades an empty catalog and preserves user switches across reloads", async () => {
 		process.env.VETTA_OPEN_MARKETPLACE_REPOSITORY = "example/environment-market";
 		delete process.env.VETTA_OPEN_MARKETPLACE_ARCHIVE_URL;
 		const filePath = await temporaryFile();
@@ -98,34 +92,29 @@ describe("MarketplaceSourceStore", () => {
 		const enabled = new MarketplaceSourceStore({ filePath });
 		expect(enabled.list()).toHaveLength(1);
 		enabled.update("vetta-official", { autoUpdate: false });
-		process.env.VETTA_CLOUD_ENABLED = "false";
 		expect(new MarketplaceSourceStore({ filePath }).list()).toMatchObject([
 			{ id: "vetta-official", enabled: true, autoUpdate: false },
 		]);
 	});
 
-	it.each(["true", "false"])(
-		"registers the Vetta official gh-pages distribution without configuration with cloud=%s",
-		async (cloud) => {
-			vi.stubEnv("VETTA_CLOUD_ENABLED", cloud);
-			vi.stubEnv("VETTA_OPEN_MARKETPLACE_REF", undefined);
-			vi.stubEnv("VETTA_OPEN_MARKETPLACE_ARCHIVE_URL", undefined);
-			for (const repository of [undefined, "", "   "]) {
-				vi.stubEnv("VETTA_OPEN_MARKETPLACE_REPOSITORY", repository);
-				expect(new MarketplaceSourceStore({ filePath: await temporaryFile() }).list()).toMatchObject([
-					{
-						id: "vetta-official",
-						name: "penguin Official",
-						repository: OFFICIAL_MARKETPLACE_REPOSITORY,
-						ref: OFFICIAL_MARKETPLACE_REF,
-						archiveUrl: `${OFFICIAL_MARKETPLACE_REPOSITORY}/archive/refs/heads/${OFFICIAL_MARKETPLACE_REF}.zip`,
-						builtin: true,
-						enabled: true,
-					},
-				]);
-			}
-		},
-	);
+	it("registers the Vetta official gh-pages distribution without configuration", async () => {
+		vi.stubEnv("VETTA_OPEN_MARKETPLACE_REF", undefined);
+		vi.stubEnv("VETTA_OPEN_MARKETPLACE_ARCHIVE_URL", undefined);
+		for (const repository of [undefined, "", "   "]) {
+			vi.stubEnv("VETTA_OPEN_MARKETPLACE_REPOSITORY", repository);
+			expect(new MarketplaceSourceStore({ filePath: await temporaryFile() }).list()).toMatchObject([
+				{
+					id: "vetta-official",
+					name: "penguin Official",
+					repository: OFFICIAL_MARKETPLACE_REPOSITORY,
+					ref: OFFICIAL_MARKETPLACE_REF,
+					archiveUrl: `${OFFICIAL_MARKETPLACE_REPOSITORY}/archive/refs/heads/${OFFICIAL_MARKETPLACE_REF}.zip`,
+					builtin: true,
+					enabled: true,
+				},
+			]);
+		}
+	});
 
 	it("keeps main as the fallback for a custom distribution repository", async () => {
 		vi.stubEnv("VETTA_OPEN_MARKETPLACE_REPOSITORY", "example/community-market");
@@ -180,7 +169,6 @@ describe("MarketplaceSourceStore", () => {
 
 	it("keeps persisted sources when a later distribution registers the official default", async () => {
 		vi.stubEnv("VETTA_OPEN_MARKETPLACE_REPOSITORY", undefined);
-		vi.stubEnv("VETTA_CLOUD_ENABLED", "true");
 		const filePath = await temporaryFile();
 		const previous = new MarketplaceSourceStore({ filePath, defaultSources: [builtinSource()] });
 		previous.update("official", { autoUpdate: false });
@@ -197,7 +185,6 @@ describe("MarketplaceSourceStore", () => {
 	});
 
 	it("creates the built-in source entirely from environment configuration", async () => {
-		delete process.env.VETTA_CLOUD_ENABLED;
 		process.env.VETTA_OPEN_MARKETPLACE_REPOSITORY = "https://github.com/example/environment-market";
 		process.env.VETTA_OPEN_MARKETPLACE_REF = "testing/v2";
 		delete process.env.VETTA_OPEN_MARKETPLACE_ARCHIVE_URL;
