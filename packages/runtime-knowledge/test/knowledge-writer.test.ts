@@ -4,7 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+	clearKnowledgeQueryCache,
 	createKnowledgePageWriter,
+	getKnowledgeQueryCacheStats,
 	listAvailableTags,
 	queryByTags,
 	readManifest,
@@ -194,5 +196,32 @@ describe("writeKnowledgePage (integration)", () => {
 		// 内容里的 frontmatter body 含 [[id]] 不影响解析
 		const doc = await readFile(join(root, "wiki", "产品", "api.md"), "utf-8");
 		expect(doc).toContain("source_hash: h1");
+	});
+
+	it("queryByTags 与 listAvailableTags 复用摘要缓存，并在写入新内容后自动失效", async () => {
+		clearKnowledgeQueryCache();
+		const created = await writeKnowledgePage(root, baseReq, "2026-06-22T00:00:00.000Z");
+
+		const firstTags = await listAvailableTags(root);
+		expect(firstTags).toEqual([
+			{ tag: "api", count: 1 },
+			{ tag: "manual", count: 1 },
+		]);
+		expect(getKnowledgeQueryCacheStats(root)).toEqual({ hits: 0, misses: 1 });
+
+		// 紧接着按标签查询应命中缓存，不重新全盘读文件解析 frontmatter
+		const hitPages = await queryByTags(root, { all: ["api"] });
+		expect(hitPages.map((p) => p.title)).toEqual(["API"]);
+		expect(getKnowledgeQueryCacheStats(root)).toEqual({ hits: 1, misses: 1 });
+
+		// 更新页面后文件尺寸/mtime 变化，缓存应自动失效并立即反映新标题与新标签
+		await writeKnowledgePage(
+			root,
+			{ ...baseReq, id: created.id, source_hash: "h2", tags: ["api", "v2"], title: "API v2" },
+			"2026-06-23T00:00:00.000Z",
+		);
+		const refreshed = await queryByTags(root, { all: ["v2"] });
+		expect(refreshed.map((p) => p.title)).toEqual(["API v2"]);
+		expect(getKnowledgeQueryCacheStats(root)).toEqual({ hits: 1, misses: 2 });
 	});
 });

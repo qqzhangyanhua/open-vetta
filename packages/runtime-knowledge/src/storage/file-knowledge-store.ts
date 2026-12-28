@@ -124,6 +124,26 @@ export async function scanWikiPages(root: string): Promise<WikiScanResult> {
 	return { pages, errors };
 }
 
+/**
+ * 仅对 wiki/**\/*.md 做元数据 stat 计算结构化指纹，不读文件内容、不解析 YAML。
+ * 用于判断查询索引缓存是否仍然新鲜（新增/编辑/删除/移动任意页都会改变指纹）。
+ */
+export async function computeWikiFingerprint(root: string): Promise<string> {
+	const base = wikiDir(root);
+	const files = (await walkFiles(base)).filter((f) => f.endsWith(".md")).sort();
+	const parts: string[] = [];
+	for (const file of files) {
+		const rel = toPosix(relative(base, file));
+		try {
+			const s = await stat(file);
+			parts.push(`${rel}:${Math.trunc(s.mtimeMs)}:${s.size}`);
+		} catch {
+			parts.push(`${rel}:missing`);
+		}
+	}
+	return hashContent(parts.join("\n"));
+}
+
 // ---------- 读写 wiki 页 ----------
 
 /** 写入一个 wiki 页（相对 wiki/ 的路径），自动建目录。 */

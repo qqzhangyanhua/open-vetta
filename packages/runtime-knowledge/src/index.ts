@@ -34,6 +34,13 @@ export {
 } from "./domain/raw-diff.js";
 export { filterByTags, type TaggedPage, type TagQuery } from "./domain/tag-filter.js";
 export * from "./domain/types.js";
+export {
+	analyzeWikiLinks,
+	type BrokenWikiLink,
+	extractWikiLinkIds,
+	type WikiLinkGraph,
+	type WikiLinkSource,
+} from "./domain/wiki-links.js";
 export { type BatchPlanOptions, planProcessingBatches } from "./processing/batch-planner.js";
 export {
 	finalizeRound,
@@ -44,8 +51,17 @@ export {
 	reconcileRoundFailures,
 } from "./processing/ingest-round.js";
 export { buildProcessingPrompt } from "./processing/processing-prompt.js";
-export { type FilteredPage, listAvailableTags, queryByTags, type TagCount } from "./query/knowledge-query.js";
 export {
+	clearKnowledgeQueryCache,
+	type FilteredPage,
+	getKnowledgeQueryCacheStats,
+	type KnowledgeQueryCacheStats,
+	listAvailableTags,
+	queryByTags,
+	type TagCount,
+} from "./query/knowledge-query.js";
+export {
+	computeWikiFingerprint,
 	deleteWikiPage,
 	ensureKnowledgeDirs,
 	failuresPath,

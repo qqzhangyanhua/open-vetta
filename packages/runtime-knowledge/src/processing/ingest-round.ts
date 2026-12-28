@@ -3,8 +3,8 @@
  *
  * 一轮加工的工程侧职责：
  *   prepareRound  —— 算 diff；moved 纯元数据更新；本轮 deleted 标 orphaned_at；
- *                    返回 added/changed 给 agent，以及 toReap（上一轮孤儿）供 agent 复判。
- *   finalizeRound —— agent 复判/抢救完成后，物理删除仍为孤儿的上一轮孤儿；并重建缓存。
+ *                    返回 added/changed 给 agent，以及 toReap（上一轮孤儿）供轮末工程侧回收。
+ *   finalizeRound —— 物理删除仍为孤儿的上一轮孤儿（纯工程动作，不耗费 LLM token），并重建缓存。
  *
  * 缓存（tags.json / manifest.json / indexes/INDEX.md）是 frontmatter 的派生产物，
  * 一轮只在 finalizeRound 收尾时重建一次（不在 prepareRound、也不在每次 kb_write_page）。
