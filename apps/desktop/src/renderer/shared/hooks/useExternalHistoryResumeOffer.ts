@@ -73,5 +73,7 @@ function agentLabel(agentId: string | undefined, t: TFunction<"chat">): string {
 	if (agentId === "grok") return t("externalInvocation.agent.grok");
 	if (agentId === "omp") return t("externalInvocation.agent.omp");
 	if (agentId === "cursor-agent") return t("externalInvocation.agent.cursorAgent");
+	if (agentId === "claude-code") return t("externalInvocation.agent.claudeCode");
+	if (agentId === "codex") return t("externalInvocation.agent.codex");
 	return "";
 }

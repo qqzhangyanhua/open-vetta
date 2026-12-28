@@ -709,6 +709,7 @@
 			"grok": "Grok",
 			"omp": "OMP",
 			"cursorAgent": "cursor-agent",
+			"claudeCode": "Claude Code",
 			"agy": "agy",
 			"codex": "codex",
 			"pi": "pi",

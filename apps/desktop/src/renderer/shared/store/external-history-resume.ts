@@ -16,7 +16,7 @@ export interface ExternalHistoryResume {
 	readonly cwd: string;
 }
 
-const RESUMABLE = new Set<ExternalHistoryResume["agentId"]>(["grok", "omp", "cursor-agent"]);
+const RESUMABLE = new Set<ExternalHistoryResume["agentId"]>(["grok", "omp", "cursor-agent", "claude-code", "codex"]);
 
 const bindings = new Map<string, ExternalHistoryResume>();
 const listeners = new Set<() => void>();
@@ -52,7 +52,9 @@ export function historyResumeFromSession(
 	session: Pick<SessionInfo, "id" | "cwd" | "name" | "firstMessage" | "origin">,
 ): ExternalHistoryResume | null {
 	const tool = session.origin?.tool;
-	if (tool !== "grok" && tool !== "omp" && tool !== "cursor-agent") return null;
+	if (tool !== "grok" && tool !== "omp" && tool !== "cursor-agent" && tool !== "claude-code" && tool !== "codex") {
+		return null;
+	}
 	if (!RESUMABLE.has(tool) || session.id.length === 0 || session.cwd.length === 0) return null;
 	return {
 		agentId: tool,

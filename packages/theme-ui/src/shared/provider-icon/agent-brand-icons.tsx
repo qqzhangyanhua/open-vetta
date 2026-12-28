@@ -1,5 +1,6 @@
 import type { JSX } from "react";
 import agyIcon from "@lobehub/icons-static-svg/icons/antigravity-color.svg?url";
+import claudeCodeIcon from "@lobehub/icons-static-svg/icons/claudecode-color.svg?url";
 import codexIcon from "@lobehub/icons-static-svg/icons/codex-color.svg?url";
 import cursorIcon from "@lobehub/icons-static-svg/icons/cursor.svg?url";
 import grokIcon from "@lobehub/icons-static-svg/icons/grok.svg?url";
@@ -12,6 +13,7 @@ type BrandAppearance = "color" | "monochrome";
 const AGENT_BRAND_ASSETS = {
 	grok: { src: grokIcon, appearance: "monochrome" },
 	"cursor-agent": { src: cursorIcon, appearance: "monochrome" },
+	"claude-code": { src: claudeCodeIcon, appearance: "color" },
 	agy: { src: agyIcon, appearance: "color" },
 	codex: { src: codexIcon, appearance: "color" },
 	pi: { src: piIcon, appearance: "monochrome" },

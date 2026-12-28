@@ -1,12 +1,28 @@
-import { locateCursorAgentSessionId, locateOmpSessionId } from "../external-sessions/external-agent-session-id.js";
+import {
+	locateClaudeCodeSessionId,
+	locateCodexSessionId,
+	locateCursorAgentSessionId,
+	locateOmpSessionId,
+} from "../external-sessions/external-agent-session-id.js";
 import { locateGrokSessionId } from "../external-sessions/grok-session-locator.js";
 
 /** 确认、信任和跳过权限都留给对方自己的终端询问，适配器不代传这些参数。 */
 const GROK_SKIP_FLAGS = ["--always-approve", "--trust", "--yolo", "--dangerously-skip-permissions"] as const;
 const OMP_SKIP_FLAGS = ["--auto-approve", "--approval-mode", "--plan-yolo"] as const;
 const CURSOR_SKIP_FLAGS = ["--force", "-f", "--yolo", "--trust", "--approve-mcps"] as const;
+const CLAUDE_CODE_SKIP_FLAGS = ["--dangerously-skip-permissions", "--permission-mode"] as const;
+const CODEX_SKIP_FLAGS = ["--yolo", "--dangerously-bypass-approvals-and-sandbox", "--full-auto"] as const;
 
-export type ExternalAgentId = "grok" | "omp" | "cursor-agent" | "agy" | "codex" | "pi" | "droid" | "opencode";
+export type ExternalAgentId =
+	| "grok"
+	| "omp"
+	| "cursor-agent"
+	| "claude-code"
+	| "agy"
+	| "codex"
+	| "pi"
+	| "droid"
+	| "opencode";
 
 /** one-shot: 跑完即退出，结果只进会话。interactive: 对方 TUI 一直开着，后续对话只在终端里。 */
 export type ExternalAgentProcessForm = "one-shot" | "interactive";
@@ -128,6 +144,29 @@ function interactiveTuiAdapter(input: {
 	};
 }
 
+export const claudeCodeAdapter: ExternalAgentAdapter = {
+	id: "claude-code",
+	label: "Claude Code",
+	executable: "claude",
+	processForm: "interactive",
+	singleInstructionArgs(prompt: string, referencedPaths: readonly string[] = []): readonly string[] {
+		const instruction = instructionText(prompt, referencedPaths);
+		if (instruction.length === 0) return [];
+		return guardArgs([instruction], CLAUDE_CODE_SKIP_FLAGS, "Claude Code");
+	},
+	resumeArgs(prompt: string, externalSessionId: string, referencedPaths: readonly string[] = []): readonly string[] {
+		const instruction = instructionText(prompt, referencedPaths);
+		return guardArgs(
+			["--resume", externalSessionId, ...(instruction.length > 0 ? [instruction] : [])],
+			CLAUDE_CODE_SKIP_FLAGS,
+			"Claude Code",
+		);
+	},
+	locateSessionId(input): string | null {
+		return locateClaudeCodeSessionId(input);
+	},
+};
+
 export const agyAdapter: ExternalAgentAdapter = interactiveTuiAdapter({
 	id: "agy",
 	label: "agy",
@@ -135,12 +174,28 @@ export const agyAdapter: ExternalAgentAdapter = interactiveTuiAdapter({
 	promptMode: "flag-prompt-interactive",
 });
 
-export const codexAdapter: ExternalAgentAdapter = interactiveTuiAdapter({
+export const codexAdapter: ExternalAgentAdapter = {
 	id: "codex",
 	label: "codex",
 	executable: "codex",
-	promptMode: "argv",
-});
+	processForm: "interactive",
+	singleInstructionArgs(prompt: string, referencedPaths: readonly string[] = []): readonly string[] {
+		const instruction = instructionText(prompt, referencedPaths);
+		if (instruction.length === 0) return [];
+		return guardArgs([instruction], CODEX_SKIP_FLAGS, "codex");
+	},
+	resumeArgs(prompt: string, externalSessionId: string, referencedPaths: readonly string[] = []): readonly string[] {
+		const instruction = instructionText(prompt, referencedPaths);
+		return guardArgs(
+			["resume", externalSessionId, ...(instruction.length > 0 ? [instruction] : [])],
+			CODEX_SKIP_FLAGS,
+			"codex",
+		);
+	},
+	locateSessionId(input): string | null {
+		return locateCodexSessionId(input);
+	},
+};
 
 export const piAdapter: ExternalAgentAdapter = interactiveTuiAdapter({
 	id: "pi",
@@ -167,6 +222,7 @@ export const externalAgentAdapters = [
 	grokAdapter,
 	ompAdapter,
 	cursorAgentAdapter,
+	claudeCodeAdapter,
 	agyAdapter,
 	codexAdapter,
 	piAdapter,

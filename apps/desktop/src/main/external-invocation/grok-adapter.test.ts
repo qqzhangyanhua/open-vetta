@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
 	agyAdapter,
+	claudeCodeAdapter,
 	codexAdapter,
 	cursorAgentAdapter,
 	droidAdapter,
@@ -49,7 +50,6 @@ describe("interactive TUI adapters", () => {
 			adapter: agyAdapter,
 			promptArgs: ["--prompt-interactive", "@/work/app/src/a.ts\nfix the test"],
 		},
-		{ name: "codex", adapter: codexAdapter, promptArgs: ["@/work/app/src/a.ts\nfix the test"] },
 		{ name: "pi", adapter: piAdapter, promptArgs: ["@/work/app/src/a.ts\nfix the test"] },
 		{ name: "droid", adapter: droidAdapter, promptArgs: ["@/work/app/src/a.ts\nfix the test"] },
 		{ name: "opencode", adapter: opencodeAdapter, promptArgs: ["--prompt", "@/work/app/src/a.ts\nfix the test"] },
@@ -145,6 +145,72 @@ describe("omp and cursor-agent adapters", () => {
 		expect(cursorAgentAdapter.locateSessionId({ sessionsRoot: root, cwd: "/missing", startedAt })).toBeNull();
 	});
 });
+
+describe("claude-code and codex adapters", () => {
+	it("builds single and resume args for claude-code without permission bypass flags and locates its session", () => {
+		expect(claudeCodeAdapter.id).toBe("claude-code");
+		expect(claudeCodeAdapter.executable).toBe("claude");
+		expect(claudeCodeAdapter.processForm).toBe("interactive");
+		expect(claudeCodeAdapter.singleInstructionArgs("")).toEqual([]);
+		expect(claudeCodeAdapter.singleInstructionArgs("fix the test", ["/work/app/src/a.ts"])).toEqual([
+			"@/work/app/src/a.ts\nfix the test",
+		]);
+		expect(claudeCodeAdapter.resumeArgs("继续修", "cc-9", ["/work/app/src/a.ts"])).toEqual([
+			"--resume",
+			"cc-9",
+			"@/work/app/src/a.ts\n继续修",
+		]);
+		expect(claudeCodeAdapter.resumeArgs("", "cc-9")).toEqual(["--resume", "cc-9"]);
+
+		const root = mkdtempSync(join(tmpdir(), "claude-sessions-"));
+		const startedAt = Date.parse("2026-09-24T06:00:00.000Z");
+		writeClaude(root, "proj-a", "old-cc", "/work/app", "2026-09-24T05:00:00.000Z");
+		writeClaude(root, "proj-b", "other-cc", "/work/else", "2026-09-24T06:05:00.000Z");
+		writeClaude(root, "proj-a", "cc-9", "/work/app", "2026-09-24T06:02:00.000Z");
+		expect(claudeCodeAdapter.locateSessionId({ sessionsRoot: root, cwd: "/work/app", startedAt })).toBe("cc-9");
+		expect(claudeCodeAdapter.locateSessionId({ sessionsRoot: root, cwd: "/missing", startedAt })).toBeNull();
+	});
+
+	it("builds resume args for codex and locates rollout session_meta ids under the temp tree", () => {
+		expect(codexAdapter.id).toBe("codex");
+		expect(codexAdapter.executable).toBe("codex");
+		expect(codexAdapter.singleInstructionArgs("fix the test", ["/work/app/src/a.ts"])).toEqual([
+			"@/work/app/src/a.ts\nfix the test",
+		]);
+		expect(codexAdapter.resumeArgs("继续修", "cdx-9", ["/work/app/src/a.ts"])).toEqual([
+			"resume",
+			"cdx-9",
+			"@/work/app/src/a.ts\n继续修",
+		]);
+		expect(codexAdapter.resumeArgs("", "cdx-9")).toEqual(["resume", "cdx-9"]);
+
+		const root = mkdtempSync(join(tmpdir(), "codex-sessions-"));
+		const startedAt = Date.parse("2026-09-24T06:00:00.000Z");
+		writeCodex(root, "2026/09/24", "old-cdx", "/work/app", "2026-09-24T05:00:00.000Z");
+		writeCodex(root, "2026/09/24", "other-cdx", "/work/else", "2026-09-24T06:05:00.000Z");
+		writeCodex(root, "2026/09/24", "cdx-9", "/work/app", "2026-09-24T06:02:00.000Z");
+		expect(codexAdapter.locateSessionId({ sessionsRoot: root, cwd: "/work/app", startedAt })).toBe("cdx-9");
+		expect(codexAdapter.locateSessionId({ sessionsRoot: root, cwd: "/missing", startedAt })).toBeNull();
+	});
+});
+
+function writeClaude(root: string, folder: string, id: string, cwd: string, timestamp: string): void {
+	const dir = join(root, folder);
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(
+		join(dir, `${id}.jsonl`),
+		`${JSON.stringify({ type: "user", sessionId: id, cwd, timestamp, message: { content: "hi" } })}\n`,
+	);
+}
+
+function writeCodex(root: string, dateDir: string, id: string, cwd: string, timestamp: string): void {
+	const dir = join(root, dateDir);
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(
+		join(dir, `rollout-${id}.jsonl`),
+		`${JSON.stringify({ type: "session_meta", timestamp, payload: { id, cwd, timestamp } })}\n`,
+	);
+}
 
 function writeSummary(root: string, workspace: string, id: string, cwd: string, lastActiveAt: string): void {
 	const dir = join(root, workspace, id);

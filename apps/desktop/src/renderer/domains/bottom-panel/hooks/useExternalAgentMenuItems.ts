@@ -10,6 +10,7 @@ const AGENT_LABEL_KEY = {
 	grok: "externalInvocation.agent.grok",
 	omp: "externalInvocation.agent.omp",
 	"cursor-agent": "externalInvocation.agent.cursorAgent",
+	"claude-code": "externalInvocation.agent.claudeCode",
 	agy: "externalInvocation.agent.agy",
 	codex: "externalInvocation.agent.codex",
 	pi: "externalInvocation.agent.pi",

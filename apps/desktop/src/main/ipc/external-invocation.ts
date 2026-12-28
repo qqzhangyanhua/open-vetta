@@ -64,7 +64,15 @@ export function externalInvocationService(): ExternalInvocationService {
 			ids: { next: () => crypto.randomUUID() },
 			sessionsDirectory: (agentId) => {
 				const adapter = findExternalAgentAdapter(agentId);
-				if (adapter?.id !== "grok" && adapter?.id !== "omp" && adapter?.id !== "cursor-agent") return null;
+				if (
+					adapter?.id !== "grok" &&
+					adapter?.id !== "omp" &&
+					adapter?.id !== "cursor-agent" &&
+					adapter?.id !== "claude-code" &&
+					adapter?.id !== "codex"
+				) {
+					return null;
+				}
 				return detectExternalSessionDirectory(adapter.id) ?? null;
 			},
 		});

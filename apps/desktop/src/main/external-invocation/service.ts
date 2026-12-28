@@ -4,7 +4,12 @@ import { EXTERNAL_INVOCATION_CUSTOM_TYPE } from "@vetta/runtime-core/conversatio
 import { isSshProjectUri } from "@vetta/ssh-transport/project-uri";
 import { findExternalAgentAdapter } from "./grok-adapter.js";
 import { type ExternalInvocationOrigin, rebuildExternalInvocationOrigins } from "./origins.js";
-import { EXTERNAL_INVOCATION_OUTPUT_LIMIT_BYTES, ExternalInvocationOutputCapture } from "./output-capture.js";
+import {
+	EXTERNAL_INVOCATION_OUTPUT_LIMIT_BYTES,
+	ExternalInvocationOutputCapture,
+	type ExtractPlainExternalOutputOptions,
+	extractPlainExternalOutput,
+} from "./output-capture.js";
 
 export interface ExternalInvocationProcess {
 	onData(listener: (chunk: string) => void): () => void;
@@ -129,6 +134,7 @@ export interface ExternalInvocationService {
 	shutdown(): void;
 	recover(): Promise<void>;
 	readOutput(sessionId: string, invocationId: string): { head: string; tail: string; discardedBytes: number } | null;
+	readPlainOutput(sessionId: string, invocationId: string, options?: ExtractPlainExternalOutputOptions): string | null;
 	recordedDirectoryExists(cwd: string): boolean;
 }
 
@@ -451,6 +457,31 @@ export function createExternalInvocationService(deps: {
 		});
 	}
 
+	function readSavedOutput(
+		sessionId: string,
+		invocationId: string,
+	): { head: string; tail: string; discardedBytes: number } | null {
+		const saved = savedOutput.get(invocationId);
+		if (saved && saved.sessionId === sessionId) {
+			return { head: saved.head, tail: saved.tail, discardedBytes: saved.discardedBytes };
+		}
+		const file = join(deps.artifactDirectory(sessionId), `${invocationId}.pty`);
+		if (!existsSync(file)) return null;
+		const body = readFileSync(file);
+		const metaPath = `${file}.meta.json`;
+		const meta = existsSync(metaPath)
+			? (JSON.parse(readFileSync(metaPath, "utf8")) as { discardedBytes?: number; headBytes?: number })
+			: {};
+		const discardedBytes = meta.discardedBytes ?? 0;
+		const headBytes = meta.headBytes ?? body.length;
+		if (discardedBytes <= 0) return { head: body.toString("utf8"), tail: "", discardedBytes: 0 };
+		return {
+			head: body.subarray(0, headBytes).toString("utf8"),
+			tail: body.subarray(headBytes).toString("utf8"),
+			discardedBytes,
+		};
+	}
+
 	return {
 		subscribe(sessionId, listener) {
 			const set = listeners.get(sessionId) ?? new Set();
@@ -629,25 +660,11 @@ export function createExternalInvocationService(deps: {
 			}
 		},
 		readOutput(sessionId, invocationId) {
-			const saved = savedOutput.get(invocationId);
-			if (saved && saved.sessionId === sessionId) {
-				return { head: saved.head, tail: saved.tail, discardedBytes: saved.discardedBytes };
-			}
-			const file = join(deps.artifactDirectory(sessionId), `${invocationId}.pty`);
-			if (!existsSync(file)) return null;
-			const body = readFileSync(file);
-			const metaPath = `${file}.meta.json`;
-			const meta = existsSync(metaPath)
-				? (JSON.parse(readFileSync(metaPath, "utf8")) as { discardedBytes?: number; headBytes?: number })
-				: {};
-			const discardedBytes = meta.discardedBytes ?? 0;
-			const headBytes = meta.headBytes ?? body.length;
-			if (discardedBytes <= 0) return { head: body.toString("utf8"), tail: "", discardedBytes: 0 };
-			return {
-				head: body.subarray(0, headBytes).toString("utf8"),
-				tail: body.subarray(headBytes).toString("utf8"),
-				discardedBytes,
-			};
+			return readSavedOutput(sessionId, invocationId);
+		},
+		readPlainOutput(sessionId, invocationId, options) {
+			const parts = readSavedOutput(sessionId, invocationId);
+			return parts ? extractPlainExternalOutput(parts, options) : null;
 		},
 		recordedDirectoryExists(cwd) {
 			return isDirectory(cwd);
