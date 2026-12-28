@@ -113,6 +113,8 @@ export function createDesktopMcpSupervisor(options: DesktopMcpSupervisorOptions)
 		catalogCache: new FileMcpServerCatalogCache({
 			directory: getApplicationCacheService().namespace(MCP_CATALOG_CACHE_NAMESPACE).rootDir,
 		}),
+		// 与 ADR-0177 闲时回收窗口对齐：已激活的懒启动 stdio MCP 空闲 10 分钟后自动关闭子进程并回退为 idle。
+		lazyIdleTimeoutMs: 10 * 60_000,
 		clientFactory: (name, config, clientOptions) => {
 			const runtimeId = config.type === "http" ? managedRuntimeId(config) : undefined;
 			const resolvedConfig: McpServerConfig =

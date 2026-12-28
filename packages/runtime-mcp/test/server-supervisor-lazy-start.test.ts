@@ -322,11 +322,108 @@ describe("McpServerSupervisor lazy start", () => {
 		expect(supervisor.getServerBinding("docs")?.view.status).toBe("ready");
 		expect(supervisor.getStats().idleServers).toBe(0);
 	});
+
+	it("hibernates an activated lazy stdio server after idle timeout and re-activates it transparently on next use", async () => {
+		vi.useFakeTimers();
+		try {
+			const { clients, cache, supervisor } = setup({ docs: stdio("docs") }, { lazyIdleTimeoutMs: 60_000 });
+			cache.seed("docs", stdio("docs"), { tools: [toolNamed("tool-docs")] });
+			await supervisor.initialize();
+
+			const initial = supervisor.getServerBinding("docs");
+			const client = initial?.client;
+			if (!client) throw new Error("Missing idle client");
+			const generation = initial.view.generation;
+
+			await expect(client.callTool("tool-docs")).resolves.toMatchObject({ content: [{ text: "docs:tool-docs" }] });
+			expect(clients.created("docs")).toHaveLength(1);
+			expect(supervisor.getServerBinding("docs")?.view.status).toBe("ready");
+
+			// 尚未到空闲阈值时不休眠
+			await vi.advanceTimersByTimeAsync(59_999);
+			expect(clients.created("docs")[0]?.closed).toBe(false);
+			expect(supervisor.getServerBinding("docs")?.view.status).toBe("ready");
+
+			// 到达空闲阈值后自动关闭子进程并回退为 idle，同时保留代际与缓存工具目录
+			await vi.advanceTimersByTimeAsync(1);
+			expect(clients.created("docs")[0]?.closed).toBe(true);
+			const hibernated = supervisor.getServerBinding("docs");
+			expect(hibernated?.view).toMatchObject({
+				status: "idle",
+				generation,
+				pid: undefined,
+				tools: [{ name: "tool-docs" }],
+			});
+			expect(supervisor.getReadyServerBindings().map((entry) => entry.view.name)).toEqual(["docs"]);
+
+			// 再次调用工具时透明重激活新进程
+			await expect(client.callTool("tool-docs")).resolves.toMatchObject({ content: [{ text: "docs:tool-docs" }] });
+			expect(clients.created("docs")).toHaveLength(2);
+			expect(supervisor.getServerBinding("docs")?.view).toMatchObject({ status: "ready", generation, pid: 123 });
+			await supervisor.shutdown();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("does not hibernate a lazy stdio server while a tool call is still in flight", async () => {
+		vi.useFakeTimers();
+		try {
+			let releaseSlowCall!: () => void;
+			const slowGate = new Promise<void>((resolve) => {
+				releaseSlowCall = resolve;
+			});
+			const clients = new FakeClientFactory();
+			clients.liveTools.set("docs", [toolNamed("slow-tool")]);
+			const originalCreate = clients.create;
+			const supervisor = createSupervisor(
+				new MutableConfigSource({ docs: stdio("docs") }),
+				(name, config, options) => {
+					const created = originalCreate(name, config, options);
+					const originalCallTool = created.callTool.bind(created);
+					created.callTool = async (toolName, args, reqOptions) => {
+						if (toolName === "slow-tool") await slowGate;
+						return originalCallTool(toolName, args, reqOptions);
+					};
+					return created;
+				},
+				{
+					catalogCache: (() => {
+						const cache = new MemoryCatalogCache();
+						cache.seed("docs", stdio("docs"), { tools: [toolNamed("slow-tool")] });
+						return cache;
+					})(),
+					lazyIdleTimeoutMs: 10_000,
+				},
+			);
+
+			await supervisor.initialize();
+			const client = supervisor.getServerBinding("docs")?.client;
+			if (!client) throw new Error("Missing idle client");
+
+			const pendingCall = client.callTool("slow-tool");
+			await vi.advanceTimersByTimeAsync(25_000);
+			// 远超空闲阈值但调用仍在进行，绝不能关闭子进程
+			expect(clients.created("docs")[0]?.closed).toBe(false);
+
+			releaseSlowCall();
+			await expect(pendingCall).resolves.toMatchObject({ content: [{ text: "docs:slow-tool" }] });
+
+			await vi.advanceTimersByTimeAsync(9_999);
+			expect(clients.created("docs")[0]?.closed).toBe(false);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(clients.created("docs")[0]?.closed).toBe(true);
+			expect(supervisor.getServerBinding("docs")?.view.status).toBe("idle");
+			await supervisor.shutdown();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 });
 
 function setup(
 	servers: Record<string, McpServerConfig>,
-	options: { onDiagnostic?: (message: string) => void } = {},
+	options: { onDiagnostic?: (message: string) => void; lazyIdleTimeoutMs?: number } = {},
 	clients = new FakeClientFactory(),
 ) {
 	const source = new MutableConfigSource(servers);

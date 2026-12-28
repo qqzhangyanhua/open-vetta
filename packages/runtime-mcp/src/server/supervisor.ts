@@ -63,6 +63,8 @@ export interface McpServerSupervisorOptions {
 	readonly catalogCache?: McpServerCatalogCache;
 	/** A cached catalog older than this is ignored. Defaults to 7 days. */
 	readonly catalogMaxAgeMs?: number;
+	/** Optional idle timeout (ms) after which an activated lazy stdio server closes its process and returns to `idle`. */
+	readonly lazyIdleTimeoutMs?: number;
 }
 
 const MCP_CANDIDATE_RETRY_BACKOFF_MS = 30_000;
@@ -85,6 +87,7 @@ export class McpServerSupervisor {
 	private readonly authRequiredErrorMatcher: (error: unknown) => boolean;
 	private readonly catalogCache?: McpServerCatalogCache;
 	private readonly catalogMaxAgeMs: number;
+	private readonly lazyIdleTimeoutMs?: number;
 	private enabled: boolean;
 	private readonly builtinServers = new Map<string, McpServerConfig>();
 	private dynamicServers = new Map<string, McpServerConfig>();
@@ -111,6 +114,7 @@ export class McpServerSupervisor {
 		this.authRequiredErrorMatcher = options.authRequiredErrorMatcher ?? isMcpAuthRequiredError;
 		this.catalogCache = options.catalogCache;
 		this.catalogMaxAgeMs = options.catalogMaxAgeMs ?? DEFAULT_MCP_CATALOG_MAX_AGE_MS;
+		this.lazyIdleTimeoutMs = options.lazyIdleTimeoutMs;
 		for (const [name, config] of Object.entries(options.builtinServers ?? {})) {
 			if (name && !name.includes("_")) this.builtinServers.set(name, config);
 		}
@@ -389,10 +393,21 @@ export class McpServerSupervisor {
 		server.tools = [...catalog.tools];
 		server.resources = [...catalog.resources];
 		server.serverInfo = catalog.serverInfo;
-		server.client = new LazyMcpClient(name, () => this.activateServer(server));
+		server.client = new LazyMcpClient(name, () => this.activateServer(server), {
+			idleTimeoutMs: this.lazyIdleTimeoutMs,
+			onIdle: () => this.markServerIdle(server),
+		});
 		if (publish) this.servers.set(name, server);
 		this.log(`Server ${name} idle with ${server.tools.length} cached tools`);
 		return server;
+	}
+
+	private markServerIdle(server: ManagedMcpServer): void {
+		if (server.retired || server.status !== "ready") return;
+		server.status = "idle";
+		server.pid = undefined;
+		server.startedAt = undefined;
+		this.log(`Server ${server.name} hibernated after idle timeout`);
 	}
 
 	/**
