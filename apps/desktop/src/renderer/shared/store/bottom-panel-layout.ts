@@ -87,6 +87,9 @@ export interface ExternalInvocationPanelPayload {
 	readonly sessionId?: string;
 	readonly externalSessionId?: string | null;
 	readonly agentId?: string;
+	readonly exitCode?: number | null;
+	readonly failed?: boolean;
+	readonly failureReason?: string | null;
 }
 
 export function emptyBottomPanelState(): BottomPanelSessionState {
@@ -635,8 +638,12 @@ function reduceBottomPanelLayout(state: BottomPanelSessionState, action: BottomP
 			return heightRatio === state.heightRatio ? state : { ...state, heightRatio };
 		}
 
-		case "set-collapsed":
-			return action.collapsed === state.collapsed ? state : { ...state, collapsed: action.collapsed };
+		case "set-collapsed": {
+			const nextFilled = action.collapsed ? false : state.filled;
+			return action.collapsed === state.collapsed && nextFilled === state.filled
+				? state
+				: { ...state, collapsed: action.collapsed, filled: nextFilled };
+		}
 
 		case "set-filled": {
 			if (action.filled === state.filled && (!action.filled || !state.collapsed)) return state;

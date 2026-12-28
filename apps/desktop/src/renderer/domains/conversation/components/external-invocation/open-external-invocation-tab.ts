@@ -1,10 +1,11 @@
-import { pathBasename } from "@shared/lib/utils";
 import {
 	activeSessionAtom,
 	bottomPanelStateAtomFamily,
+	defaultConversationCwdAtom,
 	dispatchBottomPanelAtomFamily,
 	type ExternalInvocationPanelPayload,
 	findBottomPanelTab,
+	formatExternalProjectLabel,
 	pendingSessionOpenAtom,
 } from "@shared/store/atoms";
 import { atom, getDefaultStore } from "jotai";
@@ -12,7 +13,7 @@ import { atom, getDefaultStore } from "jotai";
 export const openExternalInvocationTabAtom = atom(
 	null,
 	(
-		_get,
+		get,
 		set,
 		input: {
 			readonly scopeKey: string;
@@ -23,9 +24,17 @@ export const openExternalInvocationTabAtom = atom(
 			readonly agentLabel?: string;
 			readonly externalSessionId?: string | null;
 			readonly agentId?: string;
+			readonly exitCode?: number | null;
+			readonly failed?: boolean;
+			readonly failureReason?: string | null;
 			readonly createIfMissing?: boolean;
 		},
 	) => {
+		const defaultConversationCwd = get(defaultConversationCwdAtom);
+		const existingPayload = findBottomPanelTab(
+			get(bottomPanelStateAtomFamily(input.scopeKey)).root,
+			input.invocationId,
+		)?.tab.payload as ExternalInvocationPanelPayload | undefined;
 		set(dispatchBottomPanelAtomFamily(input.scopeKey), {
 			type: "open-external-invocation",
 			tabId: input.invocationId,
@@ -33,11 +42,14 @@ export const openExternalInvocationTabAtom = atom(
 			payload: {
 				invocationId: input.invocationId,
 				status: input.status,
-				agentLabel: input.agentLabel ?? "Grok",
-				projectLabel: pathBasename(input.cwd),
+				agentLabel: input.agentLabel ?? existingPayload?.agentLabel ?? "Grok",
+				projectLabel: formatExternalProjectLabel(input.cwd, defaultConversationCwd),
 				sessionId: input.sessionId,
-				externalSessionId: input.externalSessionId,
-				agentId: input.agentId,
+				externalSessionId: input.externalSessionId ?? existingPayload?.externalSessionId,
+				agentId: input.agentId ?? existingPayload?.agentId,
+				...(input.exitCode !== undefined ? { exitCode: input.exitCode } : {}),
+				...(input.failed !== undefined ? { failed: input.failed } : {}),
+				...(input.failureReason !== undefined ? { failureReason: input.failureReason } : {}),
 			},
 			createIfMissing: input.createIfMissing,
 		});
@@ -70,6 +82,9 @@ export function openLiveExternalInvocation(input: {
 	readonly agentLabel?: string;
 	readonly externalSessionId?: string | null;
 	readonly agentId?: string;
+	readonly exitCode?: number | null;
+	readonly failed?: boolean;
+	readonly failureReason?: string | null;
 	readonly createIfMissing?: boolean;
 }): void {
 	const target = liveExternalInvocationTarget(input);
@@ -88,6 +103,9 @@ export function openLiveExternalInvocation(input: {
 		agentLabel: input.agentLabel,
 		externalSessionId: input.externalSessionId,
 		agentId: input.agentId,
+		exitCode: input.exitCode,
+		failed: input.failed,
+		failureReason: input.failureReason,
 		createIfMissing: input.createIfMissing,
 	});
 	// 新会话落地后面板主键会换，只在旧主键上铺满不会作用到正在看的这一块。

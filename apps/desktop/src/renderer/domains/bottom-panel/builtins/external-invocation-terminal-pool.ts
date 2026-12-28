@@ -37,6 +37,7 @@ export interface ExternalInvocationTerminalAttachOptions {
 	readonly api: DesktopExternalInvocationsApi;
 	readonly formatSeparator: (ordinal: number, startedAt: string) => string;
 	readonly formatTruncated: (discardedBytes: number) => string;
+	readonly onOutputChange?: (hasOutput: boolean) => void;
 }
 
 export interface AttachedExternalInvocationTerminal {
@@ -72,6 +73,7 @@ interface PooledEntry {
 	externalSessionId: string | null | undefined;
 	status: "running" | "finished";
 	active: boolean;
+	hasOutput: boolean;
 	attachedContainer: HTMLElement | null;
 	lastCols: number;
 	lastRows: number;
@@ -81,7 +83,21 @@ interface PooledEntry {
 	unsubscribeWindowResizeEnd: (() => void) | null;
 	formatSeparator: (ordinal: number, startedAt: string) => string;
 	formatTruncated: (discardedBytes: number) => string;
+	onOutputChange?: (hasOutput: boolean) => void;
 	readonly disposeBase: () => void;
+}
+
+/** 去除 readOutput 快照末尾与排队 live 事件头部可能重叠的片段，防止并发窗口内重复写入。 */
+function trimOverlapWithSaved(saved: string, queuedChunk: string): string {
+	if (!saved || !queuedChunk) return queuedChunk;
+	if (saved.endsWith(queuedChunk)) return "";
+	const maxCheck = Math.min(saved.length, queuedChunk.length);
+	for (let length = maxCheck; length > 0; length -= 1) {
+		if (saved.endsWith(queuedChunk.slice(0, length))) {
+			return queuedChunk.slice(length);
+		}
+	}
+	return queuedChunk;
 }
 
 function createXtermInstance(
@@ -282,6 +298,7 @@ export function createExternalInvocationTerminalPool(deps: ExternalInvocationTer
 			externalSessionId: options.externalSessionId,
 			status: options.status,
 			active: options.active,
+			hasOutput: false,
 			attachedContainer: options.container,
 			lastCols: 0,
 			lastRows: 0,
@@ -291,6 +308,7 @@ export function createExternalInvocationTerminalPool(deps: ExternalInvocationTer
 			unsubscribeWindowResizeEnd: null,
 			formatSeparator: options.formatSeparator,
 			formatTruncated: options.formatTruncated,
+			onOutputChange: options.onOutputChange,
 			disposeBase: () => {
 				disposed = true;
 				themeObserver?.disconnect();
@@ -298,6 +316,12 @@ export function createExternalInvocationTerminalPool(deps: ExternalInvocationTer
 				unsubscribe();
 				terminal.dispose();
 			},
+		};
+
+		const markHasOutput = (value: boolean): void => {
+			if (entry.hasOutput === value) return;
+			entry.hasOutput = value;
+			entry.onOutputChange?.(value);
 		};
 
 		const applyLiveEvent = (event: DesktopExternalInvocationEvent): void => {
@@ -310,6 +334,8 @@ export function createExternalInvocationTerminalPool(deps: ExternalInvocationTer
 				entry.terminal.cursorBlink = true;
 				if (event.invocationId !== entry.invocationId) {
 					entry.invocationId = event.invocationId;
+					entry.lastCols = 0;
+					entry.lastRows = 0;
 				}
 				if (!entry.seenInvocations.has(event.invocationId)) {
 					entry.seenInvocations.add(event.invocationId);
@@ -324,10 +350,12 @@ export function createExternalInvocationTerminalPool(deps: ExternalInvocationTer
 			}
 			if (event.type === "output" && event.chunk) {
 				entry.terminal.write(event.chunk);
+				markHasOutput(true);
 				return;
 			}
 			if (event.type === "truncated") {
 				entry.terminal.writeln(`\r\n${entry.formatTruncated(event.discardedBytes ?? 0)}`);
+				markHasOutput(true);
 			}
 		};
 
@@ -345,16 +373,40 @@ export function createExternalInvocationTerminalPool(deps: ExternalInvocationTer
 			.readOutput(options.sessionId, options.invocationId)
 			.then((saved) => {
 				if (disposed) return;
+				let savedTail = "";
 				if (saved) {
-					if (saved.head) terminal.write(saved.head);
+					if (saved.head) {
+						terminal.write(saved.head);
+						markHasOutput(true);
+					}
 					if (saved.discardedBytes > 0) {
 						terminal.writeln(`\r\n${entry.formatTruncated(saved.discardedBytes)}`);
+						markHasOutput(true);
 					}
-					if (saved.tail) terminal.write(saved.tail);
+					if (saved.tail) {
+						terminal.write(saved.tail);
+						markHasOutput(true);
+					}
+					savedTail = saved.tail || saved.head;
 				}
 				replayed = true;
 				const queued = bufferedLiveEvents.splice(0);
-				for (const event of queued) applyLiveEvent(event);
+				let dedupPending = savedTail.length > 0;
+				for (const event of queued) {
+					if (
+						dedupPending &&
+						event.type === "output" &&
+						event.chunk &&
+						event.invocationId === entry.invocationId
+					) {
+						const trimmed = trimOverlapWithSaved(savedTail, event.chunk);
+						dedupPending = false;
+						if (trimmed.length === 0) continue;
+						applyLiveEvent({ ...event, chunk: trimmed });
+						continue;
+					}
+					applyLiveEvent(event);
+				}
 			})
 			.catch(() => {
 				if (disposed) return;
@@ -381,12 +433,18 @@ export function createExternalInvocationTerminalPool(deps: ExternalInvocationTer
 			entry = createEntry(options);
 		} else {
 			teardownMountListeners(entry);
+			const invocationChanged = entry.invocationId !== options.invocationId;
 			entry.invocationId = options.invocationId;
 			entry.externalSessionId = options.externalSessionId;
 			entry.status = options.status;
 			entry.active = options.active;
 			entry.formatSeparator = options.formatSeparator;
 			entry.formatTruncated = options.formatTruncated;
+			entry.onOutputChange = options.onOutputChange;
+			if (invocationChanged) {
+				entry.lastCols = 0;
+				entry.lastRows = 0;
+			}
 			entry.terminal.cursorBlink = options.status === "running";
 			entry.attachedContainer = options.container;
 			if (entry.host.parentElement !== options.container) {
@@ -394,6 +452,7 @@ export function createExternalInvocationTerminalPool(deps: ExternalInvocationTer
 			}
 		}
 		touch(options.tabId, entry);
+		entry.onOutputChange?.(entry.hasOutput);
 
 		const boundEntry = entry;
 		if (typeof ResizeObserver !== "undefined") {
@@ -418,8 +477,14 @@ export function createExternalInvocationTerminalPool(deps: ExternalInvocationTer
 			},
 			clear() {
 				boundEntry.terminal.clear();
+				if (boundEntry.hasOutput) {
+					boundEntry.hasOutput = false;
+					boundEntry.onOutputChange?.(false);
+				}
 			},
 			update(patch) {
+				const invocationChanged =
+					patch.invocationId !== undefined && patch.invocationId !== boundEntry.invocationId;
 				if (patch.invocationId !== undefined) boundEntry.invocationId = patch.invocationId;
 				if (patch.externalSessionId !== undefined) boundEntry.externalSessionId = patch.externalSessionId;
 				if (patch.status !== undefined) {
@@ -427,11 +492,21 @@ export function createExternalInvocationTerminalPool(deps: ExternalInvocationTer
 					boundEntry.terminal.cursorBlink = patch.status === "running";
 				}
 				if (patch.active !== undefined) boundEntry.active = patch.active;
+				if (invocationChanged) {
+					boundEntry.lastCols = 0;
+					boundEntry.lastRows = 0;
+					if (boundEntry.status === "running" && boundEntry.hasOutput) {
+						boundEntry.hasOutput = false;
+						boundEntry.onOutputChange?.(false);
+					}
+					applyFit(boundEntry);
+				}
 			},
 			detach() {
 				if (boundEntry.attachedContainer !== options.container) return;
 				teardownMountListeners(boundEntry);
 				boundEntry.attachedContainer = null;
+				boundEntry.onOutputChange = undefined;
 				boundEntry.host.remove();
 				evictOverflow();
 			},

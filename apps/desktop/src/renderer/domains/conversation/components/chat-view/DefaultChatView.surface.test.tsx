@@ -70,4 +70,28 @@ describe("DefaultChatView external terminal surface", () => {
 		expect(screen.getByTestId("message-list")).toBe(feedNode);
 		expect(feedNode.closest("[hidden]")).toBeNull();
 	});
+
+	it("reserves full overlay header inset and removes negative top margin in external-terminal mode so tab bar never overlaps header", () => {
+		const { container, rerender } = render(
+			<DefaultChatView surface="conversation" messages={[]} workspace={workspace} workSurface={null}>
+				<div data-testid="message-list" />
+			</DefaultChatView>,
+		);
+		const panel = screen.getByTestId("bottom-panel");
+		const column = panel.parentElement;
+		const row = column?.parentElement;
+		expect(column?.className).toContain("[[data-header-overlay=true]_&]:-mt-11");
+		expect(row?.className).toContain("[[data-header-overlay=true]_&]:pt-11");
+
+		rerender(
+			<DefaultChatView surface="external-terminal" messages={[]} workspace={workspace} workSurface={null}>
+				<div data-testid="message-list" />
+			</DefaultChatView>,
+		);
+		const externalColumn = screen.getByTestId("bottom-panel").parentElement;
+		const externalRow = externalColumn?.parentElement;
+		expect(externalColumn?.className).not.toContain("-mt-11");
+		expect(externalRow?.className).toContain("[[data-header-overlay=true]_&]:pt-13");
+		expect(container).toBeTruthy();
+	});
 });

@@ -2,6 +2,13 @@ import { useEffect, useRef, useState, useSyncExternalStore, type JSX, type React
 import { useTranslation } from "react-i18next";
 import { reloadExternalInvocationOrigins } from "@shared/hooks/useExternalInvocationOrigins";
 import {
+	type CachedExternalAgentItem,
+	estimateExternalTerminalSize,
+	getCachedExternalAgents,
+	readCachedExternalAgents,
+	showToast,
+} from "@shared/store/atoms";
+import {
 	clearExternalHistoryResume,
 	externalHistoryResumeFor,
 	subscribeExternalHistoryResume,
@@ -57,6 +64,8 @@ export interface ExternalInvocationClient {
 		externalSessionId?: string | null;
 		newSession?: boolean;
 		historyResume?: { readonly externalSessionId: string; readonly cwd: string };
+		cols?: number;
+		rows?: number;
 	}): Promise<{ invocationId: string }>;
 	subscribe(sessionId: string, listener: (event: ExternalInvocationClientEvent) => void): () => void;
 	subscribeRunning?(listener: (sessionIds: readonly string[]) => void): () => void;
@@ -133,29 +142,7 @@ export function applyExternalInvocationEvent(
 	);
 }
 
-type DetectedAgentItem = { id: string; label: string; processForm?: "one-shot" | "interactive" };
-
-/** 按 client 实例缓存已探测的外部智能体：同一渲染进程切换会话或顶栏/输入栏切换时无需重复 IPC 闪烁。 */
-const detectedAgentsByClient = new WeakMap<ExternalInvocationClient, readonly DetectedAgentItem[]>();
-const pendingAgentsByClient = new WeakMap<ExternalInvocationClient, Promise<readonly DetectedAgentItem[]>>();
-
-function readDetectedAgents(client: ExternalInvocationClient): Promise<readonly DetectedAgentItem[]> {
-	const cached = detectedAgentsByClient.get(client);
-	if (cached) return Promise.resolve(cached);
-	const inFlight = pendingAgentsByClient.get(client);
-	if (inFlight) return inFlight;
-	const pending = client
-		.listAgents()
-		.then((agents) => {
-			detectedAgentsByClient.set(client, agents);
-			return agents;
-		})
-		.finally(() => {
-			if (pendingAgentsByClient.get(client) === pending) pendingAgentsByClient.delete(client);
-		});
-	pendingAgentsByClient.set(client, pending);
-	return pending;
-}
+type DetectedAgentItem = CachedExternalAgentItem;
 
 export function SessionExternalInvocationPage({
 	session,
@@ -164,6 +151,7 @@ export function SessionExternalInvocationPage({
 	onPromptChange,
 	showPrompt,
 	switcherOnly = false,
+	allowQuickOpenTerminal = false,
 	penguinTools,
 	draftKey = null,
 	images = [],
@@ -185,6 +173,8 @@ export function SessionExternalInvocationPage({
 	readonly onPromptChange: (value: string) => void;
 	readonly showPrompt: boolean;
 	readonly switcherOnly?: boolean;
+	/** 输入栏模式下允许用户在空输入时一键直接打开交互式外部终端。 */
+	readonly allowQuickOpenTerminal?: boolean;
 	readonly penguinTools: ReactNode;
 	readonly draftKey?: string | null;
 	readonly images?: readonly ExternalInvocationImage[];
@@ -202,7 +192,7 @@ export function SessionExternalInvocationPage({
 }): JSX.Element {
 	const { t } = useTranslation("chat");
 	const [detected, setDetected] = useState<readonly DetectedAgentItem[]>(() =>
-		client ? (detectedAgentsByClient.get(client) ?? []) : [],
+		getCachedExternalAgents(client) ?? [],
 	);
 	const detectedRef = useRef(detected);
 	detectedRef.current = detected;
@@ -260,13 +250,13 @@ export function SessionExternalInvocationPage({
 			setDetected([]);
 			return;
 		}
-		const cached = detectedAgentsByClient.get(client);
+		const cached = getCachedExternalAgents(client);
 		if (cached) {
 			setDetected(cached);
 			return;
 		}
 		let cancelled = false;
-		void readDetectedAgents(client)
+		void readCachedExternalAgents(client)
 			.then((agents) => {
 				if (!cancelled) setDetected(agents);
 			})
@@ -298,24 +288,29 @@ export function SessionExternalInvocationPage({
 			);
 		});
 	}, [client, cwd, recipient?.label, sessionId, t]);
-	const sendNowRef = useRef<() => void>(() => {});
-	sendNowRef.current = () => {
-		if (!external || sendBlocked || !client || prompt.trim().length === 0) return;
+	const startingRef = useRef(false);
+	const launchExternalRef = useRef<(allowEmpty: boolean) => void>(() => {});
+	launchExternalRef.current = (allowEmpty: boolean) => {
+		if (!external || sendBlocked || !client || startingRef.current) return;
 		const text = prompt.trim();
+		if (!allowEmpty && text.length === 0) return;
 		// 输入栏没有「开新会话」开关。没有正在续的外部会话时，这一发就是新终端。
 		const opensNewTerminal = !showPrompt && !historyResume && !resumeSessionId;
 		const startNew = opensNewTerminal || (canStartNewSession && newSession);
 		const bound = startNew ? null : historyResume;
 		const resumeId = startNew ? null : resumeSessionId;
-		onPromptChange("");
+		const agentLabel = recipient?.label ?? recipientId;
+		if (text.length > 0) onPromptChange("");
 		setNewSession(false);
+		startingRef.current = true;
 		void (async () => {
 			try {
 				const target = session ?? (await ensureSession?.()) ?? null;
 				if (!target) {
-					onPromptChange(text);
+					if (text.length > 0) onPromptChange(text);
 					return;
 				}
+				const size = estimateExternalTerminalSize();
 				const started = await client.start({
 					sessionId: target.sessionId,
 					cwd: bound?.cwd ?? target.cwd,
@@ -325,6 +320,7 @@ export function SessionExternalInvocationPage({
 					externalSessionId: bound?.externalSessionId ?? resumeId,
 					newSession: startNew,
 					...(bound ? { historyResume: { externalSessionId: bound.externalSessionId, cwd: bound.cwd } } : {}),
+					...(size ? { cols: size.cols, rows: size.rows } : {}),
 				});
 				// 新会话页要先建会话再跳走，running 事件的订阅经常接不上。终端在 start 返回时就打开。
 				const processForm = detectedRef.current.find((agent) => agent.id === recipientId)?.processForm;
@@ -337,7 +333,13 @@ export function SessionExternalInvocationPage({
 					externalSessionId: bound?.externalSessionId ?? resumeId,
 				});
 			} catch {
-				onPromptChange(text);
+				if (text.length > 0) onPromptChange(text);
+				showToast({
+					variant: "error",
+					message: t("externalInvocation.startFailed", { agent: agentLabel }),
+				});
+			} finally {
+				startingRef.current = false;
 			}
 		})();
 	};
@@ -351,10 +353,20 @@ export function SessionExternalInvocationPage({
 			return () => onBindSend?.(null);
 		}
 		onBindSend?.(() => {
-			sendNowRef.current();
+			launchExternalRef.current(false);
 		});
 		return () => onBindSend?.(null);
 	}, [hideComposer, onBindSend]);
+
+	const canQuickOpenTerminal =
+		allowQuickOpenTerminal &&
+		external &&
+		terminalHosted &&
+		!showPrompt &&
+		!switcherOnly &&
+		!hideComposer &&
+		!historyResume &&
+		prompt.trim().length === 0;
 
 	return (
 		<SessionExternalInvocationView
@@ -377,8 +389,9 @@ export function SessionExternalInvocationPage({
 				switcherOnly,
 				hideComposer,
 				onSend: () => {
-					sendNowRef.current();
+					launchExternalRef.current(false);
 				},
+				onOpenTerminal: canQuickOpenTerminal ? () => launchExternalRef.current(true) : undefined,
 				cards,
 				onViewInTerminal,
 				newSession,

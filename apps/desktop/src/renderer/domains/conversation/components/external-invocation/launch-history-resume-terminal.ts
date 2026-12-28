@@ -1,5 +1,5 @@
 import { i18n } from "@shared/i18n";
-import { openSessionFnRef } from "@shared/store/atoms";
+import { estimateExternalTerminalSize, openSessionFnRef } from "@shared/store/atoms";
 import type { ExternalHistoryResume } from "@shared/store/external-history-resume";
 import { showToast } from "@shared/store/toast-atoms";
 import { openLiveExternalInvocation } from "./open-external-invocation-tab";
@@ -48,6 +48,7 @@ async function startResumeTerminal(
 		return;
 	}
 	try {
+		const size = estimateExternalTerminalSize();
 		const started = await client.start({
 			sessionId,
 			cwd: resume.cwd,
@@ -55,6 +56,7 @@ async function startResumeTerminal(
 			agentId: resume.agentId,
 			newSession: false,
 			historyResume: { externalSessionId: resume.externalSessionId, cwd: resume.cwd },
+			...(size ? { cols: size.cols, rows: size.rows } : {}),
 		});
 		openLiveExternalInvocation({
 			fallbackCwd: resume.cwd,

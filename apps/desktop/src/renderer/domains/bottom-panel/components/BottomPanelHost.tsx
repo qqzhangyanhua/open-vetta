@@ -1,8 +1,10 @@
 import { useSidebarState } from "@shared/app-shell/sidebar-state";
 import { ExternalAgentMark } from "@shared/components/external-agent-mark/ExternalAgentMark";
 import { ResizeHandle } from "@shared/components/ResizeHandle";
+import { Button } from "@shared/components/ui/button";
 import { cn } from "@shared/lib/utils";
 import { activityPanelOpenAtom, collectBottomPanelLeaves } from "@shared/store/atoms";
+import { rememberExternalRecipient } from "@shared/store/external-recipient";
 import { BottomPanelEmptyPicker, BottomPanelEmptyState, BottomPanelFrame } from "@vetta-org/theme-ui/bottom-panel";
 import { useAtomValue } from "jotai";
 import { type JSX, memo, useCallback, useRef } from "react";
@@ -31,7 +33,8 @@ export const BottomPanelHost = memo(function BottomPanelHost({
 }): JSX.Element | null {
 	const { t } = useTranslation("chat");
 	const model = useBottomPanelModel(scope ?? { key: "bottom-panel:unbound", cwd: null }, Boolean(scope));
-	const agentItems = useExternalAgentMenuItems(scope?.key);
+	const needsEmptyPicker = Boolean(scope) && model.state.root === null && (!model.state.collapsed || fill);
+	const agentItems = useExternalAgentMenuItems(scope?.key, needsEmptyPicker);
 	const activityPanelOpen = useAtomValue(activityPanelOpenAtom);
 	// 左缘是否已经被侧边栏占住，决定那 8px 是要补还是要抵消。读 useSidebarState 而不是
 	// sidebarCollapsedAtom：窄屏时侧边栏改走悬浮层、同样不占左栏，两个来源合成才是真相。
@@ -55,6 +58,39 @@ export const BottomPanelHost = memo(function BottomPanelHost({
 	// 藏起来后容器尺寸是 0，终端里的 fit 有下限保护，不会算出 0 行。
 	if (!fill && collapsed && !root) return null;
 	const leaves = root ? collectBottomPanelLeaves(root) : [];
+	const emptyPicker = (
+		<BottomPanelEmptyPicker
+			label={t("bottomPanel.empty.pickerLabel")}
+			choices={[
+				...definitions
+					.filter((definition) => !definition.omitFromAddMenu)
+					.map((definition) => ({
+						id: definition.id,
+						label: definition.defaultMeta.label,
+						icon: definition.defaultMeta.icon,
+						hint: definition.pluginName,
+						disabled: !canOpenBottomPanelComponent(state, definition),
+						disabledReason: t("bottomPanel.addMenu.instanceLimit"),
+					})),
+				...agentItems.map((item) => ({
+					id: item.id,
+					label: item.label,
+					icon: <ExternalAgentMark agentId={item.agentId} />,
+					disabled: item.disabled,
+					disabledReason: item.disabledReason,
+				})),
+			]}
+			onPick={(id) => {
+				const agent = agentItems.find((item) => item.id === id);
+				if (agent) {
+					agent.pick();
+					return;
+				}
+				const definition = definitions.find((entry) => entry.id === id);
+				if (definition) tabs.openComponent(definition);
+			}}
+		/>
+	);
 
 	return (
 		<BottomPanelScopeKeyProvider value={scope.key}>
@@ -63,16 +99,28 @@ export const BottomPanelHost = memo(function BottomPanelHost({
 			hidden={collapsed && !fill}
 			className={cn(
 				fill ? "relative min-h-0 flex-1" : "relative shrink-0",
-				// 消息列到窗口的距离三边都不一样：下面是 AppFrame 的 p-2（8px）；右边是
-				// p-2 再加这一行的 gap-2，两者叠起来是 16px；左边侧边栏在位时贴着它、是 0，
-				// 不在位时才是 p-2 那 8px。铺满形态要逐边抵消，卡片形态只需补左边。
+				// 非沉浸页由 AppFrame.p-2 贡献四周 8px；沉浸页（[data-header-overlay=true]）的
+				// .app-main-frame 已通过 margin:-0.5rem 自行铺满窗口边缘，此时绝不再叠 -mr-4/-mb-2/-ml-2，
+				// 否则右侧 tab 工具按钮会被裁出窗口外。
 				fill
-					? cn("-mr-4", !sidebarVisible && "-ml-2")
+					? cn(
+							"-mr-2 -mb-2",
+							!sidebarVisible && "-ml-2",
+							"[[data-header-overlay=true]_&]:m-0",
+						)
 					: activityPanelOpen
 						// 活动面板展开时收成卡片，四边留白与活动面板到窗口的距离对齐。
-						? sidebarVisible && "ml-2"
-						// 活动面板收起时铺到窗口边缘：此时这一行只剩底部面板，留白会让它看着像浮层。
-						: cn("-mr-4 -mb-2", !sidebarVisible && "-ml-2"),
+						? cn(
+								sidebarVisible && "ml-2",
+								"[[data-header-overlay=true]_&]:mb-2",
+								!sidebarVisible && "[[data-header-overlay=true]_&]:ml-2",
+							)
+						// 活动面板收起时铺到窗口边缘：沉浸页下仅需 -mr-2 抵消 flex gap-2（与 0 宽 ActivityPanel 之间）。
+						: cn(
+								"-mr-4 -mb-2",
+								!sidebarVisible && "-ml-2",
+								"[[data-header-overlay=true]_&]:-mr-2 [[data-header-overlay=true]_&]:mb-0 [[data-header-overlay=true]_&]:ml-0",
+							),
 			)}
 			style={fill ? undefined : { height: `${Math.round(state.heightRatio * 100)}%` }}
 			data-bottom-panel-root
@@ -95,53 +143,31 @@ export const BottomPanelHost = memo(function BottomPanelHost({
 				)}
 			>
 				{/*
-				 * 没有任何 tab 时也要把面板画出来：不然用户点了右上角按钮什么都没发生，
-				 * 也就没有地方添加第一个 tab。
+				 * 没有任何 tab 时也要把面板画出来：全屏态同样提供可一键启动的摊平选择器与返回对话入口，
+				 * 避免出现找不到「+」按钮的死胡同空屏。
 				 */}
 				{root === null ? (
-					fill ? (
-						<div className="flex h-full items-center justify-center px-4 text-center text-[13px] text-muted-foreground">
-							{t("externalInvocation.fullPageEmpty")}
-						</div>
-					) : (
-						<BottomPanelEmptyState
-							title={t("bottomPanel.empty.title")}
-							description={t("bottomPanel.empty.description")}
-							action={
-								<BottomPanelEmptyPicker
-									label={t("bottomPanel.empty.pickerLabel")}
-									choices={[
-										...definitions
-											.filter((definition) => !definition.omitFromAddMenu)
-											.map((definition) => ({
-											id: definition.id,
-											label: definition.defaultMeta.label,
-											icon: definition.defaultMeta.icon,
-											hint: definition.pluginName,
-											disabled: !canOpenBottomPanelComponent(state, definition),
-											disabledReason: t("bottomPanel.addMenu.instanceLimit"),
-										})),
-										...agentItems.map((item) => ({
-											id: item.id,
-											label: item.label,
-											icon: <ExternalAgentMark agentId={item.agentId} />,
-											disabled: item.disabled,
-											disabledReason: item.disabledReason,
-										})),
-									]}
-									onPick={(id) => {
-										const agent = agentItems.find((item) => item.id === id);
-										if (agent) {
-											agent.pick();
-											return;
-										}
-										const definition = definitions.find((entry) => entry.id === id);
-										if (definition) tabs.openComponent(definition);
-									}}
-								/>
-							}
-						/>
-					)
+					<BottomPanelEmptyState
+						title={fill ? t("externalInvocation.fullPageEmptyTitle") : t("bottomPanel.empty.title")}
+						description={fill ? t("externalInvocation.fullPageEmpty") : t("bottomPanel.empty.description")}
+						action={
+							<div className="flex flex-col items-center gap-3">
+								{emptyPicker}
+								{fill ? (
+									<Button
+										variant="outline"
+										size="sm"
+										onClick={() => {
+											rememberExternalRecipient(scope.key, "penguin");
+											setFilled(false);
+										}}
+									>
+										{t("externalInvocation.backToChat")}
+									</Button>
+								) : null}
+							</div>
+						}
+					/>
 				) : (
 				<BottomPanelSplitView
 					node={root}

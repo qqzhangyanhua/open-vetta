@@ -378,6 +378,9 @@ describe("height / collapsed / payload", () => {
 		const restored = run(filled, { type: "set-filled", filled: false });
 		expect(restored.filled).toBe(false);
 		expect(restored.collapsed).toBe(false);
+		const collapsedFromFilled = run(filled, { type: "set-collapsed", collapsed: true });
+		expect(collapsedFromFilled.filled).toBe(false);
+		expect(collapsedFromFilled.collapsed).toBe(true);
 	});
 });
 

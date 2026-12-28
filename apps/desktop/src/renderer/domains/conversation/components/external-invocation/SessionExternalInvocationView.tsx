@@ -49,6 +49,7 @@ export interface SessionExternalInvocationModel {
 	readonly switcherOnly: boolean;
 	readonly hideComposer: boolean;
 	readonly onSend: () => void;
+	readonly onOpenTerminal?: () => void;
 	readonly cards: readonly ExternalInvocationCardModel[];
 	readonly onViewInTerminal?: (invocationId: string) => void;
 	readonly images: readonly ExternalInvocationImage[];
@@ -97,7 +98,11 @@ export function SessionExternalInvocationView({
 						<span className="icon-[solar--alt-arrow-down-linear] size-3 shrink-0 text-muted-foreground" />
 					</button>
 				</DropdownMenuTrigger>
-				<DropdownMenuContent align="start" side="top" className="min-w-[11rem]">
+				<DropdownMenuContent
+					align="start"
+					side={model.switcherOnly ? "bottom" : "top"}
+					className="min-w-[11rem]"
+				>
 					{model.agents.map((agent) => {
 						const current = agent.id === model.recipientId;
 						return (
@@ -189,7 +194,21 @@ export function SessionExternalInvocationView({
 						<p className={compact ? "m-0 text-[11px] text-muted-foreground" : undefined}>
 							{t("externalInvocation.continueInTerminal")}
 						</p>
-					) : sharesRoundSendButton ? null : (
+					) : sharesRoundSendButton ? (
+						model.onOpenTerminal ? (
+							<Button
+								type="button"
+								variant="ghost"
+								size="sm"
+								className="h-7 shrink-0 gap-1 px-2 text-[12px] text-muted-foreground hover:text-foreground"
+								disabled={model.sendBlocked}
+								onClick={model.onOpenTerminal}
+							>
+								<span aria-hidden className="icon-[solar--programming-linear] h-3.5 w-3.5" />
+								{t("externalInvocation.openTerminal")}
+							</Button>
+						) : null
+					) : (
 						<Button
 							type="button"
 							variant="primary"

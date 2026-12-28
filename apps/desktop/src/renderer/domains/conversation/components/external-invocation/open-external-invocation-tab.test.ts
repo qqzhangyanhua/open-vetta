@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 
+import { i18n, initI18n } from "@shared/i18n";
 import {
 	activeSessionAtom,
 	bottomPanelStateAtomFamily,
+	defaultConversationCwdAtom,
 	dispatchBottomPanelAtomFamily,
 	findBottomPanelTab,
 	pendingSessionOpenAtom,
@@ -106,5 +108,52 @@ describe("openLiveExternalInvocation", () => {
 			createIfMissing: true,
 		});
 		expect(store.get(bottomPanelStateAtomFamily("/sessions/grok.jsonl")).filled).toBe(false);
+	});
+
+	it("formats default conversation UUID subdirectory into a readable label and preserves agent identity on finish events", async () => {
+		initI18n();
+		await i18n.changeLanguage("zh");
+		const prevDefault = store.get(defaultConversationCwdAtom);
+		store.set(defaultConversationCwdAtom, "/home/.vetta/conversation");
+		try {
+			store.set(activeSessionAtom, {
+				cwd: "/home/.vetta/conversation/be613745-360e-4390-8dcb-9a482d750f57",
+				sessionPath: "/sessions/grok.jsonl",
+				runtimeId: "rt-1",
+			});
+			openLiveExternalInvocation({
+				fallbackCwd: "/home/.vetta/conversation/be613745-360e-4390-8dcb-9a482d750f57",
+				invocationId: "inv-codex",
+				status: "running",
+				agentLabel: "codex",
+				agentId: "codex",
+				createIfMissing: true,
+			});
+			// 结束事件未携带 agentId 时，不应覆盖既有 agentId 与 agentLabel。
+			openLiveExternalInvocation({
+				fallbackCwd: "/home/.vetta/conversation/be613745-360e-4390-8dcb-9a482d750f57",
+				invocationId: "inv-codex",
+				status: "finished",
+				exitCode: 1,
+				failed: true,
+				createIfMissing: false,
+			});
+			const payload = findBottomPanelTab(
+				store.get(bottomPanelStateAtomFamily("/sessions/grok.jsonl")).root,
+				"inv-codex",
+			)?.tab.payload;
+			expect(payload).toMatchObject({
+				invocationId: "inv-codex",
+				status: "finished",
+				agentId: "codex",
+				agentLabel: "codex",
+				projectLabel: "对话",
+				exitCode: 1,
+				failed: true,
+			});
+			expect((payload as { projectLabel?: string }).projectLabel).not.toContain("be613745");
+		} finally {
+			store.set(defaultConversationCwdAtom, prevDefault);
+		}
 	});
 });

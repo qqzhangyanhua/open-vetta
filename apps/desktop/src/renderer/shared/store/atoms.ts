@@ -11,6 +11,7 @@ export * from "./browser-capture-atoms";
 export * from "./chat-atoms";
 export * from "./conversation-tags-atoms";
 export * from "./debug-atoms";
+export * from "./external-agents-cache";
 export * from "./file-atoms";
 export * from "./file-preview-atoms";
 export * from "./goal-atoms";

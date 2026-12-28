@@ -352,4 +352,67 @@ describe("createExternalInvocationTerminalPool", () => {
 
 		pool.clear();
 	});
+
+	it("deduplicates overlapping suffix between readOutput snapshot and queued live chunk and reports output activity", async () => {
+		let resolveRead: ((value: { head: string; tail: string; discardedBytes: number } | null) => void) | undefined;
+		const created: FakeTerminal[] = [];
+		const pool = createExternalInvocationTerminalPool({
+			createTerminal: (_container, running) => {
+				const term = new FakeTerminal(running);
+				created.push(term);
+				return term;
+			},
+		});
+		const { api, emit } = createFakeApi({
+			readOutput: () =>
+				new Promise((resolve) => {
+					resolveRead = resolve;
+				}),
+		});
+		const outputStates: boolean[] = [];
+		const container = makeMeasurableContainer();
+
+		const handle = pool.attach({
+			tabId: "tab-dedup",
+			sessionId: "session-a",
+			invocationId: "inv-1",
+			status: "running",
+			active: true,
+			container,
+			api,
+			formatSeparator: () => "",
+			formatTruncated: () => "",
+			onOutputChange: (hasOutput) => outputStates.push(hasOutput),
+		});
+
+		expect(outputStates).toEqual([false]);
+		// 并发窗口内收到与快照尾部重叠的实时块 + 新增量块。
+		emit("session-a", { sessionId: "session-a", type: "output", invocationId: "inv-1", chunk: "booting...ready" });
+		emit("session-a", { sessionId: "session-a", type: "output", invocationId: "inv-1", chunk: "\nprompt>" });
+
+		resolveRead?.({ head: "booting...", tail: "", discardedBytes: 0 });
+		await Promise.resolve();
+		await Promise.resolve();
+
+		expect(created[0]?.writes).toEqual(["booting...", "ready", "\nprompt>"]);
+		expect(outputStates).toEqual([false, true]);
+
+		// 切走再切回：立即回报已有输出，避免重现「启动中…」遮罩。
+		handle.detach();
+		const reattachStates: boolean[] = [];
+		pool.attach({
+			tabId: "tab-dedup",
+			sessionId: "session-a",
+			invocationId: "inv-1",
+			status: "running",
+			active: true,
+			container: makeMeasurableContainer(),
+			api,
+			formatSeparator: () => "",
+			formatTruncated: () => "",
+			onOutputChange: (hasOutput) => reattachStates.push(hasOutput),
+		});
+		expect(reattachStates).toEqual([true]);
+		pool.clear();
+	});
 });

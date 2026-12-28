@@ -264,6 +264,8 @@ export interface InputBarModel {
 				referencedPaths?: readonly string[];
 				externalSessionId?: string | null;
 				newSession?: boolean;
+				cols?: number;
+				rows?: number;
 			}): Promise<{ invocationId: string }>;
 			subscribe(
 				sessionId: string,
@@ -287,6 +289,8 @@ export interface InputBarModel {
 			readonly externalSessionId?: string | null;
 			readonly ordinal?: number;
 			readonly startedAt?: string;
+			readonly exitCode?: number | null;
+			readonly reason?: string;
 		}) => void;
 		readonly onViewInTerminal?: (invocationId: string) => void;
 		readonly prompt: string;

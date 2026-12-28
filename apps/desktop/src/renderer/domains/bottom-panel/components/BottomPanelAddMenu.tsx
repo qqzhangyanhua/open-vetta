@@ -20,7 +20,7 @@ export function BottomPanelAddMenu({ definitions, state, onPick }: BottomPanelAd
 	const [open, setOpen] = useState(false);
 	const builtins = definitions.filter((definition) => definition.source === "builtin" && !definition.omitFromAddMenu);
 	const plugins = definitions.filter((definition) => definition.source === "plugin");
-	const agents = useExternalAgentMenuItems();
+	const agents = useExternalAgentMenuItems(undefined, open);
 
 	const renderRow = (definition: BottomPanelComponentDefinition): JSX.Element => {
 		const allowed = canOpenBottomPanelComponent(state, definition);

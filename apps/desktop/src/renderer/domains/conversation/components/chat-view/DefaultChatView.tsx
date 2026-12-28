@@ -131,16 +131,30 @@ export function DefaultChatView({
 				{Backdrop ? <Backdrop /> : null}
 				{background.kind === "plugin" ? <PluginBackgroundLayer background={background.item} fade="chat" /> : null}
 				{/*
-				 * 沉浸式顶栏（main[data-header-overlay]）浮在整个内容区上：整行先让出顶栏高度，
-				 * 活动面板才不会被顶栏压住；消息列再用负 margin 抵回去，让消息流的渐隐能铺到顶栏下面。
+				 * 沉浸式顶栏（main[data-header-overlay]）浮在整个内容区上：
+				 * - conversation 模式：整行先让出顶栏高度给活动面板，消息列再用负 margin 抵回去，
+				 *   让消息流的渐隐铺到顶栏下面（列表顶部自带 MessageFeedLayoutTopInset 避让）。
+				 * - external-terminal 模式：全屏终端自带 tab 条与工具按钮，不能用负 margin 顶进浮层顶栏；
+				 *   整行让出完整顶栏占位（pt-13 = 8px header padding + 44px PageHeaderFrame），彻底杜绝重叠。
 				 */}
-				<div className="relative flex min-h-0 flex-1 gap-2 overflow-visible [[data-header-overlay=true]_&]:pt-11">
+				<div
+					className={cn(
+						"relative flex min-h-0 flex-1 gap-2 overflow-visible",
+						surface === "external-terminal"
+							? "[[data-header-overlay=true]_&]:pt-13"
+							: "[[data-header-overlay=true]_&]:pt-11",
+					)}
+				>
 					{/*
 					 * 用 clip + clip-margin 代替 overflow-hidden：活动面板收起时底部面板要铺到
-					 * 窗口边缘，右边得越过这一行的 gap-2 再加 AppFrame 的 p-2（共 16px），
-					 * 而消息流本身仍然需要被裁住。
+					 * 窗口边缘，右边得越过这一行的 gap-2，而消息流本身仍然需要被裁住。
 					 */}
-					<div className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-clip [overflow-clip-margin:16px] [[data-header-overlay=true]_&]:-mt-11">
+					<div
+						className={cn(
+							"relative isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-clip [overflow-clip-margin:16px]",
+							surface === "conversation" && "[[data-header-overlay=true]_&]:-mt-11",
+						)}
+					>
 						{/*
 						 * 只压消息列这一段的纹路：卡片和正文几乎没有自带底色，图案直接怼在文字后面会糊。
 						 * 压暗层用的是同一个 --background，颜色上看不出来，只把底下的线条降到四成左右；

@@ -263,4 +263,24 @@ describe("底部面板：常见使用流程", () => {
 		const row = await screen.findByRole("button", { name: /^日志/ });
 		expect((row as HTMLButtonElement).disabled).toBe(true);
 	});
+
+	it("全屏空态提供可直接点选的启动器与返回对话按钮，且沉浸式顶栏下不叠负外边距裁切按钮", async () => {
+		const user = userEvent.setup();
+		const store = createStore();
+		store.set(pluginBottomPanelsAtom, [makePanel()]);
+		store.set(dispatchBottomPanelAtomFamily(SCOPE.key), { type: "set-filled", filled: true });
+		render(
+			<Provider store={store}>
+				<BottomPanelHost scope={SCOPE} fill />
+			</Provider>,
+		);
+
+		const rootEl = document.querySelector<HTMLElement>("[data-bottom-panel-root]");
+		expect(rootEl?.className).toContain("[[data-header-overlay=true]_&]:m-0");
+		expect(screen.getByText("externalInvocation.fullPageEmptyTitle")).toBeTruthy();
+		expect(await screen.findByRole("button", { name: /^日志/ })).toBeTruthy();
+
+		await user.click(screen.getByRole("button", { name: "externalInvocation.backToChat" }));
+		expect(store.get(bottomPanelStateAtomFamily(SCOPE.key)).filled).toBe(false);
+	});
 });

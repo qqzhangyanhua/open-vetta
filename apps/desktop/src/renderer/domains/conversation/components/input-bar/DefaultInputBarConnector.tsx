@@ -325,14 +325,18 @@ export const DefaultInputBarConnector = memo(function DefaultInputBarConnector(p
 				}
 				const status = event.type === "running" ? "running" : "finished";
 				invocationStatus.current[event.invocationId] = status;
+				const eventAgentId = event.agentId ?? (event.type === "running" ? externalRecipientId : undefined);
 				openLiveExternalInvocation({
 					workSurfaceKey: props.workSurface?.key,
 					fallbackCwd: session.effectiveCwd,
 					invocationId: event.invocationId,
 					status,
-					agentLabel: externalAgentLabel(event.agentId ?? externalRecipientId, t) || externalRecipientId,
+					agentLabel: eventAgentId ? externalAgentLabel(eventAgentId, t) || eventAgentId : undefined,
 					externalSessionId: event.externalSessionId,
-					agentId: event.agentId,
+					agentId: eventAgentId,
+					exitCode: event.exitCode,
+					failed: event.type === "failed",
+					failureReason: event.reason ?? null,
 					createIfMissing: event.type === "running",
 				});
 			},
@@ -381,6 +385,7 @@ export const DefaultInputBarConnector = memo(function DefaultInputBarConnector(p
 						prompt={external.prompt}
 						onPromptChange={external.onPromptChange}
 						showPrompt={false}
+						allowQuickOpenTerminal
 						penguinTools={null}
 						draftKey={external.draftKey}
 						images={external.images}

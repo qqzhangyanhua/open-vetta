@@ -14,8 +14,10 @@ import { externalHistoryResumeFor } from "@shared/store/external-history-resume"
 import {
 	externalRecipientFor,
 	externalRecipientVersion,
+	rememberExternalRecipient,
 	subscribeExternalRecipient,
 } from "@shared/store/external-recipient";
+import { activeExternalAgentIdOfPanel, resolveRecipientPanelTransition } from "./external-invocation/recipient-surface";
 import { isSshProjectUri } from "@vetta/ssh-transport/project-uri";
 import { useActiveSessionRuntimeIds } from "@shared/workspace/active-session-runtime";
 import { createActivityWorkspace } from "@shared/workspace/activity-workspace";
@@ -222,25 +224,40 @@ export function ChatView(props: ChatViewProps): JSX.Element {
 	}, [setHeaderLeftActions]);
 
 	const externalSurface = useRef({ recipient: "penguin", scopeKey: "" });
+	const panelRef = useRef(panel);
+	panelRef.current = panel;
 	useEffect(() => {
 		const previous = externalSurface.current;
 		if (previous.recipient === recipient && previous.scopeKey === scopeKey) return;
 		const recipientChanged = previous.recipient !== recipient;
-		// 首屏 scope 还是空的，不算换了面板。真正换主键时要在新面板上再铺一次。
+		// 首屏 scope 还是空的，不算换了面板。真正换主键时要在新面板上再做一次匹配。
 		const scopeChanged = previous.scopeKey !== "" && previous.scopeKey !== scopeKey;
 		externalSurface.current = { recipient, scopeKey };
-		if (recipient !== "penguin" && (recipientChanged || scopeChanged)) {
-			// 续跑要人在输入栏里看到胶囊再发一条。这时铺满终端会把输入栏卸掉，点击就像没反应。
-			dispatchBottomPanel({
-				type: "set-filled",
-				filled: externalHistoryResumeFor(draftKey) === null,
-			});
-			return;
+		if (!recipientChanged && !scopeChanged) return;
+		const currentPanel = panelRef.current;
+		const transition = resolveRecipientPanelTransition({
+			recipient,
+			panel: currentPanel,
+			hasHistoryResume: externalHistoryResumeFor(draftKey) !== null,
+			currentlyFilled: currentPanel.filled,
+		});
+		if (transition.activateTabId) {
+			dispatchBottomPanel({ type: "activate-tab", tabId: transition.activateTabId });
 		}
-		if (recipientChanged && recipient === "penguin") {
-			dispatchBottomPanel({ type: "set-filled", filled: false });
-		}
+		dispatchBottomPanel({ type: "set-filled", filled: transition.filled });
 	}, [dispatchBottomPanel, draftKey, recipient, scopeKey]);
+
+	// 全屏外部终端下，用户在 tab 条里点击切换不同 Agent 的标签时，顶栏「发给」同步跟上当前 tab。
+	const activeExternalTabAgentId = panel.filled ? activeExternalAgentIdOfPanel(panel) : null;
+	const previousActiveTabAgentRef = useRef<string | null>(activeExternalTabAgentId);
+	useEffect(() => {
+		const previousAgent = previousActiveTabAgentRef.current;
+		previousActiveTabAgentRef.current = activeExternalTabAgentId;
+		if (!panel.filled || !activeExternalTabAgentId || activeExternalTabAgentId === previousAgent) return;
+		if (activeExternalTabAgentId === recipient) return;
+		externalSurface.current = { recipient: activeExternalTabAgentId, scopeKey };
+		rememberExternalRecipient(draftKey, activeExternalTabAgentId);
+	}, [activeExternalTabAgentId, draftKey, panel.filled, recipient, scopeKey]);
 
 	return (
 		<DefaultChatView
