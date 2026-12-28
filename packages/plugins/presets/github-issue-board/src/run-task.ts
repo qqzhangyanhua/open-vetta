@@ -1,5 +1,5 @@
 import type { PluginOfficialSkillInfo } from "@vetta-org/plugin-sdk";
-import { hasRunningTask, setTaskStatus, type PluginState } from "./state";
+import { hasRunningTask, setTaskStatus, type GithubTask, type PluginState } from "./state";
 
 export type RunTaskNotice = "no-project" | null;
 
@@ -47,6 +47,11 @@ export interface RunQueuedTaskInput {
 	skill?: string | null;
 	/** Sent text before the skill prefix; defaults to the stored task prompt. */
 	sendPromptText?: string;
+	/** Optional worktree isolation hook: prepares/reuses a git worktree before creating the session. */
+	prepareWorktree?: (input: { cwd: string; task: GithubTask }) => Promise<
+		| { ok: true; worktreePath: string; sessionCwd: string; branch: string }
+		| { ok: false; message: string }
+	>;
 	signal?: AbortSignal;
 	stoppedError?: string;
 }
@@ -185,7 +190,39 @@ export async function runQueuedTask(input: RunQueuedTaskInput): Promise<{
 	const runtimeId: { current: string | undefined } = { current: undefined };
 	let watch: { promise: Promise<"idle" | typeof ABORTED>; dispose: () => void } | null = null;
 	try {
-		const session = await sessions.create({ cwd, title: task.title });
+		let sessionCwd = cwd;
+		if (input.prepareWorktree) {
+			const prepared = input.signal
+				? await Promise.race([input.prepareWorktree({ cwd, task }), whenAborted(input.signal)])
+				: await input.prepareWorktree({ cwd, task });
+			if (prepared === ABORTED) {
+				current = setTaskStatus(current, taskId, {
+					status: "failed",
+					error: input.stoppedError ?? "Stopped",
+					now: now(),
+				});
+				await persist?.(current);
+				return { state: current, notice: null };
+			}
+			if (!prepared.ok) {
+				current = setTaskStatus(current, taskId, {
+					status: "failed",
+					error: prepared.message,
+					now: now(),
+				});
+				await persist?.(current);
+				return { state: current, notice: null };
+			}
+			sessionCwd = prepared.sessionCwd;
+			current = setTaskStatus(current, taskId, {
+				status: "running",
+				worktreePath: prepared.worktreePath,
+				worktreeBranch: prepared.branch,
+				now: now(),
+			});
+			await persist?.(current);
+		}
+		const session = await sessions.create({ cwd: sessionCwd, title: task.title });
 		runtimeId.current = session.sessionId;
 		const sessionPath = session.sessionPath.trim();
 		if (sessionPath) {

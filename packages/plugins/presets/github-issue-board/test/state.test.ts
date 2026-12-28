@@ -16,6 +16,7 @@ import {
 	retryFailedTask,
 	selectAutoAdvanceTask,
 	setAutoAdvance,
+	setIsolateInWorktree,
 	setTaskStatus,
 	updateTaskPrompt,
 	type GithubTask,
@@ -62,6 +63,7 @@ describe("parsePluginState", () => {
 			issueSync: null,
 			fetchFilter: DEFAULT_ISSUE_FETCH_FILTER,
 			autoAdvance: false,
+			isolateInWorktree: false,
 		});
 		expect(parsePluginState({ repoTarget: null, tasks: [] })).toEqual({
 			repoTarget: null,
@@ -72,6 +74,7 @@ describe("parsePluginState", () => {
 			issueSync: null,
 			fetchFilter: DEFAULT_ISSUE_FETCH_FILTER,
 			autoAdvance: false,
+			isolateInWorktree: false,
 		});
 		expect(parsePluginState(null)).toEqual(EMPTY_STATE);
 	});
@@ -690,5 +693,32 @@ describe("selectAutoAdvanceTask", () => {
 		).state;
 		const done = setTaskStatus(foreign, "local", { status: "completed", now: 9 });
 		expect(selectAutoAdvanceTask(done, { cwd: "/repo", finishedTaskId: "local" })).toBeNull();
+	});
+
+	it("persists isolateInWorktree and task worktree metadata across serialization and retry", () => {
+		const queued = queuedManual("Fix login");
+		const toggled = setIsolateInWorktree(queued, true);
+		expect(toggled.isolateInWorktree).toBe(true);
+		const failed = setTaskStatus(toggled, "task-1", {
+			status: "failed",
+			error: "boom",
+			worktreePath: "/repo/.vetta/worktrees/vetta-task-1",
+			worktreeBranch: "vetta/task-1",
+			now: 20,
+		});
+		const roundTripped = parsePluginState(JSON.parse(JSON.stringify(failed)));
+		expect(roundTripped.isolateInWorktree).toBe(true);
+		expect(roundTripped.tasks[0]).toMatchObject({
+			worktreePath: "/repo/.vetta/worktrees/vetta-task-1",
+			worktreeBranch: "vetta/task-1",
+		});
+
+		const retried = retryFailedTask(roundTripped, "task-1", 30);
+		expect(retried.tasks[0]).toMatchObject({
+			status: "pending",
+			worktreePath: "/repo/.vetta/worktrees/vetta-task-1",
+			worktreeBranch: "vetta/task-1",
+		});
+		expect(retried.tasks[0]?.error).toBeUndefined();
 	});
 });

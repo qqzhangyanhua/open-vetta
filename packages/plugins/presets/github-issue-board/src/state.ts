@@ -26,6 +26,8 @@ export interface GithubTask {
 	source: GithubTaskSource;
 	status: GithubTaskStatus;
 	sessionId?: string;
+	worktreePath?: string;
+	worktreeBranch?: string;
 	error?: string;
 	createdAt: number;
 	updatedAt: number;
@@ -58,6 +60,7 @@ export interface PluginState {
 	issueSync: IssueFetchSync | null;
 	fetchFilter: IssueFetchFilter;
 	autoAdvance: boolean;
+	isolateInWorktree: boolean;
 }
 
 export const EMPTY_STATE: PluginState = {
@@ -69,6 +72,7 @@ export const EMPTY_STATE: PluginState = {
 	issueSync: null,
 	fetchFilter: DEFAULT_ISSUE_FETCH_FILTER,
 	autoAdvance: false,
+	isolateInWorktree: false,
 };
 
 const STATUSES: Record<GithubTaskStatus, true> = {
@@ -134,6 +138,12 @@ function parseTask(value: unknown): GithubTask | null {
 		updatedAt: value.updatedAt,
 	};
 	if ("sessionId" in value && typeof value.sessionId === "string") task.sessionId = value.sessionId;
+	if ("worktreePath" in value && typeof value.worktreePath === "string" && value.worktreePath.trim()) {
+		task.worktreePath = value.worktreePath.trim();
+	}
+	if ("worktreeBranch" in value && typeof value.worktreeBranch === "string" && value.worktreeBranch.trim()) {
+		task.worktreeBranch = value.worktreeBranch.trim();
+	}
 	if ("error" in value && typeof value.error === "string") task.error = value.error;
 	const labels = "labels" in value ? parseStringList(value.labels) : undefined;
 	if (labels) task.labels = labels;
@@ -248,7 +258,18 @@ export function parsePluginState(value: unknown): PluginState {
 	const issueSync = "issueSync" in value ? parseIssueSync(value.issueSync) : null;
 	const fetchFilter = "fetchFilter" in value ? parseIssueFetchFilter(value.fetchFilter) : DEFAULT_ISSUE_FETCH_FILTER;
 	const autoAdvance = "autoAdvance" in value && value.autoAdvance === true;
-	return { repoTarget, workspace, tasks, issueNextPage, lastFetch, issueSync, fetchFilter, autoAdvance };
+	const isolateInWorktree = "isolateInWorktree" in value && value.isolateInWorktree === true;
+	return {
+		repoTarget,
+		workspace,
+		tasks,
+		issueNextPage,
+		lastFetch,
+		issueSync,
+		fetchFilter,
+		autoAdvance,
+		isolateInWorktree,
+	};
 }
 
 function titleFromPrompt(promptText: string): string {
@@ -414,6 +435,8 @@ export function setTaskStatus(
 	update: {
 		status: GithubTaskStatus;
 		sessionId?: string;
+		worktreePath?: string;
+		worktreeBranch?: string;
 		error?: string;
 		now: number;
 	},
@@ -424,6 +447,8 @@ export function setTaskStatus(
 			if (task.id !== taskId) return task;
 			const next: GithubTask = { ...task, status: update.status, updatedAt: update.now };
 			if (update.sessionId !== undefined) next.sessionId = update.sessionId;
+			if (update.worktreePath !== undefined) next.worktreePath = update.worktreePath;
+			if (update.worktreeBranch !== undefined) next.worktreeBranch = update.worktreeBranch;
 			if (update.status === "failed") next.error = update.error ?? "";
 			else delete next.error;
 			return next;
@@ -487,6 +512,12 @@ export function setAutoAdvance(state: PluginState, autoAdvance: boolean): Plugin
 	const next = autoAdvance === true;
 	if (state.autoAdvance === next) return state;
 	return { ...state, autoAdvance: next };
+}
+
+export function setIsolateInWorktree(state: PluginState, isolateInWorktree: boolean): PluginState {
+	const next = isolateInWorktree === true;
+	if (state.isolateInWorktree === next) return state;
+	return { ...state, isolateInWorktree: next };
 }
 
 export function selectAutoAdvanceTask(

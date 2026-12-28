@@ -64,6 +64,7 @@ const COPY: Record<string, string> = {
 	"board.run.noMatch": "No matching skills",
 	"board.run.includeComments": "Include comments",
 	"board.autoAdvance": "Run the next task automatically",
+	"board.isolateWorktree": "Run in isolated worktree",
 	"board.retry": "Retry",
 	"board.stop": "Stop",
 	"board.edit": "Edit",
@@ -108,6 +109,7 @@ const COPY: Record<string, string> = {
 	"board.error.nonJson": "GitHub returned an unexpected, non-JSON error.",
 	"board.error.noGithubRemote": "The current project has no GitHub remote.",
 	"board.error.notGit": "The current folder is not a Git repository.",
+	"board.error.worktreeFailed": "Could not create worktree: {{detail}}",
 	"board.openSession": "Open conversation",
 	"board.error.refine": "Could not improve the draft. Retry or add the original text.",
 	"board.error.refineTimeout": "Improving the draft timed out. Retry or add the original text.",
@@ -123,6 +125,7 @@ function installHostBridge(conversation: ConversationState): void {
 		useLocale: () => "en",
 		useSidebarState: () => ({ collapsed: false, narrow: false, visible: true }),
 		conversation: {} as PluginConversationApi,
+		ModelPicker: () => null,
 	});
 }
 
@@ -156,6 +159,10 @@ function fakeContext(options?: {
 	networkResponse?: PluginNetworkResponse;
 	gitRemote?: { stdout: string; exitCode: number };
 	gitRemoteByCwd?: Record<string, { stdout: string; exitCode: number }>;
+	gitCommand?: (
+		args: string[],
+		commandOptions?: { cwd?: string },
+	) => { stdout: string; stderr?: string; exitCode: number } | undefined;
 	ghApi?: { stdout: string; stderr?: string; exitCode: number };
 	projects?: Array<{ path: string; name?: string }>;
 	openDirectory?: () => Promise<string | null>;
@@ -212,6 +219,10 @@ function fakeContext(options?: {
 				return { stderr: "", ...options.ghApi };
 			}
 			throw new Error("Command failed to start: gh (ENOENT)");
+		}
+		if (file === "git" && options?.gitCommand) {
+			const handled = options.gitCommand(_args ?? [], commandOptions);
+			if (handled) return { stderr: "", ...handled };
 		}
 		const remote =
 			(commandOptions?.cwd ? options?.gitRemoteByCwd?.[commandOptions.cwd] : undefined) ?? options?.gitRemote;
@@ -2659,5 +2670,104 @@ describe("GitHub Issue board view", () => {
 			},
 		);
 		expect(await screen.findByRole("cell", { name: "#11 Ship web" })).toBeTruthy();
+	});
+
+	it("runs an issue task inside an isolated worktree when enabled and opens the conversation in that worktree", async () => {
+		const gitCalls: string[][] = [];
+		const { ctx, registered, createSession, openSession } = fakeContext({
+			cwd: "/repo",
+			initialState: {
+				repoTarget: { owner: "acme", repo: "app" },
+				workspace: { kind: "conversation" },
+				tasks: [
+					{
+						id: "issue-42",
+						title: "Fix login timeout",
+						promptText: "Fix login timeout",
+						source: {
+							kind: "issue",
+							owner: "acme",
+							repo: "app",
+							issueNumber: 42,
+							issueUrl: "https://github.com/acme/app/issues/42",
+							issueUpdatedAt: "2026-01-03T00:00:00Z",
+							issueState: "open",
+						},
+						status: "pending",
+						createdAt: 1,
+						updatedAt: 1,
+					},
+				],
+				issueNextPage: null,
+				lastFetch: { owner: "acme", repo: "app" },
+			},
+			gitCommand: (args) => {
+				gitCalls.push(args);
+				if (args[0] === "rev-parse" && args[1] === "--show-toplevel") {
+					return { exitCode: 0, stdout: "/repo\n" };
+				}
+				if (args[0] === "worktree" && args[1] === "list") {
+					return { exitCode: 0, stdout: "worktree /repo\nHEAD abc\nbranch refs/heads/main\n" };
+				}
+				if (args[0] === "show-ref") {
+					return { exitCode: 1, stdout: "" };
+				}
+				if (args[0] === "worktree" && args[1] === "add") {
+					return { exitCode: 0, stdout: "Preparing worktree" };
+				}
+				return undefined;
+			},
+		});
+		plugin.activate(ctx);
+		const view = boardView(registered);
+		render(<view.component pluginId="github-issue-board" viewId="board" />);
+
+		expect(await screen.findByRole("cell", { name: "#42 Fix login timeout" })).toBeTruthy();
+		fireEvent.click(screen.getByLabelText(COPY["board.isolateWorktree"]));
+
+		fireEvent.click(screen.getByRole("button", { name: COPY["board.run"] }));
+		fireEvent.click(await screen.findByRole("button", { name: COPY["board.run.direct"] }));
+
+		await waitFor(() => {
+			expect(createSession.mock.calls).toEqual([
+				[
+					{
+						cwd: "/repo/.vetta/worktrees/vetta-issue-42",
+						title: "Fix login timeout",
+					},
+				],
+			]);
+		});
+		expect(gitCalls).toContainEqual([
+			"worktree",
+			"add",
+			"-b",
+			"vetta/issue-42",
+			"/repo/.vetta/worktrees/vetta-issue-42",
+		]);
+		expect(await screen.findByText("vetta/issue-42")).toBeTruthy();
+
+		fireEvent.click(screen.getByRole("button", { name: COPY["board.openSession"] }));
+		await waitFor(() => {
+			expect(openSession.mock.calls).toEqual([
+				[
+					{
+						cwd: "/repo/.vetta/worktrees/vetta-issue-42",
+						sessionPath: "/repo/sess-1.jsonl",
+					},
+				],
+			]);
+		});
+
+		const rawState = await ctx.storage.readFile("state.json", "utf8");
+		const persisted = JSON.parse(rawState ?? "{}") as {
+			isolateInWorktree?: boolean;
+			tasks?: Array<{ worktreePath?: string; worktreeBranch?: string }>;
+		};
+		expect(persisted.isolateInWorktree).toBe(true);
+		expect(persisted.tasks?.[0]).toMatchObject({
+			worktreePath: "/repo/.vetta/worktrees/vetta-issue-42",
+			worktreeBranch: "vetta/issue-42",
+		});
 	});
 });

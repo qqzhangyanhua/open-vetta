@@ -249,6 +249,92 @@ describe("runQueuedTask", () => {
 		expect(second.state.tasks[1]).toMatchObject({ status: "completed" });
 		expect(finishing.prompt).toHaveBeenCalledWith(RUNTIME_ID, "Add docs");
 	});
+
+	it("runs the session in the prepared worktree cwd and records worktree metadata on the task", async () => {
+		const createdInputs: Array<{ cwd: string; title?: string }> = [];
+		const sentPrompts: Array<{ sessionId: string; text: string }> = [];
+		const preparedInputs: Array<{ cwd: string; taskId: string }> = [];
+		const listeners = new Set<(event: { sessionPath: string; running: boolean; sessionId?: string }) => void>();
+		const sessions: BoardSessionPort = {
+			create: async (input) => {
+				createdInputs.push(input);
+				return { sessionId: RUNTIME_ID, sessionPath: SESSION_PATH };
+			},
+			prompt: async (sessionId, text) => {
+				sentPrompts.push({ sessionId, text });
+				queueMicrotask(() => {
+					for (const listener of listeners) {
+						listener({ sessionPath: SESSION_PATH, running: false, sessionId: RUNTIME_ID });
+					}
+				});
+				return { status: "sent" };
+			},
+			abort: async () => undefined,
+			onRunningChanged: (handler) => {
+				listeners.add(handler);
+				return () => listeners.delete(handler);
+			},
+		};
+
+		const result = await runQueuedTask({
+			state: queuedState("Fix the login button"),
+			taskId: "task-1",
+			sessions,
+			cwd: "/repo/packages/app",
+			now: () => 55,
+			prepareWorktree: async ({ cwd, task }) => {
+				preparedInputs.push({ cwd, taskId: task.id });
+				return {
+					ok: true,
+					worktreePath: "/repo/.vetta/worktrees/vetta-task-task-1",
+					sessionCwd: "/repo/.vetta/worktrees/vetta-task-task-1/packages/app",
+					branch: "vetta/task-task-1",
+				};
+			},
+		});
+
+		expect(preparedInputs).toEqual([{ cwd: "/repo/packages/app", taskId: "task-1" }]);
+		expect(createdInputs).toEqual([
+			{
+				cwd: "/repo/.vetta/worktrees/vetta-task-task-1/packages/app",
+				title: "Fix the login button",
+			},
+		]);
+		expect(sentPrompts).toEqual([{ sessionId: RUNTIME_ID, text: "Fix the login button" }]);
+		expect(result.state.tasks[0]).toMatchObject({
+			status: "completed",
+			sessionId: SESSION_PATH,
+			worktreePath: "/repo/.vetta/worktrees/vetta-task-task-1",
+			worktreeBranch: "vetta/task-task-1",
+		});
+	});
+
+	it("fails the task without creating a session when worktree preparation fails", async () => {
+		const createdInputs: Array<{ cwd: string; title?: string }> = [];
+		const sessions: BoardSessionPort = {
+			create: async (input) => {
+				createdInputs.push(input);
+				return { sessionId: RUNTIME_ID, sessionPath: SESSION_PATH };
+			},
+			prompt: async () => ({ status: "sent" }),
+			abort: async () => undefined,
+			onRunningChanged: () => () => undefined,
+		};
+		const result = await runQueuedTask({
+			state: queuedState("Fix the login button"),
+			taskId: "task-1",
+			sessions,
+			cwd: "/repo",
+			now: () => 60,
+			prepareWorktree: async () => ({ ok: false, message: "Could not create worktree: dirty index" }),
+		});
+
+		expect(createdInputs).toEqual([]);
+		expect(result.state.tasks[0]).toMatchObject({
+			status: "failed",
+			error: "Could not create worktree: dirty index",
+		});
+	});
 });
 
 describe("followRunningTask", () => {

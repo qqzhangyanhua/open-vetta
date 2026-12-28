@@ -45,6 +45,7 @@ import {
 	savePluginState,
 	selectAutoAdvanceTask,
 	setAutoAdvance,
+	setIsolateInWorktree,
 	updateTaskPrompt,
 	type GithubIssueState,
 	type GithubTask,
@@ -63,6 +64,7 @@ import {
 	workspaceSelectValue,
 	type WorkspaceSource,
 } from "./workspace";
+import { prepareTaskWorktree } from "./worktree";
 
 const FETCH_ERROR_KEY: Record<GithubFetchErrorKind, string> = {
 	"rate-limit": "board.error.rateLimit",
@@ -573,13 +575,15 @@ export function BoardView({ ctx }: { ctx: PluginContext }): JSX.Element {
 		setPendingRunId(null);
 	}
 
-	function withLiveAutoAdvance(fromRun: PluginState): PluginState {
+	function withLiveBoardPreferences(fromRun: PluginState): PluginState {
 		const latest = stateRef.current;
-		return latest ? { ...fromRun, autoAdvance: latest.autoAdvance } : fromRun;
+		return latest
+			? { ...fromRun, autoAdvance: latest.autoAdvance, isolateInWorktree: latest.isolateInWorktree }
+			: fromRun;
 	}
 
 	async function persistFromRun(fromRun: PluginState): Promise<void> {
-		await persist(withLiveAutoAdvance(fromRun));
+		await persist(withLiveBoardPreferences(fromRun));
 	}
 
 	async function promptTextForRun(task: GithubTask | undefined, withComments: boolean): Promise<string | undefined> {
@@ -621,6 +625,7 @@ export function BoardView({ ctx }: { ctx: PluginContext }): JSX.Element {
 				const controller = new AbortController();
 				abortRef.current = controller;
 				try {
+					const isolate = stateRef.current?.isolateInWorktree ?? snapshot.isolateInWorktree;
 					const result = await runQueuedTask({
 						state: snapshot,
 						taskId: currentId,
@@ -630,10 +635,27 @@ export function BoardView({ ctx }: { ctx: PluginContext }): JSX.Element {
 						persist: persistFromRun,
 						skill,
 						sendPromptText,
+						prepareWorktree: isolate
+							? async ({ cwd: targetCwd, task: targetTask }) => {
+									const prepared = await prepareTaskWorktree({
+										command: ctx.command,
+										cwd: targetCwd,
+										task: targetTask,
+									});
+									if (prepared.ok) return prepared;
+									return {
+										ok: false,
+										message:
+											prepared.error === "not-git"
+												? t("board.error.notGit")
+												: t("board.error.worktreeFailed", { detail: prepared.detail ?? "" }),
+									};
+								}
+							: undefined,
 						signal: controller.signal,
 						stoppedError: t("board.error.stopped"),
 					});
-					const merged = withLiveAutoAdvance(result.state);
+					const merged = withLiveBoardPreferences(result.state);
 					if (!cancelledRef.current) setState(merged);
 					if (result.notice === "no-project") {
 						ctx.ui.notify({ message: t("board.error.noProject") });
@@ -671,8 +693,10 @@ export function BoardView({ ctx }: { ctx: PluginContext }): JSX.Element {
 		abortRef.current?.abort();
 	}
 
-	async function handleOpenSession(sessionPath: string): Promise<void> {
-		const cwd = state ? resolveWorkspaceCwd(state.workspace, conversation.cwd) : conversation.cwd;
+	async function handleOpenSession(sessionPath: string, taskWorktreePath?: string): Promise<void> {
+		const cwd =
+			taskWorktreePath?.trim() ||
+			(state ? resolveWorkspaceCwd(state.workspace, conversation.cwd) : conversation.cwd);
 		if (!cwd) {
 			ctx.ui.notify({ message: t("board.error.noProject") });
 			return;
@@ -953,6 +977,20 @@ export function BoardView({ ctx }: { ctx: PluginContext }): JSX.Element {
 					/>
 					{t("board.autoAdvance")}
 				</label>
+				<label className="flex items-center gap-2 pb-1 text-xs font-medium text-foreground">
+					<input
+						checked={state?.isolateInWorktree === true}
+						className="size-3.5 accent-[var(--primary)]"
+						disabled={!ready}
+						type="checkbox"
+						onChange={(event) => {
+							const current = stateRef.current;
+							if (!current) return;
+							void persist(setIsolateInWorktree(current, event.target.checked));
+						}}
+					/>
+					{t("board.isolateWorktree")}
+				</label>
 			</div>
 			</div>
 			<div className="min-h-0 flex-1 overflow-auto">
@@ -1036,6 +1074,11 @@ export function BoardView({ ctx }: { ctx: PluginContext }): JSX.Element {
 															className={`inline-flex rounded-full px-1.5 py-0.5 text-[11px] font-medium ${ISSUE_STATE_BADGE[task.source.issueState ?? "open"]}`}
 														>
 															{t(`board.issue.state.${task.source.issueState ?? "open"}`)}
+														</span>
+													) : null}
+													{task.worktreeBranch ? (
+														<span className={CHIP} title={task.worktreePath}>
+															{task.worktreeBranch}
 														</span>
 													) : null}
 													{task.status === "failed" && task.error ? (
@@ -1126,7 +1169,7 @@ export function BoardView({ ctx }: { ctx: PluginContext }): JSX.Element {
 															type="button"
 															onClick={() => {
 																const sessionPath = task.sessionId;
-																if (sessionPath) void handleOpenSession(sessionPath);
+																if (sessionPath) void handleOpenSession(sessionPath, task.worktreePath);
 															}}
 														>
 															{t("board.openSession")}
