@@ -8,11 +8,15 @@ import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { useTranslation } from "react-i18next";
 import type {
 	CommandPanelLabels,
+	CommandPanelMcpModel,
+	CommandPanelMcpServerRow,
 	CommandPanelOperationItem,
 	CommandPanelProps,
+	CommandPanelSwarmModel,
 } from "../components/command-panel/types";
-import type { ConnectorGridItem } from "./useConnectorGrid";
 import { useConnectorGrid } from "./useConnectorGrid";
+import { isMcpServerDrillable, matchesMcpQuery, type McpReferenceServer } from "./mcp-references";
+import { useMcpReferenceServers, useMcpTools } from "./useMcpReferences";
 import {
 	type InputActionBarModel,
 	useInputActionBarModel,
@@ -20,15 +24,39 @@ import {
 import { skillIconOf, useSkillIconMap } from "./useSkillIconMap";
 import { useSkillList } from "./useSkillList";
 import { useDefaultContextRingModel } from "./useContextRingModel";
-import { focusInputEditor, removeInputTrigger } from "../components/input-bar/editor/inputEditorHandle";
+import {
+	type ConnectorTokenInput,
+	focusInputEditor,
+	removeInputTrigger,
+} from "../components/input-bar/editor/inputEditorHandle";
 import { useMemoryReviewStart } from "../components/memory/useMemoryReviewModel";
+import { SWARM_UNAVAILABLE_REASON_KEYS, useSwarmAvailability } from "./useSwarmAvailability";
+
+/**
+ * 面板当前显示什么：顶层（操作 + MCP 服务 + skills），或下钻到某个 MCP 服务的工具、蜂巢技能列表。
+ * `query` 记下钻那一刻的过滤词，之后多打的字只用来过滤工具；蜂巢入口只在没有过滤词时出现，不用记。
+ */
+type CommandPanelScope =
+	| { kind: "root" }
+	| { kind: "mcp"; server: McpReferenceServer; query: string }
+	| { kind: "swarm" };
+
+const ROOT_SCOPE: CommandPanelScope = { kind: "root" };
+const SWARM_SCOPE: CommandPanelScope = { kind: "swarm" };
+
+/** 键盘序号上的一行：Enter 选中；能下钻的行 Tab 也下钻。 */
+interface PanelEntry {
+	select: () => void;
+	drill?: () => void;
+}
 
 export interface CommandPanelModelInput {
 	inputActions?: InputActionBarModel;
 	open: boolean;
 	onClose: () => void;
 	onSelect: (skill: SkillInfo, icon?: string) => void;
-	onSelectConnector: (connector: ConnectorGridItem) => void;
+	/** 连接器宫格与 MCP 引用共用：带 tool 时引用该服务的某个工具。 */
+	onSelectConnector: (connector: ConnectorTokenInput) => void;
 	/** 触发词原文（含 `/`）。 */
 	filter: string;
 	cwd?: string;
@@ -74,14 +102,31 @@ export function useCommandPanelModel({
 		memoryQuery.length > 0 &&
 		["memory", "me", "mem", "记忆"].some((command) => command.startsWith(memoryQuery));
 	// 预取：命令区第一次展开时不必再等扫盘，避免与高度动画抢主线程。
-	const { items } = useSkillList({
+	const { items: allItems } = useSkillList({
 		open,
 		cwd,
 		filter: normalizedFilter,
 		surface: "commandPalette",
 		prefetch: true,
 	});
+	// 蜂巢技能单独归拢（内置「蜂巢」在前），其余照原顺序。
+	const { items, swarmItems } = useMemo(() => {
+		const swarmItems = allItems
+			.filter((skill) => skill.swarm)
+			.sort((a, b) => Number(b.source === "builtin") - Number(a.source === "builtin"));
+		return { items: allItems.filter((skill) => !skill.swarm), swarmItems };
+	}, [allItems]);
+	const swarmUnavailable = useSwarmAvailability(activeSession?.runtimeId, open && swarmItems.length > 0);
 	const { items: connectors, columns } = useConnectorGrid(open, true);
+	const mcpReferences = useMcpReferenceServers(open, cwd);
+	const [storedScope, setScope] = useState<CommandPanelScope>(ROOT_SCOPE);
+	// 删到比下钻时还短，说明用户在改顶层的过滤词，回到顶层。
+	const scope =
+		open && (storedScope.kind !== "mcp" || normalizedFilter.startsWith(storedScope.query)) ? storedScope : ROOT_SCOPE;
+	const mcpTools = useMcpTools(scope.kind === "mcp" ? scope.server : null, cwd);
+	useEffect(() => {
+		if (!open) setScope(ROOT_SCOPE);
+	}, [open]);
 	const iconMap = useSkillIconMap(open, true);
 	const resolveIcon = useCallback((skill: SkillInfo) => skillIconOf(iconMap, skill), [iconMap]);
 	// 选中时把解析好的图标一起带出去：行内胶囊要和列表里显示的是同一张图。
@@ -171,8 +216,146 @@ export function useCommandPanelModel({
 		};
 	}, [activeSession, allowCompaction, compactionEligibility.status, contextRing, memoryMatches, operationMatches, queuedCompaction, queueingCompaction, selectCompaction, selectMemory, startMemory, t]);
 
+	const citeMcp = useCallback(
+		(server: McpReferenceServer, tool?: string) =>
+			onSelectConnector({
+				name: server.name,
+				label: server.label,
+				...(server.iconUrl ? { iconUrl: server.iconUrl } : {}),
+				...(tool ? { tool } : {}),
+			}),
+		[onSelectConnector],
+	);
+	const enterScope = useCallback((next: CommandPanelScope) => {
+		setScope(next);
+		setActiveIndex(0);
+	}, []);
+
+	const mcpServerRow = useCallback(
+		(server: McpReferenceServer, drillable: boolean): CommandPanelMcpServerRow => ({
+			id: server.name,
+			label: server.label,
+			...(server.iconUrl ? { iconUrl: server.iconUrl } : {}),
+			...(server.origin === "project" ? { tag: t("slashPanel.mcp.projectTag") } : {}),
+			drillable,
+			onSelect: drillable
+				? () => enterScope({ kind: "mcp", server, query: normalizedFilter })
+				: () => citeMcp(server),
+		}),
+		[citeMcp, enterScope, normalizedFilter, t],
+	);
+
+	const swarm = useMemo((): CommandPanelSwarmModel | undefined => {
+		const group = {
+			title: t("slashPanel.swarm.title"),
+			items: swarmItems,
+			...(swarmUnavailable ? { unavailableReason: t(SWARM_UNAVAILABLE_REASON_KEYS[swarmUnavailable]) } : {}),
+		};
+		if (scope.kind === "swarm") return { kind: "scope", backHint: t("slashPanel.swarm.backHint"), ...group };
+		const [first] = swarmItems;
+		if (!first) return undefined;
+		if (normalizedFilter.length > 0) return { kind: "matches", ...group };
+		// 只有一个（通常是内置「蜂巢」）就直接选它，不多套一层。
+		const drillable = swarmItems.length > 1;
+		const icon = resolveIcon(first);
+		return {
+			kind: "entry",
+			entry: {
+				label: group.title,
+				description:
+					group.unavailableReason ??
+					(drillable ? t("slashPanel.swarm.entryCount", { count: swarmItems.length }) : first.description),
+				...(icon ? { icon } : {}),
+				drillable,
+				disabled: swarmUnavailable !== null,
+				onSelect: drillable ? () => enterScope(SWARM_SCOPE) : () => selectSkill(first),
+			},
+		};
+	}, [enterScope, normalizedFilter, resolveIcon, scope.kind, selectSkill, swarmItems, swarmUnavailable, t]);
+
+	const swarmRowCount = !swarm ? 0 : swarm.kind === "entry" ? 1 : swarm.items.length;
+	const mcp = useMemo((): CommandPanelMcpModel | undefined => {
+		if (!mcpReferences.enabled) return undefined;
+		if (scope.kind === "mcp") {
+			const toolQuery = normalizedFilter.slice(scope.query.length);
+			return {
+				kind: "server",
+				server: mcpServerRow(scope.server, false),
+				serverHint: t("slashPanel.mcp.citeServer"),
+				backHint: t("slashPanel.mcp.backHint"),
+				tools:
+					mcpTools.status === "ready"
+						? {
+								status: "ready",
+								rows: mcpTools.tools
+									.filter((tool) => matchesMcpQuery(toolQuery, tool.name))
+									.map((tool) => ({
+										id: tool.name,
+										label: tool.name,
+										...(tool.description ? { description: tool.description } : {}),
+										onSelect: () => citeMcp(scope.server, tool.name),
+									})),
+								emptyMessage: toolQuery ? t("slashPanel.emptyNoMatch") : t("slashPanel.mcp.noTools"),
+							}
+						: mcpTools.status === "error"
+							? { status: "error", message: t("slashPanel.mcp.loadFailed", { message: mcpTools.message }) }
+							: { status: "loading", message: t("slashPanel.mcp.loading") },
+			};
+		}
+		return {
+			kind: "list",
+			title: t("slashPanel.mcp.section"),
+			indexOffset: (operation ? 1 : 0) + swarmRowCount,
+			servers: mcpReferences.servers
+				.filter((server) => matchesMcpQuery(normalizedFilter, server.label, server.name))
+				.map((server) => mcpServerRow(server, isMcpServerDrillable(server, cwd))),
+		};
+	}, [citeMcp, cwd, mcpReferences, mcpServerRow, mcpTools, normalizedFilter, operation, scope, swarmRowCount, t]);
+
+	const entries = useMemo((): PanelEntry[] => {
+		if (mcp?.kind === "server") {
+			return [
+				{ select: mcp.server.onSelect },
+				...(mcp.tools.status === "ready" ? mcp.tools.rows.map((row) => ({ select: row.onSelect })) : []),
+			];
+		}
+		// 置灰的蜂巢行仍占键盘序号（高亮能停上去看原因），只是选不中。
+		const swarmEntries: PanelEntry[] = !swarm
+			? []
+			: swarm.kind === "entry"
+				? [
+						swarm.entry.disabled
+							? { select: () => undefined }
+							: {
+									select: swarm.entry.onSelect,
+									...(swarm.entry.drillable ? { drill: swarm.entry.onSelect } : {}),
+								},
+					]
+				: swarm.items.map((skill) => ({
+						select: swarm.unavailableReason ? () => undefined : () => selectSkill(skill),
+					}));
+		if (swarm?.kind === "scope") return swarmEntries;
+		return [
+			...(operation ? [{ select: operation.onSelect }] : []),
+			...swarmEntries,
+			...(mcp?.kind === "list"
+				? mcp.servers.map((row) => ({ select: row.onSelect, ...(row.drillable ? { drill: row.onSelect } : {}) }))
+				: []),
+			...items.map((skill) => ({ select: () => selectSkill(skill) })),
+		];
+	}, [items, mcp, operation, selectSkill, swarm]);
+
+	const selectItem = useCallback(
+		(skill: SkillInfo) => {
+			if (skill.swarm && swarmUnavailable) return;
+			selectSkill(skill);
+		},
+		[selectSkill, swarmUnavailable],
+	);
+
 	const keyBindings = useMemo((): ShortcutBinding[] => {
-		const itemCount = items.length + (operation ? 1 : 0);
+		const itemCount = entries.length;
+		const drill = entries[activeIndex]?.drill;
 		return [
 			{
 				key: "arrowdown",
@@ -192,21 +375,17 @@ export function useCommandPanelModel({
 			},
 			{
 				key: "enter",
-				run: () => {
-					if (operation && activeIndex === 0) {
-						operation.onSelect();
-						return;
-					}
-					const target = items[activeIndex - (operation ? 1 : 0)];
-					if (target) selectSkill(target);
-				},
+				run: () => entries[activeIndex]?.select(),
 			},
 			{
 				key: "escape",
-				run: () => onClose(),
+				// 下钻里 Esc 是返回上一层，不是收起面板。
+				run: () => (scope.kind === "root" ? onClose() : enterScope(ROOT_SCOPE)),
 			},
+			// 只在当前行能下钻时接管 Tab，否则 Tab 仍归输入框（填入输入预测等）。
+			...(drill ? [{ key: "tab", run: drill }] : []),
 		];
-	}, [activeIndex, items, onClose, operation, selectSkill]);
+	}, [activeIndex, enterScope, entries, onClose, scope.kind]);
 
 	useShortcutScope({
 		id: "overlay:command-panel",
@@ -243,15 +422,16 @@ export function useCommandPanelModel({
 	const labels: CommandPanelLabels = useMemo(
 		() => ({
 			header: t("slashPanel.header"),
-			resultCount: t("slashPanel.resultCount", { count: items.length }),
+			resultCount: t("slashPanel.resultCount", { count: allItems.length }),
 			connectorsSection: t("slashPanel.connectorsSection"),
+			skillsSection: t("slashPanel.skillsSection"),
 			moreActions: t("slashPanel.moreActions"),
 			emptyNoMatch: t("slashPanel.emptyNoMatch"),
 			emptyNoMatchHint: t("slashPanel.emptyNoMatchHint"),
 			emptyNoSkills: t("slashPanel.emptyNoSkills"),
 			emptyNoSkillsHint: t("slashPanel.emptyNoSkillsHint"),
 		}),
-		[items.length, t],
+		[allItems.length, t],
 	);
 
 	const actions = useMemo(
@@ -289,8 +469,10 @@ export function useCommandPanelModel({
 			panelRef: panelRef as RefObject<HTMLDivElement | null>,
 			className,
 			onHoverItem: setActiveIndex,
-			onSelectItem: selectSkill,
+			onSelectItem: selectItem,
 			onSelectConnector,
+			...(mcp ? { mcp } : {}),
+			...(swarm ? { swarm } : {}),
 		},
 	};
 }

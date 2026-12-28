@@ -42,7 +42,7 @@ struct VettaApp: App {
 				.onAppear {
 					model.start()
 					// After the first frame, so warming the keyboard does not hold up launch.
-					Task { KeyboardWarmup.run() }
+					KeyboardWarmup.schedule()
 					#if DEBUG
 					// UI tests and simulator demos pair without the system "open in Vetta?" prompt.
 					if let index = ProcessInfo.processInfo.arguments.firstIndex(of: "-VettaPairURI"),
@@ -56,7 +56,9 @@ struct VettaApp: App {
 				.onChange(of: scenePhase) { _, phase in
 					model.setActive(phase == .active)
 					switch phase {
-					case .active: grace.end()
+					case .active:
+						grace.end()
+						KeyboardWarmup.schedule()
 					case .background where model.paired && !ephemeral:
 						grace.begin()
 						BackgroundRefresh.schedule()
@@ -97,6 +99,8 @@ struct VettaApp: App {
 			options.createP2pTransport = { RemoteDesktopSessions.shared.transport(for: $0) }
 		}
 		platform.signals = signals
+		// Plugin view files are re-fetchable from the desktop, so the system may clear them.
+		platform.pluginAssetsDirectory = URL.cachesDirectory.appending(path: "PluginViews", directoryHint: .isDirectory)
 		return AppModel(platform: platform)
 	}
 }

@@ -33,6 +33,7 @@ export function InputBarView({ model, className, classNames, children }: InputBa
 		model.pendingMcpElicitation || model.pendingQuestion || model.pendingPlanReview,
 	);
 	const commands = model.commands;
+	const CardDecor = model.cardDecor;
 	const slashVisible = commands?.slashVisible ?? false;
 	const surface = useThemeSurface("chat.inputBar");
 	const ThemedInputBarBackground = useThemeComponent(
@@ -139,6 +140,7 @@ export function InputBarView({ model, className, classNames, children }: InputBa
 							}}
 						>
 							<ThemedInputBarBackground />
+							{CardDecor ? <CardDecor topConnected={slashVisible} /> : null}
 							<MessageInput.Content className={classNames?.cardContent}>
 								{commands ? (
 									<PerfSendProfiler id="ib:CommandPanel">
@@ -150,7 +152,7 @@ export function InputBarView({ model, className, classNames, children }: InputBa
 											onSelectConnector={commands.onConnectorSelect}
 											filter={commands.slashFilter}
 											cwd={model.effectiveCwd || undefined}
-											className={model.isFocused ? "border-primary/20" : undefined}
+											className={model.isFocused ? "border-primary/10" : "border-border/60 dark:border-border/70"}
 											allowCompaction={commands.allowCompaction}
 										/>
 									</PerfSendProfiler>
@@ -199,6 +201,7 @@ export function InputBarView({ model, className, classNames, children }: InputBa
 												history={model.editor.history}
 												onValueChange={model.editor.onValueChange}
 												persistenceId={model.editor.persistenceId}
+												cwd={model.editor.cwd}
 												onContextMenu={model.actions.handleContextMenu}
 												onEnter={(event) => {
 													if (sendingExternally) {

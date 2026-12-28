@@ -1,8 +1,14 @@
 import type { PersonaOption } from "@preload/api.js";
+import type { CodemodeLevel } from "@vetta/coding-agent/settings";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { SETTINGS_SECTION } from "../registry";
 import { recordSettingsUsage } from "./recordSettingsUsage";
+
+/** 渲染进程只取类型，不把 coding-agent 的运行时代码打进界面包；档位清单与配置定义保持一致。 */
+export const CODEMODE_LEVELS = ["off", "auto", "prefer"] as const satisfies readonly CodemodeLevel[];
+const CODEMODE_BENEFIT_KEYS = ["roundTrips", "context", "parallel"] as const;
+const CODEMODE_COST_KEYS = ["quality"] as const;
 
 const PERSONA_I18N_KEYS = {
 	default: {
@@ -31,6 +37,19 @@ function localizePersona(persona: PersonaOption, t: (key: PersonaI18nKey) => str
 	};
 }
 
+export interface AgentCodemodeLabels {
+	title: string;
+	intro: string;
+	benefitsTitle: string;
+	benefits: readonly string[];
+	costTitle: string;
+	costs: readonly string[];
+	levelsLabel: string;
+	options: readonly { value: CodemodeLevel; label: string; description: string }[];
+	footnote: string;
+	close: string;
+}
+
 export interface AgentSettingsModel {
 	actions: {
 		applyPersonalization: () => Promise<void>;
@@ -41,12 +60,13 @@ export interface AgentSettingsModel {
 		setCustomPrompt: (value: string) => void;
 		setPersonaId: (value: string) => void;
 		toggleAgentSkills: (checked: boolean) => void;
+		toggleInputMcpReferences: (checked: boolean) => void;
 		togglePromptPrediction: (checked: boolean) => void;
-		toggleVettaCli: (checked: boolean) => void;
 	};
 	agentSkillsEnabled: boolean;
 	customPrompt: string;
 	dirty: boolean;
+	inputMcpReferencesEnabled: boolean;
 	justSaved: boolean;
 	labels: AgentSettingsLabels;
 	personaId: string;
@@ -54,29 +74,29 @@ export interface AgentSettingsModel {
 	promptPredictionEnabled: boolean;
 	saving: boolean;
 	selectedPersona?: PersonaOption;
-	vettaCliEnabled: boolean;
 }
 
 interface AgentSettingsLabels {
 	agentDescription: string;
 	agentSkill: string;
 	agentSkillDescription: string;
-	appOp: string;
-	appOpDescription: string;
 	applied: string;
 	apply: string;
 	cancel: string;
+	codemode: AgentCodemodeLabels;
 	customInstructions: string;
 	customInstructionsDescription: string;
 	customInstructionsEdit: string;
 	customInstructionsPlaceholder: string;
 	defaultPersona: string;
+	inputMcpReferences: string;
+	inputMcpReferencesDescription: string;
 	inputPrediction: string;
 	inputPredictionDescription: string;
 	persona: string;
 	saving: string;
 	sections: {
-		experimental: string;
+		enhancements: string;
 		personalization: string;
 	};
 	title: string;
@@ -90,8 +110,8 @@ export function useAgentSettingsModel(): AgentSettingsModel {
 	const [applied, setApplied] = useState({ personaId: "default", customPrompt: "" });
 	const [saving, setSaving] = useState(false);
 	const [justSaved, setJustSaved] = useState(false);
-	const [vettaCliEnabled, setVettaCliEnabled] = useState(true);
 	const [promptPredictionEnabled, setPromptPredictionEnabled] = useState(false);
+	const [inputMcpReferencesEnabled, setInputMcpReferencesEnabled] = useState(false);
 	const [agentSkillsEnabled, setAgentSkillsEnabled] = useState(true);
 
 	useEffect(() => {
@@ -102,22 +122,22 @@ export function useAgentSettingsModel(): AgentSettingsModel {
 			setApplied(config);
 		});
 		void window.vetta.config.get().then((config) => {
-			setVettaCliEnabled(config.experimental?.vettaCli === true);
 			setPromptPredictionEnabled(config.experimental?.promptPrediction === true);
+			setInputMcpReferencesEnabled(config.inputMcpReferences === true);
 			setAgentSkillsEnabled(config.experimental?.agentSkills !== false);
 		});
-	}, []);
-
-	const toggleVettaCli = useCallback((checked: boolean) => {
-		setVettaCliEnabled(checked);
-		void window.vetta.config.set({ experimental: { vettaCli: checked } });
-		recordSettingsUsage({ tab: "agent", action: checked ? "enabled" : "disabled", target: "vetta-cli" });
 	}, []);
 
 	const togglePromptPrediction = useCallback((checked: boolean) => {
 		setPromptPredictionEnabled(checked);
 		void window.vetta.config.set({ experimental: { promptPrediction: checked } });
 		recordSettingsUsage({ tab: "agent", action: checked ? "enabled" : "disabled", target: "prompt-prediction" });
+	}, []);
+
+	const toggleInputMcpReferences = useCallback((checked: boolean) => {
+		setInputMcpReferencesEnabled(checked);
+		void window.vetta.config.set({ inputMcpReferences: checked });
+		recordSettingsUsage({ tab: "agent", action: checked ? "enabled" : "disabled", target: "input-mcp-references" });
 	}, []);
 
 	const toggleAgentSkills = useCallback((checked: boolean) => {
@@ -171,22 +191,38 @@ export function useAgentSettingsModel(): AgentSettingsModel {
 			agentDescription: t("agentDescription"),
 			agentSkill: t("agentSettings.agentSkill"),
 			agentSkillDescription: t("agentSettings.agentSkillDesc"),
-			appOp: t("agentSettings.appOp"),
-			appOpDescription: t("agentSettings.appOpDesc"),
 			applied: t("agentSettings.applied"),
 			apply: t("agentSettings.apply"),
 			cancel: t("cancel"),
+			codemode: {
+				title: t("experimentalCodemode.title"),
+				intro: t("experimentalCodemode.intro"),
+				benefitsTitle: t("experimentalCodemode.benefitsTitle"),
+				benefits: CODEMODE_BENEFIT_KEYS.map((key) => t(`experimentalCodemode.benefits.${key}`)),
+				costTitle: t("experimentalCodemode.costTitle"),
+				costs: CODEMODE_COST_KEYS.map((key) => t(`experimentalCodemode.costs.${key}`)),
+				levelsLabel: t("experimentalCodemode.levelsLabel"),
+				options: CODEMODE_LEVELS.map((value) => ({
+					value,
+					label: t(`experimentalCodemode.levels.${value}.label`),
+					description: t(`experimentalCodemode.levels.${value}.description`),
+				})),
+				footnote: t("experimentalCodemode.footnote"),
+				close: t("experimentalCodemode.close"),
+			},
 			customInstructions: t("agentSettings.customInstructions"),
 			customInstructionsDescription: t("agentSettings.customInstructionsDesc"),
 			customInstructionsEdit: t("agentSettings.customInstructionsEdit"),
 			customInstructionsPlaceholder: t("agentSettings.customInstructionsPlaceholder"),
 			defaultPersona: t("agentSettings.default"),
+			inputMcpReferences: t("agentSettings.inputMcpReferences"),
+			inputMcpReferencesDescription: t("agentSettings.inputMcpReferencesDesc"),
 			inputPrediction: t("agentSettings.inputPrediction"),
 			inputPredictionDescription: t("agentSettings.inputPredictionDesc"),
 			persona: t("agentSettings.persona"),
 			saving: t("agentSettings.saving"),
 			sections: {
-				experimental: t(SETTINGS_SECTION["agent-experimental"].titleKey),
+				enhancements: t(SETTINGS_SECTION["agent-enhancements"].titleKey),
 				personalization: t(SETTINGS_SECTION["agent-personalization"].titleKey),
 			},
 			title: t("agentSettings.title"),
@@ -202,12 +238,13 @@ export function useAgentSettingsModel(): AgentSettingsModel {
 			setCustomPrompt,
 			setPersonaId,
 			toggleAgentSkills,
+			toggleInputMcpReferences,
 			togglePromptPrediction,
-			toggleVettaCli,
 		},
 		agentSkillsEnabled,
 		customPrompt,
 		dirty,
+		inputMcpReferencesEnabled,
 		justSaved,
 		labels,
 		personaId,
@@ -215,6 +252,5 @@ export function useAgentSettingsModel(): AgentSettingsModel {
 		promptPredictionEnabled,
 		saving,
 		selectedPersona,
-		vettaCliEnabled,
 	};
 }

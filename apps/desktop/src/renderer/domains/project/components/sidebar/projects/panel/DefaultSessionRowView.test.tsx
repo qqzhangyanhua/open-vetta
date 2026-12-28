@@ -29,7 +29,8 @@ function props(overrides: Partial<DefaultSessionRowViewProps> = {}): DefaultSess
 describe("DefaultSessionRowView leading icon", () => {
 	it("applies the selected background without a color transition", () => {
 		const view = render(<DefaultSessionRowView {...props({ active: true })} />);
-		const row = view.getByRole("button", { name: "Conversation" });
+		const row = view.container.querySelector<HTMLElement>('[data-session-row="true"]');
+		if (!row) throw new Error("missing session row");
 
 		expect(row.className).toContain("bg-primary/15");
 		expect(row.style.transitionProperty).toBe("color, border-color");
@@ -84,20 +85,20 @@ describe("DefaultSessionRowView leading icon", () => {
 		}
 	});
 
-	it("forwards the context-menu gesture for an enabled Team conversation row", () => {
+	it("forwards the context-menu gesture for an enabled conversation row with a source icon", () => {
 		const onOpenContextMenu = vi.fn();
 		const view = render(
 			<DefaultSessionRowView
 				{...props({
 					contextMenuEnabled: true,
-					iconClassName: "icon-[solar--users-group-rounded-linear]",
-					label: "Team task",
+					iconClassName: "icon-[mdi--source-branch]",
+					label: "Worktree task",
 					onOpenContextMenu,
 				})}
 			/>,
 		);
 
-		fireEvent.contextMenu(view.getByRole("button", { name: "Team task" }), {
+		fireEvent.contextMenu(view.getByRole("button", { name: "Worktree task" }), {
 			clientX: 24,
 			clientY: 36,
 		});
@@ -107,12 +108,12 @@ describe("DefaultSessionRowView leading icon", () => {
 
 	it("renders exactly one icon when a source icon is provided", () => {
 		const view = render(
-			<DefaultSessionRowView {...props({ iconClassName: "icon-[solar--users-group-rounded-linear]" })} />,
+			<DefaultSessionRowView {...props({ iconClassName: "icon-[mdi--source-branch]" })} />,
 		);
 
 		expect(view.container.querySelectorAll('[data-session-leading-icon="true"]')).toHaveLength(1);
 		expect(view.container.querySelector('[data-session-leading-icon="true"]')?.className).toContain(
-			"icon-[solar--users-group-rounded-linear]",
+			"icon-[mdi--source-branch]",
 		);
 	});
 
@@ -120,7 +121,7 @@ describe("DefaultSessionRowView leading icon", () => {
 		const view = render(
 			<DefaultSessionRowView
 				{...props({
-					iconClassName: "icon-[solar--users-group-rounded-linear]",
+					iconClassName: "icon-[mdi--source-branch]",
 					pinned: true,
 					forked: true,
 					scheduled: true,
@@ -201,7 +202,7 @@ describe("DefaultSessionRowView leading icon", () => {
 		const view = render(
 			<DefaultSessionRowView
 				{...props({
-					iconClassName: "icon-[solar--users-group-rounded-linear]",
+					iconClassName: "icon-[mdi--source-branch]",
 					trailingAvatarUrls: [],
 				})}
 			/>,
@@ -209,7 +210,7 @@ describe("DefaultSessionRowView leading icon", () => {
 
 		expect(view.container.querySelector('[data-avatar-stack="true"]')).toBeNull();
 		expect(view.container.querySelector('[data-session-leading-icon="true"]')?.className).toContain(
-			"icon-[solar--users-group-rounded-linear]",
+			"icon-[mdi--source-branch]",
 		);
 	});
 
@@ -284,7 +285,7 @@ describe("DefaultSessionRowView tag dots", () => {
 	});
 });
 
-describe("SessionRowView Team identity", () => {
+describe("SessionRowView", () => {
 	it("applies the selected background without a color transition", () => {
 		const view = render(
 			<SessionRowView
@@ -299,20 +300,21 @@ describe("SessionRowView Team identity", () => {
 				scheduled={false}
 			/>,
 		);
-		const row = view.getByRole("button", { name: "Conversation" });
+		const row = view.container.querySelector<HTMLElement>('[data-session-row="true"]');
+		if (!row) throw new Error("missing session row");
 
 		expect(row.className).toContain("bg-accent");
 		expect(row.style.transitionProperty).toBe("color, border-color");
 		expect(row.style.transitionProperty).not.toContain("background-color");
 	});
 
-	it("forwards the context-menu gesture from a Team conversation inside a project", () => {
+	it("forwards the context-menu gesture from a conversation inside a project", () => {
 		const onOpenContextMenu = vi.fn();
 		const view = render(
 			<SessionRowView
 				active={false}
-				iconClassName="icon-[solar--users-group-rounded-linear]"
-				label="Team task"
+				iconClassName="icon-[mdi--source-branch]"
+				label="Worktree task"
 				onOpenContextMenu={onOpenContextMenu}
 				onRename={vi.fn()}
 				onRenameDone={vi.fn()}
@@ -323,7 +325,7 @@ describe("SessionRowView Team identity", () => {
 			/>,
 		);
 
-		fireEvent.contextMenu(view.getByRole("button", { name: "Team task" }), {
+		fireEvent.contextMenu(view.getByRole("button", { name: "Worktree task" }), {
 			clientX: 48,
 			clientY: 72,
 		});
@@ -352,55 +354,6 @@ describe("SessionRowView Team identity", () => {
 		expect(view.container.querySelector('[data-session-leading-icon="true"]')).toBeNull();
 	});
 
-	it("renders the Agent Team icon before the task title and member avatars at the trailing edge", () => {
-		const view = render(
-			<SessionRowView
-				active={false}
-				iconClassName="icon-[solar--users-group-rounded-linear]"
-				label="Review deployment plan"
-				trailingAvatarUrls={["/master.webp", "/architect.webp", "/executor.webp"]}
-				onOpenContextMenu={vi.fn()}
-				onRename={vi.fn()}
-				onRenameDone={vi.fn()}
-				onSelect={vi.fn()}
-				renaming={false}
-				running={false}
-				scheduled={false}
-			/>,
-		);
-
-		expect(view.getByText("Review deployment plan")).toBeTruthy();
-		expect(view.queryByText("Dev Team")).toBeNull();
-		expect(view.queryByText("now")).toBeNull();
-		expect(view.container.querySelector('[data-session-leading-icon="true"]')?.className).toContain(
-			"icon-[solar--users-group-rounded-linear]",
-		);
-		expect(view.container.querySelector('[data-avatar-stack="true"]')?.querySelectorAll("img")).toHaveLength(3);
-	});
-
-	it("replaces the Agent Team icon with the running spinner without moving member avatars", () => {
-		const view = render(
-			<SessionRowView
-				active={false}
-				iconClassName="icon-[solar--users-group-rounded-linear]"
-				label="Review deployment plan"
-				trailingAvatarUrls={["/master.webp", "/executor.webp"]}
-				onOpenContextMenu={vi.fn()}
-				onRename={vi.fn()}
-				onRenameDone={vi.fn()}
-				onSelect={vi.fn()}
-				renaming={false}
-				running={true}
-				scheduled={false}
-			/>,
-		);
-
-		expect(view.container.querySelector('[data-session-leading-icon="true"]')?.className).toContain(
-			"icon-[solar--refresh-linear]",
-		);
-		expect(view.container.querySelector('[data-session-leading-icon="true"]')?.className).toContain("animate-spin");
-		expect(view.container.querySelector('[data-avatar-stack="true"]')?.querySelectorAll("img")).toHaveLength(2);
-	});
 });
 
 describe("session row hover more trigger", () => {
@@ -423,6 +376,16 @@ describe("session row hover more trigger", () => {
 
 		expect(onOpenContextMenu).toHaveBeenCalledOnce();
 		expect(onSelect).not.toHaveBeenCalled();
+	});
+
+	it("takes its own space in the row instead of floating over the title", () => {
+		const view = render(<DefaultSessionRowView {...props({ contextMenuEnabled: true })} />);
+		const trigger = moreTrigger(view.container);
+		const select = view.getByRole("button", { name: "Conversation" });
+
+		expect(trigger?.parentElement).toBe(select.parentElement);
+		expect(trigger?.className).not.toContain("absolute");
+		expect(view.container.innerHTML).not.toMatch(/gradient|mask-image/);
 	});
 
 	it("stays out of the way while the row is being renamed", () => {

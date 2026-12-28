@@ -2,6 +2,9 @@
 
 import { renderMcpToolsPromptSection } from "@vetta/runtime-mcp";
 import type { ConversationScenario } from "../profiles/index.js";
+import { SKILL_SELECTION_GUIDANCE } from "../resources/skills/usage-guidance.js";
+import type { ToolIndexEntry } from "../tool-policy/disclosure/contracts.js";
+import { renderToolIndex } from "../tool-policy/disclosure/tool-index.js";
 import type { AgentPluginRuntimeConfig } from "./plugin-runtime.js";
 import {
 	applySystemPromptOperations,
@@ -23,7 +26,7 @@ const builtInToolDescriptions: Record<string, string> = {
 	write: "Create or overwrite files",
 	grep: "Search file contents for patterns (respects .gitignore)",
 	glob: "Primary file and directory path matcher for exact names and glob patterns (respects .gitignore)",
-	find: "Deferred high-volume path matcher; use only after activation when glob is insufficient",
+	find: "High-volume path matcher; use only when glob is insufficient",
 	ls: "List directory contents",
 	dir_tree: "Render directory tree with [D]/[F] node types and child counts",
 	invoke_skill: "Invoke a skill by name to handle specialized tasks (e.g., PDF, DOCX processing)",
@@ -34,19 +37,12 @@ const builtInToolDescriptions: Record<string, string> = {
 	progress: "Announce readable milestones during substantive multi-step tool work",
 	ask_user_question:
 		"Ask the user multiple-choice questions and wait for their answers (clarify ambiguity, gather preferences, offer decisions)",
-	doc_to_pdf: "Convert .doc/.docx files to PDF using Microsoft Office or WPS Office",
-	extract_text_from_pdf:
-		"Extract text from a PDF (scanned or born-digital) via penguin Desktop's local PP-OCRv5 OCR; uses the embedded text layer when present, otherwise OCRs each page",
-	extract_text_from_img:
-		"Extract text from a single image (PNG/JPG/WebP/BMP/GIF) via penguin Desktop's local PP-OCRv5 OCR",
-	render_pdf_page:
-		"Render a single PDF page to a PNG (via pdftoppm) for visual inspection (seals/stamps, signatures, handwriting, layout); follow up with `read` on the returned PNG path. Use when the task needs a visual judgment OCR cannot make.",
 	kb_write_page:
 		"Create or update a knowledge base wiki page (closed frontmatter schema, stable id, upsert by id/source_hash, auto-refreshes tag/manifest caches)",
 	kb_filter_by_tags:
 		"Filter knowledge base wiki pages by tags using set algebra (all=AND, any=OR, none=NOT); a retrieval shortcut",
 	kb_list_available_tags: "List all tags in the knowledge base with page counts; call before kb_filter_by_tags",
-	tool_search: "Search the deferred MCP tool index by keyword and activate matching tools so they become callable",
+	tool_search: "Load deferred tools listed in the system prompt, then call them through call_tool",
 };
 
 export const VETTA_CLI_GUIDANCE = `# penguin Desktop CLI\n\n${[
@@ -144,6 +140,15 @@ const DELIVERABLES_GUIDANCE =
 const URL_LINK_GUIDANCE =
 	"Render web URLs in your prose as markdown links with descriptive text, e.g. [Vite docs](https://vitejs.dev), instead of bare URLs. Keep URLs as-is inside code blocks and shell examples.";
 
+/**
+ * Codemode at the `prefer` level. It sits with the guidelines because a model often ignores a rule
+ * that only lives at the end of one tool's description. It names positive cases (several tools, large
+ * intermediate results) and where `bash` still wins, because "do not call tools one by one" reads as
+ * already met by a `bash` loop, and other prompts may tell the model to keep pipelines in the shell.
+ */
+export const CODEMODE_PREFER_GUIDELINE =
+	"Codemode is preferred in this session for work that combines tools: when a search, listing, MCP or web lookup hands you several items to read or check, or when the intermediate results are large and you only need a conclusion, write one `codemode` script that loops, filters and returns the result instead of making those calls one by one. This takes precedence over stepping through read, grep, MCP and web calls, including advice elsewhere to call them one at a time. It does not replace `bash` for a pure command-line pipeline, which stays a `bash` call. Edits and writes the user should review stay direct calls after the script returns.";
+
 export interface McpToolInfo {
 	name: string;
 	description: string;
@@ -166,6 +171,8 @@ export interface BuildSystemPromptOptions {
 	systemPromptVolatileAddon?: string;
 	/** Working directory. Runtime composition should provide it; direct helpers fall back to ".". */
 	cwd?: string;
+	/** `prefer` adds the codemode guideline; other levels add nothing. */
+	codemodePreferred?: boolean;
 	/** Command tool used only when selectedTools is omitted. Default: "bash". */
 	defaultCommandTool?: "bash" | "shell";
 	/** Pre-loaded context files. */
@@ -198,15 +205,12 @@ export interface BuildSystemPromptOptions {
 	 * `cli` 场景剔除；未传（SDK 直调）保守保留，与旧行为一致。
 	 */
 	scenario?: ConversationScenario;
-	/**
-	 * MCP 渐进披露模式：true 时 mcpTools 是「未加载的索引」而非已激活工具，
-	 * MCP 段落改为引导经 tool_search 检索激活。
-	 */
-	mcpDeferred?: boolean;
+	/** Deferred tools, rendered as the `# Deferred tools` block; derived from eligibility, never from loads. */
+	toolIndex?: readonly ToolIndexEntry[];
 }
 
-export function renderMcpToolsSection(mcpTools: McpToolInfo[], markdownTools: boolean, mcpDeferred = false): string {
-	return renderMcpToolsPromptSection(mcpTools, { deferred: mcpDeferred, markdown: markdownTools });
+export function renderMcpToolsSection(mcpTools: McpToolInfo[], markdownTools: boolean): string {
+	return renderMcpToolsPromptSection(mcpTools, { markdown: markdownTools });
 }
 
 /**
@@ -263,76 +267,25 @@ function buildDateTime(): string {
 	});
 }
 
-function buildGuidelines(tools: string[], scenario?: ConversationScenario): string {
+function buildGuidelines(tools: string[], scenario?: ConversationScenario, codemodePreferred = false): string {
 	const guidelinesList: string[] = [INSTRUCTION_PRECEDENCE_GUIDANCE];
 	if (tools.length > 0) guidelinesList.push(TOOL_SELECTION_GUIDANCE);
+	if (codemodePreferred) guidelinesList.push(CODEMODE_PREFER_GUIDELINE);
 	// 渲染契约（徽章/产物块/URL 链接）只对有 UI 渲染的场景有意义；cli 场景剔除。
 	// scenario 未传（SDK 直调/测试）时保守保留，行为与旧版一致。
 	const hasUiRendering = scenario !== "cli";
 	const hasSelectedCommandTool = tools.includes("bash") || tools.includes("shell");
 	const hasEdit = tools.includes("edit");
 	const hasWrite = tools.includes("write");
-	const hasDirTree = tools.includes("dir_tree");
-	const hasRead = tools.includes("read");
 
-	// 只点名本次真实可用的探索工具，避免引导模型去调用不存在的 find/ls。
-	const explorationTools = ["grep", "glob", "find", "ls", "dir_tree"].filter((tool) => tools.includes(tool));
-	if (hasSelectedCommandTool && explorationTools.length === 0) {
+	// 工具自己的用法（何时后台运行、用 dir_tree/current_time/read 代替哪些命令、edit 的块模式、何时改用
+	// python3、write 的适用范围）只写在各工具描述里：工具在场时描述必在请求里，这里再写一遍只是重复。
+	// 只保留描述覆盖不到的一条：没有任何专用探索工具时，文件操作交给命令工具。
+	const hasExplorationTool = ["grep", "glob", "find", "ls", "dir_tree"].some((tool) => tools.includes(tool));
+	if (hasSelectedCommandTool && !hasExplorationTool) {
 		guidelinesList.push("Use the shell tool for file operations like ls, rg, find");
-	} else if (hasSelectedCommandTool) {
-		guidelinesList.push(
-			`Prefer ${explorationTools.join("/")} over the shell tool for file exploration (faster, respects .gitignore)`,
-		);
 	}
 
-	if (hasSelectedCommandTool) {
-		guidelinesList.push(
-			"Before bash/shell: if the process may not exit on its own (dev server, watcher, docker compose up without -d, make dev), MUST set run_in_background: true. Foreground blocks the entire agent turn until exit (or auto-promote after the soft wait).",
-		);
-		guidelinesList.push(
-			"Background tasks (run_in_background, or auto-promoted) automatically deliver a <task-notification> when they finish. Do NOT spawn a polling/sleep/wait command to check on them; do other work or end your turn, and read output via task_output only when needed.",
-		);
-	}
-
-	if (hasDirTree) {
-		guidelinesList.push(
-			'Use dir_tree (not bash "tree", "ls -R", "find", "fd", or "rg --files") whenever you need to view directory structure or explore a codebase. Only fall back to bash if dir_tree cannot fulfill the specific requirement (e.g., custom output formatting)',
-		);
-	}
-
-	if (tools.includes("dispatch_workflows")) {
-		guidelinesList.push(
-			"PARALLEL WORKFLOWS ARE EXPENSIVE: use dispatch_workflows only for an extremely complex request with multiple unrelated, non-overlapping workflows that are each independently complex. Never use subagents for a simple task, an ambiguous request, sequential steps, or work the root can complete directly with a small number of tool calls. Before dispatch, account for child startup and token cost, close ambiguities yourself, and give every child a detailed structured task contract covering relevant history, verified current state, one objective, exact scope, constraints, context, deliverables, and functional validation. Completion means those validations pass, not merely that code was written. Children inherit parent capabilities by default but remain leaf workers. After dispatching, do not sit in wait_agent: end your turn or continue useful root work and react to notifications passively. Resume interrupted work with followup_task instead of duplicating it.",
-		);
-	}
-
-	if (tools.includes("current_time")) {
-		guidelinesList.push(
-			'Use the current_time tool (not bash "date", "timedatectl", or other shell commands) when you need to know the current date or time. Only fall back to bash if current_time cannot fulfill the specific requirement (e.g., timezone conversion, date arithmetic)',
-		);
-	}
-
-	if (hasRead && hasEdit) {
-		guidelinesList.push(
-			"Use read to examine files before editing — not cat, head, tail, or sed to display file contents",
-		);
-	}
-	if (hasEdit) {
-		guidelinesList.push(
-			"Use edit for precise, surgical changes. Prefer block mode: pass `edits` with `oldText`/`oldEndText` copied from the file (not retyped from memory) plus `newText`; the batch is atomic, and an unmatched `oldText` is rejected with the candidate lines so you can make it more specific",
-		);
-		guidelinesList.push(
-			"When `oldText` matches several places the error lists them: add a neighbouring line until it is unique, instead of retrying the same value. When every one of them should change the same way, use exact-text mode with `replaceAll: true`. Nothing you read earlier goes stale — locate blocks by their text, and use the line numbers from the latest result only as orientation",
-		);
-	}
-	if (hasSelectedCommandTool) {
-		guidelinesList.push(
-			"Reach for bash + python3 when an edit stops being surgical: the same change across many files, renaming a symbol everywhere, reformatting, restructuring from a list of pairs, or writing a large block by hand. A python3 script that reads, transforms, writes and prints a diff is one deterministic call you can verify; doing the same through block edits is dozens of calls you cannot. Use python3 rather than sed/awk once the pattern contains quotes, slashes, or needs a reported count; sed -i is fine for a single mechanical substitution",
-		);
-	}
-	if (hasWrite) {
-		guidelinesList.push("Use write only for new files or complete rewrites");
-	}
 	if (hasEdit || hasWrite) {
 		guidelinesList.push(
 			"When summarizing your actions, output plain text directly - do NOT use cat or shell commands to display what you did",
@@ -405,7 +358,8 @@ export function buildSystemPromptDraft(options: BuildSystemPromptOptions = {}): 
 		modePrompt,
 		agentPlugins,
 		scenario,
-		mcpDeferred,
+		toolIndex,
+		codemodePreferred,
 	} = options;
 	const resolvedCwd = cwd ?? ".";
 	const dateTime = buildDateTime();
@@ -417,7 +371,13 @@ export function buildSystemPromptDraft(options: BuildSystemPromptOptions = {}): 
 	const blocks: SystemPromptBlock[] = [];
 	const hasInvokeSkill = tools.includes("invoke_skill");
 	const hasRead = tools.includes("read");
-	const skillsSection = (hasRead || hasInvokeSkill) && skills.length > 0 ? formatModelVisibleSkills(skills) : "";
+	const skillsSection =
+		(hasRead || hasInvokeSkill) && skills.length > 0
+			? formatModelVisibleSkills(skills, {
+					selectionGuidanceInToolDescription:
+						hasInvokeSkill && (resolvedToolDescriptions.invoke_skill ?? "").includes(SKILL_SELECTION_GUIDANCE),
+				})
+			: "";
 
 	blocks.push(coreBlock("core.subconscious", "subconscious", SUBCONSCIOUS, 100));
 	blocks.push(coreBlock("core.base", "base", customPrompt ?? "", 150));
@@ -428,8 +388,16 @@ export function buildSystemPromptDraft(options: BuildSystemPromptOptions = {}): 
 	});
 	// 不再渲染 `core.tools` 工具清单：其 `- name: description` 与 params.tools 中每个 tool 的
 	// description 是同一份字符串，模型会读到两遍。增量信息只有下面的 guidelines。
-	blocks.push(coreBlock("core.mcp", "mcp", renderMcpToolsSection(mcpTools, false, mcpDeferred), 250));
-	blocks.push(coreBlock("core.guidelines", "guidelines", `Guidelines:\n${buildGuidelines(tools, scenario)}\n`, 300));
+	blocks.push(coreBlock("core.tool-index", "tools", renderToolIndex(toolIndex ?? []), 250));
+	blocks.push(coreBlock("core.mcp", "mcp", renderMcpToolsSection(mcpTools, false), 250));
+	blocks.push(
+		coreBlock(
+			"core.guidelines",
+			"guidelines",
+			`Guidelines:\n${buildGuidelines(tools, scenario, codemodePreferred)}\n`,
+			300,
+		),
+	);
 	blocks.push(coreBlock("core.append", "append", appendSystemPrompt ?? "", 400));
 	blocks.push(coreBlock("core.context", "context", renderContextSection(workspaceFacts, contextFiles), 500));
 	blocks.push(coreBlock("core.memory", "memory", memory ?? "", 600));

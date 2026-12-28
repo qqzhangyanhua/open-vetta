@@ -2,10 +2,13 @@ package org.vetta.android.domain.work
 
 import com.russhwolf.settings.Settings
 import com.russhwolf.settings.set
+import java.io.File
 import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -28,6 +31,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.vetta.android.data.remote.SessionCache
+import org.vetta.android.domain.remote.MAIN_SPACE_ID
 import org.vetta.android.domain.remote.RemoteApi
 import org.vetta.android.domain.remote.RemoteFileEntry
 import org.vetta.android.domain.remote.RemoteFileInfo
@@ -40,10 +44,23 @@ import org.vetta.android.domain.remote.RemoteScreenStatus
 import org.vetta.android.domain.remote.RemoteSessionState
 import org.vetta.android.domain.remote.RemoteSessionStatus
 import org.vetta.android.domain.remote.RemoteSessionSummary
+import org.vetta.android.domain.remote.RemoteSpace
+import org.vetta.android.domain.pluginviews.PluginAssetCache
+import org.vetta.android.domain.pluginviews.PluginAssetChunk
+import org.vetta.android.domain.pluginviews.PluginAssetKey
+import org.vetta.android.domain.pluginviews.PluginAssetException
+import org.vetta.android.domain.pluginviews.PluginAssetSource
+import org.vetta.android.domain.pluginviews.PluginCallMethod
+import org.vetta.android.domain.pluginviews.PluginView
+import org.vetta.android.domain.pluginviews.PluginViewApi
+import org.vetta.android.domain.pluginviews.PluginViewSource
+import org.vetta.android.domain.pluginviews.PluginViews
+import org.vetta.android.domain.pluginviews.RemoteToolCall
 import org.vetta.android.domain.remote.TranscriptAction
 import org.vetta.android.domain.remote.TranscriptReducer
 import org.vetta.android.domain.remote.TranscriptState
 import org.vetta.android.domain.remote.connection.NoopRemoteLogger
+import org.vetta.android.domain.remote.connection.RemoteRequestException
 import org.vetta.android.domain.remote.connection.RemoteLogger
 import org.vetta.android.domain.remote.desktopViewerUrl
 import org.vetta.android.domain.remote.link.DesktopLink
@@ -60,9 +77,12 @@ import org.vetta.android.domain.remote.pairing.PairingStore
 import org.vetta.android.domain.remote.pairing.SecretStore
 import org.vetta.android.domain.remote.pairing.StoredDesktop
 import org.vetta.android.domain.remote.protocol.RemoteCrypto
+import org.vetta.android.domain.remote.protocol.RemoteErrorCode
 import org.vetta.android.domain.remote.protocol.RemoteEvent
 import org.vetta.android.domain.remote.protocol.RemoteEventName
 import org.vetta.android.domain.remote.protocol.RemoteRequestMethod
+import org.vetta.android.domain.swarm.SwarmApi
+import org.vetta.android.domain.swarm.SwarmView
 
 @Serializable
 enum class ConfirmPolicy {
@@ -108,6 +128,8 @@ data class MirrorState(
     val sessionsLoaded: Boolean = false,
     /** The desktop's project list, the conversation bucket first; kept across launches. */
     val projects: List<RemoteProjectSummary> = emptyList(),
+    /** The desktop's custom workspaces in its order, the main one not included; kept across launches. */
+    val spaces: List<RemoteSpace> = emptyList(),
     /** Models each opened session may switch to, fetched on demand. */
     val models: Map<String, List<RemoteModelOption>> = emptyMap(),
     /** Models a new session may start with, kept across launches; see [DesktopMirror.loadNewSessionModels]. */
@@ -138,12 +160,41 @@ data class MirrorState(
     val skillCatalogs: Map<String, SkillCatalog> = emptyMap(),
     /** The desktop's pointer shape while the screen is open; null draws a plain arrow. */
     val screenCursor: RemoteScreenCursor? = null,
+    /** The tools whose call row a plugin draws itself, from the desktop that declares it (ADR-0173). In memory only. */
+    val pluginViews: PluginViews? = null,
+    /** Each session's running swarm, by the desktop's session id; only from a desktop that serves it. In memory only. */
+    val swarms: Map<String, SwarmView> = emptyMap(),
 ) {
     val online: Boolean
         get() = link.isUsable
 
+    /** The plugin view for `toolName`, only while the desktop says it serves plugin views. */
+    fun pluginViewFor(toolName: String): PluginView? = if (link.desktop?.pluginViews == true) pluginViews?.viewFor(toolName) else null
+
+    /** The session's swarm to show, or null when it has none or the desktop does not serve swarms. */
+    fun swarm(sessionId: String): SwarmView? = if (link.desktop?.swarm == true) swarms[resolve(sessionId)] else null
+
+    /** The plugin views to draw, or null where the desktop does not serve them. */
+    val shownPluginViews: PluginViews?
+        get() = pluginViews?.takeIf { link.desktop?.pluginViews == true }
+
     val conversationCwd: String?
         get() = projects.firstOrNull { it.isConversation }?.cwd
+
+    /** The workspaces to list; with no custom workspace nothing about workspaces shows. */
+    val workspaces: Workspaces
+        get() = if (spaces.isEmpty()) Workspaces.None else Workspaces(spaces)
+
+    /**
+     * Where New Session starts from a chat: in its project, or for a conversation in its own
+     * workspace (the main one when the desktop no longer has that workspace).
+     */
+    fun newSessionTarget(session: RemoteSessionSummary?): ProjectScope.Target =
+        when {
+            session == null -> ProjectScope.Conversations()
+            session.projectCwd == conversationCwd -> ProjectScope.Conversations(workspaces.resolve(session.spaceId))
+            else -> ProjectScope.Project(session.projectCwd)
+        }
 
     /** The skill list for a prompt in `cwd`: a project's, or the global one. */
     fun skillCatalog(cwd: String?): SkillCatalog = skillCatalogs[skillScope(cwd)] ?: SkillCatalog()
@@ -167,6 +218,9 @@ data class MirrorState(
 
     fun session(sessionId: String): RemoteSessionSummary? = sessions.firstOrNull { it.id == sessionId }
 
+    /** The session's worktree was deleted: the desktop cannot open it any more, so its chat is not shown or fetched. */
+    fun worktreeRemoved(sessionId: String): Boolean = session(resolve(sessionId))?.worktree?.removed == true
+
     /** The desktop's id for a session started with [DesktopMirror.startSession], or `sessionId` itself. */
     fun resolve(sessionId: String): String = startedSessions[sessionId] ?: sessionId
 
@@ -189,6 +243,10 @@ class MirrorPlatform(
     val configurePairing: (PairingFlowOptions) -> PairingFlowOptions = { it },
     val logger: RemoteLogger = NoopRemoteLogger,
     val createP2pTransport: P2pRemoteTransportFactory? = null,
+    /** Where the desktop's plugin view files are kept (ADR-0173); null shows plugin tool calls as plain cards. */
+    val pluginViewsDir: File? = null,
+    /** What the plugin view files are written on; tests run it on their own scheduler. */
+    val pluginViewsDispatcher: CoroutineDispatcher = Dispatchers.Default,
 )
 
 /**
@@ -215,6 +273,22 @@ class DesktopMirror(
     private var desktopKey: String? = null
 
     private val fileCache = FileContentCache()
+
+    /** The view host page's and plugins' files, fetched from the desktop on first use (ADR-0173). */
+    private val pluginAssets: PluginAssetCache? =
+        platform.pluginViewsDir?.let { dir ->
+            PluginAssetCache(
+                root = dir,
+                dispatcher = platform.pluginViewsDispatcher,
+                source = PluginAssetSource { key, offset, length -> fetchPluginAsset(key, offset, length) },
+                // A WebRTC data channel drops a message over 256 KiB, as for `file.read`.
+                chunkBytes = { RemoteFileReader.chunkBytes(_state.value.link.channel) },
+                // A file the desktop no longer has under that revision: its views changed.
+                onStale = { scope.launch { refreshPluginViews() } },
+                log = { platform.logger.info(it, emptyMap()) },
+            )
+        }
+    private var pluginViewsLoad: Job? = null
 
     /** Sessions [startSession] just sent their first prompt to; see [openSession]. */
     private val freshSessions = mutableSetOf<String>()
@@ -347,9 +421,12 @@ class DesktopMirror(
                 paired = false,
                 unlinked = reason,
                 models = emptyMap(),
+                pluginViews = null,
+                swarms = emptyMap(),
                 link = LinkSnapshot.Offline,
             )
         }
+        swarmWatched.clear()
     }
 
     /** At launch without a pairing: the computer an earlier unpairing left, still readable. */
@@ -368,6 +445,7 @@ class DesktopMirror(
                 sessions = cached,
                 sessionsLoaded = cached.isNotEmpty(),
                 projects = loadList(PROJECTS_KEY_PREFIX + key, RemoteProjectSummary.serializer()),
+                spaces = loadList(SPACES_KEY_PREFIX + key, RemoteSpace.serializer()),
             )
         }
     }
@@ -411,6 +489,7 @@ class DesktopMirror(
                 sessions = cached,
                 sessionsLoaded = cached.isNotEmpty(),
                 projects = loadList(PROJECTS_KEY_PREFIX + key, RemoteProjectSummary.serializer()),
+                spaces = loadList(SPACES_KEY_PREFIX + key, RemoteSpace.serializer()),
                 models = emptyMap(),
                 newSessionModels = loadList(MODELS_KEY_PREFIX + key, RemoteModelOption.serializer()),
                 lastModelChoice =
@@ -419,9 +498,13 @@ class DesktopMirror(
                         ?: ModelChoice(),
                 transcripts = emptyMap(),
                 skillCatalogs = emptyMap(),
+                pluginViews = null,
+                swarms = emptyMap(),
                 link = LinkSnapshot.Offline,
             )
         }
+        swarmWatched.clear()
+        keepPluginFilesOf(key)
         startLink(record)
     }
 
@@ -558,6 +641,14 @@ class DesktopMirror(
                 val status = RemoteApi.readDeviceStatus(event.payload)
                 followRelay(status?.relayBaseUrl)
                 desktopScreen = status?.screen == true
+                // Sent on every connection, so the views are asked for again after a reconnect.
+                if (status?.pluginViews == true) refreshPluginViews() else if (status != null) applyPluginViews(null)
+                // The desktop forgets a phone that went offline, so the swarms of the open chats are asked for again.
+                if (status?.swarm == true) {
+                    swarmWatched.forEach { id -> scope.launch { fetchSwarm(id, declared = true) } }
+                } else if (status != null) {
+                    mutate { it.copy(swarms = emptyMap()) }
+                }
                 // Sent on every connection: a desktop that lost the phone for a moment forgot it was watching.
                 if (screenOpen && active) syncScreen()
             }
@@ -565,6 +656,8 @@ class DesktopMirror(
                 if (screenOpen && active) mutate { it.copy(screen = RemoteApi.readScreenStatus(event.payload) ?: it.screen) }
             RemoteEventName.ScreenCursor ->
                 if (screenOpen && active) RemoteApi.readScreenCursor(event.payload)?.let { cursor -> mutate { it.copy(screenCursor = cursor) } }
+            RemoteEventName.PluginViews -> if (_state.value.link.desktop?.pluginViews == true) applyPluginViews(PluginViewApi.readViews(event.payload))
+            RemoteEventName.SessionSwarm -> if (sessionId != null && _state.value.link.desktop?.swarm == true) applySwarm(sessionId, SwarmApi.readSwarm(event.payload))
             RemoteEventName.SessionList -> keepSessions(RemoteApi.readSessionSummaries(event.payload))
             RemoteEventName.SessionState -> {
                 if (sessionId == null) return
@@ -604,6 +697,7 @@ class DesktopMirror(
             RemoteEventName.SessionResync -> {
                 mutate { state -> state.copy(transcripts = state.transcripts.mapValues { (_, value) -> reducer.reduce(value, TranscriptAction.Resync) }) }
                 scope.launch { refreshSessions() }
+                swarmWatched.forEach { id -> scope.launch { fetchSwarm(id) } }
             }
             else -> Unit
         }
@@ -691,10 +785,15 @@ class DesktopMirror(
 
     suspend fun refreshProjects() {
         try {
-            val list = RemoteApi.readProjectSummaries(requireLink().request(RemoteRequestMethod.ProjectList))
+            val result = requireLink().request(RemoteRequestMethod.ProjectList)
+            val list = RemoteApi.readProjectSummaries(result)
             if (list.isEmpty()) return
-            mutate { it.copy(projects = list) }
-            desktopKey?.let { saveList(PROJECTS_KEY_PREFIX + it, RemoteProjectSummary.serializer(), list) }
+            val spaces = RemoteApi.readSpaces(result)
+            mutate { it.copy(projects = list, spaces = spaces) }
+            desktopKey?.let {
+                saveList(PROJECTS_KEY_PREFIX + it, RemoteProjectSummary.serializer(), list)
+                saveList(SPACES_KEY_PREFIX + it, RemoteSpace.serializer(), spaces)
+            }
         } catch (_: LinkOfflineException) {
             // Offline: what was loaded or cached stays on screen.
         } catch (error: Throwable) {
@@ -720,6 +819,8 @@ class DesktopMirror(
         try {
             val current = requireLink()
             val opened = current.request(RemoteRequestMethod.SessionOpen, sessionId = sessionId)
+            swarmWatched += sessionId
+            scope.launch { fetchSwarm(sessionId) }
             if (fresh) {
                 patchSession(sessionId) { it.copy(live = true) }
                 return
@@ -780,6 +881,119 @@ class DesktopMirror(
         } catch (error: Throwable) {
             throw error as? FileViewException ?: FileViewException(FileViewError.from(error))
         }
+
+    // Swarm (read-only; the phone stops it through `session.abort`, decisions are made on the computer)
+
+    /** Chats opened here: the desktop pushes their swarm once asked, and forgets that when the phone goes offline. */
+    private val swarmWatched = mutableSetOf<String>()
+
+    /** Asks the desktop for the session's swarm, only when it declares `swarm`: an older one drops the link on the method. */
+    private suspend fun fetchSwarm(sessionId: String, declared: Boolean = _state.value.link.desktop?.swarm == true) {
+        if (!declared) return
+        val current = link ?: return
+        try {
+            applySwarm(sessionId, SwarmApi.readSwarm(current.request(RemoteRequestMethod.SessionSwarm, sessionId = sessionId)))
+        } catch (error: Throwable) {
+            if (error is CancellationException) throw error
+            platform.logger.info("session.swarm failed", mapOf("error" to error::class.simpleName))
+        }
+    }
+
+    private fun applySwarm(sessionId: String, swarm: SwarmView?) {
+        if (_state.value.swarms[sessionId] == swarm) return
+        mutate { it.copy(swarms = if (swarm == null) it.swarms - sessionId else it.swarms + (sessionId to swarm)) }
+    }
+
+    // Plugin views (ADR-0173)
+
+    /** Asks the desktop which tools plugins draw, unless that is already being asked. */
+    private fun refreshPluginViews() {
+        if (pluginAssets == null || pluginViewsLoad?.isActive == true) return
+        val current = link ?: return
+        pluginViewsLoad =
+            scope.launch {
+                try {
+                    applyPluginViews(PluginViewApi.readViews(current.request(RemoteRequestMethod.PluginViews)), fromLoad = true)
+                } catch (error: Throwable) {
+                    if (error is CancellationException) throw error
+                    platform.logger.info("plugin.views failed", mapOf("error" to error::class.simpleName))
+                }
+            }
+    }
+
+    /** What the desktop lists now; files of builds and revisions it no longer lists are deleted. */
+    private fun applyPluginViews(views: PluginViews?, fromLoad: Boolean = false) {
+        if (!fromLoad) pluginViewsLoad?.cancel()
+        if (pluginAssets == null || _state.value.pluginViews == views) return
+        mutate { it.copy(pluginViews = views) }
+        if (views != null) {
+            scope.launch { pluginAssets.retain(views.hostVersion, views.views.map { it.plugin.id to it.plugin.revision }.toSet()) }
+        }
+    }
+
+    /** Files cached from another computer say nothing about this one's plugins. */
+    private fun keepPluginFilesOf(desktopKey: String) {
+        if (pluginAssets == null || platform.settings.getStringOrNull(PLUGIN_FILES_OWNER_KEY) == desktopKey) return
+        platform.settings[PLUGIN_FILES_OWNER_KEY] = desktopKey
+        scope.launch { pluginAssets.clear() }
+    }
+
+    private suspend fun fetchPluginAsset(key: PluginAssetKey, offset: Long, length: Int?): PluginAssetChunk {
+        // The link is used from [scope] only; the cache calls from its own threads. The failure is
+        // carried out as a value so that it ends this request, not the scope it runs in.
+        val outcome =
+            scope.async {
+                try {
+                    Result.success(
+                        PluginViewApi.readAssetChunk(
+                            requireLink().request(RemoteRequestMethod.PluginAsset, PluginViewApi.assetPayload(key, offset, length)),
+                        ) ?: throw PluginAssetException(PluginAssetException.Kind.Failed, "unreadable chunk"),
+                    )
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: RemoteRequestException) {
+                    Result.failure(
+                        PluginAssetException(
+                            when (error.remoteError.code) {
+                                RemoteErrorCode.FileChanged -> PluginAssetException.Kind.Stale
+                                RemoteErrorCode.NotFound, RemoteErrorCode.Forbidden, RemoteErrorCode.InvalidFrame -> PluginAssetException.Kind.NotFound
+                                else -> PluginAssetException.Kind.Failed
+                            },
+                            error.message,
+                            error,
+                        ),
+                    )
+                } catch (error: LinkOfflineException) {
+                    Result.failure(PluginAssetException(PluginAssetException.Kind.Failed, "offline", error))
+                } catch (error: PluginAssetException) {
+                    Result.failure(error)
+                }
+            }.await()
+        return outcome.getOrThrow()
+    }
+
+    /** What the plugin view cards of `sessionId` need; null where the phone keeps no plugin files. */
+    fun pluginViewSource(sessionId: String): PluginViewSource? {
+        val assets = pluginAssets ?: return null
+        return object : PluginViewSource {
+            override val assets: PluginAssetCache = assets
+
+            override suspend fun toolCall(toolCallId: String): RemoteToolCall =
+                PluginViewApi.readToolCall(
+                    requireLink().request(RemoteRequestMethod.ToolCall, PluginViewApi.toolCallPayload(toolCallId), _state.value.resolve(sessionId)),
+                ) ?: throw IllegalStateException("tool.call returned no call")
+
+            override suspend fun call(pluginId: String, method: PluginCallMethod, args: List<JsonElement>): JsonElement =
+                PluginViewApi.readCallResult(requireLink().request(RemoteRequestMethod.PluginCall, PluginViewApi.callPayload(pluginId, method, args)))
+
+            // The message goes out as the phone user's own, to the session the card is in.
+            override suspend fun sendPrompt(text: String): Boolean = this@DesktopMirror.sendPrompt(_state.value.resolve(sessionId), text) != null
+
+            override fun notify(message: String, variant: String?) {
+                platform.logger.info("plugin view notice", mapOf("variant" to (variant ?: "info")))
+            }
+        }
+    }
 
     /**
      * Fetches the skills a prompt in `cwd` may reference; the last list stays on screen
@@ -873,14 +1087,14 @@ class DesktopMirror(
     }
 
     /**
-     * Sends a prompt; with no session a new one is created first, in `projectCwd`
-     * or, without one, in the desktop's conversations. Attachments are uploaded one
+     * Sends a prompt; with no session a new one is created first, at `place`:
+     * a project, or a workspace's conversations. Attachments are uploaded one
      * per request first. Returns the session that received it, or null when nothing was sent.
      */
     suspend fun sendPrompt(
         sessionId: String?,
         text: String,
-        projectCwd: String? = null,
+        place: ProjectScope.Target = ProjectScope.Conversations(),
         modelKey: String? = null,
         thinkingLevel: String? = null,
         attachments: List<PromptAttachment> = emptyList(),
@@ -890,7 +1104,7 @@ class DesktopMirror(
         return try {
             if (sessionId == null) rememberModel(ModelChoice(modelKey, thinkingLevel))
             val target =
-                sessionId ?: createSession(projectCwd).also { created ->
+                sessionId ?: createSession(place).also { created ->
                     // A failed switch is reported; the prompt still goes out on the default model.
                     configure(created, modelKey, thinkingLevel)
                 }
@@ -912,7 +1126,7 @@ class DesktopMirror(
      */
     fun startSession(
         text: String,
-        projectCwd: String? = null,
+        place: ProjectScope.Target = ProjectScope.Conversations(),
         modelKey: String? = null,
         thinkingLevel: String? = null,
         attachments: List<PromptAttachment> = emptyList(),
@@ -928,7 +1142,7 @@ class DesktopMirror(
         rememberModel(ModelChoice(modelKey, thinkingLevel))
         scope.launch {
             try {
-                val target = createSession(projectCwd)
+                val target = createSession(place)
                 // Hand the chat over before anything is sent, so the desktop's events land in it.
                 mutate { state ->
                     val moved = state.transcripts[localId]
@@ -952,8 +1166,13 @@ class DesktopMirror(
         return localId
     }
 
-    private suspend fun createSession(projectCwd: String?): String {
-        val payload = projectCwd?.let { buildJsonObject { put("projectCwd", it) } }
+    private suspend fun createSession(place: ProjectScope.Target): String {
+        val payload =
+            when (place) {
+                is ProjectScope.Project -> buildJsonObject { put("projectCwd", place.cwd) }
+                // The main workspace is what the desktop starts in without being told.
+                is ProjectScope.Conversations -> place.spaceId.takeIf { it != MAIN_SPACE_ID }?.let { buildJsonObject { put("spaceId", it) } }
+            }
         val created = requireLink().request(RemoteRequestMethod.SessionCreate, payload)
         val session =
             RemoteApi.readSessionSummary((created as? JsonObject)?.get("session"))
@@ -1124,7 +1343,11 @@ class DesktopMirror(
 
         /** The computer the last unpairing left, whose sessions stay readable. */
         const val UNLINKED_KEY = "vetta.unlinkedDesktop"
+
+        /** The computer whose plugin files are on this phone. */
+        private const val PLUGIN_FILES_OWNER_KEY = "vetta.pluginFilesOwner"
         const val PROJECTS_KEY_PREFIX = "vetta.projects."
+        const val SPACES_KEY_PREFIX = "vetta.spaces."
         const val MODELS_KEY_PREFIX = "vetta.models."
 
         /** Per desktop: each session's `updatedAt` when its chat was last synced to the phone. */

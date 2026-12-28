@@ -4,7 +4,7 @@ import type { DesktopMemoryApi } from "../shared/memory.js";
 import type { MessageAnnotationsApi } from "../shared/message-annotations.js";
 import type { DesktopAbilitiesApi } from "./api-types/abilities.js";
 import type { DesktopActionApprovalApi } from "./api-types/action-approval.js";
-import type { DesktopAgentTeamsApi } from "./api-types/agent-teams.js";
+import type { DesktopAgentTeamRetirementApi } from "./api-types/agent-team-retirement.js";
 import type { DesktopAppIconApi } from "./api-types/app-icon.js";
 import type { DesktopAppLifecycleApi } from "./api-types/app-lifecycle.js";
 import type { DesktopAppMonitorApi } from "./api-types/app-monitor.js";
@@ -31,6 +31,7 @@ import type { RemotePairingApi } from "./api-types/remote-pairing.js";
 import type { DesktopRuntimeConfigurationApi } from "./api-types/runtime-configuration.js";
 import type { DesktopSchedulerApi } from "./api-types/scheduler.js";
 import type { DesktopSessionApi } from "./api-types/session.js";
+import type { DesktopSessionArchivesApi } from "./api-types/session-archives.js";
 import type { DesktopSessionPinsApi } from "./api-types/session-pins.js";
 import type { DesktopSkillsApi } from "./api-types/skills.js";
 import type { DesktopSpeechInputApi } from "./api-types/speech-input.js";
@@ -51,11 +52,11 @@ import type { DesktopThemesApi } from "./api-types/themes.js";
 import type { DesktopUiZoomApi } from "./api-types/ui-zoom.js";
 import type { DesktopUpdaterApi } from "./api-types/updater.js";
 import type { DesktopWebhookApi } from "./api-types/webhook.js";
+import type { DesktopWorktreesApi } from "./api-types/worktrees.js";
 import type { DesktopFsApi } from "./fs-types.js";
 
 export type * from "./api-types/abilities.js";
 export type * from "./api-types/action-approval.js";
-export type * from "./api-types/agent-teams.js";
 export type * from "./api-types/app-icon.js";
 export type * from "./api-types/app-lifecycle.js";
 export type * from "./api-types/app-monitor.js";
@@ -103,7 +104,7 @@ export interface DesktopApi {
 	messageAnnotations: MessageAnnotationsApi;
 	hostAccess: DesktopHostAccessApi;
 	abilities: DesktopAbilitiesApi;
-	agentTeams: DesktopAgentTeamsApi;
+	agentTeamRetirement: DesktopAgentTeamRetirementApi;
 	actionApproval: DesktopActionApprovalApi;
 	appLifecycle: DesktopAppLifecycleApi;
 	appMonitor: DesktopAppMonitorApi;
@@ -147,9 +148,11 @@ export interface DesktopApi {
 	plugins: DesktopPluginsApi;
 	pet: DesktopPetApi;
 	conversationTags: DesktopConversationTagsApi;
+	sessionArchives: DesktopSessionArchivesApi;
 	sessionPins: DesktopSessionPinsApi;
 	runtimeConfiguration: DesktopRuntimeConfigurationApi;
 	appshot: DesktopAppshotApi;
+	worktrees: DesktopWorktreesApi;
 }
 
 declare global {

@@ -10,12 +10,15 @@ import {
 	KB_PROCESSING_CWD,
 	KB_PROCESSING_SESSION_DIR,
 } from "../config/desktop-config-store.js";
+import { projectCwdForWorktreeSession } from "../worktrees/worktree-state.js";
 
 const SESSION_HEADER_READ_BYTES = 64 * 1024;
 
 export interface DesktopSessionHeader {
 	type: "session";
 	cwd: string;
+	/** 创建时间（毫秒时间戳）；会话头没有可用时间时为空。 */
+	createdAt?: number;
 }
 
 export function resolveSessionDirForCwd(cwd: string | undefined): string | undefined {
@@ -47,6 +50,9 @@ export function isConversationCwd(cwd: string): boolean {
 
 export function resolveSessionListCwd(cwd: string): string {
 	if (isConversationCwd(cwd)) return DEFAULT_CONVERSATION_CWD;
+	// ADR-0172：worktree 里运行的会话归它的项目。
+	const worktreeProject = projectCwdForWorktreeSession(cwd);
+	if (worktreeProject) return worktreeProject;
 	const absoluteCwd = resolve(cwd);
 	if (absoluteCwd === resolve(DEFAULT_IM_CONVERSATION_CWD)) return DEFAULT_IM_CONVERSATION_CWD;
 	if (absoluteCwd === resolve(KB_PROCESSING_CWD)) return KB_PROCESSING_CWD;
@@ -83,6 +89,8 @@ export async function readDesktopSessionHeader(sessionPath: string): Promise<Des
 		const header = JSON.parse(firstLine) as {
 			type?: unknown;
 			recordType?: unknown;
+			createdAt?: unknown;
+			timestamp?: unknown;
 			cwd?: unknown;
 		};
 		const supportedHeader = header.type === "session" || header.recordType === "conversation.header";
@@ -96,7 +104,14 @@ export async function readDesktopSessionHeader(sessionPath: string): Promise<Des
 		) {
 			return undefined;
 		}
-		return { type: "session", cwd: header.cwd };
+		// 新格式记 createdAt 毫秒数，旧格式记 timestamp ISO 字符串。
+		const createdAt =
+			typeof header.createdAt === "number"
+				? header.createdAt
+				: typeof header.timestamp === "string"
+					? Date.parse(header.timestamp)
+					: Number.NaN;
+		return { type: "session", cwd: header.cwd, ...(Number.isFinite(createdAt) ? { createdAt } : {}) };
 	} catch {
 		return undefined;
 	} finally {

@@ -34,7 +34,10 @@ struct UnpairedView: View {
 
 	var body: some View {
 		ContentUnavailableView {
-			Label(L10n.Home.unpairedTitle, systemImage: "laptopcomputer.and.iphone")
+			Label(
+				L10n.Home.unpairedTitle,
+				systemImage: UIDevice.current.userInterfaceIdiom == .pad ? "laptopcomputer.and.ipad" : "laptopcomputer.and.iphone"
+			)
 		} description: {
 			Text(L10n.Home.unpairedDescription)
 		} actions: {
@@ -186,8 +189,7 @@ struct GlassCircleButton: View {
 	UIImpactFeedbackGenerator(style: .light).impactOccurred()
 }
 
-/// Vetta's face, drawn like the desktop's `BotAvatar` in its black-and-white
-/// theme: a rounded square with two round eyes cut out of it, so whatever is
+/// Vetta's face, drawn like the desktop's `BotAvatar`: a rounded square with two round eyes cut out of it, so whatever is
 /// behind shows through them. Asleep, the eyes close to slits.
 /// Otherwise still: it can blink a few times as it appears, and a tap blinks it once.
 struct BotAvatar: View {

@@ -18,6 +18,7 @@ import type {
 	HistoryEntry,
 	ProjectInfo,
 	PromptRequest,
+	RuntimeRecalledQueuedMessage,
 	RuntimeSandboxGrantInfo,
 	RuntimeSessionQueueStateView,
 	RuntimeTurnPromptOutcome,
@@ -27,6 +28,7 @@ import type {
 	SessionStateSnapshot,
 	SettingsPatch,
 } from "@vetta/runtime-core";
+import type { HistoryPatch } from "@vetta/runtime-core/conversation";
 import type { DesktopMcpAppResourceRead, DesktopMcpAppSurface, DesktopMcpAppToolCall } from "../../shared/mcp-app.js";
 import type {
 	DesktopMcpElicitationRequest,
@@ -36,6 +38,7 @@ import type {
 import type { DesktopMcpTask, DesktopMcpTasksChangedEvent } from "../../shared/mcp-task.js";
 import type { DesktopSessionHistoryInfo } from "../../shared/session-access.js";
 import type { DesktopSessionSearchEvent, DesktopSessionSearchRequest } from "../../shared/session-search.js";
+import type { DesktopSwarmApi } from "../../shared/swarm-ipc.js";
 
 export type {
 	DesktopMcpAppAttachment,
@@ -83,11 +86,12 @@ export interface DesktopCodingAgentSessionConfig extends SessionConfig {
 	readonly scenario?: ConversationScenario;
 	readonly agentMode?: AgentMode;
 	/**
-	 * 本会话绑定的 Agent Profile 身份。刻意只传身份不传能力：人格与
-	 * 技能 / MCP / 插件白名单一律由主进程查表折算，渲染层无从自述能力。
-	 * 恢复既有会话不必传，主进程从会话目录旁挂的绑定记录读回。
+	 * 新会话在这个 worktree 里运行（ADR-0172）。会话仍归 `cwd` 这个项目，运行目录是 worktree
+	 * 里与项目对应的目录。恢复既有会话不必传，运行目录从会话文件头读回。
 	 */
-	readonly agentProfileId?: string;
+	readonly worktreePath?: string;
+	/** 新会话不带蜂群，即使蜂群开关开着。恢复既有会话时忽略。 */
+	readonly withoutSwarm?: boolean;
 	readonly appendSystemPrompt?: string;
 	readonly enableBackgroundTasks?: boolean;
 	readonly includeAgentSkills?: boolean;
@@ -148,12 +152,17 @@ export interface DesktopPlanReviewResolvedEvent {
 	sessionId: string;
 }
 
+export interface DesktopSandboxGrantResolvedEvent {
+	requestId: string;
+	sessionId: string;
+}
+
 export interface DesktopSessionApi {
 	create(
 		config: DesktopCodingAgentSessionConfig | undefined,
 		kind: DesktopSessionKind,
 		traceContext?: DesktopSessionTraceContext,
-	): Promise<{ sessionId: string; sessionPath: string; cwd?: string; agentProfileId?: string }>;
+	): Promise<{ sessionId: string; sessionPath: string; cwd?: string }>;
 	listProjects(): Promise<ProjectInfo[]>;
 	listSessions(cwd: string): Promise<DesktopSessionHistoryInfo[]>;
 	searchSessions(
@@ -180,6 +189,8 @@ export interface DesktopSessionApi {
 	/** 在当前回复自然结束后压缩上下文；空闲时立即从队列执行。 */
 	queueContextCompaction(sessionId: string): Promise<{ status: "queued"; id?: string; pendingCount: number }>;
 	removeQueuedMessage(sessionId: string, itemId: string): Promise<boolean>;
+	/** 原子撤回一条排队消息并返回可回填内容；已被消费或不可编辑（如压缩屏障）时返回 null。 */
+	recallQueuedMessage(sessionId: string, itemId: string): Promise<RuntimeRecalledQueuedMessage | null>;
 	reorderQueuedMessages(sessionId: string, itemIds: string[]): Promise<void>;
 	/** streaming 中打断当前回合并立刻以该条目开新回合；空闲时直接开新回合。不等待回合结束。 */
 	sendQueuedMessageNow(sessionId: string, itemId: string): Promise<"promoted" | "started" | "missing">;
@@ -247,7 +258,10 @@ export interface DesktopSessionApi {
 	readMcpAppResource(request: DesktopMcpAppResourceRead): Promise<unknown>;
 	releaseMcpAppSurface(id: string): Promise<boolean>;
 	onSandboxGrantRequest(handler: (request: CodingAgentSandboxAuthorizationFunctionRequest) => void): () => void;
+	onSandboxGrantResolved(handler: (event: DesktopSandboxGrantResolvedEvent) => void): () => void;
 	respondToSandboxGrant(requestId: string, decision: CodingAgentSandboxAuthorizationDecision): Promise<void>;
+	/** 当前仍等待用户确认的沙箱权限请求快照，供 Renderer 初始化或重载后恢复真实状态。 */
+	listPendingSandboxGrants(): Promise<CodingAgentSandboxAuthorizationFunctionRequest[]>;
 	listSandboxGrants(sessionId: string): Promise<RuntimeSandboxGrantInfo[]>;
 	revokeSandboxGrant(sessionId: string, grantId: string): Promise<boolean>;
 	revokeAllSandboxGrants(sessionId: string): Promise<number>;
@@ -255,8 +269,12 @@ export interface DesktopSessionApi {
 	clearFinishedBackgroundTasks(sessionId: string): Promise<number>;
 	/** 用户从 UI 手动终止运行中的后台任务；成功后 agent 会收到 task-notification。 */
 	killBackgroundTask(sessionId: string, taskId: string): Promise<boolean>;
+	/** 读取指定后台任务的完整输出（不推进 agent 的 task_output 游标）。 */
+	readBackgroundTaskOutput(sessionId: string, taskId: string): Promise<string>;
 	/** 中断运行中的子代理（explorer 等）。 */
 	interruptSubagent(sessionId: string, target: string): Promise<boolean>;
+	/** Vetta Swarm 的用户动作；视图与帖子增量走会话事件。 */
+	swarm: DesktopSwarmApi;
 	getSessionPath(sessionId: string): Promise<string | undefined>;
 	updateSettings(sessionId: string, partialSettings: SettingsPatch): Promise<void>;
 	setExecutionMode(sessionId: string, mode: SessionExecutionMode): Promise<void>;
@@ -301,6 +319,12 @@ export interface DesktopSessionApi {
 	/** Snapshot of session paths currently in the agent loop. */
 	listRunning(): Promise<string[]>;
 	/**
+	 * 工蜂还在干活的会话路径。蜂后可以空闲，所以不在 `listRunning` 里：那里只算会话自己的回合。
+	 */
+	listSwarmWorking(): Promise<string[]>;
+	/** 上面这份列表变化时推送整份。 */
+	onSwarmWorkingChanged(handler: (sessionPaths: string[]) => void): () => void;
+	/**
 	 * 当前有会话在跑的项目 cwd（去重）。会话文件路径无法反推所属项目（默认落在
 	 * 按 cwd 编码的分片目录里，编码不可逆），需要项目粒度的运行态时用这个。
 	 */
@@ -312,6 +336,8 @@ export interface DesktopSessionApi {
 			running: boolean;
 			sessionId?: string;
 			reason?: "agent_end" | "aborted" | "error";
+			/** Working directory of an interactive session; absent for sessions this window did not open. */
+			cwd?: string;
 		}) => void,
 	): () => void;
 	/**
@@ -332,11 +358,13 @@ export interface DesktopSessionApi {
 	 */
 	openViewer(path: string): Promise<{ history: HistoryEntry[] }>;
 	/**
-	 * Subscribe to live updates for a viewer-mode session. Handler fires
-	 * whenever the underlying .jsonl is written. Returns an unsubscribe
-	 * function — caller MUST call it on unmount to release the fs.watch.
+	 * Subscribe to live updates for a viewer-mode session. The handler first
+	 * receives the whole history (`start` 0), then only what changed each time
+	 * the underlying .jsonl is written: keep the first `start` entries and
+	 * replace the rest with `entries`. Returns an unsubscribe function — caller
+	 * MUST call it on unmount to release the fs.watch.
 	 */
-	subscribeViewer(path: string, handler: (snapshot: { history: HistoryEntry[] }) => void): Promise<() => void>;
+	subscribeViewer(path: string, handler: (patch: HistoryPatch) => void): Promise<() => void>;
 	/**
 	 * Generate a briefing from a read-only external session and create a new Vetta session.
 	 * Does not modify the original external files.

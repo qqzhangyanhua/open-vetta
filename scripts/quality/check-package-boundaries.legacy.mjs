@@ -38,6 +38,7 @@ const LIB_PREFIXES = [
 	"packages/runtime-mcp/",
 	"packages/runtime-telemetry/",
 	"packages/runtime-desktop/",
+	"packages/runtime-swarm/",
 	"packages/action-rpc/",
 	"packages/toolkit/",
 	"packages/theme-sdk/",
@@ -294,9 +295,7 @@ function checkDesktopRendererMcpImports(posixPath, text, findings) {
 function checkPluginDesktopGlobal(posixPath, text, findings) {
 	if (!isPluginPackageFile(posixPath) || posixPath.endsWith(".d.ts")) return;
 	// Explicit exceptions that must touch the host Desktop API surface:
-	// - plugin-workbench: trusted host management UI (install/dev-watch)
 	// - security-probe: intentional audit of window.vetta bypass / trust boundary
-	if (posixPath.startsWith("packages/plugins/presets/plugin-workbench/")) return;
 	if (posixPath.startsWith("packages/plugins/externals/security-probe/")) return;
 	if (usesDesktopPluginGlobal(posixPath, text)) {
 		findings.push(`${posixPath}: plugins must use the public plugin SDK instead of window.vetta`);
@@ -1280,6 +1279,7 @@ function checkCodingAgentCompactionBoundary(posixPath, specifiers, findings) {
 
 	if (!posixPath.startsWith("packages/coding-agent/src/compaction/")) return;
 	const isCompactionRuntime = posixPath.startsWith("packages/coding-agent/src/compaction/runtime/");
+	const isCompactionKernelTypeAllowed = posixPath === "packages/coding-agent/src/compaction/compaction.ts";
 	for (const specifier of specifiers) {
 		const dependsOnSessionImplementation = specifier.includes("/core/") || specifier.includes("/adapters/");
 		const dependsOnRuntimeStorage =
@@ -1287,7 +1287,8 @@ function checkCodingAgentCompactionBoundary(posixPath, specifiers, findings) {
 			specifier.startsWith("@vetta/runtime-core/") ||
 			specifier === "@vetta/runtime-storage" ||
 			specifier.startsWith("@vetta/runtime-storage/");
-		if (dependsOnSessionImplementation || (dependsOnRuntimeStorage && !isCompactionRuntime)) {
+		const allowedKernelType = isCompactionKernelTypeAllowed && specifier === "@vetta/runtime-core/kernel";
+		if (dependsOnSessionImplementation || (dependsOnRuntimeStorage && !isCompactionRuntime && !allowedKernelType)) {
 			findings.push(
 				`${posixPath}: Compaction policy must not depend on Session implementations; ` +
 					`only compaction/runtime may consume Runtime Core contracts (${specifier})`,

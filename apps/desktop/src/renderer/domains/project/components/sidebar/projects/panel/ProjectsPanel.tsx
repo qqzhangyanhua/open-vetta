@@ -13,6 +13,7 @@ import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useConversationTagsSync } from "../../../../hooks/useConversationTagsSync";
 import { AddProjectMenu } from "../../add-project/AddProjectMenu";
+import { ArchivedSessionsSection } from "./ArchivedSessionsSection";
 import { DefaultConversationSection } from "./DefaultConversationSection";
 import { ProjectGroupsSection } from "./ProjectGroupsSection";
 import { ProjectsPanelEmptyState } from "./ProjectsPanelEmptyState";
@@ -67,7 +68,6 @@ export function ProjectsPanel(props: ProjectsPanelProps): JSX.Element {
 			<>
 				<DefaultConversationSection
 					activeSessionPath={model.activeSessionPath}
-					activeTeamSessionId={model.activeTeamSessionId}
 					defaultConversationFilter={model.defaultConversationFilter}
 					headerActions={conversationHeaderActions}
 					listClassName={props.defaultSessionListClassName}
@@ -84,11 +84,20 @@ export function ProjectsPanel(props: ProjectsPanelProps): JSX.Element {
 				{showStartCard && <ProjectsPanelEmptyState onNewConversation={newConversation} />}
 			</>
 		) : null;
+	const archivedSection =
+		model.archivedSessions.length > 0 ? (
+			<ArchivedSessionsSection
+				activeSessionPath={model.activeSessionPath}
+				entries={model.archivedSessions}
+				onSelectSession={model.actions.selectSession}
+			/>
+		) : null;
 	if (model.projectsLoading) return <ProjectsLoadingView />;
 
 	return (
 		<motion.div key={spaceId} className="flex min-h-0 flex-1 flex-col" initial={reduceMotion ? false : { opacity: 0, y: 3 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.15 }}>
 		<ProjectsPanelView
+			archivedSection={archivedSection}
 			defaultSection={defaultSection}
 			emptyState={<ProjectsPanelEmptyState onNewConversation={newConversation} />}
 			menus={<ProjectsPanelMenus conversationMenuOwnsViewSettings={!showProjectsRegion} model={model} />}

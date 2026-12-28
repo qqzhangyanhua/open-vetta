@@ -2,7 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { DesktopApi } from "./api.js";
 import { createAbilitiesApi } from "./apis/abilities.js";
 import { createActionApprovalApi } from "./apis/action-approval.js";
-import { createAgentTeamsApi } from "./apis/agent-teams.js";
+import { createAgentTeamRetirementApi } from "./apis/agent-team-retirement.js";
 import { createAppIconApi } from "./apis/app-icon.js";
 import { createAppLifecycleApi } from "./apis/app-lifecycle.js";
 import { createAppMonitorApi } from "./apis/app-monitor.js";
@@ -25,6 +25,7 @@ import { createRemotePairingApi } from "./apis/remote-pairing.js";
 import { createRuntimeConfigurationApi } from "./apis/runtime-configuration.js";
 import { createSchedulerApi } from "./apis/scheduler.js";
 import { createSessionApi } from "./apis/session.js";
+import { createSessionArchivesApi } from "./apis/session-archives.js";
 import { createSessionPinsApi } from "./apis/session-pins.js";
 import { createSpeechInputApi } from "./apis/speech-input.js";
 import { createSshApi } from "./apis/ssh.js";
@@ -34,6 +35,7 @@ import { createTerminalApi } from "./apis/terminal.js";
 import { createThemesApi } from "./apis/themes.js";
 import { createUiZoomApi } from "./apis/ui-zoom.js";
 import { createWebhookApi } from "./apis/webhook.js";
+import { createWorktreesApi } from "./apis/worktrees.js";
 import { createHostAccessGate } from "./host-access.js";
 import { createUserActivityReporter, USER_ACTIVITY_CHANNEL } from "./user-activity.js";
 
@@ -49,7 +51,7 @@ const rawApi: Omit<DesktopApi, "hostAccess"> = {
 	...createMemoryApi(ipcRenderer),
 	...createAbilitiesApi(ipcRenderer),
 	...createMarkdownApi(ipcRenderer),
-	...createAgentTeamsApi(ipcRenderer),
+	...createAgentTeamRetirementApi(ipcRenderer),
 	...createActionApprovalApi(ipcRenderer),
 	...createAppLifecycleApi(ipcRenderer),
 	...createAppMonitorApi(ipcRenderer),
@@ -65,7 +67,9 @@ const rawApi: Omit<DesktopApi, "hostAccess"> = {
 	...createThemesApi(ipcRenderer),
 	...createPetApi(ipcRenderer),
 	...createConversationTagsApi(ipcRenderer),
+	...createSessionArchivesApi(ipcRenderer),
 	...createSessionPinsApi(ipcRenderer),
+	...createWorktreesApi(ipcRenderer),
 	...createProjectApi(ipcRenderer),
 	...createSshApi(ipcRenderer),
 	...createStorageApi(ipcRenderer),

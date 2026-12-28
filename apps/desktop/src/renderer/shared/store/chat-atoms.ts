@@ -12,26 +12,13 @@ import type { InputSegment } from "@shared/lib/input-tokens";
 import type { ContextCompactionEligibility, ContextCompositionReport } from "@vetta/runtime-core";
 import { atom } from "jotai";
 import { selectAtom } from "jotai/utils";
+import { DESKTOP_DEFAULT_EXECUTION_MODE } from "@/shared/execution-mode-defaults";
 import type { BrowserCapture } from "../../../shared/browser-capture";
 import type { LastActiveSession } from "./last-active-session-storage";
 import { LAST_ACTIVE_SESSION_STORAGE_KEY, readLastActiveSession } from "./last-active-session-storage";
+import { SELECTED_MODEL_STORAGE_KEY } from "./new-chat-model";
+import type { RegisteredPromptAttachment } from "./plugin-atoms";
 import { runningSessionPathsAtom } from "./running-sessions-atoms";
-
-export type TeamMemberSummaryEventViewModel = {
-	readonly kind: "team-member-summary";
-	readonly requestId: string;
-	readonly memberId: string;
-	readonly memberName: string;
-	readonly memberAvatar?: string;
-	readonly memberBlueprintId?: string;
-	readonly state: "pending" | "streaming" | "completed" | "failed" | "waiting" | "cancelled";
-	readonly currentKind?: "thinking" | "tool" | "text" | "status";
-	readonly current?: string;
-	readonly recent: readonly string[];
-	readonly result?: string;
-	readonly durationSeconds?: number;
-	readonly timestamp: number;
-};
 
 export type ChatTimelineEventViewModel =
 	| {
@@ -45,24 +32,12 @@ export type ChatTimelineEventViewModel =
 			readonly interruptReason?: "user" | "app-exit" | "cancelled" | null;
 	  }
 	| { readonly kind: "compaction"; readonly summary: string }
-	| { readonly kind: "delegation"; readonly label: string; readonly requestId: string; readonly timestamp: number }
-	| { readonly kind: "omitted_reasoning"; readonly count: number }
-	| TeamMemberSummaryEventViewModel;
+	| { readonly kind: "omitted_reasoning"; readonly count: number };
 
-/** Display-only content kept beside a specific tool row and rendered independently while the process is expanded. */
-export interface ChatToolCallPresentationViewModel {
-	readonly toolCallId: string;
-	readonly activities: readonly TeamMemberSummaryEventViewModel[];
-}
-
-export type ChatAgentMessageViewModel = ConversationAgentMessageViewModel & {
-	readonly toolCallPresentations?: readonly ChatToolCallPresentationViewModel[];
-};
+export type ChatAgentMessageViewModel = ConversationAgentMessageViewModel;
 
 type BaseChatConversationItem = ConversationTimelineItemViewModel<ChatTimelineEventViewModel>;
-export type ChatConversationItem =
-	| Exclude<BaseChatConversationItem, ConversationAgentMessageViewModel>
-	| ChatAgentMessageViewModel;
+export type ChatConversationItem = BaseChatConversationItem;
 
 export type {
 	AskUserQuestionResolution,
@@ -106,11 +81,6 @@ export interface ActiveSession {
 	parentSessionPath?: string;
 	/** User entry id in the parent session this fork was created from. */
 	parentEntryId?: string;
-	/**
-	 * 本会话绑定的 Agent Profile id，由主进程在创建/恢复时解析后回传。
-	 * 仅用于展示（回合头像与昵称）；能力裁剪始终发生在主进程。
-	 */
-	agentProfileId?: string;
 }
 
 /**
@@ -121,6 +91,8 @@ export interface ActiveSession {
 export interface PendingSessionCreation {
 	cwd: string;
 	interactionId: string;
+	/** Optional live status label shown while preparing resources (e.g. worktree setup) before session.create. */
+	statusLabel?: string;
 }
 
 /**
@@ -219,6 +191,11 @@ export interface ConversationFeedState {
 	readonly queuedUsers: readonly ConversationUserMessageViewModel[];
 	/** Turn currently streaming, from `conversation.turn.*` facts. */
 	readonly activeTurnId: string | null;
+	/**
+	 * A failed reply that an automatic retry runs again, as it was when it failed. The row
+	 * shows in progress meanwhile; the retry's Turn continues it, or a stopped retry restores it.
+	 */
+	readonly awaitingRetry: Extract<ChatConversationItem, { readonly kind: "agent" }> | null;
 	/** Counter for renderer-local item ids (drafts before a Turn exists, local errors). */
 	readonly localSequence: number;
 }
@@ -232,6 +209,7 @@ export function createConversationFeedState(runtimeId: string | null = null): Co
 		sequence: 0,
 		queuedUsers: [],
 		activeTurnId: null,
+		awaitingRetry: null,
 		localSequence: 0,
 	};
 }
@@ -330,10 +308,28 @@ export const isConversationBusyAtom = atom<boolean>(
 	(get) => get(isStreamingAtom) || get(pendingSessionSendAtom) !== null,
 );
 function getStoredExecutionMode(): SessionExecutionMode {
-	return localStorage.getItem("vetta-session-execution-mode") === "sandbox" ? "sandbox" : "full-access";
+	return localStorage.getItem("vetta-session-execution-mode") === "full-access"
+		? "full-access"
+		: DESKTOP_DEFAULT_EXECUTION_MODE;
 }
 
+/** 当前会话（或正在新建的会话）的实际执行模式。设置里的默认值见 defaultExecutionModeAtom。 */
 export const sessionExecutionModeAtom = atom<SessionExecutionMode>(getStoredExecutionMode());
+
+const defaultExecutionModeValueAtom = atom<SessionExecutionMode>(getStoredExecutionMode());
+
+/**
+ * 新会话的默认执行模式，真源是主进程的 desktop-config。
+ * 有会话打开时只改默认值：那个会话的模式没有变，它的显示也不能变。
+ */
+export const defaultExecutionModeAtom = atom(
+	(get) => get(defaultExecutionModeValueAtom),
+	(get, set, mode: SessionExecutionMode) => {
+		set(defaultExecutionModeValueAtom, mode);
+		localStorage.setItem("vetta-session-execution-mode", mode);
+		if (get(activeSessionAtom) === null) set(sessionExecutionModeAtom, mode);
+	},
+);
 
 /**
  * 新会话的默认工作模式（agent_mode 轴）。真源在主进程 desktop-config 的
@@ -344,7 +340,7 @@ export const sessionExecutionModeAtom = atom<SessionExecutionMode>(getStoredExec
  */
 export type AgentMode = string;
 /** 出厂默认模式：atom 水合前的初始值，也是模式 toggle 的显示排序锚点（默认模式排最前）。 */
-export const FACTORY_DEFAULT_AGENT_MODE: AgentMode = "work";
+export const FACTORY_DEFAULT_AGENT_MODE: AgentMode = "coding";
 export const defaultAgentModeAtom = atom<AgentMode>(FACTORY_DEFAULT_AGENT_MODE);
 
 /** Per-turn stats (speed, duration) for the last completed turn */
@@ -369,6 +365,13 @@ export interface RetryProgress {
 }
 export const retryProgressAtom = atom<RetryProgress | null>(null);
 
+/** 模型配置声称支持图片、实际被服务端拒绝后的提示；按会话 runtimeId 索引，用户关闭后移除。 */
+export interface ModelImageInputNotice {
+	provider: string;
+	modelId: string;
+}
+export const modelImageInputNoticeBySessionAtom = atom<Record<string, ModelImageInputNotice>>({});
+
 /** 当前 session 是否正在懒重载 MCP 配置（用户发 prompt 后 ~1-3s）。
  * 仅由 Coding Agent MCP 扩展观察驱动；UI 用一条非阻塞的小提示告知用户。 */
 export const isReloadingMcpAtom = atom<boolean>(false);
@@ -384,14 +387,14 @@ export const pendingMcpElicitationsAtom = atom<Record<string, DesktopMcpElicitat
 /**
  * 输入预测建议，按发起会话的 runtimeId 索引（仿 pendingQuestionsAtom 的 Record 形态）。
  * agent 一轮正常完成后异步生成 0-3 条；该会话发出下一个 prompt 即清空。切会话只是
- * 隐藏、切回恢复；纯内存态，不持久化。首条同时作为 InputBar placeholder。
+ * 隐藏、切回恢复；纯内存态，不持久化。首条可按 Tab 填入输入框。
  */
 export const promptSuggestionsAtom = atom<Record<string, string[]>>({});
 
 /**
- * 输入框里那条预测（第一条）已被放弃的会话：记下当时那组预测的数组引用。
- * 用户打字、按 Esc 或按 Tab 填入后，这一组的第一条不再出现在输入框里；
- * 新一轮预测会换一个新数组，自然重新显示，不需要另外清理。
+ * 第一条预测已被放弃（不再响应 Tab）的会话：记下当时那组预测的数组引用。
+ * 用户打字、按 Esc 或按 Tab 填入后，这一组的第一条不再高亮、也不再响应 Tab；
+ * 新一轮预测会换一个新数组，自然重新生效，不需要另外清理。
  */
 export const promptSuggestionDismissedAtom = atom<Record<string, readonly string[]>>({});
 
@@ -401,8 +404,7 @@ export const promptSuggestionDismissedAtom = atom<Record<string, readonly string
  */
 export const promptPredictingAtom = atom<Record<string, boolean>>({});
 
-/** 新会话全局模型偏好（localStorage）；已有会话仍以 session settings 为准 pull 覆盖。 */
-export const SELECTED_MODEL_STORAGE_KEY = "vetta-selected-model";
+export { SELECTED_MODEL_STORAGE_KEY };
 
 /**
  * 当前选中模型，格式 "provider/modelId"。
@@ -505,6 +507,8 @@ export const actionButtonHandlersAtom = atom<Map<string, () => void>>(new Map())
 export interface OpenSessionOptions {
 	newSessionDraftKey?: string;
 	newConversationSpace?: string;
+	/** Model already being applied before the initial Goal starts. */
+	initialGoalModelKey?: string;
 	/**
 	 * When false, create/subscribe the session and set it active, but stay on the
 	 * current route (e.g. Settings AI assist fly-to-sidebar). Default true.
@@ -528,11 +532,21 @@ export interface OpenSessionOptions {
 	/** Lets a staged new-session send restore its input snapshot if creation fails. */
 	onCreateError?: (error: unknown) => void;
 	/**
-	 * 新建会话时绑定的 Agent Profile 身份。刻意只传身份、不传任何能力字段：
-	 * 人格与技能 / MCP / 插件白名单一律由主进程按身份查表折算，渲染层无从自述能力。
-	 * 打开既有会话不必传，主进程从会话目录旁挂的绑定记录读回。
+	 * 启动恢复 / 切空间恢复旧会话时，会话文件已不在是正常的失效状态：静默退回，
+	 * 不弹「对话没能打开」。其它失败仍照常提示。
 	 */
-	agentProfileId?: string;
+	quietMissingSession?: boolean;
+	/**
+	 * 新会话在这个 worktree 里运行（ADR-0172）；会话仍归 `cwd` 这个项目。打开既有会话不必传。
+	 */
+	worktreePath?: string;
+	/** 新会话建出来就不带蜂群。打开既有会话时忽略。 */
+	withoutSwarm?: boolean;
+	/**
+	 * 在导航到会话页并完成首帧绘制后执行的 worktree 创建与初始化（UI 优先，见 docs/ui-first-async-work.md）。
+	 * 返回 worktree 路径、undefined（在项目目录运行）或 null（放弃/失败，退回新会话页并恢复草稿）。
+	 */
+	prepareWorktree?: (onProgress: (label: string | null) => void) => Promise<string | null | undefined>;
 }
 
 /** Immutable input captured before a new session has a runtimeId. */
@@ -547,6 +561,8 @@ export interface StagedSendInput {
 	attachedImages: AttachedImage[];
 	mentionedFiles: MentionedFile[];
 	appshot: AppshotAttachment | null;
+	/** Plugin prompt attachment snapshot captured when the user submitted the message. */
+	promptAttachment?: RegisteredPromptAttachment | null;
 	selectedModel: string | null;
 	/** Image support of `selectedModel`, captured with it so a later model switch cannot change the payload. */
 	modelSupportsImages?: boolean;

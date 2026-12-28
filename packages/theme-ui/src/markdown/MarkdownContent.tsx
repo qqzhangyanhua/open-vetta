@@ -1,7 +1,8 @@
 import { MarkdownHostProvider } from "./host";
 import type { MarkdownHost } from "./host";
 import { MarkdownImage } from "./MarkdownImage";
-import { createContext, memo, useContext, useMemo, useRef } from "react";
+import { PreviewErrorBoundary } from "../file-preview/PreviewErrorBoundary";
+import { createContext, memo, useContext, useMemo, useRef, useState } from "react";
 import type { JSX } from "react";
 import ReactMarkdown from "react-markdown";
 import type { Components, Options } from "react-markdown";
@@ -20,6 +21,7 @@ import {
 	MarkdownTableHeaderCell,
 	MarkdownTableRow,
 } from "../shared/MarkdownTable";
+import { getStreamingMotion, isStreamingMotionForced } from "../shared/streaming-motion";
 import { SkillTypeIcon } from "../skills/skill-icon";
 import { InlineTokenChip } from "./InlineTokenChip";
 import { FileLinkBadge } from "./FileLinkBadge";
@@ -45,10 +47,11 @@ import type { HastElement } from "./nodes";
 import { useMarkdownDefinition } from "./definition";
 import type { MarkdownDefinition } from "./definition";
 import { splitStableMarkdownBlocks } from "./stable-blocks";
+import { exceedsMarkdownParseBudget } from "./render-budget";
 
-/** 文件 / 链接 badge 的公共样式：半透明主题色底 + 主题色描边与文字。 */
+/** 文件 / 链接 badge 的公共样式：半透明主题色底与主题文字，不加边框。 */
 const LINK_BADGE_CLASS =
-	"inline-flex max-w-full items-center gap-1 rounded-md border border-primary/25 bg-primary/10 px-1.5 py-px align-middle text-[13px] font-medium text-primary no-underline transition-colors hover:bg-primary/20";
+	"inline-flex max-w-full items-center gap-1 rounded-md bg-primary/10 px-1.5 py-px align-middle text-[13px] font-medium text-primary no-underline transition-colors hover:bg-primary/20";
 
 const remarkPlugins = [remarkGfm, ...richRemarkPlugins];
 
@@ -100,7 +103,7 @@ interface MarkdownDocumentProps {
  * 一块已经冻结或仍在增长的 markdown。独立 memo：流式时只有 tail 的 `text` 变，
  * 已提交块不会跟着整篇重跑 remark；流式结束后分块结构保持不变，已提交块不会重挂。
  */
-const MarkdownDocument = memo(function MarkdownDocument({
+const MarkdownDocumentContent = memo(function MarkdownDocumentContent({
 	components,
 	definition,
 	inlineTokens,
@@ -155,6 +158,29 @@ const MarkdownDocument = memo(function MarkdownDocument({
 	);
 });
 
+/** 纯文本退路与正文同一排版：内容照旧可读、可复制，只是不再经过 markdown。 */
+const PLAIN_TEXT_CLASS = "my-1.5 whitespace-pre-wrap text-[14px] leading-[1.6] text-foreground";
+
+/**
+ * 解析或渲染失败只退回这一块的纯文本：没有这层边界，一条回复出错就会冒泡到路由，
+ * 整个会话页变空，且历史里存着这条回复，重开会话也打不开。文本一变就重试。
+ *
+ * 超出解析预算的正文直接按纯文本渲染：一次整篇解析会把主线程锁住，界面在消息
+ * 发出去之前就已经卡死，见 `render-budget.ts`。
+ */
+const MarkdownDocument = memo(function MarkdownDocument(props: MarkdownDocumentProps): JSX.Element {
+	const plain = useMemo(() => exceedsMarkdownParseBudget(props.text), [props.text]);
+	if (plain) return <p className={PLAIN_TEXT_CLASS}>{props.text}</p>;
+	return (
+		<PreviewErrorBoundary
+			resetKey={props.text}
+			fallback={<p className={PLAIN_TEXT_CLASS}>{props.text}</p>}
+		>
+			<MarkdownDocumentContent {...props} />
+		</PreviewErrorBoundary>
+	);
+});
+
 /**
  * Memo'd markdown renderer for chat text blocks. Host injects file/url handlers and theme.
  *
@@ -184,9 +210,11 @@ export const MarkdownContent = memo(function MarkdownContent({
 	const frozenBlocksRef = useRef(false);
 	if (isStreamingTail && !inlineTokens) frozenBlocksRef.current = true;
 	const splitDocuments = frozenBlocksRef.current && !inlineTokens;
+	// 分块方式在实例存活期间不能变，否则已上屏的块会合并重挂；A/B 切换对新消息生效，掉帧降级不影响它。
+	const [splitOptions] = useState(() => ({ paragraphs: !(isStreamingMotionForced() && getStreamingMotion() === "classic") }));
 	const candidateSplit = useMemo(
-		() => splitDocuments ? splitStableMarkdownBlocks(displayText) : null,
-		[displayText, splitDocuments],
+		() => splitDocuments ? splitStableMarkdownBlocks(displayText, splitOptions) : null,
+		[displayText, splitDocuments, splitOptions],
 	);
 	// Keep small replies responsive; bound full parsing of long tails without splitting
 	// paragraphs/lists/reference definitions into semantically different documents.
@@ -327,7 +355,7 @@ export const MarkdownContent = memo(function MarkdownContent({
 				return typeof source === "string" ? <SvgPreview source={source} label={rich.svg} failed={rich.failed} live /> : null;
 			},
 			em: ({ children }) => <em className="italic">{children}</em>,
-			// 行内 token：与输入框里的胶囊同款（半透明主题色底 + 描边，align-middle 对齐正文）。
+			// 行内 token：与输入框里的胶囊同款（半透明主题色底，align-middle 对齐正文）。
 			[INLINE_TOKEN_TAG]: ({ node }: { node?: HastElement }) => {
 				const properties = node?.properties ?? {};
 				const kind = String(properties["data-token-kind"] ?? "");
@@ -405,37 +433,39 @@ export const MarkdownContent = memo(function MarkdownContent({
 	// 切块一旦启用就保持到实例卸载：流式结束时若把已冻结块并回单一文档，已上屏的节点会整段重挂。
 	// 稳定块只按已闭合的顶层围栏切分，分块与整篇渲染结果一致，因此结束后不需要再合并。
 	const split = useMemo(
-		() => renderText === displayText ? candidateSplit : splitDocuments ? splitStableMarkdownBlocks(renderText) : null,
-		[renderText, displayText, candidateSplit, splitDocuments],
+		() => renderText === displayText ? candidateSplit : splitDocuments ? splitStableMarkdownBlocks(renderText, splitOptions) : null,
+		[renderText, displayText, candidateSplit, splitDocuments, splitOptions],
 	);
 	const committed = split?.committed ?? [];
 	const tail = split ? split.tail : renderText;
-	const showTail = !split || tail.length > 0 || committed.length === 0;
+	const documents = tail.length > 0 || committed.length === 0 ? [...committed, tail] : committed;
+	// 长尾块降频解析时不淡入：放出记录每次都变，会绕过降频逐次重解析。
+	const activeReveals = renderInterval === 0 ? reveals : [];
+	let offset = 0;
 
 	return (
 		<MarkdownHostProvider host={host}><div className={cn("markdown-body break-words", className)}>
-			{committed.map((block, index) => (
-				<MarkdownDocument
-					key={`committed-${index}`}
-					components={components}
-					definition={definition}
-					live={false}
-					text={block}
-				/>
-			))}
-			{showTail ? (
-				<MarkdownDocument
-					key="tail"
-					components={components}
-					definition={definition}
-					inlineTokens={inlineTokens}
-					live={isStreamingTail}
-					text={tail}
-					// 长尾块降频解析时不淡入：放出记录每次都变，会绕过降频逐次重解析。
-					reveals={renderInterval === 0 ? reveals : undefined}
-					revealOffset={renderText.length - tail.length}
-				/>
-			) : null}
+			{documents.map((block, index) => {
+				const start = offset;
+				offset += block.length;
+				const end = offset;
+				const isTail = index === committed.length;
+				// 刚冻结的块里可能还有字没淡入完：只在重叠期间传，其余时候保持 undefined，memo 才挡得住重解析。
+				const fading = activeReveals.some((reveal) => reveal.end > start && reveal.start < end);
+				return (
+					<MarkdownDocument
+						// 按次序做 key：尾块冻结时沿用原实例，已上屏的节点不重挂。
+						key={index}
+						components={components}
+						definition={definition}
+						inlineTokens={isTail ? inlineTokens : undefined}
+						live={isTail && isStreamingTail}
+						text={block}
+						reveals={fading ? activeReveals : undefined}
+						revealOffset={start}
+					/>
+				);
+			})}
 		</div></MarkdownHostProvider>
 	);
 });

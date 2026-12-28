@@ -21,6 +21,7 @@ export interface RemoteCapabilities {
 	readonly input?: boolean;
 	readonly toolResult?: boolean;
 	readonly actions?: boolean;
+	readonly pluginViews?: boolean;
 }
 
 /**
@@ -97,7 +98,17 @@ export type RemoteRequestMethod =
 	| "file.read"
 	| "screen.subscribe"
 	| "tool.result"
-	| "action.run";
+	| "action.run"
+	| "plugin.views"
+	| "plugin.asset"
+	| "tool.call"
+	| "plugin.call"
+	| "session.swarm"
+	/** These four are sent only to a desktop that declares `swarmDetail` (ADR-0191). */
+	| "swarm.board"
+	| "swarm.earlier"
+	| "swarm.record"
+	| "swarm.action";
 
 export interface RemoteRequest {
 	readonly type: "request";
@@ -130,7 +141,11 @@ export type RemoteEventName =
 	/** Sent only to a phone subscribed to the screen, which declared `screen` in its hello (ADR-0140). */
 	| "screen.status"
 	/** Sent only to a phone that subscribed with `cursor: true` and draws the pointer itself. */
-	| "screen.cursor";
+	| "screen.cursor"
+	/** The plugin view list changed; sent only to a phone that has asked for `plugin.views`, so released apps never see it (ADR-0173). */
+	| "plugin.views"
+	/** Sent only to a phone that has asked `session.swarm`, so released apps never see it. */
+	| "session.swarm";
 
 export interface RemoteEvent {
 	readonly type: "event";
@@ -166,7 +181,7 @@ export interface RemoteError {
 		| "forbidden"
 		/** The file is larger than a phone may preview, or a tool result exceeds `REMOTE_MAX_TOOL_RESULT_CHARS`. */
 		| "too_large"
-		/** The file changed between two chunks of one `file.read`; read it again from the start. */
+		/** The file changed between two chunks of one `file.read`, or a `plugin.asset` revision is stale; start again. */
 		| "file_changed";
 	readonly message: string;
 	readonly retryable: boolean;
@@ -213,7 +228,8 @@ export interface RemoteTransport {
 
 export interface RemoteTransportHandlers {
 	onFrame(frame: RemoteFrame): void;
-	onClose(reason?: string): void;
+	/** `code` is the WebSocket close code where the transport has one. */
+	onClose(reason?: string, code?: number): void;
 }
 
 export interface RemoteIdentityKeyPair {
@@ -285,4 +301,6 @@ export type RemoteConnectionEvent =
 	| { readonly type: "remote-request"; readonly request: RemoteRequest }
 	| { readonly type: "remote-event"; readonly event: RemoteEvent }
 	| { readonly type: "peer-status"; readonly online: boolean }
+	/** The transport under this connection ended; `code` is its WebSocket close code, if any. */
+	| { readonly type: "transport-closed"; readonly reason?: string; readonly code?: number }
 	| { readonly type: "error"; readonly error: RemoteError };

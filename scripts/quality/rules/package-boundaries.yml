@@ -34,6 +34,7 @@ lists:
     - "packages/runtime-mcp/"
     - "packages/runtime-telemetry/"
     - "packages/runtime-desktop/"
+    - "packages/runtime-swarm/"
     - "packages/action-rpc/"
     - "packages/toolkit/"
     - "packages/theme-sdk/"
@@ -375,6 +376,7 @@ scan:
     - "packages/runtime-mcp"
     - "packages/runtime-telemetry"
     - "packages/runtime-desktop"
+    - "packages/runtime-swarm"
     - "packages/action-rpc"
     - "packages/toolkit"
     - "packages/theme-sdk"
@@ -449,7 +451,6 @@ rules:
     scope:
       prefixFrom: [pluginPrefixes]
       notPrefix:
-        - packages/plugins/presets/plugin-workbench/
         - packages/plugins/externals/security-probe/
       notSuffix: [".d.ts"]
     walk:
@@ -964,12 +965,26 @@ rules:
     fix: "Keep compaction policy off session implementations."
     scope:
       prefix: ["packages/coding-agent/src/compaction/"]
+      notPath: ["packages/coding-agent/src/compaction/compaction.ts"]
     imports:
       clauses:
         - whereAny:
             - includes: ["/core/", "/adapters/"]
             - prefix: ["@vetta/runtime-core", "@vetta/runtime-storage"]
               skipWhenPrefix: ["packages/coding-agent/src/compaction/runtime/"]
+          report: "Compaction policy must not depend on Session implementations; only compaction/runtime may consume Runtime Core contracts ({specifier})"
+  # Upstream v0.6.71 imports type ModelCallSideRequest from @vetta/runtime-core/kernel
+  # in compaction.ts to reuse prompt cache; keep blocking all other runtime-core/storage imports.
+  - name: compaction-policy-dependencies-kernel-type
+    fix: "Keep compaction policy off session implementations."
+    scope:
+      path: ["packages/coding-agent/src/compaction/compaction.ts"]
+    imports:
+      clauses:
+        - whereAny:
+            - includes: ["/core/", "/adapters/"]
+            - prefix: ["@vetta/runtime-core", "@vetta/runtime-storage"]
+              skipExact: ["@vetta/runtime-core/kernel"]
           report: "Compaction policy must not depend on Session implementations; only compaction/runtime may consume Runtime Core contracts ({specifier})"
   - name: legacy-compatibility-allowlists
     fix: "Keep legacy and external session imports inside the host allowlist."

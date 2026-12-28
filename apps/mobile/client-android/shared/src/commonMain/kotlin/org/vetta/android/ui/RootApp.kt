@@ -51,12 +51,12 @@ import org.vetta.android.app.AppContainer
 import org.vetta.android.domain.work.IncomingShare
 import org.vetta.android.domain.work.LaunchTarget
 import org.vetta.android.domain.work.MirrorState
+import org.vetta.android.domain.work.ProjectScope
 import org.vetta.android.domain.work.PromptDraft
 import org.vetta.android.resources.Res
 import org.vetta.android.resources.new_session_title
 import org.vetta.android.resources.share_skipped
 import org.vetta.android.resources.share_title
-import org.vetta.android.ui.board.TaskBoardSheet
 import org.vetta.android.ui.components.VettaInfoDialog
 import org.vetta.android.ui.design.VettaMotion
 import org.vetta.android.ui.home.HomeScreen
@@ -79,6 +79,7 @@ import org.vetta.android.ui.shell.LocalHomeBeside
 import org.vetta.android.ui.theme.VettaTheme
 import org.vetta.android.ui.theme.vettaExtra
 import org.vetta.android.ui.work.NewSessionScreen
+import org.vetta.android.ui.work.RemovedWorktreeScreen
 import org.vetta.android.ui.work.SessionScreen
 import org.vetta.android.ui.work.WorkViewModel
 
@@ -106,6 +107,12 @@ private class AppViewModelFactory(
         extras: CreationExtras,
     ): T = AppViewModel(container) as T
 }
+
+/**
+ * Remote Control is not mature enough to ship, so Home, Settings and the launcher shortcut do not
+ * offer it. To bring it back, also enable `remote_control` in androidApp's `shortcuts.xml`.
+ */
+private const val REMOTE_CONTROL_OFFERED = false
 
 @Composable
 fun RootApp(
@@ -177,10 +184,11 @@ fun RootApp(
         when (launchTarget) {
             null -> return@LaunchedEffect
             LaunchTarget.NewSession -> vm.startNewSession()
-            LaunchTarget.TaskBoard -> if (workState.paired) vm.openBoard() else vm.openPairing()
+            LaunchTarget.Sessions -> if (workState.paired) vm.showAllSessions() else vm.openPairing()
             // Without a paired computer there is no screen to show: pairing comes first.
             LaunchTarget.RemoteControl ->
                 when {
+                    !REMOTE_CONTROL_OFFERED -> Unit
                     viewerUrl != null -> vm.openRemote()
                     !workState.paired -> vm.openPairing()
                 }
@@ -247,17 +255,6 @@ fun RootApp(
                         onDismiss = { shareSkipped = 0 },
                     )
                 }
-                if (state.showBoard) {
-                    TaskBoardSheet(
-                        state = workState,
-                        actions = work,
-                        onOpenSession = vm::show,
-                        onNewSession = vm::startNewSession,
-                        onShowAllSessions = vm::showAllSessions,
-                        onRefresh = work::refresh,
-                        onDismiss = vm::closeBoard,
-                    )
-                }
                 if (state.showPairing) {
                     PairingSheet(
                         phase = workState.pairing,
@@ -296,44 +293,47 @@ private fun SlotContent(slot: Slot, workState: MirrorState, vm: AppViewModel, wo
                         state = workState,
                         draft = drafts[WorkViewModel.NEW_SESSION_DRAFT] ?: PromptDraft(),
                         onDraftChange = { work.setDraft(WorkViewModel.NEW_SESSION_DRAFT, it) },
-                        initialProjectCwd = slot.projectCwd,
+                        initialTarget = slot.target,
                         restored = restored,
                         onPrepare = work::prepareNewSession,
                         onStart = { start ->
                             var started = ""
-                            work.startSession(start) { vm.returnToNewSession(started, start.projectCwd) }?.let { id ->
+                            work.startSession(start) { vm.returnToNewSession(started, start.target) }?.let { id ->
                                 started = id
                                 vm.show(id)
                             }
                         },
                         onOpenHome = vm::openDrawer,
                         onClearError = work::clearError,
-                        onOpenBoard = vm::openBoard,
-                        onOpenSession = vm::show,
                         onReconnect = work::reconnect,
                         onPair = vm::openPairing,
                         onRefreshProjects = work::refreshProjects,
                         onLoadSkills = work::loadSkills,
                     )
                 }
+            // Every way into a chat comes through here; one whose worktree was deleted cannot open.
             is Slot.Session ->
-                SessionScreen(
-                    sessionId = slot.sessionId,
-                    state = workState,
-                    draft = drafts[slot.sessionId] ?: PromptDraft(),
-                    actions = work,
-                    onOpenHome = vm::openDrawer,
-                    onPair = vm::openPairing,
-                    headerActions = {
-                        // New Session in the chat's own project.
-                        val id = workState.resolve(slot.sessionId)
-                        IconButton(
-                            onClick = { vm.startNewSession(workState.session(id)?.projectCwd?.takeIf { it != workState.conversationCwd }) },
-                            enabled = !workState.isStarting(slot.sessionId),
-                            modifier = Modifier.testTag("chat.newSession"),
-                        ) { Icon(Icons.Outlined.EditNote, contentDescription = stringResource(Res.string.new_session_title)) }
-                    },
-                )
+                if (workState.worktreeRemoved(slot.sessionId)) {
+                    RemovedWorktreeScreen(slot.sessionId, workState, work, onOpenHome = vm::openDrawer)
+                } else {
+                    SessionScreen(
+                        sessionId = slot.sessionId,
+                        state = workState,
+                        draft = drafts[slot.sessionId] ?: PromptDraft(),
+                        actions = work,
+                        onOpenHome = vm::openDrawer,
+                        onPair = vm::openPairing,
+                        headerActions = {
+                            // New Session in the chat's own project.
+                            val id = workState.resolve(slot.sessionId)
+                            IconButton(
+                                onClick = { vm.startNewSession(workState.newSessionTarget(workState.session(id))) },
+                                enabled = !workState.isStarting(slot.sessionId),
+                                modifier = Modifier.testTag("chat.newSession"),
+                            ) { Icon(Icons.Outlined.EditNote, contentDescription = stringResource(Res.string.new_session_title)) }
+                        },
+                    )
+                }
         }
     }
 }
@@ -341,7 +341,9 @@ private fun SlotContent(slot: Slot, workState: MirrorState, vm: AppViewModel, wo
 /** Home and the pages pushed over it, sliding in from the right as a navigation stack does. */
 @Composable
 private fun HomeStack(state: AppUiState, workState: MirrorState, vm: AppViewModel, work: WorkViewModel, viewerUrl: String?) {
-    val filter by work.filter.collectAsState()
+    val chosenFilter by work.filter.collectAsState()
+    // A workspace the desktop no longer has falls back to the main one.
+    val filter = remember(chosenFilter, workState.spaces) { chosenFilter.withScope(workState.workspaces.normalize(chosenFilter.scope)) }
     AnimatedContent(
         targetState = state.homePath,
         contentKey = { path -> path.size to path.lastOrNull() },
@@ -369,10 +371,9 @@ private fun HomeStack(state: AppUiState, workState: MirrorState, vm: AppViewMode
                             // Filtered to a project: a new session starts there, and the entry says so.
                             projectName = filter.projectCwd?.let(workState::projectName),
                             computerName = connectComputerDetail(workState.paired, workState.desktop?.desktopName),
-                            onNewSession = { vm.startNewSession(filter.projectCwd) },
-                            onOpenBoard = vm::openBoard,
+                            onNewSession = { vm.startNewSession(workState.workspaces.startTarget(filter.scope)) },
                             onConnect = vm::openPairing,
-                            onRemote = viewerUrl?.let { vm::openRemote },
+                            onRemote = viewerUrl?.takeIf { REMOTE_CONTROL_OFFERED }?.let { vm::openRemote },
                         ),
                     onClose = vm::closeDrawer,
                     onOpenSession = vm::show,
@@ -391,7 +392,7 @@ private fun HomeStack(state: AppUiState, workState: MirrorState, vm: AppViewMode
                     actions = work,
                     onBack = vm::pop,
                     onOpenSession = vm::show,
-                    onNewSession = { vm.startNewSession(page.cwd) },
+                    onNewSession = { vm.startNewSession(ProjectScope.Project(page.cwd)) },
                     onRefresh = work::refresh,
                 )
             HomePage.Settings ->
@@ -405,7 +406,7 @@ private fun HomeStack(state: AppUiState, workState: MirrorState, vm: AppViewMode
                     onBack = vm::pop,
                     backgroundLink = state.backgroundLink,
                     onBackgroundLink = vm::setBackgroundLink,
-                    onOpenRemote = viewerUrl?.let { vm::openRemote },
+                    onOpenRemote = viewerUrl?.takeIf { REMOTE_CONTROL_OFFERED }?.let { vm::openRemote },
                     onOpenNotifications = { vm.push(HomePage.Notifications) },
                 )
             HomePage.Notifications ->

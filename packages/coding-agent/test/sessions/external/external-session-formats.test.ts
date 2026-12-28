@@ -185,13 +185,13 @@ describe("external session formats", () => {
 		expect(await catalog.listSessions(cursorRoot)).toEqual([]);
 	});
 
-	it("projects cursor-agent user and assistant text from store.db JSON blobs", () => {
+	it("projects cursor-agent user and assistant text from store.db JSON blobs", async () => {
 		const root = createRoot();
 		const path = writeCursorSession(join(root, "cursor"));
 		const reader = createCodingAgentExternalSessionFileHistoryReader(
 			createTestHost([{ tool: CURSOR_AGENT_TOOL_ID, path: join(root, "cursor") }]),
 		);
-		const { history } = reader.read(path);
+		const { history } = await reader.read(path);
 		expect(history).toEqual(
 			expect.arrayContaining([
 				expect.objectContaining({
@@ -209,13 +209,13 @@ describe("external session formats", () => {
 		);
 	});
 
-	it("projects Claude Code user text, omitted thinking, and folded tools", () => {
+	it("projects Claude Code user text, omitted thinking, and folded tools", async () => {
 		const root = createRoot();
 		const path = writeClaudeSession(join(root, "claude"));
 		const reader = createCodingAgentExternalSessionFileHistoryReader(
 			createTestHost([{ tool: CLAUDE_CODE_TOOL_ID, path: join(root, "claude") }]),
 		);
-		const { history } = reader.read(path);
+		const { history } = await reader.read(path);
 		expect(history[0]).toMatchObject({
 			type: "custom_marker",
 			customType: EXTERNAL_ORIGIN_MARKER_TYPE,
@@ -285,7 +285,7 @@ describe("external session formats", () => {
 		const catalog = createCodingAgentExternalSessionCatalog(host, { now: () => NOW });
 		const reader = createCodingAgentExternalSessionFileHistoryReader(host);
 		expect(await catalog.ownsSession(sessionPath)).toBe(false);
-		expect(reader.canRead(sessionPath)).toBe(false);
+		expect(await reader.canRead(sessionPath)).toBe(false);
 
 		const historical = createCodingAgentHistoricalSessionCatalog(
 			createNodeLegacySessionHost({ defaultCwd: projectCwd, sessionsDirectory: projectSessions }),

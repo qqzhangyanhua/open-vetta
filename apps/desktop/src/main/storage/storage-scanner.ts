@@ -16,6 +16,7 @@ import {
 	DEPENDENCY_LOCKFILES,
 	hasSensitiveName,
 	STORAGE_STAGING_DIR,
+	WORKTREE_TRASH_MARK,
 } from "./storage-rules.js";
 
 /**
@@ -45,7 +46,7 @@ const TOP_LEVEL_GROUPS: Record<string, StorageGroupId> = {
 	workspace: "projects",
 	knowledges: "knowledge",
 	agent: "history",
-	"agent-teams": "history",
+	archive: "history",
 	"plugin-data": "plugins",
 	"plugin-services": "plugins",
 	"plugin-images": "plugins",
@@ -56,6 +57,8 @@ const TOP_LEVEL_GROUPS: Record<string, StorageGroupId> = {
 	"desktop-app": "app",
 	cache: "app",
 	"image-cache": "app",
+	"turn-snapshots": "plugins",
+	worktrees: "worktrees",
 };
 
 interface OwnerWalk {
@@ -269,6 +272,56 @@ export function scanStorage(input: StorageScanInput): StorageScan {
 		});
 	}
 
+	/** 每个非 Git 项目一个影子仓库；删掉只丢上一轮的撤回能力，下一轮重新建立。 */
+	function scanTurnSnapshots(): void {
+		const root = "turn-snapshots";
+		for (const entry of entriesOf(abs(root))) {
+			if (!entry.isDirectory()) continue;
+			const path = `${root}/${entry.name}`;
+			const bytes = measure(path);
+			if (bytes === 0) continue;
+			addCandidate(candidates, {
+				kind: "turn-snapshot",
+				group: "plugins",
+				path,
+				bytes,
+				lastActiveAt: statOf(abs(path))?.mtimeMs ?? null,
+				tier: "manual",
+				disposal: "delete",
+				restoreCommand: null,
+				evidence: ["recreated on the next turn; the last turn of that folder can no longer be reverted"],
+			});
+		}
+	}
+
+	/**
+	 * `worktrees/<仓库>/<worktree>` 每个一项。这里只看文件系统；是否已经收尾、Git 还认不认，
+	 * 由主进程按 Git 核对后再定（`StorageService`），所以先一律记为 review。
+	 */
+	function scanWorktrees(): void {
+		const root = "worktrees";
+		for (const repo of entriesOf(abs(root))) {
+			if (!repo.isDirectory()) continue;
+			for (const entry of entriesOf(abs(`${root}/${repo.name}`))) {
+				if (!entry.isDirectory()) continue;
+				const path = `${root}/${repo.name}/${entry.name}`;
+				const leftover = entry.name.startsWith(".") && entry.name.includes(WORKTREE_TRASH_MARK);
+				addCandidate(candidates, {
+					kind: leftover ? "worktree-leftover" : "worktree",
+					group: "worktrees",
+					path,
+					...(leftover ? {} : { owner: path }),
+					bytes: measure(path),
+					lastActiveAt: statOf(abs(path))?.mtimeMs ?? null,
+					tier: leftover ? "manual" : "review",
+					disposal: "delete",
+					restoreCommand: null,
+					evidence: leftover ? ["left behind by a removal that did not finish"] : [],
+				});
+			}
+		}
+	}
+
 	function scanNpxPackages(): void {
 		const root = "runtimes/.npm-cache/_npx";
 		for (const entry of entriesOf(abs(root))) {
@@ -326,6 +379,8 @@ export function scanStorage(input: StorageScanInput): StorageScan {
 		scanCacheDir(`${input.appDataDir}/Code Cache`, "app-cache", "app");
 	}
 	scanNpxPackages();
+	scanTurnSnapshots();
+	scanWorktrees();
 
 	for (const candidate of candidates) {
 		if (candidate.tier !== "manual") continue;

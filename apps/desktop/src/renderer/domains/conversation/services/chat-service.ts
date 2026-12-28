@@ -1,7 +1,10 @@
 import {
 	type ConversationAgentMessageViewModel,
+	type ConversationWakeReason,
 	createConversationAgentMessage,
 	createConversationUserMessage,
+	readConversationWakeReason,
+	withRequestedAt,
 } from "@shared/conversation";
 import { isAttachmentPath, isImagePath } from "@shared/lib/input-tokens";
 import { pathBasename } from "@shared/lib/utils";
@@ -23,6 +26,8 @@ import type { HistoryEntry, PromptAttachmentRef, PromptResourceRef } from "@vett
 import { readMcpAppAttachment, selectMcpMediaCandidates } from "@vetta/runtime-mcp/browser";
 import type { CardDescriptor } from "@vetta-org/plugin-sdk";
 import { BROWSER_CAPTURE_CONTEXT, parseBrowserCaptureContext } from "../../../../shared/browser-capture";
+import { parseCodemodeDetails } from "../../../shared/conversation/codemode-details";
+import { parseToolSearchDetails } from "../../../shared/conversation/tool-search-details";
 import { OMITTED_REASONING_MARKER_TYPE } from "../external-history-display";
 import { classifyChatError } from "./classifyChatError";
 import { conversationAssistantMessageId } from "./conversation-message-identity";
@@ -190,10 +195,12 @@ export function extractToolImagePreviews(result: unknown, details: unknown): Too
 	const resultRecord = asRecord(result);
 	const content = Array.isArray(resultRecord?.content) ? resultRecord.content : Array.isArray(result) ? result : [];
 	const images = selectMcpMediaCandidates(
-		content.filter((part): part is { type: "image"; data: string; mimeType: string } => {
-			const record = asRecord(part);
-			return record?.type === "image" && typeof record.data === "string" && typeof record.mimeType === "string";
-		}),
+		content.filter(
+			(part): part is { type: "image"; data: string; mimeType: string; url?: string; sizeBytes?: number } => {
+				const record = asRecord(part);
+				return record?.type === "image" && typeof record.data === "string" && typeof record.mimeType === "string";
+			},
+		),
 	);
 
 	const detailsRecord = asRecord(details) ?? asRecord(resultRecord?.details);
@@ -201,12 +208,16 @@ export function extractToolImagePreviews(result: unknown, details: unknown): Too
 	return images.map((image) => ({
 		data: image.data,
 		mimeType: image.mimeType,
+		url: typeof image.url === "string" ? image.url : undefined,
 		originalPath: typeof imageDetails?.originalPath === "string" ? imageDetails.originalPath : undefined,
 		originalMimeType: typeof imageDetails?.originalMimeType === "string" ? imageDetails.originalMimeType : undefined,
 		originalSizeBytes: asFiniteNumber(imageDetails?.originalSizeBytes),
 		originalWidth: asFiniteNumber(imageDetails?.originalWidth),
 		originalHeight: asFiniteNumber(imageDetails?.originalHeight),
-		processedSizeBytes: asFiniteNumber(imageDetails?.processedSizeBytes) ?? base64SizeBytes(image.data),
+		processedSizeBytes:
+			asFiniteNumber(imageDetails?.processedSizeBytes) ??
+			asFiniteNumber(image.sizeBytes) ??
+			base64SizeBytes(image.data),
 		processedWidth: asFiniteNumber(imageDetails?.processedWidth),
 		processedHeight: asFiniteNumber(imageDetails?.processedHeight),
 		wasResized: typeof imageDetails?.wasResized === "boolean" ? imageDetails.wasResized : undefined,
@@ -247,12 +258,16 @@ export function extractToolUiDetails(result: unknown, details: unknown): ToolCal
 	const askUserQuestion = extractAskUserQuestion(detailsRecord);
 	const knowledge = extractKnowledge(detailsRecord);
 	const planReview = extractPlanReview(detailsRecord);
+	const toolSearch = parseToolSearchDetails(detailsRecord);
+	const codemode = parseCodemodeDetails(detailsRecord);
 	if (
 		diff === undefined &&
 		firstChangedLine === undefined &&
 		askUserQuestion === undefined &&
 		knowledge === undefined &&
-		planReview === undefined
+		planReview === undefined &&
+		toolSearch === undefined &&
+		codemode === undefined
 	)
 		return undefined;
 
@@ -262,6 +277,8 @@ export function extractToolUiDetails(result: unknown, details: unknown): ToolCal
 		...(askUserQuestion !== undefined ? { askUserQuestion } : {}),
 		...(planReview !== undefined ? { planReview } : {}),
 		...(knowledge !== undefined ? { knowledge } : {}),
+		...(toolSearch !== undefined ? { toolSearch } : {}),
+		...(codemode !== undefined ? { codemode } : {}),
 	};
 }
 
@@ -418,6 +435,7 @@ function pushHistoryError(
 		if (existing?.type === "error") {
 			existing.text = errorMessage;
 			if (details) existing.details = { ...existing.details, ...details };
+			existing.kind = classifyChatError(errorMessage, existing.details);
 			return;
 		}
 		// The durable assistant error message is projected before turn.failed and
@@ -428,10 +446,11 @@ function pushHistoryError(
 		if (pending?.type === "error" && pending.turnId === undefined && pending.text === errorMessage) {
 			pending.turnId = turnId;
 			if (details) pending.details = { ...pending.details, ...details };
+			pending.kind = classifyChatError(errorMessage, pending.details);
 			return;
 		}
 	}
-	const kind = classifyChatError(errorMessage);
+	const kind = classifyChatError(errorMessage, details);
 	const last = blocks.at(-1);
 	if (last?.type === "error" && last.kind === kind) {
 		last.repeated = (last.repeated ?? 1) + 1;
@@ -469,6 +488,9 @@ function createDeferredHistoryErrors() {
 		},
 		recover(): void {
 			pending = [];
+		},
+		pending(): readonly DeferredHistoryError[] {
+			return pending;
 		},
 		flush(): void {
 			for (const { target, message, details } of pending) {
@@ -542,10 +564,13 @@ export function historyToChat(
 			const target = currentAssistant();
 			if (target.timestamp === undefined) target.timestamp = m.timestamp;
 			if (m.usage) target.usages = [...(target.usages ?? []), m.usage];
-			const blocks = messageToBlocks(m.content, m.stopReason === "aborted" ? "cancelled" : "success", {
-				id: target.id,
-				startIndex: target.blocks!.length,
-			});
+			const blocks = withRequestedAt(
+				messageToBlocks(m.content, m.stopReason === "aborted" ? "cancelled" : "success", {
+					id: target.id,
+					startIndex: target.blocks!.length,
+				}),
+				m.timestamp,
+			);
 			for (const b of blocks) {
 				if (b.type === "tool_call") toolCallIndex.set(b.toolCallId, b);
 			}
@@ -573,6 +598,7 @@ export function historyToChat(
 				block.cards = extractToolCards(m.content, m.details);
 				block.isError = m.isError === true;
 				block.status = m.isError ? "error" : "success";
+				block.endedAt = m.timestamp;
 			}
 		}
 	}
@@ -584,7 +610,23 @@ export function historyToChat(
  * Convert full history entries (including compaction boundaries) into ChatMessages.
  * Unlike historyToChat, this preserves the complete conversation across compactions.
  */
-export function fullHistoryToChat(entries: HistoryEntry[]): ChatConversationItem[] {
+export function fullHistoryToChat(entries: readonly HistoryEntry[]): ChatConversationItem[] {
+	const fold = createHistoryChatFold();
+	for (const entry of entries) fold.push(entry);
+	return fold.view();
+}
+
+/**
+ * {@link fullHistoryToChat} 的逐条版本：按顺序推入条目，随时取当前的对话视图，取完还能接着推。
+ * 视图里的条目就是折叠内部的对象，之后推入的条目会原地改写其中的回复（工具结果回填、计时补写）；
+ * 需要稳定快照时用 `createHistoryChatProjector`。
+ */
+export interface HistoryChatFold {
+	push(entry: HistoryEntry): void;
+	view(): ChatConversationItem[];
+}
+
+export function createHistoryChatFold(): HistoryChatFold {
 	const messages: ChatConversationItem[] = [];
 	const toolCallIndex = new Map<string, ToolCallBlock>();
 	const historyErrors = createDeferredHistoryErrors();
@@ -593,7 +635,36 @@ export function fullHistoryToChat(entries: HistoryEntry[]): ChatConversationItem
 	/** Automatic compaction recorded before its Turn's reply exists (Turn start), keyed by Turn. */
 	const pendingCompactions = new Map<string, CompactionBlock[]>();
 
+	/**
+	 * An automatic retry runs a failed Turn again as a new Turn, and every failed attempt
+	 * is persisted. A reply that directly follows a Turn's failure is that Turn's retry: it
+	 * continues the failed reply, and the failures it supersedes become its retry count.
+	 */
+	let failedTurnId: string | undefined;
+	const retriedReplies = new Map<string, { readonly attempts: number; readonly startedAt?: number }>();
+
+	function continueRetriedReply(reply: ConversationAgentMessageViewModel, turnId: string): void {
+		const previous = retriedReplies.get(reply.id);
+		retriedReplies.delete(reply.id);
+		reply.blocks = reply.blocks.filter((block) => block.type !== "error");
+		reply.text = reply.blocks.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n");
+		reply.id = conversationAssistantMessageId(turnId, turnSegments.get(turnId) ?? 0);
+		reply.turnId = turnId;
+		retriedReplies.set(reply.id, {
+			attempts: (previous?.attempts ?? 0) + 1,
+			startedAt: previous?.startedAt ?? reply.startedAt,
+		});
+	}
+
+	/**
+	 * Context shown to the user that was committed since the last message. It started the
+	 * Turn of the next reply when that reply is new; a running reply only took it in.
+	 */
+	let pendingWakeReasons: ConversationWakeReason[] = [];
+
 	function currentAssistant(turnId?: string): ConversationAgentMessageViewModel {
+		const wakeReasons = pendingWakeReasons;
+		pendingWakeReasons = [];
 		const last = messages.at(-1);
 		const stableId = turnId ? conversationAssistantMessageId(turnId, turnSegments.get(turnId) ?? 0) : undefined;
 		if (last?.kind === "agent" && (!stableId || last.id === stableId)) return last;
@@ -604,6 +675,7 @@ export function fullHistoryToChat(entries: HistoryEntry[]): ChatConversationItem
 			...(turnId ? { turnId } : {}),
 			text: "",
 			blocks: pending ?? [],
+			...(wakeReasons.length > 0 ? { wakeReasons } : {}),
 		});
 		messages.push(msg);
 		return msg;
@@ -631,7 +703,9 @@ export function fullHistoryToChat(entries: HistoryEntry[]): ChatConversationItem
 	let pendingAttachments: PromptAttachmentRef[] | undefined;
 	let pendingCaptures: ReturnType<typeof parseBrowserCaptureContext> = null;
 
-	for (const entry of entries) {
+	function push(entry: HistoryEntry): void {
+		const retriedTurnId = failedTurnId;
+		if (entry.type !== "assistant_turn_timing") failedTurnId = undefined;
 		if (entry.type === "compaction" && entry.turnId) {
 			// Automatic compaction is a step of the reply whose Turn triggered it.
 			const block: CompactionBlock = {
@@ -648,7 +722,7 @@ export function fullHistoryToChat(entries: HistoryEntry[]): ChatConversationItem
 				// Compaction at Turn start precedes the Turn's user message; the reply opens with it.
 				pendingCompactions.set(entry.turnId, [...(pendingCompactions.get(entry.turnId) ?? []), block]);
 			}
-			continue;
+			return;
 		}
 
 		if (entry.type === "compaction") {
@@ -663,7 +737,7 @@ export function fullHistoryToChat(entries: HistoryEntry[]): ChatConversationItem
 				event: { kind: "compaction", summary: entry.summary },
 				timestamp: new Date(entry.timestamp).getTime(),
 			});
-			continue;
+			return;
 		}
 
 		if (entry.type === "custom_marker" && entry.customType === OMITTED_REASONING_MARKER_TYPE) {
@@ -681,7 +755,7 @@ export function fullHistoryToChat(entries: HistoryEntry[]): ChatConversationItem
 					event: { kind: "omitted_reasoning", count },
 				});
 			}
-			continue;
+			return;
 		}
 		if (entry.type === "custom_marker" && entry.customType === "settings_assist_instruction") {
 			const details = entry.details;
@@ -690,22 +764,26 @@ export function fullHistoryToChat(entries: HistoryEntry[]): ChatConversationItem
 					? details.tabId
 					: undefined;
 			pendingSettingsAssistTabId = typeof tabId === "string" ? tabId.trim() || "unknown" : "unknown";
-			continue;
+			return;
 		}
 		if (entry.type === "custom_marker" && entry.customType === BROWSER_CAPTURE_CONTEXT) {
 			pendingCaptures = parseBrowserCaptureContext(entry.details);
-			continue;
+			return;
 		}
-		if (entry.type === "custom_marker") continue;
+		if (entry.type === "custom_marker") {
+			if (entry.displayText)
+				pendingWakeReasons.push(readConversationWakeReason(entry.customType, entry.displayText));
+			return;
+		}
 
 		if (entry.type === "prompt_ref_marker") {
 			pendingPromptRef = entry.promptRef;
-			continue;
+			return;
 		}
 
 		if (entry.type === "prompt_attachments_marker") {
 			pendingAttachments = entry.attachments;
-			continue;
+			return;
 		}
 
 		if (entry.type === "external_invocation") {
@@ -724,7 +802,7 @@ export function fullHistoryToChat(entries: HistoryEntry[]): ChatConversationItem
 					interruptReason: entry.interruptReason,
 				},
 			});
-			continue;
+			return;
 		}
 
 		if (entry.type === "assistant_turn_timing") {
@@ -733,11 +811,13 @@ export function fullHistoryToChat(entries: HistoryEntry[]): ChatConversationItem
 			for (let i = messages.length - 1; i >= 0; i--) {
 				const message = messages[i];
 				if (!patchedAssistant && message.kind === "agent") {
+					// A retried reply spans every attempt, as it did live.
+					const firstStartedAt = retriedReplies.get(message.id)?.startedAt;
 					messages[i] = {
 						...message,
-						startedAt,
+						startedAt: firstStartedAt ?? startedAt,
 						endedAt,
-						durationSeconds: durationMs / 1000,
+						durationSeconds: firstStartedAt === undefined ? durationMs / 1000 : (endedAt - firstStartedAt) / 1000,
 					};
 					patchedAssistant = true;
 					continue;
@@ -748,7 +828,7 @@ export function fullHistoryToChat(entries: HistoryEntry[]): ChatConversationItem
 					break;
 				}
 			}
-			continue;
+			return;
 		}
 
 		if (entry.type === "tool_timing") {
@@ -760,7 +840,7 @@ export function fullHistoryToChat(entries: HistoryEntry[]): ChatConversationItem
 				block.durationMs = entry.durationMs;
 				block.phases = entry.phases.map((p) => ({ label: p.label, atMs: p.atMs }));
 			}
-			continue;
+			return;
 		}
 
 		if (entry.type === "error") {
@@ -780,7 +860,13 @@ export function fullHistoryToChat(entries: HistoryEntry[]): ChatConversationItem
 			);
 			if (!target.text) target.text = entry.message;
 			if (target.timestamp === undefined) target.timestamp = new Date(entry.timestamp).getTime();
-			continue;
+			if (entry.turnId && target.turnId === entry.turnId) {
+				failedTurnId = entry.turnId;
+				const attempts = retriedReplies.get(target.id)?.attempts;
+				const failure = target.blocks.find((block) => block.type === "error" && block.turnId === entry.turnId);
+				if (attempts !== undefined && failure?.type === "error") failure.attempts = attempts;
+			}
+			return;
 		}
 
 		const m = entry.message as {
@@ -800,6 +886,7 @@ export function fullHistoryToChat(entries: HistoryEntry[]): ChatConversationItem
 
 		if (m.role === "user") {
 			historyErrors.flush();
+			pendingWakeReasons = [];
 			if (entry.type === "message" && entry.turnId) {
 				turnSegments.set(entry.turnId, (turnSegments.get(entry.turnId) ?? 0) + 1);
 			}
@@ -846,6 +933,10 @@ export function fullHistoryToChat(entries: HistoryEntry[]): ChatConversationItem
 			pendingCaptures = null;
 			const entryId = entry.type === "message" ? entry.entryId : undefined;
 			const turnId = entry.type === "message" ? entry.turnId : undefined;
+			const failedReply = messages.at(-1);
+			if (retriedTurnId && turnId && turnId !== retriedTurnId && failedReply?.kind === "agent") {
+				continueRetriedReply(failedReply, turnId);
+			}
 			const target = currentAssistant(turnId);
 			if (m.usage) target.usages = [...(target.usages ?? []), m.usage];
 			if (target.timestamp === undefined && m.timestamp !== undefined) target.timestamp = m.timestamp;
@@ -854,10 +945,13 @@ export function fullHistoryToChat(entries: HistoryEntry[]): ChatConversationItem
 				target.entryId = entryId;
 				if (!turnId) target.id = entryId;
 			}
-			const blocks = messageToBlocks(m.content, m.stopReason === "aborted" ? "cancelled" : "success", {
-				id: target.id,
-				startIndex: target.blocks!.length,
-			});
+			const blocks = withRequestedAt(
+				messageToBlocks(m.content, m.stopReason === "aborted" ? "cancelled" : "success", {
+					id: target.id,
+					startIndex: target.blocks!.length,
+				}),
+				m.timestamp,
+			);
 			for (const b of blocks) {
 				if (b.type === "tool_call") toolCallIndex.set(b.toolCallId, b);
 			}
@@ -894,13 +988,55 @@ export function fullHistoryToChat(entries: HistoryEntry[]): ChatConversationItem
 				block.cards = extractToolCards(m.content, m.details);
 				block.isError = m.isError === true;
 				block.status = m.isError ? "error" : "success";
+				block.endedAt = m.timestamp;
 			}
 		}
 	}
-	historyErrors.flush();
-	// The running Turn may not have produced a reply yet; it opens with the compaction step.
-	for (const turnId of pendingCompactions.keys()) currentAssistant(turnId);
-	return messages;
+
+	/**
+	 * 历史结尾的收尾（落下仍未恢复的错误、给还没有回复的压缩补一条回复）做在副本上，
+	 * 折叠状态原样保留，之后推入的条目接着按没有结尾处理。
+	 */
+	function view(): ChatConversationItem[] {
+		const items = messages.slice();
+		// 计时补写会把回复换成浅拷贝，暂存的错误仍指向旧对象，两者共用同一个 blocks 数组；
+		// 按 blocks 找到当前展示的那条回复，在它的副本上落错误卡。
+		const copies = new Map<ContentBlock[], ConversationAgentMessageViewModel>();
+		for (const { target, message, details } of historyErrors.pending()) {
+			let copy = copies.get(target.blocks);
+			if (!copy) {
+				const index = items.findIndex((item) => item.kind === "agent" && item.blocks === target.blocks);
+				const shown = items[index];
+				if (shown?.kind !== "agent") continue;
+				copy = { ...shown, blocks: shown.blocks.map((block) => ({ ...block })) };
+				items[index] = copy;
+				copies.set(target.blocks, copy);
+			}
+			pushHistoryError(target.id, copy.blocks, message, undefined, details);
+			if (messages.includes(target) && !copy.text) copy.text = message;
+		}
+		// The running Turn may not have produced a reply yet; it opens with the compaction step.
+		let wakeReasons = pendingWakeReasons;
+		for (const [turnId, blocks] of pendingCompactions) {
+			const reasons = wakeReasons;
+			wakeReasons = [];
+			const last = items.at(-1);
+			const id = conversationAssistantMessageId(turnId, turnSegments.get(turnId) ?? 0);
+			if (last?.kind === "agent" && last.id === id) continue;
+			items.push(
+				createConversationAgentMessage({
+					id,
+					turnId,
+					text: "",
+					blocks: [...blocks],
+					...(reasons.length > 0 ? { wakeReasons: reasons } : {}),
+				}),
+			);
+		}
+		return items;
+	}
+
+	return { push, view };
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -938,6 +1074,18 @@ export function bumpOpenSessionToken(): number {
 }
 export function getOpenSessionToken(): number {
 	return openSessionToken;
+}
+
+/**
+ * 离开会话视图（例如进入新会话页）时释放当前会话的事件流：拆掉旧订阅、
+ * 释放消息流归属，并作废尚未完成的 openSession。否则旧会话之后到达的事件
+ * 或迟到的水合结果会把旧会话的上下文用量等状态写回新页面。
+ */
+export function releaseActiveSessionStream(): void {
+	currentUnsubscribe?.();
+	setCurrentUnsubscribe(null);
+	setChatStreamOwner(null);
+	bumpOpenSessionToken();
 }
 
 /** Monotonically increasing counter for unique message IDs. */

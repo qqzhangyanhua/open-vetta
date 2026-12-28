@@ -14,6 +14,7 @@ import org.vetta.android.app.ThemeMode
 import org.vetta.android.domain.remote.pairing.InviteCodeLookup
 import org.vetta.android.domain.remote.pairing.PairingFailure
 import org.vetta.android.domain.remote.protocol.InviteCode
+import org.vetta.android.domain.work.ProjectScope
 import org.vetta.android.resources.Res
 import org.vetta.android.resources.invalid_pairing_invite
 import org.vetta.android.resources.pair_invite_not_found
@@ -102,33 +103,28 @@ class AppViewModelWorkTest {
         runTest(dispatcher) {
             val vm = viewModel()
             advanceUntilIdle()
-            vm.startNewSession("/code/vetta")
-            assertEquals(Slot.NewSession("/code/vetta"), vm.state.value.slot)
+            vm.startNewSession(ProjectScope.Project("/code/vetta"))
+            assertEquals(Slot.NewSession(ProjectScope.Project("/code/vetta")), vm.state.value.slot)
 
             vm.show("local-1")
-            vm.returnToNewSession("local-1", "/code/vetta")
-            assertEquals(Slot.NewSession("/code/vetta"), vm.state.value.slot)
+            vm.returnToNewSession("local-1", ProjectScope.Project("/code/vetta"))
+            assertEquals(Slot.NewSession(ProjectScope.Project("/code/vetta")), vm.state.value.slot)
 
             vm.show("s2")
-            vm.returnToNewSession("local-1", null)
+            vm.returnToNewSession("local-1", ProjectScope.Conversations())
             assertEquals(Slot.Session("s2"), vm.state.value.slot, "a user who already left that chat stays where they are")
         }
 
     @Test
-    fun theBoardMakesWayForTheSessionItOpensAndLeadsToHomesWholeList() =
+    fun theWidgetOpensHomesOwnListOverWhateverWasLeftOpen() =
         runTest(dispatcher) {
             val vm = viewModel()
             advanceUntilIdle()
-            vm.openBoard()
-            vm.show("s1")
-            assertFalse(vm.state.value.showBoard)
-            assertEquals(Slot.Session("s1"), vm.state.value.slot)
-
             vm.push(HomePage.Settings)
             vm.closeDrawer()
-            vm.openBoard()
+            vm.openRemote()
             vm.showAllSessions()
-            assertFalse(vm.state.value.showBoard)
+            assertFalse(vm.state.value.showRemote)
             assertTrue(vm.state.value.drawerOpen)
             assertEquals(emptyList(), vm.state.value.homePath, "all sessions is Home's own list, not the page left open")
         }
@@ -198,7 +194,10 @@ class AppViewModelWorkTest {
 
             vm.connectDesktop("VETTA://PAIR/K7Q29MXD/482913")
             advanceUntilIdle()
-            assertEquals(listOf(InviteCode.boxUrl(InviteCode.DEFAULT_RELAY_BASE_URL, "K7Q29MXD")), asked)
+            assertEquals(
+                (listOf(InviteCode.DEFAULT_RELAY_BASE_URL) + InviteCode.LEGACY_RELAY_BASE_URLS).map { InviteCode.boxUrl(it, "K7Q29MXD") },
+                asked,
+            )
             assertEquals(UiText.Resource(Res.string.pair_invite_not_found), vm.state.value.pairingError?.message)
 
             // Opened from the camera: the link is checked, then looked up on the desktop's own relay.

@@ -1,78 +1,27 @@
 import type { JSX, ReactNode } from "react";
 import { useEffect, useState } from "react";
-
-/**
- * 逐字符入场改为纯 CSS：原来每个字符一个 motion.span，流式全程 JS 每帧写内联
- * style + 触发样式重算；CSS animation-delay 错峰能给出一模一样的画面，主线程零参与。
- *
- * 只动 opacity 和 transform：早先每个字符还带一段 blur(6px)→0，流式全程有几十个滤镜
- * 动画同时在跑，每一帧都要重新栅格化；毛玻璃窗口上这类每帧重绘代价很高。
- */
-const STREAM_CHAR_CSS = `
-@keyframes stream-char-in {
-	from { opacity: 0; transform: translateY(3px); }
-	to { opacity: 1; transform: translateY(0); }
-}
-.stream-char {
-	display: inline-block;
-	white-space: pre;
-	animation: stream-char-in 420ms cubic-bezier(0.25, 0.1, 0.25, 1) both;
-}
-`;
+import { type BotActivity, BotStatusAvatar } from "../shared/BotStatusAvatar";
 
 export interface AssistantMessageFoldLabels {
-	streamingFold: (elapsed: number) => string;
-	waitingFold: (elapsed: number) => string;
 	expandFold: (count: number) => string;
 	collapseFold: (count: number) => string;
 	doneFold?: string;
 }
 
-function useElapsedSeconds(startedAt: number | undefined, active: boolean): number {
-	const [now, setNow] = useState(() => Date.now());
-	useEffect(() => {
-		if (!active) return;
-		const timer = window.setInterval(() => setNow(Date.now()), 1000);
-		return () => window.clearInterval(timer);
-	}, [active]);
-	if (!startedAt) return 0;
-	return Math.max(0, Math.floor((now - startedAt) / 1000));
-}
-
+/** Toggle for the process steps of a finished reply. */
 export function AssistantMessageFold({
-	state,
 	count,
 	expanded,
-	startedAt,
-	waitingForFirstActivity = false,
 	onToggle,
 	exportPanelId,
 	labels,
 }: {
-	state: "streaming" | "complete";
 	count: number;
 	expanded: boolean;
-	startedAt?: number;
-	waitingForFirstActivity?: boolean;
 	onToggle: () => void;
 	exportPanelId?: string;
 	labels: AssistantMessageFoldLabels;
 }): JSX.Element {
-	const elapsedSeconds = useElapsedSeconds(startedAt, state === "streaming");
-	if (state === "streaming") {
-		return (
-			<div className={waitingForFirstActivity ? "mb-1" : "mb-3"}>
-				<div className={waitingForFirstActivity ? "flex items-center" : "mb-2 flex items-center"}>
-					<span className="processing-shimmer text-[12px] font-medium">
-						{waitingForFirstActivity
-							? labels.waitingFold(elapsedSeconds)
-							: labels.streamingFold(elapsedSeconds)}
-					</span>
-				</div>
-				{!waitingForFirstActivity && <div className="h-px w-full rounded-full bg-border/80" />}
-			</div>
-		);
-	}
 	return (
 		<div className={expanded ? "mb-0" : "mb-3"}>
 			<button
@@ -102,33 +51,26 @@ export function AssistantMessageFold({
 	);
 }
 
-export function StreamingIndicator({ phrases }: { phrases: string[] }): JSX.Element {
+/** Running status of a reply: the bot acts out `activity` beside the rotating phrases. */
+export function StreamingIndicator({
+	phrases,
+	activity = "waiting",
+}: {
+	phrases: string[];
+	activity?: BotActivity;
+}): JSX.Element {
 	const list = Array.isArray(phrases) ? phrases : [];
 	const [index, setIndex] = useState(0);
-	const text = list[index] ?? "";
-	const chars = Array.from(text);
+	const text = list.length > 0 ? (list[index % list.length] ?? "") : "";
 	useEffect(() => {
 		if (list.length <= 1) return;
-		const revealMs = chars.length * 35 + 420;
-		const timer = window.setTimeout(
-			() => setIndex((value) => (value + 1) % list.length),
-			revealMs + 1100,
-		);
+		const timer = window.setTimeout(() => setIndex((value) => (value + 1) % list.length), 1900);
 		return () => window.clearTimeout(timer);
-	}, [index, list.length, chars.length]);
+	}, [index, list.length]);
 	return (
-		<span className="inline-flex text-[11px] font-medium text-muted-foreground/55" aria-label={text}>
-			<style>{STREAM_CHAR_CSS}</style>
-			{chars.map((character, characterIndex) => (
-				<span
-					key={`${index}-${characterIndex}`}
-					aria-hidden
-					className="stream-char"
-					style={{ animationDelay: `${characterIndex * 35}ms` }}
-				>
-					{character}
-				</span>
-			))}
+		<span className="inline-flex items-center gap-[5px]">
+			<BotStatusAvatar activity={activity} />
+			<span className="processing-shimmer text-[13px] font-medium text-muted-foreground/70">{text}</span>
 		</span>
 	);
 }

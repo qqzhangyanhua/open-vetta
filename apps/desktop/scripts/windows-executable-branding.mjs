@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { Data, NtExecutable, NtExecutableResource, Resource } from "resedit";
 
 const defaultIconPath = join(import.meta.dirname, "..", "build", "icon.ico");
-const expectedProductName = "Vetta";
+const expectedProductName = "penguin";
 
 function iconBytes(item) {
 	return Buffer.from(item.isIcon() ? item.generate() : item.bin);
@@ -39,6 +39,6 @@ export async function verifyWindowsExecutableBranding(executablePath, iconPath =
 // The launcher and the versioned application are both visible to users: shortcuts use
 // the former, the taskbar and Task Manager use the latter.
 export async function verifyWindowsLayoutBranding(layoutRoot, version) {
-	await verifyWindowsExecutableBranding(join(layoutRoot, "Vetta.exe"));
-	await verifyWindowsExecutableBranding(join(layoutRoot, "versions", version, "Vetta.exe"));
+	await verifyWindowsExecutableBranding(join(layoutRoot, "penguin.exe"));
+	await verifyWindowsExecutableBranding(join(layoutRoot, "versions", version, "penguin.exe"));
 }

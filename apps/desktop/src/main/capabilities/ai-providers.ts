@@ -25,6 +25,7 @@ import {
 } from "@vetta-org/capability-sdk";
 import { getOrCreateSharedModelRuntime } from "../agent-runtime/host-services.js";
 import { getDesktopModelSettingsService } from "../models/model-settings-host.js";
+import { AiModelConfigurationError } from "./ai-model-failure.js";
 import { pickFallbackAiModelKey } from "./ai-model-resolve.js";
 
 const DOMAIN_AI_PROVIDER_OWNER = "vetta.domain.ai";
@@ -101,24 +102,34 @@ interface ResolvedAiModel {
 }
 
 async function resolveRequestedModel(requestedModelKey: string | undefined): Promise<ResolvedAiModel> {
+	const models = getDesktopModelSettingsService();
 	const modelRegistry = getOrCreateSharedModelRuntime();
-	const available = modelRegistry.getAvailable().filter((entry) => entry.input.includes("text"));
+	const matches = (entry: Model<Api>, key: string): boolean =>
+		entry.input.includes("text") && toModelKey(entry.provider, entry.id) === key;
 
 	if (requestedModelKey) {
-		const model = available.find((entry) => toModelKey(entry.provider, entry.id) === requestedModelKey);
-		if (!model) {
-			throw new CapabilityError(CAPABILITY_ERROR_CODES.NOT_FOUND, `AI model is not available: ${requestedModelKey}`);
+		const model = modelRegistry.getAvailable().find((entry) => matches(entry, requestedModelKey));
+		// 没有凭据的内置服务商不在可用列表里；先分清是缺凭据还是模型没了，用户要去的地方不同。
+		const known = model ?? modelRegistry.getAll().find((entry) => matches(entry, requestedModelKey));
+		if (!known) {
+			throw new AiModelConfigurationError(
+				CAPABILITY_ERROR_CODES.NOT_FOUND,
+				`AI model is not available: ${requestedModelKey}`,
+				{ code: "model-unavailable", modelKey: requestedModelKey },
+			);
 		}
-		const apiKey = await modelRegistry.getApiKey(model);
-		if (!apiKey) {
-			throw new CapabilityError(
+		const apiKey = model && (await modelRegistry.getApiKey(model));
+		if (!model || !apiKey) {
+			throw new AiModelConfigurationError(
 				CAPABILITY_ERROR_CODES.PROVIDER_FAILED,
 				`AI model credentials are unavailable: ${requestedModelKey}`,
+				{ code: "credentials-missing", modelKey: requestedModelKey, provider: known.provider },
 			);
 		}
 		return { modelKey: requestedModelKey, model, apiKey };
 	}
 
+	const available = modelRegistry.getAvailable().filter((entry) => entry.input.includes("text"));
 	const credentialed: ResolvedAiModel[] = [];
 	for (const model of available) {
 		const apiKey = await modelRegistry.getApiKey(model);
@@ -126,12 +137,14 @@ async function resolveRequestedModel(requestedModelKey: string | undefined): Pro
 		credentialed.push({ modelKey: toModelKey(model.provider, model.id), model, apiKey });
 	}
 	const modelKey = pickFallbackAiModelKey(
-		(await getDesktopModelSettingsService().list()).defaultModel,
+		(await models.list()).defaultModel,
 		credentialed.map((entry) => entry.modelKey),
 	);
 	const picked = credentialed.find((entry) => entry.modelKey === modelKey);
 	if (!picked) {
-		throw new CapabilityError(CAPABILITY_ERROR_CODES.NOT_FOUND, "No default AI model is configured");
+		throw new AiModelConfigurationError(CAPABILITY_ERROR_CODES.NOT_FOUND, "No default AI model is configured", {
+			code: "model-not-configured",
+		});
 	}
 	return picked;
 }

@@ -2,7 +2,11 @@ import type OpenAI from "openai";
 import type { ResponseCreateParamsStreaming, ResponseStreamEvent } from "openai/resources/responses/responses.js";
 import { calculateCost } from "../../models.js";
 import { AIStreamProtocolError } from "../../protocol/index.js";
-import { EmptyProviderStreamError } from "../../provider-kit/index.js";
+import {
+	EmptyProviderStreamError,
+	MalformedToolCallTracker,
+	TruncatedProviderStreamError,
+} from "../../provider-kit/index.js";
 import type { LanguageModelStreamEvent } from "../../runtime/language-model-adapter.js";
 import type {
 	Api,
@@ -14,7 +18,7 @@ import type {
 	ToolCall,
 	Usage,
 } from "../../types.js";
-import { parseStreamingJson } from "../../utils/json-parse.js";
+import { parseStreamingJson, parseToolArgumentsStrict } from "../../utils/json-parse.js";
 import { validateResponsesStreamEvent } from "./response-schema.js";
 
 export interface OpenAIResponsesStreamOptions {
@@ -29,7 +33,7 @@ export interface ResponsesEventSink {
 	push(event: LanguageModelStreamEvent): void;
 }
 
-/** 流内 response.failed 中表示瞬时上游故障的 provider code（网关 5xx 转发、服务端错误、过载、限流、超时）。 */
+/** 流内 error / response.failed 中表示瞬时上游故障的 provider code（网关 5xx 转发、服务端错误、过载、限流、超时）。 */
 const TRANSIENT_FAILED_CODES = new Set([
 	"upstream_error",
 	"server_error",
@@ -72,11 +76,10 @@ export async function processResponsesStream<TApi extends Api>(
 	options?: OpenAIResponsesStreamOptions,
 ): Promise<void> {
 	const itemTracker = new ResponsesItemTracker(model);
+	const malformedToolCalls = new MalformedToolCallTracker();
 	let receivedProviderEvent = false;
-	let receivedTerminalEvent = false;
 
 	for await (const value of openaiStream) {
-		if (receivedTerminalEvent) throw protocolError(model, "Provider emitted an event after its terminal response");
 		receivedProviderEvent = true;
 		const event = validateResponsesStreamEvent(value, model.provider);
 
@@ -157,7 +160,7 @@ export async function processResponsesStream<TApi extends Api>(
 			block.arguments = parseStreamingJson(event.arguments);
 		} else if (event.type === "response.output_item.done") {
 			const state = itemTracker.take(event);
-			finalizeOutputItem(event, state, output, stream, model);
+			finalizeOutputItem(event, state, output, stream, model, malformedToolCalls);
 		} else if (event.type === "response.completed" || event.type === "response.incomplete") {
 			if (itemTracker.size > 0) {
 				throw protocolError(model, "Response completed with unfinished output items", {
@@ -165,26 +168,30 @@ export async function processResponsesStream<TApi extends Api>(
 				});
 			}
 			applyCompletedResponse(event.response, output, model, options);
-			receivedTerminalEvent = true;
+			malformedToolCalls.assertSettled(output, model);
+			// 回复到此完整。不等连接关闭：有的中转会继续挂着连接，或随后异常断开，把已完成的回复变成失败。
+			return;
 		} else if (event.type === "error") {
 			throw Object.assign(new Error(event.message), {
 				...(event.code ? { code: event.code } : {}),
 				responseBody: { error: { code: event.code, message: event.message, param: event.param } },
+				...transientCodeRetryable(event.code),
 			});
 		} else if (event.type === "response.failed") {
 			const providerError = event.response.error;
 			throw Object.assign(new Error(providerError?.message || "OpenAI Responses request failed"), {
 				...(providerError?.code ? { code: providerError.code } : {}),
 				...(providerError ? { responseBody: { error: providerError } } : {}),
-				// 流内 response.failed 不携带 HTTP 状态码；瞬时上游错误（网关 5xx、过载、限流等）
-				// 必须显式标记 retryable，否则 normalizeProviderError 无法识别，自动重试会被跳过。
-				...(providerError?.code && TRANSIENT_FAILED_CODES.has(providerError.code) ? { retryable: true } : {}),
+				...transientCodeRetryable(providerError?.code),
 			});
 		}
 	}
 
 	if (!receivedProviderEvent) throw new EmptyProviderStreamError();
-	if (!receivedTerminalEvent) throw protocolError(model, "Stream ended without a terminal response event");
+	throw new TruncatedProviderStreamError("Stream ended without a terminal response event", {
+		provider: model.provider,
+		modelId: model.id,
+	});
 }
 
 function finalizeOutputItem<TApi extends Api>(
@@ -193,6 +200,7 @@ function finalizeOutputItem<TApi extends Api>(
 	output: AssistantMessage,
 	stream: ResponsesEventSink,
 	model: Model<TApi>,
+	malformedToolCalls: MalformedToolCallTracker,
 ): void {
 	const item = event.item;
 	if (item.type === "reasoning" && state.kind === "reasoning") {
@@ -216,11 +224,20 @@ function finalizeOutputItem<TApi extends Api>(
 		return;
 	}
 	if (item.type === "function_call" && state.kind === "function_call") {
+		const rawArgs = state.partialJson || item.arguments || "{}";
+		const parsed = parseToolArgumentsStrict(rawArgs);
+		let args: Record<string, unknown>;
+		if (parsed.ok) {
+			args = parsed.value;
+		} else {
+			args = parseStreamingJson(rawArgs);
+			malformedToolCalls.record(state.blockIndex);
+		}
 		const toolCall: ToolCall = {
 			type: "toolCall",
 			id: `${item.call_id}|${item.id}`,
 			name: item.name,
-			arguments: parseStreamingJson(state.partialJson || item.arguments || "{}"),
+			arguments: args,
 		};
 		output.content[state.blockIndex] = toolCall;
 		stream.push({ type: "toolcall_end", contentIndex: state.blockIndex, toolCall, partial: output });
@@ -361,6 +378,14 @@ class ResponsesItemTracker<TApi extends Api> {
 function readItemId(event: ResponsesItemEvent): string | undefined {
 	if (typeof event.item_id === "string" && event.item_id.length > 0) return event.item_id;
 	return typeof event.item?.id === "string" && event.item.id.length > 0 ? event.item.id : undefined;
+}
+
+/**
+ * 流内 error / response.failed 不携带 HTTP 状态码；瞬时上游错误（网关 5xx、过载、限流等）必须显式标记
+ * retryable，否则 normalizeProviderError 只能按消息文本兜底。其余情况不标，交给文本兜底判定。
+ */
+function transientCodeRetryable(code: string | null | undefined): { retryable?: true } {
+	return code && TRANSIENT_FAILED_CODES.has(code) ? { retryable: true } : {};
 }
 
 function protocolError<TApi extends Api>(

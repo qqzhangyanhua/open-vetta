@@ -5,6 +5,7 @@ import {
 	type ErrorBlock,
 } from "@shared/conversation";
 import type { ChatConversationItem, ConversationFeedState } from "@shared/store/atoms";
+import { classifyChatError } from "./classifyChatError";
 
 type AgentItem = Extract<ChatConversationItem, { readonly kind: "agent" }>;
 
@@ -24,7 +25,10 @@ export function mergeHistorySnapshot(
 	const incomingIds = new Set(incoming.map((item) => item.id));
 	const merged = incoming.map((durable) => {
 		const current = currentById.get(durable.id);
-		return current ? mergeDurableItem(current, durable, state.activeTurnId) : durable;
+		if (!current) return durable;
+		// A reply waiting for an automatic retry stays in progress; history only holds the failed attempt.
+		if (current.id === state.awaitingRetry?.id) return current;
+		return mergeDurableItem(current, durable, state.activeTurnId);
 	});
 
 	const localsAfter = new Map<string | null, ChatConversationItem[]>();
@@ -115,10 +119,11 @@ function mergeAgentItem(current: AgentItem, durable: AgentItem, running: boolean
 		if (block.type !== "error") return block;
 		const live = currentErrors.find((candidate) => sameError(candidate, block));
 		if (!live) return block;
+		const mergedDetails = live.details ? { ...live.details, ...block.details } : block.details;
 		return {
 			...block,
 			...(block.attempts === undefined && live.attempts !== undefined ? { attempts: live.attempts } : {}),
-			...(live.details ? { details: { ...live.details, ...block.details } } : {}),
+			...(mergedDetails ? { details: mergedDetails, kind: classifyChatError(block.text, mergedDetails) } : {}),
 		};
 	});
 	const liveErrors = currentErrors.filter(
@@ -126,7 +131,6 @@ function mergeAgentItem(current: AgentItem, durable: AgentItem, running: boolean
 	);
 	return {
 		...durable,
-		...(current.toolCallPresentations ? { toolCallPresentations: current.toolCallPresentations } : {}),
 		phase: current.phase,
 		text: durable.text || current.text,
 		blocks: liveErrors.length > 0 ? [...blocks, ...liveErrors] : blocks,
@@ -156,7 +160,8 @@ function withDurableCompactionSummaries(live: ContentBlock[], durable: readonly 
 
 function sameError(left: ErrorBlock, right: ErrorBlock): boolean {
 	if (left.turnId && right.turnId) return left.turnId === right.turnId;
-	return left.kind === right.kind && left.text === right.text;
+	// kind is derived from details that only one side may carry, so it can differ for the same failure.
+	return left.text === right.text;
 }
 
 /** Keep the DOM row when an item's identity fields change (draft adoption, durable entryId). */

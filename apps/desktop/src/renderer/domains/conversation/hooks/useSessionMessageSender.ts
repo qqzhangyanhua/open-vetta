@@ -689,7 +689,14 @@ export function useSessionMessageSender({ bumpSuggestionToken }: SessionMessageS
 			// input boundary. Legacy metadata/instructions remain supported.
 			// 插件 sendPrompt 不消费：promptAttachment 是用户为下一条手动消息挂的，
 			// 被插件静默发送吃掉会既丢附件又让用户困惑（ADR-0060）。
-			const promptAttachment = options?.source === "plugin" ? null : pluginStore.get(promptAttachmentAtom);
+			// 若走 stagedInput（新会话首条或恢复期延迟派发），必须以提交那一刻冻结的快照为准，
+			// 不能在切页/卸载后再回读可能已被清掉的全局 atom。
+			const promptAttachment =
+				options?.source === "plugin"
+					? null
+					: stagedInput !== undefined
+						? (stagedInput.promptAttachment ?? null)
+						: pluginStore.get(promptAttachmentAtom);
 			if (promptAttachment) {
 				if (promptAttachment.metadata) {
 					promptReq.metadata = { ...promptReq.metadata, ...promptAttachment.metadata };
@@ -705,7 +712,7 @@ export function useSessionMessageSender({ bumpSuggestionToken }: SessionMessageS
 						...structuredClone(promptAttachment.context),
 					});
 				}
-				if (promptAttachment.lifecycle !== "sticky") {
+				if (stagedInput === undefined && promptAttachment.lifecycle !== "sticky") {
 					pluginStore.set(promptAttachmentAtom, null);
 				}
 			}
@@ -725,6 +732,10 @@ export function useSessionMessageSender({ bumpSuggestionToken }: SessionMessageS
 				if (stagedInput) {
 					getDefaultStore().set(pendingSessionSendAtom, null);
 					dispatchConversationFeed({ type: "turn.pending", startedAt: Date.now() });
+					setActiveSessionStreaming(true);
+				} else {
+					// prompt IPC 直到整轮结束才返回；admission（远程项目的资源刷新等）期间
+					// 先点亮忙碌态，界面上能看到「正在回复」与停止按钮而不是像卡死。
 					setActiveSessionStreaming(true);
 				}
 				perfSendMark("await-plugin-host", interactionId);
@@ -781,6 +792,8 @@ export function useSessionMessageSender({ bumpSuggestionToken }: SessionMessageS
 					sendResult = { status: "failed", error: { message } };
 				} else {
 					sendResult = { status: "sent" };
+					// 整轮已正常收尾；即使事件流丢了，也不能把界面留在忙碌态。
+					setActiveSessionStreaming(false);
 				}
 			} catch (err) {
 				if (hiddenOptimisticMessageId) recoverQueuedSend(hiddenOptimisticMessageId);

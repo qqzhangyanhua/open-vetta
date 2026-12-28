@@ -4,6 +4,7 @@ import { getEnvApiKey } from "../../env-api-keys.js";
 import { requireProviderCredential } from "../../provider-kit/index.js";
 import type { Context, FetchFunction, Message, Model } from "../../types.js";
 import { buildCopilotDynamicHeaders, hasCopilotVisionInput } from "../github-copilot-headers.js";
+import { buildOpenCodeHeaders } from "../opencode-headers.js";
 import { resolveProviderMaxRetries } from "../retry-policy.js";
 import { resolveOpenAICompletionsCompat } from "./compatibility.js";
 import { convertMessages, convertTools } from "./messages.js";
@@ -16,10 +17,14 @@ export function createOpenAICompletionsClient(
 	optionsHeaders?: Record<string, string>,
 	providerFetch?: FetchFunction,
 	maxRetries?: number,
+	sessionId?: string,
 ): OpenAI {
 	const resolvedApiKey = requireProviderCredential(model, apiKey || getEnvApiKey(model.provider));
 
-	const headers = { ...model.headers };
+	const headers: Record<string, string> = {
+		...buildOpenCodeHeaders(model, sessionId, optionsHeaders),
+		...model.headers,
+	};
 	if (model.provider === "github-copilot") {
 		Object.assign(
 			headers,
@@ -58,6 +63,10 @@ export function buildOpenAICompletionsParams(
 
 	if (compat.supportsUsageInStreaming !== false) setExtraParam(params, "stream_options", { include_usage: true });
 	if (compat.supportsStore) params.store = false;
+	const promptCacheKey = options?.promptCacheKey ?? options?.sessionId;
+	if (compat.supportsPromptCacheKey && options?.cacheRetention !== "none" && promptCacheKey) {
+		params.prompt_cache_key = promptCacheKey;
+	}
 	if (options?.maxTokens) {
 		if (compat.maxTokensField === "max_tokens") setExtraParam(params, "max_tokens", options.maxTokens);
 		else params.max_completion_tokens = options.maxTokens;

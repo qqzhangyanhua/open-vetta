@@ -14,9 +14,6 @@ import {
 	PluginSkillPresentationSchema,
 	PluginVersionSchema,
 	type PluginAgentManifest,
-	type PluginAgentProfileManifest,
-	type PluginAgentTeamManifest,
-	type PluginAgentTeamMemberManifest,
 	type PluginBrowserManifest,
 	type PluginCliProviderManifest,
 	type PluginServiceProviderManifest,
@@ -27,16 +24,15 @@ import {
 	type PluginSkillPresentation,
 	type PluginSkillPresentationRule,
 	type PluginNetworkManifest,
+	type PluginAppearanceImage,
+	type PluginBackgroundManifest,
+	type PluginOrnamentManifest,
+	type PluginThemeManifest,
 } from "./manifest-schema.js";
 import { PLUGIN_PERMISSIONS, type PluginPermission } from "./permissions.js";
 
 export {
 	PluginAgentManifestSchema,
-	PluginAgentProfileManifestSchema,
-	PluginAgentTeamManifestSchema,
-	PluginAgentTeamMemberManifestSchema,
-	PluginAgentRoleSchema,
-	BUILTIN_PLUGIN_AGENT_ROLES,
 	PluginBrowserManifestSchema,
 	PluginCommandNameSchema,
 	PluginCommandNamesSchema,
@@ -56,14 +52,26 @@ export {
 	PluginNetworkManifestSchema,
 	PluginProvidersManifestSchema,
 	PluginPermissionSchema,
+	PluginAppearanceImageSchema,
+	PluginBackgroundManifestSchema,
+	PluginBackgroundSurfaceSchema,
+	PluginOrnamentManifestSchema,
+	PluginThemeManifestSchema,
+	PluginThemePairingSchema,
 	PluginVersionSchema,
 } from "./manifest-schema.js";
+export {
+	PLUGIN_THEME_COLOR_TOKENS,
+	PLUGIN_THEME_SHADOW_TOKENS,
+	PluginThemeFileSchema,
+	parsePluginThemeFile,
+	type PluginThemeColorToken,
+	type PluginThemeFile,
+	type PluginThemeShadowToken,
+	type PluginThemeTokens,
+} from "./theme.js";
 export type {
 	PluginAgentManifest,
-	PluginAgentProfileManifest,
-	PluginAgentTeamManifest,
-	PluginAgentTeamMemberManifest,
-	BuiltinPluginAgentRole,
 	PluginBrowserManifest,
 	PluginCliProviderManifest,
 	PluginServiceArtifact,
@@ -76,6 +84,12 @@ export type {
 	PluginSkillPresentation,
 	PluginSkillPresentationRule,
 	PluginNetworkManifest,
+	PluginAppearanceImage,
+	PluginBackgroundManifest,
+	PluginBackgroundSurface,
+	PluginOrnamentManifest,
+	PluginThemeManifest,
+	PluginThemePairing,
 } from "./manifest-schema.js";
 export { PLUGIN_PERMISSIONS } from "./permissions.js";
 export type { PluginPermission } from "./permissions.js";
@@ -172,10 +186,109 @@ function normalizeBrowserManifest(browser: PluginBrowserManifest | undefined): P
 function normalizeModuleFederation(
 	moduleFederation: PluginManifestInput["moduleFederation"],
 ): PluginManifest["moduleFederation"] {
+	if (!moduleFederation) return undefined;
 	return {
 		remoteName: trimString(moduleFederation.remoteName),
 		expose: trimString(moduleFederation.expose),
 	};
+}
+
+type PluginAppearanceField = "themes" | "backgrounds" | "ornaments";
+
+/** Shared rules of the appearance lists: an empty list counts as undeclared, and ids are unique within a list. */
+function normalizeAppearanceList<Item extends { id: string; label: string }>(
+	field: PluginAppearanceField,
+	items: Item[] | undefined,
+	normalizeItem: (item: Item) => Item,
+): Item[] | undefined {
+	if (!items || items.length === 0) return undefined;
+	const seen = new Set<string>();
+	return items.map((item) => {
+		if (seen.has(item.id)) throw new Error(`Plugin ${field} contains a duplicate id '${item.id}'`);
+		seen.add(item.id);
+		return normalizeItem({ ...item, label: trimString(item.label) });
+	});
+}
+
+function normalizeThemes(themes: PluginManifestInput["themes"]): PluginThemeManifest[] | undefined {
+	return normalizeAppearanceList("themes", themes, (theme) => ({
+		...theme,
+		path: validatePluginRelativePath(trimString(theme.path), "themes.path"),
+	}));
+}
+
+function normalizeAppearanceImage(image: PluginAppearanceImage, field: string): PluginAppearanceImage {
+	if (typeof image === "string") return validatePluginRelativePath(image, field);
+	return {
+		light: validatePluginRelativePath(image.light, `${field}.light`),
+		dark: validatePluginRelativePath(image.dark, `${field}.dark`),
+	};
+}
+
+function normalizeBackgrounds(
+	backgrounds: PluginManifestInput["backgrounds"],
+): PluginBackgroundManifest[] | undefined {
+	return normalizeAppearanceList("backgrounds", backgrounds, (background) => {
+		if (background.fit === "cover" && background.tileSize !== undefined) {
+			throw new Error(`Invalid plugin backgrounds '${background.id}': tileSize only applies to fit "tile"`);
+		}
+		return { ...background, image: normalizeAppearanceImage(background.image, "backgrounds.image") };
+	});
+}
+
+function normalizeOrnaments(ornaments: PluginManifestInput["ornaments"]): PluginOrnamentManifest[] | undefined {
+	return normalizeAppearanceList("ornaments", ornaments, (ornament) => ({
+		...ornament,
+		image: normalizeAppearanceImage(ornament.image, "ornaments.image"),
+	}));
+}
+
+/** A pairing that points nowhere would silently fall back to the host defaults, so it is rejected up front. */
+function assertThemePairings(
+	themes: PluginThemeManifest[] | undefined,
+	backgrounds: PluginBackgroundManifest[] | undefined,
+	ornaments: PluginOrnamentManifest[] | undefined,
+): void {
+	const pages = [
+		["newSession", "new-session"],
+		["chat", "chat"],
+	] as const;
+	for (const { id: themeId, pairing } of themes ?? []) {
+		if (!pairing) continue;
+		for (const [slot, surface] of pages) {
+			const id = pairing[slot];
+			if (id === undefined) continue;
+			const background = backgrounds?.find((candidate) => candidate.id === id);
+			if (!background) {
+				throw new Error(`Invalid plugin themes '${themeId}': pairing.${slot} names an undeclared background '${id}'`);
+			}
+			if (background.surfaces && !background.surfaces.includes(surface)) {
+				throw new Error(
+					`Invalid plugin themes '${themeId}': background '${id}' in pairing.${slot} does not list the surface "${surface}"`,
+				);
+			}
+		}
+		if (pairing.ornament !== undefined && !ornaments?.some((candidate) => candidate.id === pairing.ornament)) {
+			throw new Error(
+				`Invalid plugin themes '${themeId}': pairing.ornament names an undeclared ornament '${pairing.ornament}'`,
+			);
+		}
+	}
+}
+
+/** A plugin either ships code (`entry` + `moduleFederation`) or is a pure appearance pack that ships neither. */
+function assertEntryContract(raw: PluginManifestInput, shipsAppearance: boolean): void {
+	if (raw.entry !== undefined && raw.moduleFederation === undefined) {
+		throw new Error("Invalid plugin manifest: moduleFederation is required when entry is declared");
+	}
+	if (raw.entry === undefined && raw.moduleFederation !== undefined) {
+		throw new Error("Invalid plugin manifest: entry is required when moduleFederation is declared");
+	}
+	if (raw.entry === undefined && !shipsAppearance) {
+		throw new Error(
+			"Invalid plugin manifest: entry is required unless the plugin declares themes, backgrounds or ornaments",
+		);
+	}
 }
 
 function normalizeToolPolicy(
@@ -218,67 +331,6 @@ function normalizeAgentManifest(agent: PluginAgentManifest | undefined): PluginA
 		skillPresentation: normalizeSkillPresentation(agent.skillPresentation),
 		mcpServers: normalizeMcpServers(agent.mcpServers),
 		toolPolicy: normalizeToolPolicy(agent.toolPolicy),
-		agents: agent.agents?.map((profile) => ({
-			...profile,
-			// 路径都要过越界校验：manifest 里写 `../` 不该能读到插件目录之外。
-			avatar: profile.avatar ? validatePluginRelativePath(profile.avatar, "agent.agents.avatar") : undefined,
-			systemPromptPath: profile.systemPromptPath
-				? validatePluginRelativePath(profile.systemPromptPath, "agent.agents.systemPromptPath")
-				: undefined,
-			roles: normalizeAgentRoles(profile.roles),
-		})),
-		teams: agent.teams?.map((team) => ({
-			...team,
-			workflowPath: team.workflowPath
-				? validatePluginRelativePath(team.workflowPath, "agent.teams.workflowPath")
-				: undefined,
-			members: team.members.map((member, index) => normalizeTeamMember(member, index, team.id)),
-		})),
-	};
-}
-
-function normalizeAgentRoles(roles: readonly string[] | undefined): string[] | undefined {
-	if (!roles || roles.length === 0) return undefined;
-	return [...new Set(roles.map((role) => role.trim()))];
-}
-
-/** `<pluginId>/<agentId>` 的跨插件实体引用；本插件的引用不带斜杠。 */
-const CROSS_PLUGIN_AGENT_REF = /^([a-z0-9][a-z0-9-]{0,63})\/([a-z0-9][a-z0-9-]{0,63})$/;
-const OWN_PLUGIN_AGENT_REF = /^[a-z0-9][a-z0-9-]{0,63}$/;
-
-function normalizeTeamMember(
-	member: PluginAgentTeamMemberManifest,
-	index: number,
-	teamId: string,
-): PluginAgentTeamMemberManifest {
-	const where = `agent.teams[${teamId}].members[${index}]`;
-	const agent = member.agent?.trim();
-	const role = member.role?.trim();
-	if ((agent ? 1 : 0) + (role ? 1 : 0) !== 1) {
-		throw new Error(`Invalid ${where}: write exactly one of "agent" or "role"`);
-	}
-	if (member.instructions !== undefined && member.instructionsPath !== undefined) {
-		throw new Error(`Invalid ${where}: write at most one of "instructions" or "instructionsPath"`);
-	}
-	if (index === 0 && (member.instructions !== undefined || member.instructionsPath !== undefined)) {
-		// 队长的任务书是团队级的流水线，写在 teams[].workflow 上。两处都写就没人说得清哪份生效。
-		throw new Error(`Invalid ${where}: the leader's brief belongs in the team's "workflow"`);
-	}
-	if (agent && !CROSS_PLUGIN_AGENT_REF.test(agent) && !OWN_PLUGIN_AGENT_REF.test(agent)) {
-		throw new Error(`Invalid ${where}.agent: expected "<agentId>" or "<pluginId>/<agentId>", got "${agent}"`);
-	}
-	if (index === 0 && (!agent || !OWN_PLUGIN_AGENT_REF.test(agent))) {
-		// 队长是用户在团队会话里唯一的对话入口。允许它落在别的插件上，那个插件一卸载，这支
-		// 团队就成了打不开的壳——比少一名队员严重得多，所以队长只能是本插件自己的智能体。
-		throw new Error(`Invalid ${where}: the team leader must be one of this plugin's own agents`);
-	}
-	return {
-		...member,
-		...(agent ? { agent } : {}),
-		...(role ? { role } : {}),
-		...(member.instructionsPath
-			? { instructionsPath: validatePluginRelativePath(member.instructionsPath, `${where}.instructionsPath`) }
-			: {}),
 	};
 }
 
@@ -507,6 +559,11 @@ export function parsePluginManifest(raw: unknown): PluginManifest {
 		);
 	}
 	assertSchema(PluginManifestSchema, raw, "manifest");
+	const themes = normalizeThemes(raw.themes);
+	const backgrounds = normalizeBackgrounds(raw.backgrounds);
+	const ornaments = normalizeOrnaments(raw.ornaments);
+	assertThemePairings(themes, backgrounds, ornaments);
+	assertEntryContract(raw, Boolean(themes ?? backgrounds ?? ornaments));
 	const commands = parsePluginCommandNames(raw.commands);
 	const icon = raw.icon === undefined ? undefined : trimString(raw.icon);
 	const permissions = normalizePermissions(raw.permissions);
@@ -533,8 +590,11 @@ export function parsePluginManifest(raw: unknown): PluginManifest {
 		name: trimString(raw.name),
 		version: raw.version,
 		pluginApiVersion: trimString(raw.pluginApiVersion),
-		entry: validatePluginRelativePath(trimString(raw.entry), "entry"),
+		entry: raw.entry === undefined ? undefined : validatePluginRelativePath(trimString(raw.entry), "entry"),
 		moduleFederation: normalizeModuleFederation(raw.moduleFederation),
+		themes,
+		backgrounds,
+		ornaments,
 		agent: normalizeAgentManifest(raw.agent),
 		providers: raw.providers
 			? {
@@ -565,9 +625,17 @@ export function parsePluginManifest(raw: unknown): PluginManifest {
 export function listPluginManifestResources(
 	manifest: PluginManifest,
 ): PluginManifestResourceReference[] {
-	const resources: PluginManifestResourceReference[] = [
-		{ field: "entry", path: manifest.entry, kind: "file" },
-	];
+	const resources: PluginManifestResourceReference[] = [];
+	if (manifest.entry) resources.push({ field: "entry", path: manifest.entry, kind: "file" });
+	for (const theme of manifest.themes ?? []) {
+		resources.push({ field: "themes.path", path: theme.path, kind: "file" });
+	}
+	for (const field of ["backgrounds", "ornaments"] as const) {
+		for (const { image } of manifest[field] ?? []) {
+			const paths = typeof image === "string" ? [image] : [image.light, image.dark];
+			for (const path of paths) resources.push({ field: `${field}.image`, path, kind: "file" });
+		}
+	}
 	for (const stylePath of manifest.styles ?? []) {
 		resources.push({ field: "styles", path: stylePath, kind: "file" });
 	}
@@ -579,30 +647,6 @@ export function listPluginManifestResources(
 	}
 	for (const skillPath of manifest.agent?.skillPaths ?? []) {
 		resources.push({ field: "agent.skillPaths", path: skillPath, kind: "file-or-directory" });
-	}
-	for (const agent of manifest.agent?.agents ?? []) {
-		// 人设与头像是插件包里的真实文件：不登记就不会被打进包，装到用户机器上时这个
-		// 智能体会因为「提示词读不出来」被整个跳过。
-		if (agent.avatar) resources.push({ field: "agent.agents.avatar", path: agent.avatar, kind: "file" });
-		if (agent.systemPromptPath) {
-			resources.push({ field: "agent.agents.systemPromptPath", path: agent.systemPromptPath, kind: "file" });
-		}
-	}
-	for (const team of manifest.agent?.teams ?? []) {
-		if (team.workflowPath) {
-			resources.push({ field: "agent.teams.workflowPath", path: team.workflowPath, kind: "file" });
-		}
-		for (const member of team.members) {
-			// 任务书也是插件包里的真实文件：不登记就不会被打进包，装到用户机器上时这名成员会
-			// 悄悄退化成「只有职责摘要」。
-			if (member.instructionsPath) {
-				resources.push({
-					field: "agent.teams.members.instructionsPath",
-					path: member.instructionsPath,
-					kind: "file",
-				});
-			}
-		}
 	}
 	if (typeof manifest.agent?.mcpServers === "string") {
 		resources.push({ field: "agent.mcpServers", path: manifest.agent.mcpServers, kind: "file" });

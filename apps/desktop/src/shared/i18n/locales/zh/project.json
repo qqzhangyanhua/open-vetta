@@ -19,13 +19,14 @@
 		"removeWithProjects": "移除工作空间以及项目",
 		"removeTitle": "移除「{{name}}」？",
 		"removeDescription": "仅移除工作空间时，其中的项目和对话会移回主工作空间。",
-		"removalImpact": "从 Vetta 移除 {{projects}} 个项目，删除 {{sessions}} 条独立会话及其专属工作目录。项目文件和项目内会话会保留，{{archived}} 个归档项目将移到主工作空间。",
+		"removalImpact": "从 penguin 移除 {{projects}} 个项目，删除 {{sessions}} 条独立会话及其专属工作目录。项目文件和项目内会话会保留，{{archived}} 个归档项目将移到主工作空间。",
 		"confirmName": "请输入「{{name}}」确认",
 		"running": "请停止以下会话，或等待它们结束后再移除工作空间。",
 		"error": "操作未完成，可以重试。",
 		"intro": {
 			"subtitle": "工作空间是侧栏的分组。把项目和会话按工作内容分开放，侧栏只显示当前空间里的内容，切换时不会被其他事打扰。",
 			"title": "怎么用",
+			"guide": "使用教程",
 			"listTitle": "我的工作空间",
 			"group": {
 				"title": "按工作内容分组",
@@ -120,7 +121,6 @@
 			"batchTasks": "批量任务",
 			"knowledge": "知识库",
 			"skills": "能力",
-			"agents": "智能体",
 			"plugins": "插件",
 			"modelSettings": "模型设置",
 			"agentSettings": "Agent 设置",
@@ -169,14 +169,11 @@
 			"emptyClawDescription": "通过微信、飞书等渠道与 Claw 对话后，记录会出现在这里",
 			"emptyExternalDescription": "最近 30 天里在 Grok 中产生的会话会出现在这里"
 		},
-		"teams": {
-			"title": "团队",
-			"new": "新建团队",
-			"empty": "还没有团队，点击创建"
+		"archived": {
+			"title": "已归档"
 		},
 		"session": {
-			"forkedTooltip": "由其他会话分叉而来",
-			"untitledTeam": "新团队会话"
+			"forkedTooltip": "由其他会话分叉而来"
 		},
 		"external": {
 			"sourceGrok": "Grok",
@@ -203,7 +200,10 @@
 			"clearClawTitle": "清空 Claw 记录",
 			"clearClawMessage": "将删除 {{count}} 条 Claw 会话记录（保留产物），此操作不可恢复。",
 			"clearConfirm": "清空",
-			"deleteBoundSessionHint": "自动化「{{task}}」绑定在这个会话上，删除后它会暂停，需要重新选择会话才能继续运行。"
+			"deleteBoundSessionHint": "自动化「{{task}}」绑定在这个会话上，删除后它会暂停，需要重新选择会话才能继续运行。",
+			"deleteWorktree": "同时删除 worktree（{{branch}}）",
+			"deleteWorktreeDirty": "同时删除 worktree（{{branch}}），里面未提交的改动会丢失",
+			"deleteWorktreeFailed": "worktree 没能删除"
 		},
 		"time": {
 			"justNow": "刚刚",
@@ -217,7 +217,6 @@
 	},
 	"filterTabs": {
 		"conversation": "对话",
-		"team": "团队",
 		"claw": "Claw",
 		"external": "外部工具"
 	},
@@ -237,7 +236,7 @@
 			"newProject": "在工作目录下创建一个空的项目文件夹，适合从零开始。",
 			"openProject": "把电脑上已有的文件夹直接登记成项目，文件留在原处，不复制。",
 			"addFromRemoteHost": "浏览已登记的 SSH 远程主机，把上面的目录作为项目，文件仍在远程。",
-			"importProject": "导入别人或另一台电脑导出的 Vetta 项目压缩包，连同会话一起还原。",
+			"importProject": "导入别人或另一台电脑导出的 penguin 项目压缩包，连同会话一起还原。",
 			"cloneFromGit": "输入仓库地址，把代码克隆到本机并作为项目打开。"
 		},
 		"back": "返回",
@@ -283,6 +282,8 @@
 		"rename": "重命名",
 		"pin": "置顶会话",
 		"unpin": "取消置顶",
+		"archive": "归档",
+		"unarchive": "取消归档",
 		"openArtifactDir": "打开产物目录",
 		"delete": "删除",
 		"tags": {
@@ -290,7 +291,9 @@
 			"new": "新标签…",
 			"manage": "管理标签…"
 		},
-		"createAutomation": "基于此会话创建自动化"
+		"createAutomation": "基于此会话创建自动化",
+		"moveToWorktree": "搬到新 worktree",
+		"moveToProject": "搬回项目目录"
 	},
 	"tagEditor": {
 		"createTitle": "新建标签",
@@ -322,9 +325,6 @@
 		"typeBatch": "批量任务",
 		"showInFinder": "在 Finder 中显示",
 		"showInExplorer": "在资源管理器中显示",
-		"finder": "Finder",
-		"explorer": "资源管理器",
-		"export": "导出",
 		"exportTitle": "导出项目（含会话历史）",
 		"newSession": "新会话",
 		"openMemory": "查看这个项目的记忆",
@@ -340,7 +340,7 @@
 		"editorPlaceholder": "在此编写 AGENTS.md 项目指令...",
 		"editorPlaceholderFile": "在此编写 {{file}} 项目指令与上下文...",
 		"agentsMdHint": "AGENTS.md 用于定义项目级别的 AI 指令，所有会话都会自动加载此文件。",
-		"claudeMdHint": "CLAUDE.md 同样会被 Vetta 加载；与 AGENTS.md 冲突时，以 AGENTS.md 为准。",
+		"claudeMdHint": "CLAUDE.md 同样会被 penguin 加载；与 AGENTS.md 冲突时，以 AGENTS.md 为准。",
 		"contextMdHint": "CONTEXT.md 用于沉淀项目的核心背景、领域模型与长期上下文说明。",
 		"quickSave": "快速保存",
 		"context": {
@@ -388,6 +388,20 @@
 			"manage": "管理自动化",
 			"emptyTitle": "暂未绑定定时与自动化任务",
 			"emptyHint": "可为此项目配置定时巡检、构建检查或周期性 AI 任务。"
+		},
+		"worktrees": {
+			"title": "Worktree",
+			"create": "新建 worktree",
+			"createDescription": "现在就创建，放在仓库的 .vetta/worktrees 下。",
+			"empty": "还没有 worktree。新建一个，会话就能在独立的目录里改动，和项目目录互不干扰。",
+			"changed": "{{count}} 个文件未提交",
+			"clean": "无未提交改动",
+			"ahead": "领先 {{count}} 个提交",
+			"sessions": "{{count}} 个会话",
+			"external": "penguin 之外创建",
+			"newSession": "在这里开新会话",
+			"more": "更多操作",
+			"created": "已创建 worktree {{branch}}"
 		}
 	},
 	"exportDialog": {

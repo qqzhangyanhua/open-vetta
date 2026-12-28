@@ -1,6 +1,6 @@
 import { cn } from "@vetta-org/ui/utils";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "@vetta-org/ui/dropdown-menu";
-import type { JSX } from "react";
+import type { JSX, ReactNode } from "react";
 
 /**
  * 通用右键菜单节点树。支持任意层级嵌套（submenu 里还能再放 submenu），
@@ -13,6 +13,8 @@ export type ContextMenuNode =
 			label: string;
 			/** iconify class，例如 `icon-[solar--pin-linear]` */
 			iconClassName?: string;
+			/** 自定义图标节点（如插件提供的图标）；优先于 `iconClassName`。 */
+			icon?: ReactNode;
 			/** 左侧圆点颜色，用于标签这类以颜色为身份的菜单项 */
 			dotColor?: string;
 			/** 右侧勾选态 */
@@ -40,12 +42,14 @@ export interface ContextMenuViewProps {
 	className?: string;
 }
 
-const LABEL_CLASS = "flex-1 truncate text-[12px] font-medium";
+const LABEL_CLASS = "min-w-0 flex-1 truncate";
 
 function NodeIcon({
+	icon,
 	iconClassName,
 	dotColor,
 }: {
+	icon?: ReactNode;
 	iconClassName?: string;
 	dotColor?: string;
 }): JSX.Element | null {
@@ -59,6 +63,13 @@ function NodeIcon({
 			/>
 		);
 	}
+	if (icon) {
+		return (
+			<span aria-hidden="true" className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
+				{icon}
+			</span>
+		);
+	}
 	if (iconClassName) return <span aria-hidden="true" className={cn(iconClassName, "h-3.5 w-3.5 shrink-0")} />;
 	return null;
 }
@@ -69,11 +80,11 @@ function renderNodes(nodes: readonly ContextMenuNode[]): JSX.Element[] {
 		if (node.kind === "submenu") {
 			return (
 				<DropdownMenuSub key={node.id}>
-					<DropdownMenuSubTrigger className="px-2 py-[5px]">
+					<DropdownMenuSubTrigger>
 						<NodeIcon iconClassName={node.iconClassName} />
 						<span className={LABEL_CLASS}>{node.label}</span>
 					</DropdownMenuSubTrigger>
-					<DropdownMenuSubContent className="max-h-[60vh] w-[180px] overflow-y-auto">
+					<DropdownMenuSubContent className="max-h-[60vh] w-max min-w-[180px] max-w-[min(320px,calc(100vw-16px))] overflow-y-auto">
 						{renderNodes(node.items)}
 					</DropdownMenuSubContent>
 				</DropdownMenuSub>
@@ -85,9 +96,9 @@ function renderNodes(nodes: readonly ContextMenuNode[]): JSX.Element[] {
 				disabled={node.disabled}
 				title={node.title}
 				onSelect={node.onSelect}
-				className={cn("px-2 py-[5px]", node.danger && "text-destructive")}
+				className={node.danger ? "text-destructive" : undefined}
 			>
-				<NodeIcon iconClassName={node.iconClassName} dotColor={node.dotColor} />
+				<NodeIcon icon={node.icon} iconClassName={node.iconClassName} dotColor={node.dotColor} />
 				<span className={LABEL_CLASS}>{node.label}</span>
 				{node.checked ? (
 					<span aria-hidden="true" className="icon-[solar--check-read-linear] h-3.5 w-3.5 shrink-0 text-primary" />
@@ -117,7 +128,7 @@ export function ContextMenuView({ items, onClose, x, y, className }: ContextMenu
 				align="start"
 				side="bottom"
 				sideOffset={0}
-				className={cn("w-[170px]", className)}
+				className={cn("w-max min-w-[170px] max-w-[min(320px,calc(100vw-16px))]", className)}
 				onCloseAutoFocus={(event) => event.preventDefault()}
 			>
 				{renderNodes(items)}

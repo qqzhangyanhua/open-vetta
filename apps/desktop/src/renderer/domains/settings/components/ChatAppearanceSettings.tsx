@@ -1,3 +1,4 @@
+import { PluginBackgroundLayer } from "@shared/components/plugin-decor/PluginBackgroundLayer";
 import { CHAT_BACKGROUND_COMPONENTS, isChatBackgroundId } from "@shared/theme/chat-background";
 import {
 	isUserBubbleColor,
@@ -17,6 +18,7 @@ import { MotionSelect, SettingRow, SettingSection } from "@vetta-org/theme-ui/se
 import { useAtom } from "jotai";
 import { useTranslation } from "react-i18next";
 import { SETTINGS_SECTION } from "../registry";
+import { ChatBackgroundCard, DecorPicker } from "./DecorPicker";
 import type { AppearanceSettingsModel } from "./useAppearanceSettingsModel";
 
 const section = SETTINGS_SECTION["appearance-chat-background"];
@@ -40,7 +42,8 @@ export function ChatAppearanceSettings({ chatBackgroundId, chatBackgroundOptions
 	const shapeLabel = t("userBubbleShape");
 	const colorLabel = t("userBubbleColor");
 	const weightLabel = t("userBubbleWeight");
-	const Backdrop = CHAT_BACKGROUND_COMPONENTS[chatBackgroundId];
+	const Backdrop = isChatBackgroundId(chatBackgroundId) ? CHAT_BACKGROUND_COMPONENTS[chatBackgroundId] : null;
+	const pluginBackground = chatBackgroundOptions.find(({ id }) => id === chatBackgroundId)?.pluginBackground;
 
 	// 命名预设与 default（跟随主题）分开：default 不是一个颜色，交给 defaultOption 表达。
 	const colorValue = isUserBubbleColor(appearance.color)
@@ -51,10 +54,13 @@ export function ChatAppearanceSettings({ chatBackgroundId, chatBackgroundOptions
 
 	return (
 		<SettingSection section={section} title={t(section.titleKey)}>
-			<div className="relative isolate flex min-h-36 items-center justify-end overflow-hidden border-b border-border bg-background px-5 py-6">
-				{Backdrop ? (
+			{/* 预览从卡片边缘缩进来，自己成一块圆角图，上方补一行标题跟下面的设置行对齐。 */}
+			<div className="px-4 pt-2.5 pb-2 text-[13px] font-medium text-foreground">{t("chatAppearancePreview")}</div>
+			<div className="relative isolate mx-4 mb-3 flex h-36 items-center justify-end overflow-hidden rounded-xl bg-background px-5 py-6 [contain:strict] [content-visibility:auto] [contain-intrinsic-size:auto_144px]">
+				{Backdrop || pluginBackground ? (
 					<>
-						<Backdrop fade="none" />
+						{Backdrop ? <Backdrop fade="none" /> : null}
+						{pluginBackground ? <PluginBackgroundLayer background={pluginBackground} fade="none" /> : null}
 						<div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-background/60" />
 					</>
 				) : null}
@@ -65,14 +71,23 @@ export function ChatAppearanceSettings({ chatBackgroundId, chatBackgroundOptions
 				</div>
 			</div>
 			<SettingRow title={backgroundLabel}>
-				<MotionSelect
-					aria-label={backgroundLabel}
-					value={chatBackgroundId}
-					options={chatBackgroundOptions.map(({ id, label, hint }) => ({ value: id, label, title: hint }))}
-					onValueChange={(background) => {
-						if (isChatBackgroundId(background)) onBackgroundChange(background);
+				<DecorPicker
+					active={chatBackgroundOptions.find(({ id }) => id === chatBackgroundId)?.label}
+					labels={{
+						title: backgroundLabel,
+						description: t("colorThemePicker.description"),
+						close: t("colorThemePicker.close"),
 					}}
-				/>
+				>
+					{chatBackgroundOptions.map((option) => (
+						<ChatBackgroundCard
+							key={option.id}
+							{...option}
+							active={option.id === chatBackgroundId}
+							onSelect={onBackgroundChange}
+						/>
+					))}
+				</DecorPicker>
 			</SettingRow>
 			<SettingRow title={shapeLabel}>
 				<MotionSelect

@@ -175,6 +175,12 @@ export function buildPluginCapabilityGrants(
 					createCapabilityGrant(DOMAIN_MODEL_CAPABILITIES.LIST_OWNED_PROVIDERS),
 				]
 			: []),
+		...(permissions.has(PLUGIN_CAPABILITY_PERMISSIONS.MODELS_GATEWAY)
+			? [
+					createCapabilityGrant(DOMAIN_MODEL_CAPABILITIES.LIST_GATEWAY_PROVIDERS),
+					createCapabilityGrant(DOMAIN_MODEL_CAPABILITIES.SET_PROVIDER_GATEWAY),
+				]
+			: []),
 		...(official ? buildOfficialDomainGrants() : []),
 	];
 }
@@ -206,6 +212,8 @@ function buildOfficialDomainGrants(): CapabilityGrant[] {
 		createCapabilityGrant(DOMAIN_MODEL_CAPABILITIES.REMOVE_PROVIDER),
 		createCapabilityGrant(DOMAIN_MODEL_CAPABILITIES.REPLACE_OWNED_PROVIDERS),
 		createCapabilityGrant(DOMAIN_MODEL_CAPABILITIES.LIST_OWNED_PROVIDERS),
+		createCapabilityGrant(DOMAIN_MODEL_CAPABILITIES.LIST_GATEWAY_PROVIDERS),
+		createCapabilityGrant(DOMAIN_MODEL_CAPABILITIES.SET_PROVIDER_GATEWAY),
 		createCapabilityGrant(DOMAIN_MCP_CAPABILITIES.LIST_SERVERS),
 		createCapabilityGrant(DOMAIN_MCP_CAPABILITIES.GET_SERVER),
 		createCapabilityGrant(DOMAIN_MCP_CAPABILITIES.UPSERT_SERVER),
@@ -265,6 +273,10 @@ function buildOfficialDomainGrants(): CapabilityGrant[] {
 		createCapabilityGrant(DOMAIN_SKILL_CAPABILITIES.LIST_INSTALLED),
 		createCapabilityGrant(DOMAIN_SKILL_CAPABILITIES.SET_ENABLED),
 		createCapabilityGrant(DOMAIN_SKILL_CAPABILITIES.UNINSTALL),
+		createCapabilityGrant(DOMAIN_SKILL_CAPABILITIES.SWARM_READ),
+		createCapabilityGrant(DOMAIN_SKILL_CAPABILITIES.SWARM_CREATE),
+		createCapabilityGrant(DOMAIN_SKILL_CAPABILITIES.SWARM_UPDATE),
+		createCapabilityGrant(DOMAIN_SKILL_CAPABILITIES.SWARM_DELETE),
 		createCapabilityGrant(DOMAIN_SHORTCUT_CAPABILITIES.GET_SETTINGS),
 		createCapabilityGrant(DOMAIN_SHORTCUT_CAPABILITIES.SET_BINDING),
 		createCapabilityGrant(DOMAIN_SHORTCUT_CAPABILITIES.RESET_BINDING),

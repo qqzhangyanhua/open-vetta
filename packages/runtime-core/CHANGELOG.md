@@ -4,10 +4,15 @@ All notable changes to `@vetta/runtime-core` are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- `RuntimeCapabilityDefinition` 新增可选 `replyReviewer`：每次模型请求前决定是否检查回复，检查期间回复不产生任何事件，被拒的回复与反馈只进入同一次模型调用内的重试请求（ADR-0189）。未提供或不需要检查时保持逐段流式输出。
+
 ### Fixed
 
 - 历史投影现在会把带 `details.promptRef` 的隐藏上下文收成 `prompt_ref_marker`。此前只有空的资源引用条目会转成标记，技能/场景硬展开成功后宿主对账对不上乐观气泡，同一条用户消息会画两次。
-
+- Turn 收尾时若终态事件已由别的写入者落盘（例如另一个应用实例恢复同一会话时把它判为中断），现在照常把这条已存的终态发给事件订阅者与观察者，宿主界面不再停在「进行中」且无法停止。
+- 活动 Turn 期间送达的异步上下文（后台任务完成、子代理通知）现在在下一个工具批次结束后并入同一 Turn 的下一次模型调用，不再等整轮结束；不会跳过已发出的工具调用。之后不再调用模型时仍在 Turn 结束后启动一次 continuation，`requestContinuation` 的 Promise 仍在消费这些记录的 Turn 结束后才 settle。
 - 会话初始化、切模、设置档位与 Turn 绑定保留推理模型请求的原始 effort，修复 GPT-5.6 / GPT-6 及模型别名的 `xhigh` 在发送前被静默降为 `high`；非推理模型仍关闭推理。
 
 - 手动与自动上下文压缩提交后会立即刷新 Context Usage，并通过一次 `compaction.end` 事件通知宿主；队列压缩不再重复发送成功事件。
@@ -37,6 +42,8 @@ All notable changes to `@vetta/runtime-core` are documented in this file.
   Plugin 合同迁至 `@vetta/coding-agent/plugin-runtime`，用户交互由产品扩展与最终宿主组合。
 
 ### Added
+
+- `ModelCallFrame.unlistedTools`：模型按名调用时可以执行、但不会发给 Provider 的工具；名称不得与 `tools` 重叠，Side request 同样只带 `tools`。
 
 - Session 输入队列支持带稳定条目标识的 `steer`/`followUp` 请求，以及只在运行态原子入队的 `queuePromptIfRunning` 入口；宿主可以区分立即优先处理与等待完整 Turn 两种发送意图，并在重启后恢复队列。
 

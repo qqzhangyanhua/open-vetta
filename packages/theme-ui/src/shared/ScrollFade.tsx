@@ -15,25 +15,34 @@ export interface ScrollFadeProps extends Omit<HTMLAttributes<HTMLDivElement>, "c
 	children: ReactNode;
 	/** Callback ref for the scroll element (e.g. Virtuoso customScrollParent). */
 	onScrollRef?: (el: HTMLDivElement | null) => void;
-	/** Bottom fade height in px. Default 28. */
+	/** Fade height in px. Default 28. */
 	fadeSize?: number;
+	/** Which edges fade while there is more content beyond them. Default `"bottom"`. */
+	edges?: "bottom" | "both";
+	/** Scroll direction. `"x"` fades the right edge, and the left one with `edges="both"`. Default `"y"`. */
+	axis?: "x" | "y";
+	/** Width (px) of a strip along the right edge that never fades, e.g. the scrollbar. Vertical only. */
+	opaqueRight?: number;
 }
 
 /**
- * Scroll container that applies a bottom edge fade (via mask-image) when content
- * overflows and the user is not scrolled to the bottom — a scroll affordance
- * without showing a scrollbar.
+ * Scroll container that fades an edge (via mask-image) while more content lies beyond it —
+ * a scroll affordance without showing a scrollbar. The top edge only fades with `edges="both"`.
  */
 export function ScrollFade({
 	children,
 	className,
 	fadeSize = DEFAULT_FADE_SIZE,
+	edges = "bottom",
+	axis = "y",
+	opaqueRight = 0,
 	onScrollRef,
 	style,
 	...rest
 }: ScrollFadeProps): JSX.Element {
 	const [el, setEl] = useState<HTMLDivElement | null>(null);
 	const [canScrollMore, setCanScrollMore] = useState(false);
+	const [canScrollBack, setCanScrollBack] = useState(false);
 
 	const setRef = useCallback(
 		(node: HTMLDivElement | null) => {
@@ -46,12 +55,18 @@ export function ScrollFade({
 	useEffect(() => {
 		if (!el) {
 			setCanScrollMore(false);
+			setCanScrollBack(false);
 			return;
 		}
 
 		const sync = () => {
-			const more = el.scrollHeight - el.scrollTop - el.clientHeight > 1;
+			const more =
+				axis === "x"
+					? el.scrollWidth - el.scrollLeft - el.clientWidth > 1
+					: el.scrollHeight - el.scrollTop - el.clientHeight > 1;
 			setCanScrollMore((prev) => (prev === more ? prev : more));
+			const back = (axis === "x" ? el.scrollLeft : el.scrollTop) > 1;
+			setCanScrollBack((prev) => (prev === back ? prev : back));
 		};
 
 		// 与 QuickScrollOverlay 同款合帧：高频 DOM 变动下每帧至多一次布局读取。
@@ -90,11 +105,21 @@ export function ScrollFade({
 			ro.disconnect();
 			mo.disconnect();
 		};
-	}, [el]);
+	}, [el, axis]);
 
-	const maskImage = canScrollMore
-		? `linear-gradient(to bottom, black 0%, black calc(100% - ${fadeSize}px), transparent 100%)`
-		: undefined;
+	const fadeTop = edges === "both" && canScrollBack;
+	const fade =
+		canScrollMore || fadeTop
+			? `linear-gradient(to ${axis === "x" ? "right" : "bottom"}, ${fadeTop ? `transparent 0%, black ${fadeSize}px` : "black 0%"}, ${
+					canScrollMore ? `black calc(100% - ${fadeSize}px), transparent 100%` : "black 100%"
+				})`
+			: undefined;
+
+	// 遮罩会连滚动条一起淡出；多叠一层只盖右缘的实底（mask 层默认相加）把它补回来。
+	const maskImage =
+		fade && axis === "y" && opaqueRight > 0
+			? `${fade}, linear-gradient(to left, black ${opaqueRight}px, transparent ${opaqueRight}px)`
+			: fade;
 
 	const mergedStyle: CSSProperties = {
 		...style,
@@ -107,7 +132,7 @@ export function ScrollFade({
 	};
 
 	return (
-		<div ref={setRef} className={className} style={mergedStyle} {...rest}>
+		<div ref={setRef} data-scroll-fade="" className={className} style={mergedStyle} {...rest}>
 			{children}
 		</div>
 	);

@@ -52,6 +52,7 @@ describe("useChatViewModel 引用稳定性", () => {
 		store.set(atoms.pendingSessionOpenAtom, null);
 		store.set(atoms.pendingSessionCreationAtom, null);
 		store.set(atoms.pendingSessionSendAtom, null);
+		store.set(atoms.promptAttachmentAtom, null);
 	});
 
 	it("创建完成后移除创建标签，但保留首条请求的忙碌状态", async () => {
@@ -66,10 +67,15 @@ describe("useChatViewModel 引用稳定性", () => {
 		expect(result.current.model.isStreaming).toBe(true);
 	});
 
-	it("追加消息（非空→非空）不改变 actions / header 引用", () => {
-		const { result, rerender } = renderHook(() => useChatViewModel());
+	it("追加消息（非空→非空）不触发 useChatViewModel 重渲染且不改变 actions / header 引用", () => {
+		let renders = 0;
+		const { result } = renderHook(() => {
+			renders += 1;
+			return useChatViewModel();
+		});
 		const firstActions = result.current.actions;
 		const firstHeader = result.current.model.header;
+		const rendersBeforeAppend = renders;
 
 		act(() => {
 			const store = getDefaultStore();
@@ -79,12 +85,10 @@ describe("useChatViewModel 引用稳定性", () => {
 				{ id: "m2", role: "user", blocks: [{ type: "text", text: "again" }] },
 			] as never);
 		});
-		rerender();
 
+		expect(renders).toBe(rendersBeforeAppend);
 		expect(result.current.actions).toBe(firstActions);
 		expect(result.current.model.header).toBe(firstHeader);
-		// 消息本身照常透传。
-		expect(result.current.model.messages).toHaveLength(2);
 	});
 
 	it("activeSession 无关字段变动不改变 header 引用与 sessionId", () => {
@@ -133,5 +137,59 @@ describe("useChatViewModel 引用稳定性", () => {
 		rerender();
 
 		expect(result.current.model.sessionId).toBe("/sessions/b.jsonl");
+	});
+
+	it("新建会话首条消息落地与同工作区切换会话时保留 sticky 附件、清理 once 附件，跨工作区则全部清理", () => {
+		const store = getDefaultStore();
+		const stickyAttachment = {
+			id: "vetta-ui-design:canvas-selection",
+			label: "button · 登录页",
+			lifecycle: "sticky" as const,
+			ownerPluginId: "vetta-ui-design",
+		};
+		const onceAttachment = {
+			id: "vetta-ui-design:style:swiss",
+			label: "Swiss",
+			lifecycle: "once" as const,
+			ownerPluginId: "vetta-ui-design",
+		};
+
+		// 1) 新建会话首条消息落地（sessionPath: null -> /sessions/new.jsonl）保留 sticky
+		store.set(atoms.activeSessionAtom, makeActiveSession({ sessionPath: null, cwd: "/repo/a" }) as never);
+		store.set(atoms.promptAttachmentAtom, stickyAttachment);
+		const { rerender } = renderHook(() => useChatViewModel());
+
+		act(() => {
+			store.set(atoms.activeSessionAtom, makeActiveSession({ sessionPath: "/sessions/new.jsonl", cwd: "/repo/a" }) as never);
+		});
+		rerender();
+		expect(store.get(atoms.promptAttachmentAtom)).toEqual(stickyAttachment);
+
+		// 2) 同工作区切换会话：sticky 保留
+		act(() => {
+			store.set(atoms.activeSessionAtom, makeActiveSession({ sessionPath: "/sessions/a2.jsonl", cwd: "/repo/a" }) as never);
+		});
+		rerender();
+		expect(store.get(atoms.promptAttachmentAtom)).toEqual(stickyAttachment);
+
+		// 3) 同工作区切换会话：once 清理
+		act(() => {
+			store.set(atoms.promptAttachmentAtom, onceAttachment);
+		});
+		act(() => {
+			store.set(atoms.activeSessionAtom, makeActiveSession({ sessionPath: "/sessions/a3.jsonl", cwd: "/repo/a" }) as never);
+		});
+		rerender();
+		expect(store.get(atoms.promptAttachmentAtom)).toBeNull();
+
+		// 4) 切到不同工作区会话：sticky 也会被清理，防止串项目
+		act(() => {
+			store.set(atoms.promptAttachmentAtom, stickyAttachment);
+		});
+		act(() => {
+			store.set(atoms.activeSessionAtom, makeActiveSession({ sessionPath: "/sessions/b.jsonl", cwd: "/repo/b" }) as never);
+		});
+		rerender();
+		expect(store.get(atoms.promptAttachmentAtom)).toBeNull();
 	});
 });

@@ -1,3 +1,4 @@
+import { homedir } from "node:os";
 import { join } from "node:path";
 import type {
 	CodingAgentPromptRuntimeSourceContext,
@@ -51,16 +52,26 @@ interface CreateDesktopSessionResourceRuntimeOptions
 		>,
 		DesktopResourceRuntimeScope {}
 
-export function createDesktopSettingsRuntime(cwd: string, agentDir: string): SettingsRuntime {
+export function createDesktopSettingsRuntime(cwd: string | undefined, agentDir: string): SettingsRuntime {
+	const global = join(agentDir, "settings.json");
+	const defaults = {
+		clearOnShrink: process.env.PI_CLEAR_ON_SHRINK === "1",
+		showHardwareCursor: process.env.PI_HARDWARE_CURSOR === "1",
+	};
+	if (cwd === undefined) {
+		const storage = new NodeScopedTextStorage({ global });
+		return createSettingsRuntimeFromStorage(
+			{
+				withLock(scope, operation) {
+					if (scope === "global") storage.withLock(scope, operation);
+				},
+			},
+			defaults,
+		);
+	}
 	return createSettingsRuntimeFromStorage(
-		new NodeScopedTextStorage({
-			global: join(agentDir, "settings.json"),
-			project: resolveProjectSettingsPath(cwd, agentDir),
-		}),
-		{
-			clearOnShrink: process.env.PI_CLEAR_ON_SHRINK === "1",
-			showHardwareCursor: process.env.PI_HARDWARE_CURSOR === "1",
-		},
+		new NodeScopedTextStorage({ global, project: resolveProjectSettingsPath(cwd, agentDir) }),
+		defaults,
 	);
 }
 
@@ -143,8 +154,15 @@ function toToolFacingPath(path: string): string {
 	return location.kind === "ssh" ? location.remotePath : path;
 }
 
+/**
+ * 远程 SSH 项目打开会话时初始资源扫描的阻塞预算。
+ * 超出预算后不再无限卡住 `prompt-runtime`，而是返回已加载资源并交由 `deferredResourceRefresh` 后台补齐。
+ */
+export const REMOTE_PROMPT_RELOAD_TIMEOUT_MS = 15_000;
+
 export async function createDesktopPromptRuntimeSources(
 	context: CodingAgentPromptRuntimeSourceContext,
+	options?: { readonly remoteReloadTimeoutMs?: number },
 ): Promise<CodingAgentPromptRuntimeSources> {
 	const agentDir = context.agentDir ?? getAgentDir();
 	const settingsSource = createDesktopSettingsRuntime(context.cwd, agentDir);
@@ -158,17 +176,52 @@ export async function createDesktopPromptRuntimeSources(
 		noPromptTemplates: true,
 		noThemes: true,
 	});
-	await resourceSource.reload();
-	if (
-		!sessionReadsGlobalMemory({
-			scenario: context.scenario,
-			parentSessionPath: context.sessionOptions.parentSessionPath,
-		})
-	) {
-		return { resourceSource, settingsSource };
+	const resolvedResourceSource = sessionReadsGlobalMemory({
+		scenario: context.scenario,
+		parentSessionPath: context.sessionOptions.parentSessionPath,
+	})
+		? // 在 bindForTurn 取系统提示词快照时再读文件：本轮中途的保存或开关只对下一条用户消息可见。
+			withCuratedMemoryAppend(resourceSource, context.cwd)
+		: resourceSource;
+	const remote = isSshProjectUri(context.cwd);
+	if (!remote) {
+		await resourceSource.reload();
+		return { resourceSource: resolvedResourceSource, settingsSource };
 	}
-	// 在 bindForTurn 取系统提示词快照时再读文件：本轮中途的保存或开关只对下一条用户消息可见。
-	return { resourceSource: withCuratedMemoryAppend(resourceSource, context.cwd), settingsSource };
+	const timeoutMs = options?.remoteReloadTimeoutMs ?? REMOTE_PROMPT_RELOAD_TIMEOUT_MS;
+	const controller = new AbortController();
+	let timedOut = false;
+	const timer = setTimeout(() => {
+		timedOut = true;
+		controller.abort(new Error(`Remote prompt resource reload timed out after ${timeoutMs}ms`));
+	}, timeoutMs);
+	timer.unref?.();
+	try {
+		await Promise.race([
+			resourceSource.reload(controller.signal),
+			new Promise<never>((_resolve, reject) => {
+				controller.signal.addEventListener("abort", () => reject(controller.signal.reason), { once: true });
+			}),
+		]);
+	} catch (error) {
+		if (timedOut || controller.signal.aborted) {
+			console.warn(
+				`[prompt-runtime] remote resource reload timed out after ${timeoutMs}ms for ${context.cwd}; deferring refresh to background`,
+			);
+		} else {
+			console.warn(
+				`[prompt-runtime] remote resource reload failed for ${context.cwd}; deferring refresh to background`,
+				error,
+			);
+		}
+	} finally {
+		clearTimeout(timer);
+	}
+	return {
+		resourceSource: resolvedResourceSource,
+		settingsSource,
+		deferredResourceRefresh: true,
+	};
 }
 
 function withCuratedMemoryAppend(source: SessionResourceRuntime, cwd: string): SessionResourceRuntime {
@@ -196,12 +249,13 @@ export function createDesktopSkillResourceRuntime(options: {
 	readonly includeAgentSkills: boolean;
 	readonly additionalSkillPaths: string[];
 }): SessionResourceRuntime {
-	const cwd = options.cwd ?? process.cwd();
+	const cwd = options.cwd ?? homedir();
 	const agentDir = getAgentDir();
 	return createDesktopSessionResourceRuntime({
 		cwd,
+		scope: options.cwd === undefined ? "global" : "workspace",
 		agentDir,
-		settings: createDesktopSettingsRuntime(cwd, agentDir),
+		settings: createDesktopSettingsRuntime(options.cwd, agentDir),
 		includeAgentSkills: options.includeAgentSkills,
 		additionalSkillPaths: options.additionalSkillPaths,
 		noExtensions: true,

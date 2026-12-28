@@ -1,6 +1,25 @@
 import SwiftUI
 import VettaKit
 
+/// Settings as a sheet on wide iPad windows.
+struct SettingsSheet: View {
+	@Environment(Router.self) private var router
+
+	var body: some View {
+		NavigationStack {
+			SettingsView()
+				.toolbar {
+					ToolbarItem(placement: .topBarTrailing) {
+						Button(L10n.Common.close, systemImage: "xmark") { router.showSettings = false }
+							.accessibilityIdentifier("settings.close")
+					}
+				}
+		}
+		.presentationDragIndicator(.visible)
+		.presentationSizing(.page)
+	}
+}
+
 struct SettingsView: View {
 	@Environment(AppModel.self) private var model
 	@Environment(Router.self) private var router
@@ -30,6 +49,11 @@ struct SettingsView: View {
 				} footer: {
 					Text(L10n.Settings.unpairHint)
 				}
+			}
+
+			Section {
+				LabeledContent(L10n.Settings.version, value: AppVersion.label(info: Bundle.main.infoDictionary))
+					.accessibilityIdentifier("settings.version")
 			}
 		}
 		.navigationTitle(L10n.Settings.title)
@@ -68,16 +92,18 @@ struct SettingsView: View {
 					LabeledContent(L10n.Settings.latency, value: latency)
 					LabeledContent(L10n.Settings.load, value: load)
 				}
-				Button { router.openRemote() } label: {
-					Label(L10n.Remote.title, systemImage: "display")
+				if RemoteControlEntry.isOffered {
+					Button { router.openRemote() } label: {
+						Label(L10n.Remote.title, systemImage: "display")
+					}
+					.foregroundStyle(Theme.ink)
+					.accessibilityIdentifier("settings.remote")
 				}
-				.foregroundStyle(Theme.ink)
-				.accessibilityIdentifier("settings.remote")
-				Button(L10n.Settings.rescan) { router.showPairing = true }
+				Button(L10n.Settings.rescan) { router.openPairing() }
 					.foregroundStyle(Theme.ink)
 					.accessibilityIdentifier("settings.rescan")
 			} else {
-				Button { router.showPairing = true } label: {
+				Button { router.openPairing() } label: {
 					Label(L10n.Settings.scanToConnect, systemImage: "qrcode.viewfinder")
 				}
 				.foregroundStyle(Theme.ink)

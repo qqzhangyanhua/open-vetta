@@ -1,9 +1,7 @@
-import { motion } from "motion/react";
 import {
 	useCallback,
 	useEffect,
 	useLayoutEffect,
-	useId,
 	useRef,
 	useState,
 	type JSX,
@@ -119,13 +117,7 @@ function sameKeys<T>(a: T[], b: T[]): boolean {
 	return a.length === b.length && a.every((k, i) => k === b[i]);
 }
 
-function ActiveTabIndicator({
-	layoutId,
-	suppressLayoutAnimation,
-}: {
-	layoutId: string;
-	suppressLayoutAnimation: boolean;
-}): JSX.Element {
+function ActiveTabIndicator({ suppressLayoutAnimation }: { suppressLayoutAnimation: boolean }): JSX.Element {
 	const indicatorRef = useRef<HTMLSpanElement>(null);
 	const [tabWidth, setTabWidth] = useState(0);
 
@@ -149,11 +141,13 @@ function ActiveTabIndicator({
 
 	const content = (
 		<>
+			{/* 激活页签的轮廓延续内容卡片的描边，必须和卡片同一个分量（border-border/60），
+			    否则上方的页签边比下方的卡片边亮，接缝处就断开了。 */}
 			{geometry && (
 				<svg
 					viewBox={`0 0 ${geometry.width} ${geometry.height}`}
 					aria-hidden
-					className="absolute top-0 overflow-visible fill-card stroke-border dark:fill-muted"
+					className="absolute top-0 overflow-visible fill-panel stroke-border/60"
 					data-connected-tab-outline
 					shapeRendering="geometricPrecision"
 					style={{
@@ -178,24 +172,22 @@ function ActiveTabIndicator({
 	// 否则轮廓整体下移 1px，下探量会多出一像素压到内容卡片上。
 	const indicatorProps = {
 		"aria-hidden": true,
-		className: "pointer-events-none absolute -inset-x-px -top-px -bottom-px rounded-t-lg bg-card dark:bg-muted",
+		className: "pointer-events-none absolute -inset-x-px -top-px -bottom-px rounded-t-lg bg-panel",
 		"data-active-tab-indicator": true,
 	};
 
-	// 始终用同一个节点。拖动面板宽度时只关掉 layoutId，避免换成另一种元素后轮廓宽度被清掉。
+	// 切换页签时轮廓随新页签挂载，用 CSS 淡入；拖动面板宽度时不加动画，免得轮廓闪烁。
 	return (
-		<motion.span
+		<span
 			ref={indicatorRef}
-			layoutId={suppressLayoutAnimation ? undefined : `tabbar-active-${layoutId}`}
-			transition={
-				suppressLayoutAnimation
-					? { duration: 0 }
-					: { type: "spring", stiffness: 480, damping: 36, mass: 0.8 }
-			}
 			{...indicatorProps}
+			className={cn(
+				indicatorProps.className,
+				!suppressLayoutAnimation && "animate-in fade-in-0 duration-150 motion-reduce:animate-none",
+			)}
 		>
 			{content}
-		</motion.span>
+		</span>
 	);
 }
 
@@ -262,7 +254,6 @@ export function TabBar<T extends string>({
 	onOverflowChange,
 	activateOnFileDragHover = false,
 }: TabBarProps<T>): JSX.Element {
-	const layoutId = useId();
 	// 拖拽中：dragKey 为被拖动的页签，order 为拖拽过程中的临时顺序（提交前不触碰 props）
 	const [dragKey, setDragKey] = useState<T | null>(null);
 	const [order, setOrder] = useState<T[] | null>(null);
@@ -645,7 +636,7 @@ export function TabBar<T extends string>({
 								)}
 							>
 								{active && (
-									<ActiveTabIndicator layoutId={layoutId} suppressLayoutAnimation={suppressLayoutAnimation} />
+									<ActiveTabIndicator suppressLayoutAnimation={suppressLayoutAnimation} />
 								)}
 								<TabInner icon={icon} label={label} badge={badge} active={active} />
 							</button>

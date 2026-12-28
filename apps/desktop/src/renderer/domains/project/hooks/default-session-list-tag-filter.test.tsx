@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import type { SessionInfo } from "@shared/store/atoms";
-import { conversationTagsAtom, tagConversationFilter } from "@shared/store/atoms";
-import { renderHook } from "@testing-library/react";
+import { conversationTagsAtom, sessionContextMenuAtom, tagConversationFilter } from "@shared/store/atoms";
+import { act, renderHook } from "@testing-library/react";
 import { createStore, Provider } from "jotai";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -40,7 +40,6 @@ function renderModel(filter: Parameters<typeof useDefaultSessionListModel>[0]["f
 		() =>
 			useDefaultSessionListModel({
 				activeSessionPath: "",
-				activeTeamSessionId: "",
 				cwd: CWD,
 				filter,
 				onNewSession: () => {},
@@ -99,7 +98,6 @@ describe("useDefaultSessionListModel tag filtering", () => {
 			() =>
 				useDefaultSessionListModel({
 					activeSessionPath: "",
-					activeTeamSessionId: "",
 					cwd: "/tmp/grok/sessions",
 					filter: "external",
 					onNewSession: () => {},
@@ -133,7 +131,6 @@ describe("useDefaultSessionListModel tag filtering", () => {
 			() =>
 				useDefaultSessionListModel({
 					activeSessionPath: "",
-					activeTeamSessionId: "",
 					cwd: "/tmp/grok/sessions",
 					filter: "external",
 					onNewSession: () => {},
@@ -146,5 +143,49 @@ describe("useDefaultSessionListModel tag filtering", () => {
 		expect(result.current.sessions[0]?.caption).toBe(
 			"sidebar.external.corruptedHeader · sidebar.external.sourceGrok",
 		);
+	});
+
+	it("does not offer rename or delete for an external Grok session", () => {
+		const store = createStore();
+		const wrapper = ({ children }: { children: ReactNode }) => <Provider store={store}>{children}</Provider>;
+		const grokSession: SidebarConversationInfo = {
+			kind: "conversation",
+			id: "grok-1",
+			path: "/tmp/grok/sessions/demo/a/summary.json",
+			cwd: "/workspace/demo",
+			name: "Fix the login bug",
+			firstMessage: "Fix the login bug",
+			modifiedAt: 4,
+			origin: { tool: "grok", path: "/tmp/grok/sessions/demo/a/summary.json" },
+			access: { readHistory: true, resume: false, rename: false, delete: false },
+		};
+		const { result } = renderHook(
+			() =>
+				useDefaultSessionListModel({
+					activeSessionPath: "",
+					cwd: "/tmp/grok/sessions",
+					filter: "external",
+					onRenameSession: () => {},
+					onSelectSession: () => {},
+					sessions: [grokSession],
+				}),
+			{ wrapper },
+		);
+
+		act(() =>
+			result.current.actions.openContextMenu(
+				{ clientX: 12, clientY: 18 } as React.MouseEvent,
+				grokSession,
+			),
+		);
+
+		expect(store.get(sessionContextMenuAtom)).toEqual({
+			x: 12,
+			y: 18,
+			session: grokSession,
+			allowMutations: false,
+			canTag: false,
+			independent: false,
+		});
 	});
 });

@@ -51,11 +51,13 @@ import { useMemo, useSyncExternalStore } from "react";
 import { PluginModelPicker } from "./PluginModelPicker";
 import { GenerationMetricsHub } from "./plugin-generation-metrics.js";
 import { pluginHandlerGenerationKey as handlerKey } from "./plugin-handler-generation-key.js";
+import { findPluginHandler } from "./plugin-handler-lookup.js";
 import {
 	getPluginHostBridgeRuntimeState,
 	type PluginAppActionHandlerEntry,
 } from "./plugin-host-bridge-runtime-state.js";
 import { installPluginLogSink } from "./plugin-log-sink.js";
+import { pluginSendMessageRef } from "./plugin-send-message-ref.js";
 
 const store = getDefaultStore();
 const runtimeState = getPluginHostBridgeRuntimeState();
@@ -286,10 +288,10 @@ function startToolRequestListener(): void {
 	if (runtimeState.listenerStarted.toolRequest) return;
 	runtimeState.listenerStarted.toolRequest = true;
 	window.vetta.plugins.onAgentToolRequest((request) => {
-		const entry = agentToolHandlers.get(handlerKey(request.pluginId, request.handlerId, request.activationId));
+		const entry = findPluginHandler(agentToolHandlers, { ...request, contributionId: request.toolId });
 		if (!entry) {
 			void window.vetta.plugins.respondAgentTool(request.requestId, {
-				error: `Plugin tool handler not found: ${request.pluginId}/${request.handlerId}`,
+				error: `The tool ${request.toolName} is unavailable: its plugin (${request.pluginId}) was reloaded or turned off. Tell the user; reading source code or logs will not bring it back.`,
 			});
 			return;
 		}
@@ -335,14 +337,15 @@ function startHookRequestListener(): void {
 	if (runtimeState.listenerStarted.hookRequest) return;
 	runtimeState.listenerStarted.hookRequest = true;
 	window.vetta.plugins.onAgentHookRequest((request) => {
-		const entry = agentHookHandlers.get(handlerKey(request.pluginId, request.handlerId, request.activationId));
+		const entry = findPluginHandler(agentHookHandlers, { ...request, contributionId: request.hookId });
 		if (!entry) {
 			void window.vetta.plugins.respondAgentHook(request.requestId, {
 				error: `Plugin hook handler not found: ${request.pluginId}/${request.handlerId}`,
 			});
 			return;
 		}
-		void Promise.resolve(
+		// 包进 async 函数：handler 同步抛错也要回报给主进程，否则对方只能等到超时。
+		void (async () =>
 			entry.handler({
 				invocationId: request.requestId,
 				plugin: {
@@ -352,8 +355,7 @@ function startHookRequestListener(): void {
 				session: request.session as Parameters<typeof entry.handler>[0]["session"],
 				event: request.event,
 				host: entry.api,
-			}),
-		).then(
+			}))().then(
 			(value) =>
 				window.vetta.plugins.respondAgentHook(request.requestId, {
 					value,
@@ -452,7 +454,7 @@ function startContinuationRequestListener(): void {
 	if (runtimeState.listenerStarted.continuationRequest) return;
 	runtimeState.listenerStarted.continuationRequest = true;
 	window.vetta.plugins.onContinuationRequest((request) => {
-		const entry = continuationHandlers.get(handlerKey(request.pluginId, request.handlerId, request.activationId));
+		const entry = findPluginHandler(continuationHandlers, { ...request, contributionId: request.providerId });
 		if (!entry) {
 			void window.vetta.plugins.respondContinuation(request.requestId, {
 				error: `Plugin continuation handler not found: ${request.pluginId}/${request.handlerId}`,
@@ -496,7 +498,7 @@ function startSystemPromptRequestListener(): void {
 	if (runtimeState.listenerStarted.systemPromptRequest) return;
 	runtimeState.listenerStarted.systemPromptRequest = true;
 	window.vetta.plugins.onSystemPromptRequest((request) => {
-		const entry = systemPromptHandlers.get(handlerKey(request.pluginId, request.handlerId, request.activationId));
+		const entry = findPluginHandler(systemPromptHandlers, { ...request, contributionId: request.providerId });
 		if (!entry) {
 			void window.vetta.plugins.respondSystemPrompt(request.requestId, {
 				error: `Plugin system prompt handler not found: ${request.pluginId}/${request.handlerId}`,
@@ -633,7 +635,13 @@ export function registerPluginAgentToolHandler(options: {
 	api: PluginAgentToolApi;
 }): Disposable {
 	const key = handlerKey(options.pluginId, options.handlerId, options.activationId);
-	agentToolHandlers.set(key, { handler: options.handler, api: options.api, activationId: options.activationId });
+	agentToolHandlers.set(key, {
+		pluginId: options.pluginId,
+		contributionId: options.toolId,
+		handler: options.handler,
+		api: options.api,
+		activationId: options.activationId,
+	});
 	return {
 		dispose: () => {
 			const entry = agentToolHandlers.get(key);
@@ -646,6 +654,7 @@ export function registerPluginAgentToolHandler(options: {
 
 export function registerPluginAgentHookHandler(options: {
 	pluginId: string;
+	hookId: string;
 	handlerId: string;
 	activationId?: string;
 	handler: PluginCodingAgentHookHandler<PluginCodingAgentHookEventName>;
@@ -653,6 +662,8 @@ export function registerPluginAgentHookHandler(options: {
 }): Disposable {
 	const key = handlerKey(options.pluginId, options.handlerId, options.activationId);
 	agentHookHandlers.set(key, {
+		pluginId: options.pluginId,
+		contributionId: options.hookId,
 		handler: options.handler,
 		api: options.api,
 		activationId: options.activationId,
@@ -690,13 +701,20 @@ export function registerPluginAppActionHandler(options: {
 
 export function registerPluginContinuationHandler(options: {
 	pluginId: string;
+	providerId: string;
 	handlerId: string;
 	activationId?: string;
 	handler: PluginContinuationHandler;
 	api: PluginAgentToolApi;
 }): Disposable {
 	const key = handlerKey(options.pluginId, options.handlerId, options.activationId);
-	continuationHandlers.set(key, { handler: options.handler, api: options.api, activationId: options.activationId });
+	continuationHandlers.set(key, {
+		pluginId: options.pluginId,
+		contributionId: options.providerId,
+		handler: options.handler,
+		api: options.api,
+		activationId: options.activationId,
+	});
 	return {
 		dispose: () => {
 			if (continuationHandlers.get(key)?.handler === options.handler) {
@@ -708,13 +726,20 @@ export function registerPluginContinuationHandler(options: {
 
 export function registerPluginSystemPromptHandler(options: {
 	pluginId: string;
+	providerId: string;
 	handlerId: string;
 	activationId?: string;
 	handler: PluginSystemPromptProviderHandler;
 	api: PluginAgentToolApi;
 }): Disposable {
 	const key = handlerKey(options.pluginId, options.handlerId, options.activationId);
-	systemPromptHandlers.set(key, { handler: options.handler, api: options.api, activationId: options.activationId });
+	systemPromptHandlers.set(key, {
+		pluginId: options.pluginId,
+		contributionId: options.providerId,
+		handler: options.handler,
+		api: options.api,
+		activationId: options.activationId,
+	});
 	return {
 		dispose: () => {
 			if (systemPromptHandlers.get(key)?.handler === options.handler) {
@@ -754,8 +779,7 @@ export function registerPluginOcrProviderHandler(options: {
 
 // ─── Conversation actions ───
 
-/** Set by useSessionManager so sendPrompt reuses the full send path. */
-export const pluginSendMessageRef = runtimeState.sendMessageRef;
+export { pluginSendMessageRef };
 
 const conversation: PluginConversationApi = {
 	sendPrompt: async (text: string): Promise<SendPromptResult> => {
@@ -790,6 +814,20 @@ const conversation: PluginConversationApi = {
 	abort: async (): Promise<void> => {
 		const active = store.get(activeSessionAtom);
 		if (active?.runtimeId) await window.vetta.session.abort(active.runtimeId);
+	},
+	getMessages: (options?: { readonly limit?: number }): ConversationMessage[] => {
+		// 团队会话挂着时读团队自己的对话流：此时 chatMessagesAtom 是之前那个单智能体会话的。
+		const override = store.get(pluginConversationOverrideAtom);
+		const items = override ? (override.readItems?.() ?? []) : store.get(chatMessagesAtom);
+		const limit = options?.limit;
+		const messages: ConversationMessage[] = [];
+		// 从尾部往前取，只映射要用的那几条：长会话里点一下不必把整段历史过一遍。
+		for (let index = items.length - 1; index >= 0; index--) {
+			if (limit !== undefined && messages.length >= limit) break;
+			const mapped = toPluginConversationMessage(items[index]);
+			if (mapped) messages.push(mapped);
+		}
+		return messages.reverse();
 	},
 	getGenerationMetrics: (): GenerationMetricsSnapshot => generationMetrics.getSnapshot(),
 	onGenerationMetrics: (listener: (snapshot: GenerationMetricsSnapshot) => void): Disposable => {

@@ -1,3 +1,6 @@
+import { CODEMODE_TOOL } from "@shared/conversation/codemode-details";
+import { toCodemodeRun } from "@shared/conversation/codemode-runs";
+import { toolPhaseText } from "@shared/conversation/tool-phase";
 import type { ToolCallBlock } from "@shared/store/atoms";
 import { ToolCall } from "@vetta-org/theme-ui/chat/ToolCallBlockView";
 import { Component, type ErrorInfo, type ReactNode } from "react";
@@ -13,7 +16,9 @@ import {
 } from "../../hooks/useToolCallBlockCapabilities";
 import { isApprovedPlanBlock } from "../../services/plan-review";
 import { McpAppSurface } from "../mcp-app/McpAppSurface";
+import { CodemodeEntryCard } from "../codemode/CodemodeEntryCard";
 import { PlanEntryCard } from "../PlanEntryCard";
+import { PROCESS_ROW_ALIGN } from "../message-list/rowAlignment";
 import { MarkdownContent } from "./TextBlock";
 import { AskUserQuestionView } from "./tool-views/AskUserQuestionView";
 import { ExitPlanModeView } from "./tool-views/ExitPlanModeView";
@@ -131,7 +136,7 @@ function ToolCallContent({
 					{block.phases && block.phases.length > 0 && block.durationMs !== undefined ? (
 						<>
 							<span className="text-muted-foreground/30">·</span>
-							<span className="break-all">{formatPhases(block.phases, block.durationMs)}</span>
+							<span className="break-all">{formatPhases(block.phases, block.durationMs, (label) => toolPhaseText(label, t))}</span>
 						</>
 					) : null}
 				</div>
@@ -150,7 +155,7 @@ function ToolCallContent({
 					))}
 				</div>
 			) : null}
-			{block.isError ? (
+			{block.isError && block.uiDetails?.toolSearch?.kind !== "not_loaded" ? (
 				<div className="mt-1 text-[11px] font-medium text-destructive/70">{t("toolCall.error")}</div>
 			) : null}
 		</>
@@ -209,11 +214,20 @@ function ToolSpecificContent({
 }
 
 function ToolErrorResult({ block }: { block: ToolCallBlock }) {
+	// A not-loaded stub result is guidance for the model, not a failure the user needs to see in red.
+	const tone = block.uiDetails?.toolSearch?.kind === "not_loaded" ? "text-muted-foreground/60" : "text-destructive/70";
 	return block.isError && block.result ? (
-		<pre className="mt-2 max-h-[300px] overflow-auto whitespace-pre-wrap break-words text-[11px] leading-[1.5] text-destructive/70">
+		<pre
+			className={`mt-2 max-h-[300px] overflow-auto whitespace-pre-wrap break-words text-[11px] leading-[1.5] ${tone}`}
+		>
 			{block.result}
 		</pre>
 	) : null;
+}
+
+/** A codemode call is its own entry in the list, not a row of the generic tool card. */
+function CodemodeToolCall({ block, exportMode }: { block: ToolCallBlock; exportMode: boolean }): JSX.Element {
+	return <CodemodeEntryCard run={toCodemodeRun(block)} phase={block.currentPhase} exportMode={exportMode} />;
 }
 
 export function ToolCallBlockViewHost({
@@ -221,16 +235,17 @@ export function ToolCallBlockViewHost({
 	exportMode = false,
 	aliased = false,
 }: ToolCallBlockProps): JSX.Element {
+	const { t } = useTranslation("chat");
 	const projection = projectToolCallBlock(block, exportMode);
 	const label = useToolCallLabel(block, aliased);
 	const pluginSlot = useToolCallPluginSlot(block.toolName);
 	const backgroundTask = useToolCallBackgroundTask(block.toolCallId, projection.shellCommand);
 	const expansion = useToolCallExpansion(exportMode);
 	const timing = useToolCallTiming(block);
-	const { t } = useTranslation("chat");
 	const approvedPlan = approvedPlanOf(block, exportMode);
 
 	if (approvedPlan) return <PlanEntryCard plan={approvedPlan} />;
+	if (block.toolName === CODEMODE_TOOL) return <CodemodeToolCall block={block} exportMode={exportMode} />;
 	if (pluginSlot) {
 		return <PluginToolCallContent block={block} mdIntro={projection.mdIntro} pluginSlot={pluginSlot} />;
 	}
@@ -243,7 +258,7 @@ export function ToolCallBlockViewHost({
 			panelId={expansion.panelId}
 			onToggle={expansion.onToggle}
 		>
-			<ToolCall.Frame>
+			<ToolCall.Frame className={aliased ? PROCESS_ROW_ALIGN : undefined}>
 				<ToolCall.Trigger>
 					<ToolCall.StatusIcon
 						pending={projection.isPending}
@@ -259,7 +274,7 @@ export function ToolCallBlockViewHost({
 							{t("messageList.progressGroup.stalled")}
 						</span>
 					) : projection.isPending && projection.currentPhase ? (
-						<ToolCall.Phase>{projection.currentPhase}</ToolCall.Phase>
+						<ToolCall.Phase>{toolPhaseText(projection.currentPhase, t)}</ToolCall.Phase>
 					) : null}
 					{timing.badgeAvailable && timing.badgeLabel ? (
 						<ToolCall.Badge>{timing.badgeLabel}</ToolCall.Badge>
@@ -285,6 +300,7 @@ export function EmbeddedToolCallBlockView({
 	const approvedPlan = approvedPlanOf(block, exportMode);
 
 	if (approvedPlan) return <PlanEntryCard plan={approvedPlan} />;
+	if (block.toolName === CODEMODE_TOOL) return <CodemodeToolCall block={block} exportMode={exportMode} />;
 	if (pluginSlot) {
 		return <PluginToolCallContent block={block} mdIntro={projection.mdIntro} pluginSlot={pluginSlot} />;
 	}

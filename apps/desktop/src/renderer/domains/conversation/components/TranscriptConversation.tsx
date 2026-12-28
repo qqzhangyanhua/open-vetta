@@ -31,8 +31,6 @@ export function TranscriptConversation({ feedKey, messages, workspace, isStreami
 							<EventMessage.Compaction />
 							<EventMessage.OmittedReasoning />
 							<SessionExternalInvocationEvent />
-							<EventMessage.Delegation />
-							<EventMessage.TeamMemberReply />
 						</EventMessage.Root>
 					</Conversation.EventMessage>
 				</Conversation.Messages>

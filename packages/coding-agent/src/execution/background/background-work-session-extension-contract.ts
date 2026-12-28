@@ -19,6 +19,16 @@ export const CODING_AGENT_BACKGROUND_TASKS_OBSERVATION = defineSessionExtensionO
 	readonly BackgroundCommandSnapshot[]
 >(CODING_AGENT_BACKGROUND_WORK_EXTENSION_ID, "tasks.changed");
 
+/**
+ * A finished background command's notice was appended to the session context without waking it.
+ * Only sessions whose background notifications are set to `append` emit it; their owner decides when to wake.
+ */
+export const CODING_AGENT_BACKGROUND_TASK_SETTLED_OBSERVATION =
+	defineSessionExtensionObservation<BackgroundCommandSnapshot>(
+		CODING_AGENT_BACKGROUND_WORK_EXTENSION_ID,
+		"task.settled",
+	);
+
 export const CODING_AGENT_BACKGROUND_TASKS_CLEAR_FINISHED = defineSessionExtensionEndpoint<void, number>(
 	CODING_AGENT_BACKGROUND_WORK_EXTENSION_ID,
 	"tasks.clear-finished",
@@ -28,6 +38,11 @@ export const CODING_AGENT_BACKGROUND_TASK_KILL = defineSessionExtensionEndpoint<
 	CODING_AGENT_BACKGROUND_WORK_EXTENSION_ID,
 	"tasks.kill",
 );
+
+export const CODING_AGENT_BACKGROUND_TASK_OUTPUT_READ = defineSessionExtensionEndpoint<
+	{ readonly taskId: string },
+	string
+>(CODING_AGENT_BACKGROUND_WORK_EXTENSION_ID, "tasks.read-output");
 
 export const CODING_AGENT_SUBAGENTS_READ = defineSessionExtensionEndpoint<void, readonly CodingAgentSubagentSnapshot[]>(
 	CODING_AGENT_BACKGROUND_WORK_EXTENSION_ID,
@@ -67,7 +82,9 @@ const BackgroundCommandSnapshotSchema = Type.Object(
 		endedAt: Type.Optional(Type.Number()),
 		toolCallId: Type.Optional(Type.String()),
 		tail: Type.String(),
-		endedBy: Type.Optional(Type.Union([Type.Literal("caller"), Type.Literal("agent"), Type.Literal("dispose")])),
+		endedBy: Type.Optional(
+			Type.Union([Type.Literal("caller"), Type.Literal("agent"), Type.Literal("dispose"), Type.Literal("timeout")]),
+		),
 		kind: Type.Optional(Type.Union([Type.Literal("command"), Type.Literal("detached-process")])),
 		processGroupId: Type.Optional(Type.Number()),
 		detachedTaskId: Type.Optional(Type.String()),
@@ -76,6 +93,21 @@ const BackgroundCommandSnapshotSchema = Type.Object(
 );
 
 const BackgroundCommandSnapshotsSchema = Type.Array(BackgroundCommandSnapshotSchema);
+
+/** 识别后台命令结束且通知已追加的观察；其他事件返回 undefined。 */
+export function readCodingAgentBackgroundTaskSettledObservation(
+	event: SessionEvent,
+): BackgroundCommandSnapshot | undefined {
+	if (
+		event.type !== "session.extension" ||
+		event.extensionId !== CODING_AGENT_BACKGROUND_TASK_SETTLED_OBSERVATION.extensionId ||
+		event.event !== CODING_AGENT_BACKGROUND_TASK_SETTLED_OBSERVATION.event ||
+		!Value.Check(BackgroundCommandSnapshotSchema, event.payload)
+	) {
+		return undefined;
+	}
+	return { ...event.payload, exitCode: event.payload.exitCode };
+}
 
 /** 在宿主边界校验后台命令快照；Runtime Core 只路由 opaque payload。 */
 export function readCodingAgentBackgroundTasksObservation(

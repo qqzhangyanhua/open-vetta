@@ -1,5 +1,12 @@
 {
   "section_workspaces": "Workspaces",
+  "executionModeMigration": {
+    "title": "Default access for new sessions",
+    "body": "penguin now runs tools in a sandbox by default. Your previous default was Full access — switch to the sandbox? This only affects sessions you create from now on; existing sessions keep full access. You can change this later in Settings → General.",
+    "useSandbox": "Switch to sandbox (recommended)",
+    "keepFullAccess": "Keep full access"
+  },
+  "anthropicSubscriptionTokenUnsupported": "penguin can't use Anthropic subscription tokens (sk-ant-oat…). Create an API key in the Anthropic Console and paste it here.",
   "tabSpaces": "Workspaces",
   "shortcutSpaceDesc": "Switch to a workspace by its position in the sidebar.",
   "shortcutSpace1Label": "Workspace 1",
@@ -131,13 +138,13 @@
       "note2Desc": "Anything with options becomes a numbered list — reply with the number or the wording."
     }
   },
-  "title": "Settings",
   "remote": {
     "title": "Remote access",
     "description": "Follow and continue this computer’s sessions on your phone, end-to-end encrypted.",
     "actionFailed": "That action failed. Try again.",
     "loadFailed": "Remote access status is temporarily unavailable. Try again shortly.",
     "connectionFailed": "Phone connections are temporarily unavailable. Try again shortly.",
+    "relayConflict": "Another penguin on this computer, such as a development build, uses the same pairings, so phones keep switching between the two. Keep only one of them running.",
     "approvals": {
       "title": "Phones waiting for approval",
       "description": "Allow it only if the phone shows the same code.",
@@ -148,7 +155,7 @@
     "devices": {
       "title": "Paired phones",
       "empty": "No phone paired yet",
-      "emptyHint": "Use the QR code or connection code above in Vetta on your phone.",
+      "emptyHint": "Use the QR code or connection code above in penguin on your phone.",
       "unnamed": "Phone",
       "online": "Online",
       "onlineVia": "Online · {{channel}}",
@@ -165,7 +172,7 @@
     "pairing": {
       "create": "Generate QR code",
       "cancel": "Refresh",
-      "qrAlt": "Vetta phone pairing QR code",
+      "qrAlt": "penguin phone pairing QR code",
       "generating": "Preparing QR code…",
       "empty": "QR code unavailable",
       "createFailed": "Could not generate a QR code. Try again.",
@@ -264,10 +271,8 @@
   "fullAccess": "Full access",
   "useSandbox": "Use sandbox",
   "systemNotifications": "System notifications",
-  "systemNotificationsDescription": "Controls system banners for agent events; security alerts such as phone connections keep their existing behavior",
   "notificationSystemTiming": "System notification timing",
   "notificationSound": "Notification sound",
-  "notificationSoundDescription": "Play a sound when tasks complete, fail, or require action",
   "notificationSoundTiming": "Sound timing",
   "notificationSoundVolume": "Sound volume",
   "notificationEvents": "Events",
@@ -275,24 +280,39 @@
   "notificationEventFailed": "Task failed",
   "notificationEventActionRequired": "Action required",
   "notificationSystemBanner": "System banner",
-  "notificationPreview": "Audition sound",
-  "notificationPreviewAction": "Play",
-  "notificationNoSound": "No sound",
+  "notificationSoundPicker": {
+    "title": "Choose sound",
+    "description": "Click a sound to hear it and use it.",
+    "close": "Close"
+  },
   "notificationScopeBackground": "Only in background",
   "notificationScopeAway": "When away from session",
   "notificationScopeAlways": "Always",
   "notificationSoundSoftChime": "Soft chime",
-  "notificationSoundSingleBell": "Single bell",
-  "notificationSoundWoodTap": "Wood tap",
-  "notificationSoundDigitalPulse": "Digital pulse",
+  "notificationSoundWarmTone": "Warm tone",
+  "notificationSoundQuickDouble": "Quick double",
+  "notificationSoundCrispDrop": "Crisp drop",
+  "notificationSoundFallingChime": "Falling chime",
+  "notificationSoundCrystalBell": "Crystal bell",
+  "notificationSoundBounce": "Bounce",
+  "notificationSoundRisingTriad": "Rising triad",
+  "notificationSoundSoftChimeDescription": "Two chords, one after the other. The quietest choice, easy to leave on all day.",
+  "notificationSoundWarmToneDescription": "A single rounded mid tone that settles softly. Good for long, focused sessions.",
+  "notificationSoundQuickDoubleDescription": "Two short taps that are over in a blink and barely break your train of thought.",
+  "notificationSoundCrispDropDescription": "A crisp high-then-low drop: clean, short, and easy to tell apart.",
+  "notificationSoundFallingChimeDescription": "A bright chime that settles lower with a slightly longer tail, like saying 'done'.",
+  "notificationSoundCrystalBellDescription": "A clear, ringing bell with long overtones. The easiest to hear over background noise.",
+  "notificationSoundBounceDescription": "Springs up and lands again. Light and playful.",
+  "notificationSoundRisingTriadDescription": "Three notes climbing upward, with a little lift of accomplishment.",
   "debugMode": "Debug mode",
   "debugModeDescription": "Enable debug mode to help developers diagnose issues",
   "exportDiagnostics": "Export diagnostics",
   "exportDiagnosticsDescription": "Package recent logs, memory log buffer, and system info for troubleshooting",
   "export": "Export",
   "startAppGuide": "App setup guide",
-  "startAppGuideDescription": "Re-open the first-run setup flow (language & appearance, permissions, and more)",
   "startAppGuideAction": "Launch app setup guide",
+  "githubStar": "GitHub",
+  "githubStarAction": "Star on GitHub",
   "gotIt": "Got it",
   "closeDebugTitle": "Disable debug mode",
   "closeDebugMessage": "This will clear all debug data (request history). Continue?",
@@ -414,7 +434,24 @@
     "installed": "Installed",
     "enabled": "Enabled",
     "disabled": "Disabled",
-    "pluginCount": "{{count}} plugin(s) installed"
+    "pluginCount": "{{count}} plugin(s) installed",
+    "commandDisabledTitle": "Command disabled",
+    "commandDisabledMessage": "\"{{plugin}}\" tried to run {{file}}, but you turned it off in the plugin settings.",
+    "openSettings": "Open Settings"
+  },
+  "pluginAi": {
+    "notConfigured": "No model is available yet. Add one first.",
+    "defaultUnavailable": "The model {{model}} is no longer available. Choose another one.",
+    "requestedUnavailable": "The selected model {{model}} is no longer available. Choose another one in the plugin.",
+    "credentialsMissing": "{{provider}} has no usable credentials. Enter an API key or sign in again.",
+    "addModel": "Add a model",
+    "changeModel": "Change model",
+    "fillCredentials": "Open settings"
+  },
+  "pluginNotify": {
+    "copyStack": "Copy stack trace",
+    "stackCopied": "Stack trace copied to the clipboard",
+    "stackCopyFailed": "Couldn't copy. See the logs for details."
   },
   "extensions": {
     "title": "More options",
@@ -449,6 +486,18 @@
         "images": {
           "title": "Image processing",
           "description": "Configure image normalization, safety limits, compression, and model request budgets."
+        },
+        "retry": {
+          "title": "Automatic retry",
+          "description": "Automatically retry model requests that fail from rate limits, network drops, or server errors, with increasing delays."
+        },
+        "experimental": {
+          "title": "Experimental features",
+          "description": "Features that are still being tuned and may change or be removed in later versions."
+        },
+        "tools": {
+          "title": "Tool loading",
+          "description": "Choose whether non-core tools are loaded on demand or sent in full with every request."
         }
       },
       "vetta": {
@@ -459,9 +508,23 @@
       }
     },
     "fields": {
+      "loadOnDemand": {
+        "title": "Load tools on demand",
+        "description": "Send only core tools with every request and load the rest through tool search when needed. Saves tokens in long conversations; turn it off for small models that struggle to call tool search."
+      },
       "enabled": {
         "title": "Automatic compaction",
         "description": "Compact long conversations as they approach the model limit. Manual compaction remains available when this is off."
+      },
+      "maxRetries": {
+        "title": "Retry attempts",
+        "description": "Maximum automatic retries after a request fails. Choose Unlimited to keep retrying until it recovers or you stop it.",
+        "options": {
+          "3": "3 times",
+          "5": "5 times",
+          "10": "10 times",
+          "unlimited": "Unlimited"
+        }
       },
       "reserveTokens": {
         "title": "Remaining-space threshold (tokens)",
@@ -473,7 +536,7 @@
       },
       "keepRecentTokens": {
         "title": "Recent conversation kept after compaction (tokens)",
-        "description": "Keep about this many tokens of recent conversation verbatim when compacting; older content is summarized."
+        "description": "Keep about this many tokens of recent conversation verbatim when compacting; older content is summarized. 0 keeps only the most recent step."
       },
       "autoResize": {
         "title": "Automatic resize",
@@ -565,14 +628,14 @@
     "description": "Required by the Git panel and by git commands the agent runs",
     "missing": "Not installed",
     "installing": "Installing…",
-    "managedSuffix": "Vetta only",
+    "managedSuffix": "penguin only",
     "installXcode": "Install",
-    "installManaged": "Install for Vetta",
+    "installManaged": "Install for penguin",
     "redetect": "Check again",
     "detecting": "Checking…",
     "xcodeHint": "Install opens the macOS Command Line Developer Tools installer. Come back and click Check again when it finishes.",
     "xcodeLaunched": "The system installer is open. Click Check again when it finishes.",
-    "managedHint": "Install for Vetta only works inside Vetta and leaves your system untouched. To use Git in a terminal or other apps,",
+    "managedHint": "Install for penguin only works inside penguin and leaves your system untouched. To use Git in a terminal or other apps,",
     "download": "download the Git installer",
     "packageManagerHint": "Run this command in a terminal, then click Check again.",
     "packageManagerFallback": "Install git with your system package manager, then click Check again. Or",
@@ -835,30 +898,49 @@
       "auto": "Automatic",
       "custom": {
         "add": "Add service",
+        "addModel": "Add manually",
         "apiKey": "API key",
         "apiKeyKeepHint": "Saved — leave blank to keep it",
         "baseUrl": "Base URL",
         "cancel": "Cancel",
         "delete": "Delete",
-        "description": "Add an OpenAI-compatible image service; once saved, pick it from the lists above. The API key is stored encrypted on this device.",
+        "description": "Add an OpenAI-compatible image service with one or more models; once saved, pick a model from the lists above. The API key is stored encrypted on this device.",
         "edit": "Edit",
         "errors": {
           "apiKey": "Enter the API key.",
           "baseUrl": "Base URL must start with http:// or https://.",
-          "capability": "Select at least one of text-to-image or image-to-image.",
-          "required": "Name, Base URL and model name are required.",
+          "capability": "“{{model}}” must support text-to-image or image-to-image.",
+          "duplicateModel": "“{{model}}” is listed twice.",
+          "required": "Name, Base URL and at least one model are required.",
           "saveFailed": "Could not save: {{message}}"
         },
+        "fetchErrors": {
+          "api-key-required": "Enter the API key first. If the Base URL now points to a different host, enter the key again.",
+          "http": "The API returned HTTP {{status}}. Try again later, or close this and add models manually.",
+          "invalid-base-url": "The Base URL is not valid. Check it and try again.",
+          "invalid-response": "The API did not return a model list. Check that the Base URL includes the version (such as /v1), or close this and add models manually.",
+          "network": "Could not reach the service: {{detail}}",
+          "no-models": "The API returned no models. Close this and add models manually.",
+          "not-supported": "This service has no model list endpoint (HTTP {{status}}). Check the Base URL, or close this and add models manually.",
+          "timeout": "The request timed out. Check your network and try again, or close this and add models manually.",
+          "unauthorized": "The service rejected this API key (HTTP {{status}}). Check the key, or close this and add models manually."
+        },
+        "fetchModels": "Fetch from API",
+        "fetchModelsHint": "Enter the Base URL and API key first",
+        "fetchedHint": "The API returned {{n}} models, some of which may not generate images. After adding, check what each model supports",
         "model": "Model name",
+        "models": "Models",
         "name": "Name",
+        "removeModel": "Remove model",
         "save": "Save",
         "supportsImageToImage": "Supports image-to-image",
         "supportsTextToImage": "Supports text-to-image",
         "title": "Custom image services"
       },
-      "description": "Default model for generating or editing images; Automatic follows available services.",
+      "description": "Default model for generating or editing images; Automatic follows available services, and Let Agent choose picks an available model for each request.",
       "imageToImage": "Image-to-image model",
       "loading": "Loading image generation services…",
+      "modelChoice": "Let Agent choose",
       "noProviders": "No image generation services are currently available.",
       "textToImage": "Text-to-image model",
       "unavailable": "Unavailable"
@@ -869,7 +951,18 @@
     "appOp": "penguin App Operations",
     "appOpDesc": "When enabled, allows the agent to use penguin app operation capabilities in newly created sessions.",
     "inputPrediction": "Input prediction",
-    "inputPredictionDesc": "Predict your next message after each reply and show it faintly in the empty input. Press Tab to fill it in.",
+    "inputPredictionDesc": "Predict your next message after each reply and list suggestions above the input. Click one to send it, or press Tab to fill in the first.",
+    "inputMcpReferences": "Reference MCP in the input box",
+    "inputMcpReferencesDesc": "List the MCP servers this session can use in the slash panel, with a drill-in to each tool. The agent decides whether to call what you reference.",
+    "sessionAssistance": {
+      "followSession": "Follow session",
+      "titleModel": "Auto title model",
+      "titleModelDesc": "Model and reasoning effort used to generate session titles.",
+      "promptPredictionModel": "Input prediction model",
+      "promptPredictionModelDesc": "Model and reasoning effort used to generate input predictions.",
+      "loadFailed": "Couldn't load model settings",
+      "saveFailed": "Couldn't save model settings. The previous setting was restored."
+    },
     "agentSkill": "Adapt Universal Agent Skill",
     "agentSkillDesc": "When enabled, automatically discovers Agent Skills in ~/.agents/skills and project .agents/skills that follow the universal convention (only SKILL.md in subdirectories), running alongside penguin built-in skills. Same-name skills favor penguin built-in. Changes apply to new/open sessions.",
     "maxTokens": "Max tokens",
@@ -890,6 +983,57 @@
     "terminalType": "Terminal type",
     "nativeTerminal": "Native Terminal",
     "webTerminal": "Web Terminal"
+  },
+  "sandboxDirectories": {
+    "writable": "Read and write",
+    "writableDesc": "Sandboxed sessions can read and write these folders outside the workspace without asking each time. Choose data folders, not folders that contain programs: if the agent changes a program's files, that program later runs outside the sandbox.",
+    "writableAdd": "Add a read and write folder",
+    "readable": "Read only",
+    "readableDesc": "Sandboxed sessions can read these folders outside the workspace without asking. Writing still asks.",
+    "readableAdd": "Add a read-only folder",
+    "placeholder": "Absolute path, or starting with ~/",
+    "add": "Add",
+    "edit": "Edit {{entry}}",
+    "remove": "Remove {{entry}}",
+    "problemInvalid": "Enter an absolute path, or one starting with ~/.",
+    "problemMissing": "This folder doesn't exist.",
+    "problemNotDirectory": "This is a file. Choose a folder.",
+    "problemTooBroad": "Too broad: you can't add a drive root, your home folder, or a folder that contains sensitive folders.",
+    "problemSensitive": "This location holds sign-in credentials or Vetta's own data, so it can't be added.",
+    "problemDuplicate": "This folder is already in the list.",
+    "problemFull": "The list is full. Remove one you don't need first."
+  },
+  "swarmSettings": {
+    "enabled": "Use swarm mode",
+    "enabledDesc": "Lets the agent in conversations and projects send out a group of workers that work in parallel. Applies to sessions created from now on; existing sessions keep what they were created with.",
+    "workerDefaultModel": "Default worker model",
+    "workerDefaultModelDesc": "Workers run on this model when the queen spawns them without naming one; a model the queen names always wins. Follow the queen to use the queen's model at that moment.",
+    "followCoordinator": "Follow the queen",
+    "workerDefaultModelUnavailable": "This model is no longer available (removed, or its provider is turned off), so workers use the queen's model.",
+    "maxActiveWorkers": "Workers running at once",
+    "maxActiveWorkersDesc": "How many workers may run a model at the same time; standby and queued workers do not count. Extra workers wait in line.",
+    "maxWorkersPerSwarm": "Workers per swarm",
+    "maxWorkersPerSwarmDesc": "How many workers one swarm may start in total, retired ones included, so spending cannot run away. Beyond it, new workers are refused.",
+    "dangerousCommandFlags": "Dangerous flags",
+    "dangerousCommandFlagsDesc": "A command in a swarm that passes any of these flags is refused in full-access mode, with a hint to switch to sandbox mode. Built-in flags cannot be changed or removed; you can add your own.",
+    "addFlag": "Add a dangerous flag",
+    "flagPlaceholder": "e.g. --force",
+    "flagInvalid": "A flag has no spaces and is at most 128 characters long.",
+    "sandboxReadOnlyPaths": "Readable in the sandbox",
+    "sandboxReadOnlyPathsDesc": "In sandbox mode, workers' commands get a temporary home folder, so external tools miss their logins. List folders or files they may read (never write), such as a tool's login folder. Absolute, or starting with ~/.",
+    "addPath": "Add a path readable in the sandbox",
+    "pathPlaceholder": "~/.config/some-tool",
+    "pathInvalid": "Enter an absolute path, or one that starts with ~/.",
+    "addEntry": "Add",
+    "editEntry": "Edit {{entry}}",
+    "removeEntry": "Remove {{entry}}",
+    "entryBuiltin": "Built-in",
+    "entryDuplicate": "This is already in the list.",
+    "entryListFull": "The list is full. Remove one you no longer need first.",
+    "increase": "Increase",
+    "decrease": "Decrease",
+    "createSkill": "New swarm",
+    "manageSkills": "Manage swarms"
   },
   "sidebar": {
     "themeTitle": "Theme",
@@ -1014,6 +1158,10 @@
   "jsonErrorParse": "JSON parse error",
   "configFilePath": "Config file path",
   "noCustomModels": "No custom models",
+  "missingApiType": "Missing API type",
+  "providerConfigInvalid": "Invalid config",
+  "modelsConfigFileInvalidTitle": "Model config file could not be loaded",
+  "modelsConfigOtherInvalidTitle": "Some provider configurations are invalid and inactive",
   "modelsThinkingGlobal": "Global setting, applied to all sessions immediately. Automatically degrades when model does not support it.",
   "thinkingOff": "Off",
   "thinkingMinimal": "Minimal",
@@ -1143,7 +1291,7 @@
   "appOp": "penguin App Operations",
   "appOpDesc": "When enabled, allows the agent to use penguin app operation capabilities in newly created sessions.",
   "inputPrediction": "Input prediction",
-  "inputPredictionDesc": "Predict your next message after each reply and show it faintly in the empty input. Press Tab to fill it in.",
+  "inputPredictionDesc": "Predict your next message after each reply and list suggestions above the input. Click one to send it, or press Tab to fill in the first.",
   "agentSkill": "Adapt Universal Agent Skill",
   "agentSkillDesc": "When enabled, automatically discovers Agent Skills in ~/.agents/skills and project .agents/skills that follow the universal convention (only SKILL.md in subdirectories), running alongside penguin built-in skills. Same-name skills favor penguin built-in. Changes apply to new/open sessions.",
   "maxTokens": "Max tokens",
@@ -1166,9 +1314,7 @@
   "webTerminal": "Web Terminal",
   "themeTitle": "Theme",
   "settings": "Settings",
-  "sandboxDescription": "New session tool access scope; does not affect open sessions",
   "linkOpenTarget": "Open links in",
-  "linkOpenTargetDescription": "Where links in conversations open. Right-click a link or ⌘/Ctrl-click it to use the other option",
   "linkOpenTargetBuiltin": "Vetta browser",
   "linkOpenTargetSystem": "System browser",
   "sandboxTitle": "Default sandbox mode",
@@ -1193,6 +1339,9 @@
   "unarchive": "Unarchive",
   "deleteProject": "Delete",
   "archivedSelectAll": "Select all",
+  "archivedDeselectAll": "Deselect all",
+  "archivedSelectMode": "Select",
+  "archivedSelectDone": "Done",
   "archivedSelectProject": "Select {{name}}",
   "archivedSelectedCount": "{{count}} selected",
   "archivedClearSelection": "Clear selection",
@@ -1227,6 +1376,8 @@
   "uiThemeDefault": "Default theme",
   "uiThemeDefaultHint": "Use the standard desktop interface",
   "uiThemeUnavailable": "Coming soon",
+  "colorThemeDarkOnly": "Dark only",
+  "colorThemeLightOnly": "Light only",
   "colorThemes": {
     "mono": "Default",
     "default": "Classic",
@@ -1279,6 +1430,7 @@
   "tabLauncher": "Launcher",
   "tabAppearance": "Appearance",
   "tabContext": "Agent",
+  "tabSwarm": "Swarm mode",
   "tabModels": "Models",
   "tabMcp": "MCP Management",
   "tabIm": "Claw",
@@ -1299,6 +1451,7 @@
   "section_launcher-features": "What it does",
   "section_launcher-shortcut": "Shortcut",
   "section_general-notifications": "Notifications",
+  "section_general-sandbox": "Folders the sandbox can access",
   "section_general-network": "Network proxy",
   "section_general-app": "App",
   "section_general-developer": "Developer",
@@ -1307,11 +1460,13 @@
   "section_appearance-theme": "Theme colors",
   "section_appearance-language": "Language",
   "section_appearance-ornament": "Ornament",
-  "ornamentHint": "The ornament slot above the composer on the new session page",
+  "ornamentHint": "The ornament slot above the composer on the new session page. Right-click the ornament there to switch it.",
   "ornamentNoneTitle": "None",
   "ornamentNoneHint": "Leave the spot empty for a cleaner page.",
-  "ornamentViviTitle": "Vivi",
-  "ornamentViviHint": "penguin's penguin Vivi — blinks, waves, and walks across the composer now and then.",
+  "ornamentViviTitle": "Classic Vivi",
+  "ornamentViviHint": "penguin's penguin Vivi, standing on top of the composer.",
+  "ornamentViviWinterTitle": "Winter Vivi",
+  "ornamentViviWinterHint": "Vivi in a Santa hat, lying on the snow. The composer on the new session page gets a layer of snow and frosted corners.",
   "ornamentMarioTitle": "Mario",
   "ornamentMarioHint": "A row of pixel blocks — bump the question block to pop a mushroom out of it.",
   "section_appearance-texture": "Texture",
@@ -1328,8 +1483,11 @@
   "textureDoodleHint": "The dense field of hairline icons from the chat page, all tinted by one shared color gradient.",
   "newSessionDecorTitle": "New session page decoration",
   "newSessionDecorHint": "New session page only: the ornament sits above the composer; the texture is the page backdrop.",
+  "githubStarPrompt": "Show GitHub star prompt",
+  "githubStarPromptHint": "The “Star on GitHub” link at the end of the new session greeting",
   "section_appearance-chat-background": "Chat appearance",
   "chatAppearanceBackground": "Chat background",
+  "chatAppearancePreview": "Preview",
   "userBubbleShape": "Bubble shape",
   "userBubbleColor": "Bubble color",
   "userBubbleColorCustom": "Custom",
@@ -1362,6 +1520,17 @@
   "chatBackgroundDoodleTitle": "Doodle",
   "chatBackgroundDoodleHint": "Thin-line icons tiled edge to edge, washed in a single colorful gradient.",
   "section_appearance-app-icon": "App Icon",
+  "colorThemePairing": {
+    "hint": "Matching decor",
+    "intact": "Backgrounds and ornament follow this theme. You can still change each one below.",
+    "changed": "Some backgrounds or the ornament differ from this theme's default look.",
+    "restore": "Restore default look"
+  },
+  "colorThemePicker": {
+    "description": "Click a theme to use it.",
+    "viewMore": "View more",
+    "close": "Close"
+  },
   "appIconPicker": {
     "close": "Close",
     "description": "Drag to browse, click an icon to switch to it."
@@ -1405,8 +1574,13 @@
   "defaultModelSection": {
     "description": "Used by new chats and scheduled tasks when no model is chosen.",
     "rowTitle": "Default model",
-    "rowDescription": "Applies when no model is chosen; a model picked in the input bar takes priority.",
-    "unset": "Not set"
+    "rowDescription": "Set a model for new chats or follow the current chat. You can still pick a different model in the composer.",
+    "unset": "Not set",
+    "noModels": "Add or enable a model to choose a default.",
+    "followSession": "Follow current chat",
+    "followingModel": "Following the chat model ({{model}})",
+    "fallback": "{{unavailable}} is no longer available. New chats will use {{model}}.",
+    "noFallback": "{{unavailable}} is no longer available. Add or enable a model to continue."
   },
   "section_models-thinking": "Thinking Mode",
   "section_models-transport": "OpenAI Responses transport",
@@ -1423,6 +1597,7 @@
   "section_environment-mirrors": "Mirrors",
   "section_storage-overview": "Overview",
   "section_storage-clean": "Clean up",
+  "section_storage-worktree-cleanup": "Clean up worktrees automatically",
   "section_storage-largest": "Largest chats and projects",
   "section_permissions-system": "System Permissions",
   "section_imbridge-basics": "Basics",
@@ -1434,10 +1609,14 @@
   "section_appshot-gesture": "Trigger Shortcut",
   "section_appshot-permissions": "Permissions",
   "section_archived-list": "Archived List",
+  "section_agent-enhancements": "Enhancements",
+  "section_swarm-mode": "Swarm mode",
+  "section_swarm-workers": "Workers",
+  "section_swarm-safety": "Safety",
   "section_agent-personalization": "Personalization",
   "section_agent-images": "Images",
   "section_agent-session-import": "External tool session import",
-  "section_agent-experimental": "Experimental",
+  "section_experimental-features": "Experimental features",
   "section_agent-runtime": "Runtime",
   "section_knowledge-processing": "Background Processing",
   "section_knowledge-actions": "Manual Actions",
@@ -1448,7 +1627,7 @@
   "section_pet-developer": "Developer",
   "updaterChecking": "Checking...",
   "appVersion": "Current Version",
-  "updaterExternallyManaged": "Update Vetta {{version}} through the same channel you installed it from.",
+  "updaterExternallyManaged": "Update penguin {{version}} through the same channel you installed it from.",
   "updaterIdle": "Already on the latest version ({{version}})",
   "updaterCheck": "Check for Updates",
   "updaterCheckingBtn": "Checking...",
@@ -1530,6 +1709,7 @@
   "loadFailed": "Failed to load",
   "added": "Added",
   "jsonMustHaveMcpServers": "JSON must contain a mcpServers object",
+  "jsonPasteNoServers": "No connectors found. Paste a full mcpServers config, or a named entry such as \"name\": { ... }.",
   "jsonTypeMustBeStdioOrHttp": "Server \"{{name}}\" type must be \"stdio\", \"http\" or \"sse\"",
   "jsonMissingUrl": "Server \"{{name}}\" is missing the url field",
   "jsonMissingCommand": "Server \"{{name}}\" is missing the command field",
@@ -1556,7 +1736,7 @@
     "customConnector": "Custom connector",
     "customConnectorTitle": "Add custom connector",
     "manualHint": "Enter your own MCP config. Most people only need Recommended.",
-    "jsonHint": "Paste standard MCP JSON. Its connectors will be merged into your existing configuration.",
+    "jsonHint": "Paste MCP JSON. Its connectors will be merged into your existing configuration. Paste a full mcpServers config, or just the \"name\": { ... } entry.",
     "jsonInputLabel": "MCP JSON configuration",
     "useJsonConfig": "JSON configuration",
     "useFormConfig": "Form configuration",
@@ -1610,7 +1790,8 @@
     "groups": {
       "conversations": "Chats",
       "projects": "Projects",
-      "knowledge": "Knowledge bases"
+      "knowledge": "Knowledge bases",
+      "worktrees": "Worktrees"
     },
     "owner": {
       "conversations": "Chat",
@@ -1631,6 +1812,16 @@
         "title": "Dependencies in idle chats",
         "description": "node_modules in chats unused for more than 14 days. They can be reinstalled from the lockfile.",
         "confirm": "This deletes {{size}} of dependencies. Folders: {{count}}. Chat history and other files are kept. You need to be online to reinstall the dependencies before using them again."
+      },
+      "snapshots": {
+        "title": "Turn review snapshots",
+        "description": "Snapshots kept for non-Git projects (such as SVN) so each turn can be reviewed and reverted. After cleaning, the last turn can no longer be reverted; the next turn records again.",
+        "confirm": "This deletes turn review snapshots for {{count}} projects, {{size}} in total. The last turn in those projects can no longer be reverted. Project files are not affected."
+      },
+      "worktrees": {
+        "title": "Unneeded worktrees",
+        "description": "Worktrees whose changes are all in the project directory, or that have none, plus leftover folders Git no longer knows. Worktrees that still hold changes are kept for you to decide.",
+        "confirm": "This deletes {{count}} unneeded worktrees, {{size}} in total, along with the chats run in them. Their changes are all in the project directory, or they had none; branches are kept or deleted by the usual rules."
       }
     },
     "assistTitle": "Clean up with Vetta",
@@ -1638,7 +1829,19 @@
     "assistAction": "Start chat",
     "assistNoModel": "Set up a model first so Vetta can help you clean up.",
     "assistSetupModel": "Set up a model",
-    "assistMessage": "@skill:vetta-storage-cleanup Check how much space Vetta is using and list what can be cleaned up"
+    "assistMessage": "@skill:vetta-storage-cleanup Check how much space Vetta is using and list what can be cleaned up",
+    "worktreeCleanup": {
+      "description": "Worktrees Vetta creates add up on disk. Each is saved as a snapshot before removal, and the sessions that ran in it are kept, so opening one brings it back. Worktrees with a running or pinned session are never cleaned up.",
+      "maxKept": "Keep at most, per repository",
+      "maxKeptDescription": "Beyond that, the least recently used are removed first.",
+      "idleDays": "Remove after being idle for",
+      "idleDaysDescription": "Measured from the last message of a session in it, or the last git activity.",
+      "unlimited": "No limit",
+      "never": "Never",
+      "count": "{{count}}",
+      "days": "{{count}} days",
+      "saveFailed": "Couldn't save the cleanup settings"
+    }
   },
   "aiAssist": {
     "cta": "Let penguin configure for you",
@@ -1860,7 +2063,6 @@
   "kbParallelDesc": "Number of concurrent AI sessions for processing. Higher is faster but uses more model quota.",
   "kbParallelN": "{{n}} sessions",
   "kbModel": "Processing model",
-  "kbModelDesc": "Model used for processing materials",
   "kbSelectModel": "Select model (required)",
   "kbCloudOnly": "Cloud",
   "kbTestConnect": "Test connection",
@@ -1872,10 +2074,8 @@
   "kbRetryFailedDesc": "Files that fail repeatedly stop retrying. Click to clear the pause and retry now.",
   "kbRetryFailedBtn": "Retry Failed",
   "kbRecords": "Processing Records",
-  "kbRecordsDesc": "View what AI processed each time.",
   "kbViewRecords": "View Records",
   "kbClearWiki": "Clear Wiki",
-  "kbClearWikiDesc": "Delete processed wiki notes and records (originals are kept). Everything is reprocessed next time.",
   "kbClearWikiBtn": "Clear Wiki",
   "kbClearWikiTitle": "Clear Wiki",
   "kbClearWikiMsg": "This will delete all wiki notes and processing records. Original materials are preserved. Next processing will re-process everything, which may use more model quota. Continue?",
@@ -2189,7 +2389,6 @@
   "dialogModel": "Chat Model",
   "dialogModelDesc": "The coding-agent subprocess started by IM bridge will use this model for replies. Falls back to penguin global default.",
   "imbAutomationDeliveryChat": "Automation results",
-  "imbAutomationDeliveryChatDesc": "Automations with Send via Claw turned on post their results here. The first private chat with the bot is picked automatically; to use another chat, including a group, send /notify there.",
   "imbAutomationDeliveryChatFirstPrivate": "First private chat",
   "imbAutomationDeliveryChatChosen": "Chat chosen with /notify",
   "imbAutomationDeliveryChatClear": "Clear",
@@ -2224,9 +2423,15 @@
   "imSignalAccount": "Signal account",
   "imSignalAttachments": "Attachments directory (optional)",
   "imMessageDbPath": "chat.db path (optional)",
-  "imAllowlist": "Allowlist (optional)",
+  "imAllowlist": "Allowed accounts",
   "imAllowlistPlaceholder": "Comma-separated IDs, numbers, or handles",
-  "imAllowlistDesc": "Leave empty to accept all sources.",
+  "imAllowlistDesc": "Only these accounts can use Claw. Leave empty to block everyone.",
+  "imAllowlistTelegramNumeric": "Telegram IDs must be numeric.",
+  "imAccessEmptyWarning": "No accounts are authorized; all messages will be rejected.",
+  "imPairingStart": "Generate pairing code",
+  "imPairingCancel": "Cancel",
+  "imPairingCodeHint": "Send this code in a private chat to the {{platform}} bot from your own account.",
+  "imPairingStartFailed": "Could not start pairing. Make sure the channel is running.",
   "imWhatsappBindDesc": "Start the WhatsApp QR pairing flow to connect this account.",
   "imWhatsappBind": "Start binding",
   "imWhatsappLogout": "Unbind",
@@ -2424,6 +2629,55 @@
   "feishuUnbindApp": "Unbind app",
   "feishuQrExpired": "The QR code expired — scan again",
   "pleaseBindFeishu": "Set up the Feishu bot by QR first",
+  "experimentalCodemode": {
+    "title": "Codemode",
+    "badge": "Experimental",
+    "intro": "With Codemode the model can write a small JavaScript script that calls several tools inside a sandbox. Only the script's result comes back into the conversation.",
+    "benefitsTitle": "Benefits",
+    "benefits": {
+      "roundTrips": "Fewer model round trips, so tasks finish sooner",
+      "context": "Intermediate tool output stays out of the context, so long tasks use fewer tokens",
+      "parallel": "Loops and parallel calls run in a single step"
+    },
+    "costTitle": "Cost",
+    "costs": {
+      "quality": "The model must write correct JavaScript, and weaker models produce more failing scripts",
+      "experimental": "Experimental: behaviour may change between versions"
+    },
+    "levelsLabel": "Level",
+    "levels": {
+      "off": {
+        "label": "Off",
+        "description": "Codemode is not offered. The model does everything by calling tools one at a time."
+      },
+      "auto": {
+        "label": "Auto",
+        "description": "Codemode is offered and the model decides when to use it, mostly still calling tools one by one. Fits most models."
+      },
+      "prefer": {
+        "label": "Prefer",
+        "description": "The model is told to script multi-step work, which saves the most context. Suits strong coding models; weaker ones fail more."
+      }
+    },
+    "footnote": "Takes effect from the next turn. Switching level rebuilds the prompt cache once, then it hits again.",
+    "close": "Close"
+  },
+  "tabAbout": "About penguin",
+  "section_about-version": "Version",
+  "section_about-community": "Community & links",
+  "aboutVersion": "Version {{version}}",
+  "aboutLaunchTips": "Launch tips",
+  "aboutLaunchTipsReplay": "Replay",
+  "aboutDiscord": "Discord community",
+  "aboutDiscordAction": "Join",
+  "aboutX": "@openvetta",
+  "aboutXAction": "Follow",
+  "aboutWebsite": "www.openvetta.com",
+  "aboutWebsiteAction": "Visit",
+  "aboutContributors": "penguin contributors",
+  "aboutContributorsAction": "View",
+  "aboutEmailAction": "Send email",
+  "tabExperimental": "Experimental",
   "tabSshHosts": "SSH hosts",
   "section_ssh-hosts-list": "Host list",
   "sshHostsDescription": "Register remote machines that host projects. The agent's commands and file edits run there.",
@@ -2435,8 +2689,48 @@
   "sshRemove": "Delete host",
   "sshRemoveTitle": "Delete this host?",
   "sshRemoveConfirm": "“{{name}}” will be removed from the list. Files on the remote machine are untouched. If projects still live on this host, remove those projects first.",
-  "sshFieldTarget": "Connection target",
-  "sshFieldTargetHint": "An alias from ~/.ssh/config (recommended), or user@host. If ssh reaches it in your terminal, penguin will too.",
+  "sshKindSsh": "SSH host",
+  "sshKindWsl": "Local WSL",
+  "sshFieldDistro": "Distribution",
+  "sshFieldDistroHint": "The name shown by wsl -l -q, for example Ubuntu or Ubuntu-22.04.",
+  "shellTitle": "Command shell",
+  "shellDescription": "Used for the agent's commands and the built-in terminal.",
+  "shellAuto": "Automatic",
+  "shellChange": "Change",
+  "shellChooseTitle": "Choose a command shell",
+  "shellEmpty": "No usable shell was detected.",
+  "shellCustomPath": "Custom path",
+  "shellCustomPathHint": "The path must exist; otherwise command execution fails instead of silently switching shells.",
+  "shellSave": "Use",
+  "shellRefresh": "Detect again",
+  "shellPlatform": {
+    "mac": {
+      "autoHint": "The agent uses the system bash; the terminal uses your login shell (usually zsh).",
+      "chooseDescription": "Both the agent's commands and the built-in terminal use the shell you pick here. Automatic suits most people; pick one when commands need zsh syntax or environment variables from your login profile.",
+      "customPathPlaceholder": "/opt/homebrew/bin/bash"
+    },
+    "linux": {
+      "autoHint": "The agent uses the system bash; the terminal uses your login shell.",
+      "chooseDescription": "Both the agent's commands and the built-in terminal use the shell you pick here. Automatic suits most people; pick one when commands need zsh syntax or environment variables from your login profile.",
+      "customPathPlaceholder": "/usr/bin/zsh"
+    },
+    "windows": {
+      "autoHint": "PowerShell 7 first, then Windows PowerShell, then cmd.",
+      "chooseDescription": "Both the agent's commands and the built-in terminal use the shell you pick here. Automatic suits most people; pick Git Bash if you want bash syntax.",
+      "customPathPlaceholder": "C:\\Program Files\\Git\\bin\\bash.exe"
+    }
+  },
+  "shellHint": {
+    "zsh": "The agent's commands use zsh syntax and read ~/.zprofile, not ~/.zshrc.",
+    "bash": "The agent's commands use bash syntax and read your login profile (such as ~/.bash_profile), not ~/.bashrc directly.",
+    "windowsPosix": "Commands use bash syntax, so && and $VAR work."
+  },
+  "wslDistroLabel": "Distribution",
+  "wslDistroPlaceholder": "Ubuntu",
+  "wslDistroHint": "Pick from the distributions installed on this machine.",
+  "wslDistroShowInternal": "Show distributions created by container runtimes",
+  "wslDistroNone": "No WSL distribution is installed on this machine.",
+  "wslDistroRefresh": "Refresh list",
   "sshFieldLabel": "Display name",
   "sshFieldHost": "Host",
   "sshFieldHostHint": "IP, domain, or an alias from ~/.ssh/config.",
@@ -2447,6 +2741,18 @@
   "sshFieldPort": "Port",
   "sshFieldIdentityFile": "Private key",
   "sshFieldIdentityFileHint": "Leave empty to use ssh-agent and OpenSSH's default identities.",
+  "sshIdentityFileDialogTitle": "Choose Private Key",
+  "sshIdentityFilePick": "Choose File",
+  "sshIdentityFileFilterPrivateKey": "Private Key Files",
+  "sshIdentityFileFilterAll": "All Files",
+  "sshIdentityFileChecking": "Checking private key…",
+  "sshIdentityFileOk": "Using {{path}}",
+  "sshIdentityFileWarningPermissions": "This key's permissions are too open — other users can read it; OpenSSH may refuse it. Run chmod 600.",
+  "sshIdentityFileErrorEmpty": "Enter a private key path, or leave it empty to use the default identities.",
+  "sshIdentityFileErrorInvalid": "This private key path is invalid.",
+  "sshIdentityFileErrorNotFound": "Private key file not found.",
+  "sshIdentityFileErrorNotAFile": "That path is not a file.",
+  "sshIdentityFileErrorUnreadable": "Cannot read this private key file.",
   "sshAuthKey": "Private key",
   "sshAuthPassword": "Password",
   "sshFieldPassword": "Login password",
@@ -2542,6 +2848,11 @@
     "reattachTargetOf": "Project to attach this memory to: {{path}}",
     "orphanActionError": "This change was not saved. The project memories are unchanged."
   },
+  "navGroupApp": "App",
+  "navGroupAgent": "Agent",
+  "navGroupConnection": "Connections",
+  "navGroupData": "Data & system",
+  "navSearch": "Search",
   "tabUsage": "Usage",
   "section_usage-overview": "Overview",
   "section_usage-trend": "Usage trend",
@@ -2567,7 +2878,9 @@
       "requests": "Model requests",
       "inputHint": "{{rate}} cache hits · {{value}}",
       "outputHint": "{{rate}} of total",
-      "requestsHint": "Includes each follow-up after a tool call"
+      "requestsHint": "Includes each follow-up after a tool call",
+      "cost": "Estimated cost",
+      "costHint": "Estimated from model prices. Models without a price are not counted."
     },
     "sections": {
       "trend": "Usage trend",
@@ -2583,7 +2896,8 @@
     "table": {
       "model": "Model",
       "total": "Total",
-      "share": "Share"
+      "share": "Share",
+      "cost": "Estimated cost"
     },
     "series": {
       "unknown": "Unknown model",

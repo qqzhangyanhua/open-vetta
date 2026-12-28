@@ -3,7 +3,6 @@ import type { RuntimeResources } from "@vetta/runtime-core";
 import { createRuntimeSessionExtensionHost } from "@vetta/runtime-core";
 import type { ConversationContinuationResult } from "@vetta/runtime-core/kernel";
 import type { SessionExtensionComposition } from "@vetta/runtime-core/session-extensions";
-import type { McpDeferredToolController } from "@vetta/runtime-mcp";
 import { CODING_AGENT_BACKGROUND_WORK_RUNTIME_OWNER } from "../../execution/background/background-work-session-extension.js";
 import { CodingAgentBackgroundWorkController } from "../../execution/background/work-controller.js";
 import type { CodingAgentSessionExecutionRuntime } from "../../execution/session/runtime.js";
@@ -20,10 +19,12 @@ import {
 	type CodingAgentContextRuntime,
 	type CodingAgentRuntimeToolRegistration,
 	type CodingAgentToolActivation,
+	type CodingAgentToolDisclosurePort,
 	selectCodingAgentToolRegistrations,
 } from "../../runtime-contracts/index.js";
 import { AssistantTurnTimingParticipant } from "../../sessions/timing/assistant-turn-timing-participant.js";
 import type { CodingAgentSubagentRuntime } from "../subagent/runtime.js";
+import type { CodingAgentSwarmRuntime } from "../swarm/runtime.js";
 import type { CodingToolsRuntimeComposition } from "../tool-surface/runtime-tools-composition.js";
 import type { CodingAgentTurnCapabilitySessionAssembly } from "../turn/capability-session-assembly.js";
 
@@ -56,6 +57,7 @@ export interface CodingAgentSessionRuntimeResourcesOptions {
 	readonly sessionExtensions: SessionExtensionComposition;
 	readonly contextRuntime: CodingAgentContextRuntime;
 	readonly subagentRuntime?: CodingAgentSubagentRuntime;
+	readonly swarmRuntime?: CodingAgentSwarmRuntime;
 	readonly executionRuntime: CodingAgentSessionExecutionRuntime;
 	readonly configurationState: CodingAgentSessionConfigurationState;
 	readonly pluginConfigurationRuntime: CodingAgentPluginConfigurationRuntime;
@@ -65,7 +67,7 @@ export interface CodingAgentSessionRuntimeResourcesOptions {
 	readonly todoToolRegistration: CodingAgentRuntimeToolRegistration;
 	readonly todoEnabled: boolean;
 	readonly memoryRuntime?: CodingAgentMemoryRolloverRuntime;
-	readonly mcpController?: McpDeferredToolController;
+	readonly toolDisclosure: CodingAgentToolDisclosurePort;
 	readonly activation: CodingAgentToolActivation;
 	readonly knowledgeAvailable: boolean;
 	readonly backgroundTasksAvailable: boolean;
@@ -81,6 +83,7 @@ export function createCodingAgentSessionRuntimeResources(
 	const backgroundWorkController = new CodingAgentBackgroundWorkController(
 		options.executionRuntime.backgroundService,
 		options.subagentRuntime,
+		options.swarmRuntime,
 	);
 	options.sessionExtensions.services
 		.require(CODING_AGENT_BACKGROUND_WORK_RUNTIME_OWNER)
@@ -117,7 +120,7 @@ export function createCodingAgentSessionRuntimeResources(
 								stateActivation,
 								options.knowledgeAvailable,
 								options.activation,
-								options.mcpController,
+								options.toolDisclosure,
 							),
 							...(options.extensionToolRuntime?.readActiveToolNames(
 								stateActivation,
@@ -163,7 +166,7 @@ function readSessionState(
 			stateActivation,
 			options.knowledgeAvailable,
 			options.activation,
-			options.mcpController,
+			options.toolDisclosure,
 		);
 	const executionTools = options.executionRuntime.readAvailableTools();
 	const activeToolNames = [
@@ -176,6 +179,7 @@ function readSessionState(
 		...(options.todoEnabled ? [options.todoToolRegistration.tool.name] : []),
 		...(options.memoryRuntime ? [options.memoryRuntime.toolRegistration.tool.name] : []),
 		...(options.subagentRuntime ? options.subagentRuntime.readTools().map(({ name }) => name) : []),
+		...(options.swarmRuntime ? options.swarmRuntime.readTools().map(({ name }) => name) : []),
 		...(options.askUserQuestionRuntime.isEnabled() ? [CODING_AGENT_ASK_USER_QUESTION_TOOL_NAME] : []),
 		...(options.extensionToolRuntime?.readActiveToolNames(stateActivation, options.session.readSessionId()) ?? []),
 	];
@@ -198,26 +202,21 @@ function readActiveToolNames(
 	activation: CodingAgentToolActivation,
 	knowledgeAvailable: boolean,
 	baseActivation: CodingAgentToolActivation,
-	mcpController: McpDeferredToolController | undefined,
-): string[] {
+	toolDisclosure: CodingAgentToolDisclosurePort,
+): readonly string[] {
 	const declarations = tools.registry
 		.snapshot()
 		.registrations.map(({ tool }) => tools.readToolDeclaration(tool.name))
 		.filter((registration): registration is CodingAgentRuntimeToolRegistration => registration !== undefined);
 	const selected = selectCodingAgentToolRegistrations(
-		declarations.filter(({ availabilityPolicy, tool }) => {
-			if (
-				availabilityPolicy === "knowledge-runtime" &&
-				!(knowledgeAvailable && baseActivation.mode === "scope" && baseActivation.scope === "kb-processing")
-			) {
-				return false;
-			}
-			return !mcpController?.isManagedTool(tool.name) || mcpController.isToolVisible(tool.name);
-		}),
+		declarations.filter(
+			({ availabilityPolicy }) =>
+				availabilityPolicy !== "knowledge-runtime" ||
+				(knowledgeAvailable && baseActivation.mode === "scope" && baseActivation.scope === "kb-processing"),
+		),
 		activation,
 	).map(({ tool }) => tool.name);
-	if (!mcpController?.isDeferred()) return selected;
-	return [...selected, "tool_search"];
+	return toolDisclosure.selectActiveToolNames({ activation, eligibleNames: selected });
 }
 
 function createStateActivation(options: CodingAgentSessionRuntimeResourcesOptions): CodingAgentToolActivation {

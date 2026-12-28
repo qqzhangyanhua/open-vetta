@@ -115,6 +115,12 @@ async function dispatchBinding(
 		const message = error instanceof Error ? error.message : String(error);
 		return {
 			...emptyHookDispatchOutcome(),
+			...(binding.required
+				? {
+						shouldBlock: true,
+						blockReason: `Required check "${binding.pluginId}/${binding.id}" did not complete, so the tool was not run: ${message}`,
+					}
+				: {}),
 			runs: [failedRun(binding, event.eventName, startedAtMs, message)],
 		};
 	}
@@ -237,6 +243,15 @@ function toPluginEvent(event: EcosystemHookEvent): PluginCodingAgentHookEvent {
 				stopHookActive: event.stopHookActive,
 				lastAssistantMessage: event.lastAssistantMessage,
 			};
+		case "AssistantMessagePreCommit":
+			return {
+				...common,
+				eventName: event.eventName,
+				turnId: event.turnId,
+				assistantMessage: event.assistantMessage,
+				toolCalls: event.toolCalls,
+				rejectionCount: event.rejectionCount,
+			};
 	}
 }
 
@@ -249,11 +264,12 @@ function completedRun(
 	const entries: HookOutputEntry[] = [
 		...(effect.stopReason ? [{ kind: "Stop" as const, text: effect.stopReason }] : []),
 		...(effect.blockReason ? [{ kind: "Warning" as const, text: effect.blockReason }] : []),
+		...(effect.replyRejection ? [{ kind: "Feedback" as const, text: effect.replyRejection.feedback }] : []),
 		...(effect.feedbackMessage ? [{ kind: "Feedback" as const, text: effect.feedbackMessage }] : []),
 		...effect.additionalContexts.map((text) => ({ kind: "Context" as const, text })),
 	];
 	return baseRun(binding, eventName, startedAtMs, {
-		status: effect.shouldStop ? "Stopped" : effect.shouldBlock ? "Blocked" : "Completed",
+		status: effect.shouldStop ? "Stopped" : effect.shouldBlock || effect.replyRejection ? "Blocked" : "Completed",
 		entries,
 	});
 }

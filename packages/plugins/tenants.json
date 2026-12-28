@@ -5,37 +5,33 @@
     "development": {
       "common": [
         "vetta-actions",
-        "preset-agent",
         "vetta-ui-design",
         "image-gen",
         "media-viewer",
         "office-viewer",
         "svg-viewer",
-        "chart-renderer",
         "git",
         "github-issue-board",
         "scripts",
-        "plugin-workbench",
         "browser",
-        "open-in-app"
+        "open-in-app",
+        "prompt-optimizer"
       ]
     },
     "production": {
       "common": [
         "vetta-actions",
-        "preset-agent",
         "vetta-ui-design",
         "image-gen",
         "media-viewer",
         "office-viewer",
         "svg-viewer",
-        "chart-renderer",
         "git",
         "github-issue-board",
         "scripts",
-        "plugin-workbench",
         "browser",
-        "open-in-app"
+        "open-in-app",
+        "prompt-optimizer"
       ]
     }
   }

@@ -3,6 +3,7 @@ import {
 	createNodeHostSessionCommandEnvironment,
 	createNodeSandboxCodingToolEnvironment,
 } from "@vetta/runtime-node/coding";
+import { nodeSessionResultDirectories } from "@vetta/runtime-node/host";
 import type {
 	CodingAgentSessionExecutionEnvironment,
 	CodingAgentSessionExecutionEnvironmentContext,
@@ -10,7 +11,8 @@ import type {
 import { createCodingAgentSessionCommandEnvironment } from "../../../composition/session-command-environment.js";
 import { createCodingAgentEditPathPolicy } from "../../../tool-policy/path/edit-path-policy.js";
 import { createCodingAgentWritePathPolicy } from "../../../tool-policy/path/write-path-policy.js";
-import { getDefaultShellCommandPrefix, getShellConfig, getShellEnv } from "../../command-execution/shell-runtime.js";
+import { getShellEnv, resolveShellInvocation } from "../../command-execution/shell-runtime.js";
+import { getAgentDir } from "../../node-config.js";
 import { createCodingAgentNodePathPolicy } from "./node-path-policy.js";
 
 /** @deprecated Node SDK compatibility composition; application hosts must select their own platform environment. */
@@ -18,13 +20,9 @@ export function createCodingAgentNodeSessionExecutionEnvironment(
 	context: CodingAgentSessionExecutionEnvironmentContext,
 ): CodingAgentSessionExecutionEnvironment {
 	const pathPolicy = createCodingAgentNodePathPolicy(context.cwd);
-	const resolveShell = () => {
-		const { shell, args } = getShellConfig();
-		return { executable: shell, args, commandPrefix: getDefaultShellCommandPrefix(shell) };
-	};
 	const command = createNodeHostSessionCommandEnvironment({
 		cwd: context.cwd,
-		resolveShell,
+		resolveShell: resolveShellInvocation,
 		environment: getShellEnv,
 		sessionEnvironment: createCodingAgentSessionCommandEnvironment(context.sessionId, context.env),
 		protectedDirectories: pathPolicy.protectedCommandDirectories,
@@ -45,8 +43,13 @@ export function createCodingAgentNodeSessionExecutionEnvironment(
 				createNodeSandboxCodingToolEnvironment({
 					...options,
 					cwd: context.cwd,
-					resolveShell,
+					sessionResultDirectories: nodeSessionResultDirectories(
+						context.agentDir ?? getAgentDir(),
+						context.sessionId,
+					),
+					resolveShell: resolveShellInvocation,
 					environment: command.commandEnvironment,
+					unsandboxedCommandOperations: command.commandOperations,
 					protectedDirectories: pathPolicy.protectedCommandDirectories,
 					editPathPolicy: createCodingAgentEditPathPolicy(pathPolicy.boundaries),
 					writePathPolicy: createCodingAgentWritePathPolicy(pathPolicy.boundaries),

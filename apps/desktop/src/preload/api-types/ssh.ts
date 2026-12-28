@@ -1,7 +1,10 @@
 import type { RemoteDirectoryEntry, RemoteListenerScan, SshConnectionStatus, SshHost } from "@vetta/ssh-transport";
+import type { IdentityFileError, IdentityFileInspection, IdentityFileWarning } from "../../main/ssh/identity-file.js";
 import type { PortForward } from "../../main/ssh/port-forward-service.js";
 import type { SshHostStatusEvent } from "../../shared/ssh-ipc.js";
 import type { SshPromptRequestEvent, SshPromptResponse } from "../../shared/ssh-prompt-ipc.js";
+
+export type { IdentityFileError, IdentityFileInspection, IdentityFileWarning };
 
 // 渲染进程按这条契约读转发，不直接 import 主进程模块。
 export type { PortForward, PortForwardStatus } from "../../main/ssh/port-forward-service.js";
@@ -16,7 +19,15 @@ export interface SshHostSummary extends SshHost {
 	status: SshConnectionStatus;
 }
 
+/** 本机一个 WSL 发行版。`internal` 是容器运行时自建的机器，设置页默认藏起来。 */
+export interface WslDistroInfo {
+	name: string;
+	internal: boolean;
+}
+
 export interface SshHostFormInput {
+	/** 主机种类，缺省 `"ssh"`。`"wsl"` 时 `target` 是发行版名。 */
+	kind?: "ssh" | "wsl";
 	label: string;
 	/** `~/.ssh/config` 的别名，或 `user@host`。 */
 	target: string;
@@ -82,6 +93,8 @@ export interface DesktopSshApi {
 	listConfigAliases(): Promise<string[]>;
 	/** 按别名导入，只新增不覆盖已有条目。返回本次新增的主机。 */
 	importFromConfig(aliases: readonly string[]): Promise<SshHost[]>;
+	/** 本机 WSL 发行版，供新建「本机 WSL」主机时直接选。 */
+	listWslDistros(): Promise<WslDistroInfo[]>;
 	/** 「测试连接」：一次往返取回系统、shell 与 git/rg 是否可用。 */
 	testHost(hostId: string): Promise<SshHostProbe>;
 	getHostStatus(hostId: string): Promise<SshConnectionStatus>;
@@ -109,6 +122,11 @@ export interface DesktopSshApi {
 	 * 权限不够等情况直接失败，原因是 `kill` 的原话。
 	 */
 	terminateRemoteProcess(input: { hostId: string; pid: number; force?: boolean }): Promise<{ exited: boolean }>;
+	/**
+	 * 检查用户填写或选中的私钥路径是否可用：能否定位到普通可读文件，POSIX 权限是否过宽。
+	 * 只做 stat/access，不读取私钥内容；路径中的 `~`、`%USERPROFILE%` 会按本机家目录展开。
+	 */
+	inspectIdentityFile(path: string): Promise<IdentityFileInspection>;
 	onPortForwardsChanged(listener: () => void): () => void;
 	onHostsChanged(listener: () => void): () => void;
 	onHostStatusChanged(listener: (event: SshHostStatusEvent) => void): () => void;

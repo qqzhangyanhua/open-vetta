@@ -135,6 +135,42 @@ describe("SessionInputQueue 条目管理（ADR-0060）", () => {
 		expect(queue.takeById(after.id)).toBeUndefined();
 		expect(queue.list().entries.map((entry) => entry.id)).toContain(after.id);
 	});
+
+	it("recall 原子撤回普通消息（含暂停态与压缩屏障后），拒绝压缩操作和内部条目", () => {
+		const changes: SessionInputQueueSnapshot[] = [];
+		const queue = new SessionInputQueue({ onChange: (snapshot) => changes.push(snapshot) });
+		const compact = queue.enqueueOperationWithId({ type: "context.compact" });
+		const afterCompact = queue.enqueueRequestWithId("followUp", {
+			displayText: "修改前的消息",
+			messageId: "msg-1",
+			payload: { text: "修改前的消息", messageId: "msg-1" },
+		});
+		queue.enqueueFollowUps([userMessage("internal continuation")], { internal: true });
+		const internalId = queue.list().entries.find((entry) => entry.internal)?.id ?? "";
+		queue.pause();
+		const changeCountBeforeRecall = changes.length;
+
+		expect(queue.recall(compact.id)).toBeUndefined();
+		expect(queue.recall(internalId)).toBeUndefined();
+		expect(queue.recall("missing")).toBeUndefined();
+		expect(changes).toHaveLength(changeCountBeforeRecall);
+
+		const recalled = queue.recall(afterCompact.id);
+		expect(recalled).toEqual({
+			id: afterCompact.id,
+			behavior: "followUp",
+			input: {
+				request: {
+					displayText: "修改前的消息",
+					messageId: "msg-1",
+					payload: { text: "修改前的消息", messageId: "msg-1" },
+				},
+			},
+		});
+		expect(changes).toHaveLength(changeCountBeforeRecall + 1);
+		expect(queue.recall(afterCompact.id)).toBeUndefined();
+		expect(queue.list().entries.map((entry) => entry.id)).toEqual([compact.id, internalId]);
+	});
 });
 
 describe("AgentSession 队列生命周期（ADR-0060）", () => {
@@ -460,6 +496,46 @@ describe("AgentSession 队列生命周期（ADR-0060）", () => {
 		const snapshot = session.listQueue();
 		expect(snapshot.paused).toBe(false);
 		expect(snapshot.entries.map((entry) => entry.input.message?.content)).toEqual(["stay queued"]);
+	});
+
+	it("Session 自行启动的 turn 全部交给宿主接入的执行器，显式发送不经过它", async () => {
+		const fixture = createFixture();
+		const supervised: string[] = [];
+		const session = await createAgentSession({
+			id: "s",
+			pipeline: fixture.pipeline,
+			onQueueOperation: async () => {},
+		});
+		session.setSelfStartedTurnRunner(async (start) => {
+			// 执行器同步开 turn：空闲检查之后没有别的输入能插队。
+			expect(session.state).toBe("idle");
+			const turn = start();
+			expect(session.state).toBe("running");
+			const result = await turn;
+			supervised.push(result.status === "completed" ? result.turnId : result.status);
+			return result;
+		});
+		const queue = (content: string) => session.followUp({ message: userMessage(content) }).id ?? "";
+
+		await session.send({ message: userMessage("explicit") });
+		expect(supervised).toEqual([]);
+
+		const sent = await session.sendQueuedNow(queue("send now"));
+		if (sent.status !== "started") throw new Error("expected a started turn");
+		await sent.turn;
+		expect(supervised).toEqual(["turn-followup"]);
+
+		queue("resume");
+		await session.resumeQueue();
+		expect(supervised).toHaveLength(2);
+
+		await session.requestContinuation();
+		expect(supervised.at(-1)).toBe("turn-continuation");
+
+		session.queueOperation({ type: "context.compact" });
+		queue("after compaction");
+		await vi.waitFor(() => expect(supervised).toHaveLength(4));
+		expect(fixture.runTurn.mock.calls.at(-1)?.[1]?.message.content).toBe("after compaction");
 	});
 
 	it("自然完成的 turn 不触发暂停，队列保持可消费", async () => {

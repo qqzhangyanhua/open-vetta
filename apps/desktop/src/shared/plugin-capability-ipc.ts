@@ -41,6 +41,8 @@ export const PLUGIN_CAPABILITY_CHANNELS = {
 	MODEL_PROVIDER_REMOVE: "vetta:plugins:capabilities:model:provider:remove",
 	MODEL_OWNED_PROVIDERS_REPLACE: "vetta:plugins:capabilities:model:owned-providers:replace",
 	MODEL_OWNED_PROVIDERS_LIST: "vetta:plugins:capabilities:model:owned-providers:list",
+	MODEL_GATEWAY_PROVIDERS_LIST: "vetta:plugins:capabilities:model:gateway-providers:list",
+	MODEL_PROVIDER_GATEWAY_SET: "vetta:plugins:capabilities:model:provider-gateway:set",
 	MEDIA_PROVIDER_LIST: "vetta:plugins:capabilities:media:provider:list",
 	MEDIA_SUBMIT: "vetta:plugins:capabilities:media:submit",
 	OCR_PROVIDER_LIST: "vetta:plugins:capabilities:ocr:provider:list",
@@ -94,6 +96,10 @@ export const PLUGIN_CAPABILITY_CHANNELS = {
 	SKILL_INSTALLED_LIST: "vetta:plugins:capabilities:skill:installed:list",
 	SKILL_INSTALLED_SET_ENABLED: "vetta:plugins:capabilities:skill:installed:set-enabled",
 	SKILL_INSTALLED_UNINSTALL: "vetta:plugins:capabilities:skill:installed:uninstall",
+	SKILL_SWARM_READ: "vetta:plugins:capabilities:skill:swarm:read",
+	SKILL_SWARM_CREATE: "vetta:plugins:capabilities:skill:swarm:create",
+	SKILL_SWARM_UPDATE: "vetta:plugins:capabilities:skill:swarm:update",
+	SKILL_SWARM_DELETE: "vetta:plugins:capabilities:skill:swarm:delete",
 	SHORTCUT_SETTINGS_GET: "vetta:plugins:capabilities:shortcut:settings:get",
 	SHORTCUT_BINDING_SET: "vetta:plugins:capabilities:shortcut:binding:set",
 	SHORTCUT_BINDING_RESET: "vetta:plugins:capabilities:shortcut:binding:reset",
@@ -143,6 +149,7 @@ export const PLUGIN_CAPABILITY_CHANNELS = {
 
 export const PLUGIN_SYSTEM_CHANNELS = {
 	LIST: "vetta:plugins:system:list",
+	HOST_API_VERSION: "vetta:plugins:system:host-api-version",
 	INSTALL_FROM_URL: "vetta:plugins:system:install-from-url",
 	INSTALL_FROM_PATH: "vetta:plugins:system:install-from-path",
 	UNINSTALL: "vetta:plugins:system:uninstall",

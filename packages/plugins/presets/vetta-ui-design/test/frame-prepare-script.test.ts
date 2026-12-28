@@ -8,7 +8,13 @@
  *   （整份素材导出因此每帧白等 60s）。这时脚本得自己等一帧绘制后写回标记。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { FRAME_READY_EXPRESSION, framePrepareScript } from "../src/canvas/offscreen-raster";
+import {
+	FRAME_READY_EXPRESSION,
+	framePrepareScript,
+	rearmOnReload,
+	tilePrepareScript,
+	tileReadyExpression,
+} from "../src/canvas/offscreen-raster";
 
 type PageWindow = Window & { __vetdPainted?: string | null; __vetdBooted?: boolean };
 
@@ -50,6 +56,7 @@ afterEach(() => {
 	(window as PageWindow).__vetdPainted = undefined;
 	(window as PageWindow).__vetdBooted = undefined;
 	(window as Window & { __vetdNavFrom?: string }).__vetdNavFrom = undefined;
+	document.getElementById("vetd-raster-tile")?.remove();
 });
 
 function run(script: string): void {
@@ -173,6 +180,47 @@ describe("cold capture window", () => {
 	});
 });
 
+describe("page reloaded while waiting", () => {
+	/**
+	 * 截图等就绪的过程中页面整页重载（引擎首次加载时 Vite 预构建出新依赖会 reload），
+	 * 准备脚本留在 window 上的状态全没了，首页又重定向到第一帧并画完。就绪表达式只比对
+	 * 「地址 = 标记」，于是把第一帧当成目标帧放行——复制到的是另一张画面。
+	 */
+	function reload(path: string, painted: string): void {
+		const page = window as PageWindow & { __vetdNavFrom?: string | null; __vetdPrepareToken?: unknown };
+		page.__vetdNavFrom = undefined;
+		page.__vetdPrepareToken = undefined;
+		window.history.replaceState({ key: `k-${painted}` }, "", path);
+		page.__vetdPainted = painted;
+	}
+
+	afterEach(() => {
+		(window as Window & { __vetdPrepareToken?: unknown }).__vetdPrepareToken = undefined;
+	});
+
+	it("re-runs the switch instead of accepting the frame the reload landed on", () => {
+		const prepare = framePrepareScript("Frame3");
+		const ready = (): boolean => new Function(`return (${rearmOnReload(prepare, FRAME_READY_EXPRESSION)});`)() as boolean;
+		window.history.replaceState({ key: "k-frame1" }, "", "/Frame1");
+		(window as PageWindow).__vetdPainted = "Frame1";
+		run(prepare);
+		expect(posted).toEqual([{ vetd: true, type: "show-frame", id: "Frame3" }]);
+
+		reload("/Frame1", "Frame1");
+		expect(ready()).toBe(false);
+		// 重载后的页面重新收到切帧。
+		expect(posted).toEqual([
+			{ vetd: true, type: "show-frame", id: "Frame3" },
+			{ vetd: true, type: "show-frame", id: "Frame3" },
+		]);
+		expect(ready()).toBe(false);
+
+		window.history.pushState({ key: "k-frame3" }, "", "/Frame3");
+		(window as PageWindow).__vetdPainted = "Frame3";
+		expect(ready()).toBe(true);
+	});
+});
+
 describe("frame ready expression", () => {
 	function ready(): boolean {
 		return new Function(`return (${FRAME_READY_EXPRESSION});`)() as boolean;
@@ -215,5 +263,72 @@ describe("frame ready expression", () => {
 		document.body.appendChild(image);
 		expect(ready()).toBe(false);
 		image.remove();
+	});
+});
+
+describe("canvas tile", () => {
+	const frame = { width: 1440, height: 38_800 };
+	const tile = { x: 0, y: 19_400, width: 1440, height: 3880 };
+	const ready = (): boolean => new Function(`return (${tileReadyExpression(tile)});`)() as boolean;
+
+	it("moves the tile into view by translating a root sized to the frame, never by scrolling", async () => {
+		const scrolls: unknown[] = [];
+		vi.spyOn(window, "scrollTo").mockImplementation((...args: unknown[]) => {
+			scrolls.push(args);
+		});
+		window.history.replaceState(null, "", "/tall");
+		run(tilePrepareScript("tall", frame, tile));
+		const css = document.getElementById("vetd-raster-tile")?.textContent ?? "";
+		// 确切的尺寸（h-full 按 frame 高度解析），不是只给下限。
+		expect(css).toContain("width:1440px !important");
+		expect(css).toContain("height:38800px !important");
+		expect(css).toContain("transform:translate(0px,-19400px) !important");
+		expect(css).toContain("scrollbar-width:none");
+		expect(ready()).toBe(false);
+
+		await settle();
+		expect(ready()).toBe(true);
+		// 滚动停在原点：sticky 留在文档流里，fixed 落在 frame 坐标上，每块不再各画一遍。
+		expect(scrolls).toEqual([]);
+		expect(window.scrollY).toBe(0);
+	});
+
+	it("is not ready for another tile of the same frame", async () => {
+		window.history.replaceState(null, "", "/tall");
+		run(tilePrepareScript("tall", frame, { ...tile, y: 0 }));
+		await settle();
+		expect(ready()).toBe(false);
+	});
+
+	it("moves on to the next tile of an already painted frame after one paint, without re-painting the frame", async () => {
+		window.history.replaceState(null, "", "/tall");
+		run(tilePrepareScript("tall", frame, { ...tile, y: 0 }));
+		await settle();
+		run(tilePrepareScript("tall", frame, tile, true));
+		expect(ready()).toBe(false);
+		await Promise.resolve();
+		flushFrames();
+		expect(ready()).toBe(true);
+		expect(posted).toEqual([]);
+	});
+
+	it("hands the window back unpositioned to a whole-frame capture that cuts in between two tiles", async () => {
+		window.history.replaceState(null, "", "/tall");
+		run(tilePrepareScript("tall", frame, tile));
+		await settle();
+		expect(document.getElementById("vetd-raster-tile")).not.toBeNull();
+
+		run(framePrepareScript("login"));
+		expect(document.getElementById("vetd-raster-tile")).toBeNull();
+		expect(ready()).toBe(false);
+	});
+
+	it("still switches frames for a continued tile when the window shows another frame", async () => {
+		window.history.replaceState(null, "", "/other");
+		(window as PageWindow).__vetdPainted = "other";
+		run(tilePrepareScript("tall", frame, tile, true));
+		await settle();
+		expect(posted).toEqual([{ vetd: true, type: "show-frame", id: "tall" }]);
+		expect(ready()).toBe(false);
 	});
 });

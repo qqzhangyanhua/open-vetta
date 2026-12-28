@@ -7,7 +7,7 @@ import type {
 } from "../../preload/api-types/plugins.js";
 import { getAppLogger } from "../logger.js";
 import { getRuntimeManager } from "../runtimes/manager.js";
-import { createPluginCommandEnvironment } from "./command-environment.js";
+import { createPluginCommandEnvironment, resolvePluginSystemProxyEnv } from "./command-environment.js";
 import { spawnCrossPlatformCommand } from "./command-launcher.js";
 import { listPlugins } from "./plugin-catalog.js";
 import { runRemotePluginCommand } from "./remote-command-runner.js";
@@ -33,6 +33,12 @@ function sanitizeArgs(args: unknown): string[] {
 		throw new Error("Command args must be an array of strings");
 	}
 	return args as string[];
+}
+
+function sanitizeStdoutEncoding(value: unknown): BufferEncoding {
+	if (value === undefined || value === "utf8") return "utf8";
+	if (value === "base64") return "base64";
+	throw new Error('Command stdoutEncoding must be "utf8" or "base64"');
 }
 
 function sanitizeEnv(env: unknown): Record<string, string> | undefined {
@@ -85,6 +91,7 @@ export async function runPluginCommand(
 	const env = sanitizeEnv(options?.env);
 	const cwd = typeof options?.cwd === "string" && options.cwd.trim().length > 0 ? options.cwd : undefined;
 	const timeout = clampTimeout(options?.timeoutMs);
+	const stdoutEncoding = sanitizeStdoutEncoding(options?.stdoutEncoding);
 
 	if (cwd !== undefined && isSshProjectUri(cwd)) {
 		return runRemotePluginCommand({
@@ -94,6 +101,7 @@ export async function runPluginCommand(
 			env,
 			timeoutMs: timeout,
 			maxBufferBytes: MAX_BUFFER_BYTES,
+			stdoutEncoding,
 		});
 	}
 
@@ -102,11 +110,12 @@ export async function runPluginCommand(
 		throw new Error(`Command failed to start: ${file} (ENOENT)`);
 	}
 
+	const systemProxyEnv = await resolvePluginSystemProxyEnv();
 	let child: ChildProcess;
 	try {
 		child = spawnCrossPlatformCommand(file, normalizedArgs, {
 			cwd,
-			env: createPluginCommandEnvironment(env),
+			env: createPluginCommandEnvironment(env, systemProxyEnv),
 			windowsHide: true,
 			stdio: ["ignore", "pipe", "pipe"],
 		});
@@ -155,7 +164,7 @@ export async function runPluginCommand(
 				return;
 			}
 			finish({
-				stdout: Buffer.concat(stdout).toString(),
+				stdout: Buffer.concat(stdout).toString(stdoutEncoding),
 				stderr: Buffer.concat(stderr).toString(),
 				exitCode,
 			});

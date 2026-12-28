@@ -1,60 +1,33 @@
 import { useAppIcon } from "@shared/hooks/useAppIcon";
 import { useChatBackground } from "@shared/hooks/useChatBackground";
+import { useColorThemes } from "@shared/hooks/useColorThemes";
 import { useHeroOrnament } from "@shared/hooks/useHeroOrnament";
 import { useLanguage } from "@shared/hooks/useLanguage";
 import { useNewSessionTexture } from "@shared/hooks/useNewSessionTexture";
+import { type OrnamentOption, useOrnamentOptions } from "@shared/hooks/useOrnamentOptions";
 import { useTheme } from "@shared/hooks/useTheme";
 import { useUiZoom } from "@shared/hooks/useUiZoom";
-import type { ThemeMode } from "@shared/store/atoms";
+import { newSessionGithubStarVisibleAtom, pluginDecorAtom, type ThemeMode } from "@shared/store/atoms";
 import { CHAT_BACKGROUND_CATALOG, type ChatBackgroundId } from "@shared/theme/chat-background";
 import { NEW_SESSION_TEXTURE_CATALOG, type NewSessionTextureId } from "@shared/theme/new-session-texture";
-import { ORNAMENT_CATALOG, type OrnamentId } from "@shared/theme/ornament";
+import type { OrnamentId } from "@shared/theme/ornament";
+import { type PluginBackground, type PluginDecorId, pluginBackgroundsFor } from "@shared/theme/plugin-decor";
 import { useThemeRuntime } from "@shared/theme/runtime";
-import { THEMES } from "@shared/theme/themes";
+import { isThemePairingIntactAtom, restoreThemePairingAtom } from "@shared/theme/theme-pairing";
 import type { ThemeDef } from "@shared/theme/tokens";
+import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { APP_ICON_IDS, type AppIconId } from "@/shared/app-icon";
 import { isAppearanceUiThemeEnabled } from "@/shared/feature-flags";
 import type { LanguagePreference } from "@/shared/i18n/config";
 import { UI_ZOOM_DEFAULT, UI_ZOOM_STEPS, uiZoomStepIndex } from "@/shared/ui-zoom";
-import appIconArchitectPreview from "../assets/app-icons/architect.png";
-import appIconAuditorPreview from "../assets/app-icons/auditor.png";
-import appIconBinaryPreview from "../assets/app-icons/binary.png";
-import appIconBlackPreview from "../assets/app-icons/black.png";
-import appIconBlockPreview from "../assets/app-icons/block.png";
-import appIconCodingPreview from "../assets/app-icons/coding.png";
-import appIconCookPreview from "../assets/app-icons/cook.png";
-import appIconDarkPreview from "../assets/app-icons/dark.png";
-import appIconDefaultPreview from "../assets/app-icons/default.png";
-import appIconDesignPreview from "../assets/app-icons/design.png";
-import appIconDropletPreview from "../assets/app-icons/droplet.png";
-import appIconErminePreview from "../assets/app-icons/ermine.png";
-import appIconExecutorPreview from "../assets/app-icons/executor.png";
-import appIconGamePreview from "../assets/app-icons/game.png";
-import appIconLightPreview from "../assets/app-icons/light.png";
-import appIconMiniPreview from "../assets/app-icons/mini.png";
-import appIconOptimizerPreview from "../assets/app-icons/optimizer.png";
-import appIconPenguinPreview from "../assets/app-icons/penguin.png";
-import appIconPromptPreview from "../assets/app-icons/prompt.png";
-import appIconRabbitPreview from "../assets/app-icons/rabbit.png";
-import appIconReadPreview from "../assets/app-icons/read.png";
-import appIconRedPreview from "../assets/app-icons/red.png";
-import appIconResearcherPreview from "../assets/app-icons/researcher.png";
-import appIconRouterPreview from "../assets/app-icons/router.png";
-import appIconSleepPreview from "../assets/app-icons/sleep.png";
-import appIconSportPreview from "../assets/app-icons/sport.png";
-import appIconStrapPreview from "../assets/app-icons/strap.png";
-import appIconStudyPreview from "../assets/app-icons/study.png";
-import appIconSynthesizerPreview from "../assets/app-icons/synthesizer.png";
-import appIconTranslatorPreview from "../assets/app-icons/translator.png";
-import appIconTravelPreview from "../assets/app-icons/travel.png";
-import appIconWorkPreview from "../assets/app-icons/work.png";
+import { APP_ICON_PREVIEWS } from "../app-icon-previews";
 import defaultThemePreview from "../assets/default.webp";
 import { SETTINGS_SECTION } from "../registry";
 import { recordSettingsUsage } from "./recordSettingsUsage";
 
-interface AppearancePoint {
+export interface AppearancePoint {
 	x: number;
 	y: number;
 }
@@ -72,6 +45,11 @@ export interface AppearanceLanguageOption {
 	value: LanguagePreference;
 }
 
+export interface AppearanceColorThemeOption extends ThemeDef {
+	/** 主题来自哪个插件、是否只有一种明暗；内置主题没有。 */
+	hint?: string;
+}
+
 export interface AppearanceUiThemeOption {
 	active: boolean;
 	disabled: boolean;
@@ -82,26 +60,23 @@ export interface AppearanceUiThemeOption {
 	unavailable: boolean;
 }
 
-export interface AppearanceOrnamentOption {
-	active: boolean;
-	hint: string;
-	id: OrnamentId;
-	label: string;
-	/** 静态预览图；「无」没有预览，卡片改画空插槽。 */
-	preview?: string;
-}
+export type AppearanceOrnamentOption = OrnamentOption;
 
 export interface AppearanceChatBackgroundOption {
 	hint: string;
-	id: ChatBackgroundId;
+	id: ChatBackgroundId | PluginDecorId;
 	label: string;
+	/** 插件随包的背景；内置的没有，按 id 找画法。 */
+	pluginBackground?: PluginBackground;
 }
 
 export interface AppearanceTextureOption {
 	active: boolean;
 	hint: string;
-	id: NewSessionTextureId;
+	id: NewSessionTextureId | PluginDecorId;
 	label: string;
+	/** 插件随包的背景；内置的没有，按 id 找画法。 */
+	pluginBackground?: PluginBackground;
 }
 
 export interface AppearanceAppIconOption {
@@ -118,22 +93,31 @@ export interface AppearanceSettingsModel {
 		changeThemeName: (id: string, point: AppearancePoint) => void;
 		setAppIcon: (id: AppIconId) => void;
 		selectUiTheme: (id: string) => void;
-		setChatBackground: (id: ChatBackgroundId) => void;
-		setOrnament: (id: OrnamentId) => void;
-		setTexture: (id: NewSessionTextureId) => void;
+		setChatBackground: (id: ChatBackgroundId | PluginDecorId) => void;
+		setOrnament: (id: OrnamentId | PluginDecorId) => void;
+		setTexture: (id: NewSessionTextureId | PluginDecorId) => void;
+		setGithubStarVisible: (visible: boolean) => void;
 		setUiZoom: (factor: number) => void;
 		resetUiZoom: () => void;
+		/** 把背景与装饰件恢复成当前主题的默认搭配。 */
+		restoreThemePairing: () => void;
 	};
 	activeUiThemeId: string;
 	appIconOptions: AppearanceAppIconOption[];
-	chatBackgroundId: ChatBackgroundId;
+	chatBackgroundId: ChatBackgroundId | PluginDecorId;
 	chatBackgroundOptions: AppearanceChatBackgroundOption[];
+	/** 新会话页右上角是否显示「给 Vetta 点 Star」。 */
+	githubStarVisible: boolean;
 	labels: {
 		appIcon: { close: string; description: string };
+		colorThemes: { close: string; description: string; viewMore: string };
+		githubStarPrompt: string;
+		githubStarPromptHint: string;
 		/** 「新会话页装饰」这块合并区域的说明，点明装饰件与纹理只影响新会话页。 */
 		newSessionDecorHint: string;
 		newSessionDecorTitle: string;
 		ornamentHint: string;
+		themePairing: { intact: string; changed: string; restore: string };
 		sections: {
 			appIcon: string;
 			language: string;
@@ -154,14 +138,16 @@ export interface AppearanceSettingsModel {
 	languages: AppearanceLanguageOption[];
 	mode: ThemeMode;
 	modeOptions: AppearanceModeOption[];
-	ornamentId: OrnamentId;
+	ornamentId: OrnamentId | PluginDecorId;
 	ornamentOptions: AppearanceOrnamentOption[];
 	/** 是否展示「界面主题」区段（`VETTA_SHOW_UI_THEME=true`） */
 	showUiTheme: boolean;
-	textureId: NewSessionTextureId;
+	textureId: NewSessionTextureId | PluginDecorId;
 	textureOptions: AppearanceTextureOption[];
 	themeName: string;
-	themes: ThemeDef[];
+	/** 当前主题的搭配是否原样在用；主题没有搭配时为 null。 */
+	themePairing: "changed" | "intact" | null;
+	themes: AppearanceColorThemeOption[];
 	uiThemes: AppearanceUiThemeOption[];
 	uiZoom: { default: number; factor: number; stepIndex: number; steps: readonly number[] };
 }
@@ -213,55 +199,17 @@ const UI_THEME_OPTIONS = [
 	},
 ] as const;
 
-const APP_ICON_PREVIEWS: Record<AppIconId, string> = {
-	default: appIconDefaultPreview,
-	penguin: appIconPenguinPreview,
-	mini: appIconMiniPreview,
-	strap: appIconStrapPreview,
-	rabbit: appIconRabbitPreview,
-	prompt: appIconPromptPreview,
-	block: appIconBlockPreview,
-	droplet: appIconDropletPreview,
-	red: appIconRedPreview,
-	black: appIconBlackPreview,
-	light: appIconLightPreview,
-	dark: appIconDarkPreview,
-	binary: appIconBinaryPreview,
-	ermine: appIconErminePreview,
-	router: appIconRouterPreview,
-	researcher: appIconResearcherPreview,
-	architect: appIconArchitectPreview,
-	executor: appIconExecutorPreview,
-	auditor: appIconAuditorPreview,
-	optimizer: appIconOptimizerPreview,
-	synthesizer: appIconSynthesizerPreview,
-	translator: appIconTranslatorPreview,
-	coding: appIconCodingPreview,
-	design: appIconDesignPreview,
-	work: appIconWorkPreview,
-	study: appIconStudyPreview,
-	read: appIconReadPreview,
-	game: appIconGamePreview,
-	sport: appIconSportPreview,
-	cook: appIconCookPreview,
-	travel: appIconTravelPreview,
-	sleep: appIconSleepPreview,
-};
-
-const COLOR_THEME_LABEL_KEYS = {
-	mono: "colorThemes.mono",
-	default: "colorThemes.default",
-	sand: "colorThemes.sand",
-} as const;
-
 export function useAppearanceSettingsModel(): AppearanceSettingsModel {
 	const { mode, themeName, setMode, setThemeName } = useTheme();
 	const { activeThemeId, availableThemes, selectTheme, status: themeRuntimeStatus } = useThemeRuntime();
 	const { languagePreference, setLanguage } = useLanguage();
 	const { factor: uiZoomFactor, setFactor: setUiZoomFactor, reset: resetUiZoom } = useUiZoom();
-	const { ornamentId, setOrnament } = useHeroOrnament();
-	const { textureId, setTexture } = useNewSessionTexture();
-	const { backgroundId, setBackground } = useChatBackground();
+	const { ornament, setOrnament } = useHeroOrnament();
+	const ornamentOptions = useOrnamentOptions();
+	const { texture, setTexture } = useNewSessionTexture();
+	const decor = useAtomValue(pluginDecorAtom);
+	const [githubStarVisible, setGithubStarVisible] = useAtom(newSessionGithubStarVisibleAtom);
+	const { background: chatBackground, setBackground } = useChatBackground();
 	const { iconId: appIconId, setIcon: setAppIcon } = useAppIcon();
 	const { t } = useTranslation("settings");
 
@@ -319,54 +267,74 @@ export function useAppearanceSettingsModel(): AppearanceSettingsModel {
 		[appIconId, t],
 	);
 
-	const ornamentOptions = useMemo<AppearanceOrnamentOption[]>(
-		() =>
-			ORNAMENT_CATALOG.map((entry) => ({
-				id: entry.id,
-				active: ornamentId === entry.id,
-				label: t(entry.labelKey),
-				hint: t(entry.hintKey),
-				preview: entry.preview,
-			})),
-		[ornamentId, t],
-	);
-
 	const chatBackgroundOptions = useMemo<AppearanceChatBackgroundOption[]>(
-		() =>
-			CHAT_BACKGROUND_CATALOG.map((entry) => ({
+		() => [
+			...CHAT_BACKGROUND_CATALOG.map((entry) => ({
 				id: entry.id,
 				label: t(entry.labelKey),
 				hint: t(entry.hintKey),
 			})),
-		[t],
+			...(pluginBackgroundsFor(decor, "chat") ?? []).map((item) => ({
+				id: item.id,
+				label: item.label,
+				hint: item.pluginName,
+				pluginBackground: item,
+			})),
+		],
+		[decor, t],
 	);
 
 	const textureOptions = useMemo<AppearanceTextureOption[]>(
-		() =>
-			NEW_SESSION_TEXTURE_CATALOG.map((entry) => ({
+		() => [
+			...NEW_SESSION_TEXTURE_CATALOG.map((entry) => ({
 				id: entry.id,
-				active: textureId === entry.id,
+				active: texture.id === entry.id,
 				label: t(entry.labelKey),
 				hint: t(entry.hintKey),
 			})),
-		[t, textureId],
+			...(pluginBackgroundsFor(decor, "new-session") ?? []).map((item) => ({
+				id: item.id,
+				active: texture.id === item.id,
+				label: item.label,
+				hint: item.pluginName,
+				pluginBackground: item,
+			})),
+		],
+		[decor, t, texture.id],
 	);
 
-	const themes = useMemo(
+	const colorThemes = useColorThemes();
+	const themes = useMemo<AppearanceColorThemeOption[]>(
 		() =>
-			THEMES.map((theme) => {
-				const labelKey = COLOR_THEME_LABEL_KEYS[theme.id as keyof typeof COLOR_THEME_LABEL_KEYS];
-				return {
-					...theme,
-					label: labelKey ? t(labelKey) : theme.label,
-				};
+			colorThemes.map((theme) => {
+				if (!theme.pluginName) return theme;
+				const modeHint =
+					theme.onlyMode && t(theme.onlyMode === "dark" ? "colorThemeDarkOnly" : "colorThemeLightOnly");
+				const pairingHint = theme.pairing && t("colorThemePairing.hint");
+				return { ...theme, hint: [theme.pluginName, modeHint, pairingHint].filter(Boolean).join(" · ") };
 			}),
-		[t],
+		[colorThemes, t],
 	);
+
+	const pairing = colorThemes.find((theme) => theme.id === themeName)?.pairing;
+	const isPairingIntact = useAtomValue(isThemePairingIntactAtom);
+	const restorePairing = useSetAtom(restoreThemePairingAtom);
 
 	const labels = useMemo(
 		() => ({
 			appIcon: { close: t("appIconPicker.close"), description: t("appIconPicker.description") },
+			colorThemes: {
+				close: t("colorThemePicker.close"),
+				description: t("colorThemePicker.description"),
+				viewMore: t("colorThemePicker.viewMore"),
+			},
+			themePairing: {
+				intact: t("colorThemePairing.intact"),
+				changed: t("colorThemePairing.changed"),
+				restore: t("colorThemePairing.restore"),
+			},
+			githubStarPrompt: t("githubStarPrompt"),
+			githubStarPromptHint: t("githubStarPromptHint"),
 			newSessionDecorHint: t("newSessionDecorHint"),
 			newSessionDecorTitle: t("newSessionDecorTitle"),
 			ornamentHint: t("ornamentHint"),
@@ -421,6 +389,15 @@ export function useAppearanceSettingsModel(): AppearanceSettingsModel {
 				setTexture(id);
 				recordSettingsUsage({ tab: "appearance", action: "changed", target: "new-session-texture", value: id });
 			},
+			setGithubStarVisible: (visible) => {
+				setGithubStarVisible(visible);
+				recordSettingsUsage({
+					tab: "appearance",
+					action: "changed",
+					target: "github-star",
+					value: String(visible),
+				});
+			},
 			setUiZoom: (factor) => {
 				setUiZoomFactor(factor);
 			},
@@ -428,12 +405,20 @@ export function useAppearanceSettingsModel(): AppearanceSettingsModel {
 				resetUiZoom();
 				recordSettingsUsage({ tab: "appearance", action: "changed", target: "ui-zoom", value: "reset" });
 			},
+			restoreThemePairing: () => {
+				if (!pairing) return;
+				restorePairing(pairing);
+				recordSettingsUsage({ tab: "appearance", action: "changed", target: "theme-pairing", value: "reset" });
+			},
 		}),
 		[
+			pairing,
 			resetUiZoom,
+			restorePairing,
 			selectTheme,
 			setAppIcon,
 			setBackground,
+			setGithubStarVisible,
 			setLanguage,
 			setMode,
 			setOrnament,
@@ -447,19 +432,21 @@ export function useAppearanceSettingsModel(): AppearanceSettingsModel {
 		actions,
 		activeUiThemeId: activeThemeId,
 		appIconOptions,
-		chatBackgroundId: backgroundId,
+		chatBackgroundId: chatBackground.id,
 		chatBackgroundOptions,
+		githubStarVisible,
 		labels,
 		language: languagePreference,
 		languages,
 		mode,
 		modeOptions,
-		ornamentId,
+		ornamentId: ornament.id,
 		ornamentOptions,
 		showUiTheme: isAppearanceUiThemeEnabled(),
-		textureId,
+		textureId: texture.id,
 		textureOptions,
 		themeName,
+		themePairing: pairing ? (isPairingIntact(pairing) ? "intact" : "changed") : null,
 		themes,
 		uiThemes,
 		uiZoom: {

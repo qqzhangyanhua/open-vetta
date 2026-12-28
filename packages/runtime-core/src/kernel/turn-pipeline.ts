@@ -298,7 +298,12 @@ export class TurnPipeline {
 					timestamp: startedAt,
 				},
 			];
-			const turnContext = input?.context ?? continuationContext;
+			// Context appended while no turn ran opens this turn, ahead of its input, so the first model call sees it.
+			const bufferedContext: SessionContextRecord[] = [];
+			await this.runtimeContext?.flush(async (records) => {
+				bufferedContext.push(...records);
+			});
+			const turnContext = [...bufferedContext, ...(input?.context ?? continuationContext)];
 			const trailingContext = input?.trailingContext ?? [];
 			const turnMessageEnvelopes: RuntimeMessageEnvelope[] = [
 				...turnContext.map((record) => ({
@@ -732,6 +737,7 @@ export class TurnPipeline {
 			modelBinding: checkpoint.modelBinding,
 			document: currentDocument,
 			compactionSourceDocument: checkpoint.compactionSourceDocument,
+			...(request.prepareSideRequest ? { prepareSideRequest: request.prepareSideRequest } : {}),
 			reportObservation: (observation: RuntimeSessionObservationEvent) =>
 				this.publishObservation(state.sessionId, turnId, observation),
 		} as const;
@@ -1011,7 +1017,11 @@ export class TurnPipeline {
 						candidate.type === "turn.transferred"),
 			);
 			if (existingTerminal) {
+				// Another writer (a second app instance recovering this session) already ended
+				// the turn. Live subscribers only learn the turn is over from this fact.
 				state.version = conversation.version;
+				await this.publishSafely(existingTerminal);
+				await this.notifyObserversSafely(state.snapshot, existingTerminal, signal);
 				return;
 			}
 			const recovery = this.recoveryPolicy.plan(conversation);

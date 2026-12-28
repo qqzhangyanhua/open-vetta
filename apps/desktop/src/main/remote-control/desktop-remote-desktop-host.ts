@@ -72,10 +72,10 @@ export async function startDesktopRemoteDesktopHost(
 			if (!window.isDestroyed()) window.webContents.send("vetta:remote-desktop:control-close");
 		},
 	});
-	window.webContents.on("console-message", (_event, level, message) => {
-		const fields = { sessionId, level };
-		if (level >= 2) log.warn(`renderer: ${message}`, fields);
-		else log.info(`renderer: ${message}`, fields);
+	window.webContents.on("console-message", (event) => {
+		const fields = { sessionId, level: event.level };
+		if (event.level === "warning" || event.level === "error") log.warn(`renderer: ${event.message}`, fields);
+		else log.info(`renderer: ${event.message}`, fields);
 	});
 	const onInput = (_event: Electron.IpcMainEvent, message: unknown): void => {
 		if (_event.sender.id !== window.webContents.id) return;
@@ -155,6 +155,11 @@ export async function startDesktopRemoteDesktopHost(
 	ipcMain.on("vetta:remote-desktop:screen-result", onScreenResult);
 	window.webContents.on("did-start-loading", () => {
 		screenReady = false;
+		controlTransport.handleRendererReload("remote desktop host reloaded");
+	});
+	window.webContents.on("render-process-gone", (_event, details) => {
+		screenReady = false;
+		controlTransport.handleClose(`remote desktop host renderer ${details.reason}`);
 	});
 	const removeControlListeners = (): void => {
 		ipcMain.removeListener("vetta:remote-desktop:control-open", onControlOpen);

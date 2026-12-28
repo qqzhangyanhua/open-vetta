@@ -1,8 +1,9 @@
 import { conversationItemRenderKey } from "@shared/conversation";
+import { CODEMODE_TOOL } from "@shared/conversation/codemode-details";
 import type { ContentBlock } from "@shared/store/atoms";
 import type { SizeFunction } from "react-virtuoso";
-import { isApprovedPlanBlock } from "../../services/plan-review";
-import { groupBlocks } from "./messageBlockModel";
+import { earlierReplyHiddenBlocks, lastUserMessageIndex } from "./earlierReplyFold";
+import { groupBlocks, standaloneToolCallIdsOf } from "./messageBlockModel";
 import type { ChatConversationItem } from "./types";
 
 const DEFAULT_MESSAGE_COLUMN_WIDTH = 728;
@@ -13,6 +14,8 @@ const MAX_CACHED_MEASUREMENTS = 2_048;
 const USER_COLLAPSED_LINE_COUNT = 10;
 const COLLAPSED_TOOL_CALL_HEIGHT = 40;
 const COLLAPSED_TOOL_GROUP_HEIGHT = 36;
+// One flat line with a little air above and below; the details open on a stage, never inline.
+const CODEMODE_ENTRY_HEIGHT = 44;
 const PROGRESS_DIVIDER_HEIGHT = 32;
 const PERSISTENT_TOOL_PRESENTATION_HEIGHT = 180;
 
@@ -23,6 +26,8 @@ interface InferredHeightCacheEntry {
 
 const inferredHeightCache = new WeakMap<object, InferredHeightCacheEntry>();
 const itemRevisionCache = new WeakMap<object, string>();
+const blockRevisionCache = new WeakMap<ContentBlock, string>();
+const blockTextHeightCache = new WeakMap<ContentBlock, number>();
 const measuredHeightCache = new Map<string, number>();
 
 function clampHeight(height: number): number {
@@ -70,16 +75,32 @@ function estimateToolCallHeight(
 	block: Extract<ContentBlock, { type: "tool_call" }>,
 	persistentToolCallIds: ReadonlySet<string>,
 ): number {
+	if (block.toolName === CODEMODE_TOOL) return CODEMODE_ENTRY_HEIGHT;
 	// Standard tool details are collapsed on first render. Counting hidden diffs, results and
 	// previews here made a single row thousands of pixels taller than its visible transcript.
 	if (!persistentToolCallIds.has(block.toolCallId)) return COLLAPSED_TOOL_CALL_HEIGHT;
 	return PERSISTENT_TOOL_PRESENTATION_HEIGHT;
 }
 
-function estimateAgentBlockHeight(block: ContentBlock, persistentToolCallIds: ReadonlySet<string>): number {
+function estimateTextHeightFast(text: string): number {
+	if (!text) return 0;
+	const charsPerLine = Math.max(32, Math.floor(DEFAULT_MESSAGE_COLUMN_WIDTH / 7.6));
+	return Math.max(1, Math.ceil(text.length / charsPerLine)) * TEXT_LINE_HEIGHT;
+}
+
+function estimateAgentBlockHeight(
+	block: ContentBlock,
+	persistentToolCallIds: ReadonlySet<string>,
+	streaming: boolean,
+): number {
 	switch (block.type) {
-		case "text":
-			return 8 + estimateTextHeight(block.text);
+		case "text": {
+			const cached = blockTextHeightCache.get(block);
+			if (cached !== undefined) return cached;
+			const height = 8 + (streaming ? estimateTextHeightFast(block.text) : estimateTextHeight(block.text));
+			if (!streaming) blockTextHeightCache.set(block, height);
+			return height;
+		}
 		case "thinking":
 			return 44;
 		case "tool_call":
@@ -87,33 +108,40 @@ function estimateAgentBlockHeight(block: ContentBlock, persistentToolCallIds: Re
 		case "tool_result":
 			// Tool results are represented by their tool-call row and are not rendered separately.
 			return 0;
-		case "error":
-			return 56 + Math.min(320, estimateTextHeight(block.text));
+		case "error": {
+			const cached = blockTextHeightCache.get(block);
+			if (cached !== undefined) return cached;
+			const height = 56 + Math.min(320, estimateTextHeight(block.text));
+			blockTextHeightCache.set(block, height);
+			return height;
+		}
 		case "compaction":
 			// The summary stays folded until the user opens the step.
 			return COLLAPSED_TOOL_CALL_HEIGHT;
 	}
 }
 
-function estimateAgentBlocksHeight(item: Extract<ChatConversationItem, { kind: "agent" }>): number {
-	const persistentToolCallIds = new Set(
-		item.toolCallPresentations?.map((presentation) => presentation.toolCallId) ?? [],
+function estimateAgentBlocksHeight(item: Extract<ChatConversationItem, { kind: "agent" }>, earlier: boolean): number {
+	const streaming = item.phase === "streaming";
+	const persistentToolCallIds = standaloneToolCallIdsOf(item.blocks);
+	const hidden =
+		earlier && item.phase === "completed"
+			? earlierReplyHiddenBlocks(item.blocks, new Set(), persistentToolCallIds)
+			: null;
+	const visible = hidden ? item.blocks.filter((block) => !hidden.has(block)) : item.blocks;
+	const segments = groupBlocks(visible, new Set(), persistentToolCallIds);
+	return segments.reduce(
+		(total, segment) => {
+			if (segment.type === "tool_group") return total + COLLAPSED_TOOL_GROUP_HEIGHT;
+			if (segment.type === "progress_divider") return total + PROGRESS_DIVIDER_HEIGHT;
+			return total + estimateAgentBlockHeight(segment.block, persistentToolCallIds, streaming);
+		},
+		hidden ? COLLAPSED_TOOL_GROUP_HEIGHT : 0,
 	);
-	for (const block of item.blocks) {
-		if (block.type === "tool_call" && isApprovedPlanBlock(block)) {
-			persistentToolCallIds.add(block.toolCallId);
-		}
-	}
-	const segments = groupBlocks(item.blocks, new Set(), persistentToolCallIds);
-	return segments.reduce((total, segment) => {
-		if (segment.type === "tool_group") return total + COLLAPSED_TOOL_GROUP_HEIGHT;
-		if (segment.type === "progress_divider") return total + PROGRESS_DIVIDER_HEIGHT;
-		return total + estimateAgentBlockHeight(segment.block, persistentToolCallIds);
-	}, 0);
 }
 
-function inferMessageItemHeight(item: ChatConversationItem): number {
-	const revision = itemRevision(item);
+function inferMessageItemHeight(item: ChatConversationItem, earlier: boolean): number {
+	const revision = itemRevision(item, earlier);
 	const cached = inferredHeightCache.get(item);
 	if (cached?.revision === revision) return cached.height;
 
@@ -128,7 +156,7 @@ function inferMessageItemHeight(item: ChatConversationItem): number {
 		height = 44 + textHeight + imagesHeight + appshotHeight + fileBadgesHeight + settingsBadgeHeight;
 	} else if (item.kind === "agent") {
 		const blocksHeight =
-			item.blocks.length > 0 ? estimateAgentBlocksHeight(item) : estimateTextHeight(item.text ?? "");
+			item.blocks.length > 0 ? estimateAgentBlocksHeight(item, earlier) : estimateTextHeight(item.text ?? "");
 		height = 72 + blocksHeight;
 	} else {
 		const summary = "summary" in item.event && typeof item.event.summary === "string" ? item.event.summary : "";
@@ -153,13 +181,21 @@ function textRevision(text: string | undefined): string {
 	return `${text.length}:${lineBreaks}:${hash >>> 0}`;
 }
 
-function blockRevision(block: ContentBlock): string {
+function blockRevision(block: ContentBlock, streaming = false): string {
+	const cached = blockRevisionCache.get(block);
+	if (cached !== undefined) return cached;
+	let revision: string;
 	switch (block.type) {
 		case "text":
 		case "thinking":
-			return `${block.type}:${block.id}:${textRevision(block.text)}`;
+			if (streaming) {
+				const tail = block.text.length > 64 ? block.text.slice(-64) : block.text;
+				return `${block.type}:${block.id}:s:${block.text.length}:${textRevision(tail)}`;
+			}
+			revision = `${block.type}:${block.id}:${textRevision(block.text)}`;
+			break;
 		case "tool_call":
-			return [
+			revision = [
 				block.type,
 				block.toolCallId,
 				block.status,
@@ -170,16 +206,28 @@ function blockRevision(block: ContentBlock): string {
 				block.mcpApp ? 1 : 0,
 				block.uiDetails?.planReview?.decision ?? "",
 			].join(":");
+			break;
 		case "tool_result":
-			return `${block.type}:${block.toolCallId}:${textRevision(block.content)}`;
+			revision = `${block.type}:${block.toolCallId}:${textRevision(block.content)}`;
+			break;
 		case "error":
-			return `${block.type}:${block.id}:${textRevision(block.text)}`;
+			revision = `${block.type}:${block.id}:${textRevision(block.text)}`;
+			break;
 		case "compaction":
-			return `${block.type}:${block.id}:${block.status}`;
+			revision = `${block.type}:${block.id}:${block.status}`;
+			break;
 	}
+	blockRevisionCache.set(block, revision);
+	return revision;
 }
 
-function itemRevision(item: ChatConversationItem): string {
+/** An earlier reply folds down to its conclusion, so its height is kept apart from the whole reply's. */
+function itemRevision(item: ChatConversationItem, earlier: boolean): string {
+	const revision = contentRevision(item);
+	return earlier && item.kind === "agent" ? `earlier:${revision}` : revision;
+}
+
+function contentRevision(item: ChatConversationItem): string {
 	const cached = itemRevisionCache.get(item);
 	if (cached !== undefined) return cached;
 
@@ -195,11 +243,11 @@ function itemRevision(item: ChatConversationItem): string {
 			item.settingsAssistTabId ?? "",
 		].join(":");
 	} else if (item.kind === "agent") {
+		const streaming = item.phase === "streaming";
 		revision = [
 			item.phase,
-			item.blocks.map(blockRevision).join("|"),
-			textRevision(item.text),
-			item.toolCallPresentations?.map((presentation) => presentation.toolCallId).join(",") ?? "",
+			item.blocks.map((block) => blockRevision(block, streaming)).join("|"),
+			streaming && item.text ? `s:${item.text.length}` : textRevision(item.text),
 		].join(":");
 	} else {
 		const summary =
@@ -210,8 +258,8 @@ function itemRevision(item: ChatConversationItem): string {
 	return revision;
 }
 
-function measurementKey(scope: string | null | undefined, item: ChatConversationItem): string {
-	return `${scope ?? "pending"}\u001f${conversationItemRenderKey(item)}\u001f${itemRevision(item)}`;
+function measurementKey(scope: string | null | undefined, item: ChatConversationItem, earlier: boolean): string {
+	return `${scope ?? "pending"}\u001f${conversationItemRenderKey(item)}\u001f${itemRevision(item, earlier)}`;
 }
 
 function cacheMeasuredHeight(key: string, height: number): void {
@@ -228,20 +276,25 @@ export function buildMessageHeightEstimates(
 	items: readonly ChatConversationItem[],
 	scope: string | null | undefined,
 ): number[] {
-	return items.map((item) => measuredHeightCache.get(measurementKey(scope, item)) ?? inferMessageItemHeight(item));
+	const lastUserIndex = lastUserMessageIndex(items);
+	return items.map((item, index) => {
+		const earlier = index < lastUserIndex;
+		return measuredHeightCache.get(measurementKey(scope, item, earlier)) ?? inferMessageItemHeight(item, earlier);
+	});
 }
 
 export function createMessageItemSizeRecorder(
 	items: readonly ChatConversationItem[],
 	scope: string | null | undefined,
 ): SizeFunction {
+	const lastUserIndex = lastUserMessageIndex(items);
 	return (element, field) => {
 		const size = element[field];
 		if (field !== "offsetHeight" || size <= 0) return size;
 		// `data-index` is the position in `items`; `data-item-index` is the list's anchored index.
 		const index = Number.parseInt(element.dataset.index ?? "", 10);
 		const item = Number.isInteger(index) ? items[index] : undefined;
-		if (item) cacheMeasuredHeight(measurementKey(scope, item), size);
+		if (item) cacheMeasuredHeight(measurementKey(scope, item, index < lastUserIndex), size);
 		return size;
 	};
 }

@@ -5,10 +5,12 @@ import VettaKit
 struct SessionPanelSheet: View {
 	let panel: SessionPanel
 	let sessionId: String
+	@Environment(AppModel.self) private var model
 
 	var body: some View {
 		switch panel {
 		case .files: FilesPanel(sessionId: sessionId)
+		case .swarm: SwarmPanel(app: model, sessionId: sessionId)
 		}
 	}
 }
@@ -36,6 +38,7 @@ struct FilesPanel: View {
 		}
 		.presentationDetents([.medium, .large])
 		.presentationDragIndicator(.visible)
+		.presentationSizing(.page)
 	}
 }
 

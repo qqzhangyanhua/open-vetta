@@ -5,9 +5,7 @@ export const WORK_ACTIVITY_PREVIEW_MAX_CHARACTERS = 80;
 /** A live tool with no new phase or output past this point looks stuck, not busy. */
 export const WORK_ACTIVITY_STALL_AFTER_MS = 45_000;
 
-export type WorkGroupActivity =
-	| { type: "tool"; block: ToolCallBlock; stalled: boolean }
-	| { type: "thinking"; preview: string };
+export type WorkGroupActivity = { type: "tool"; block: ToolCallBlock; stalled: boolean } | { type: "thinking" };
 
 /** Collapse streamed prose into one stable-width line while retaining its latest content. */
 export function compactWorkActivityText(text: string, maxCharacters = WORK_ACTIVITY_PREVIEW_MAX_CHARACTERS): string {
@@ -34,8 +32,7 @@ export function selectWorkGroupActivity(blocks: readonly GroupBlock[], now = Dat
 	for (let index = blocks.length - 1; index >= 0; index--) {
 		const block = blocks[index];
 		if (block.type === "tool_call") return { type: "tool", block, stalled: false };
-		const preview = compactWorkActivityText(block.text);
-		if (preview) return { type: "thinking", preview };
+		if (block.text.trim()) return { type: "thinking" };
 	}
 
 	return null;

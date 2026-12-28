@@ -11,6 +11,7 @@ const CHANNELS = {
 	REBIND_HOST: "vetta:ssh:rebind-host",
 	IMPORT_CONFIG: "vetta:ssh:import-config",
 	LIST_CONFIG_ALIASES: "vetta:ssh:list-config-aliases",
+	LIST_WSL_DISTROS: "vetta:ssh:list-wsl-distros",
 	TEST_HOST: "vetta:ssh:test-host",
 	HOST_STATUS: "vetta:ssh:get-host-status",
 	LIST_REMOTE_DIR: "vetta:ssh:list-remote-dir",
@@ -19,6 +20,7 @@ const CHANNELS = {
 	OPEN_FORWARD: "vetta:ssh:open-port-forward",
 	CLOSE_FORWARD: "vetta:ssh:close-port-forward",
 	TERMINATE_PROCESS: "vetta:ssh:terminate-process",
+	INSPECT_IDENTITY_FILE: "vetta:ssh:inspect-identity-file",
 } as const;
 
 export function createSshApi(ipc: IpcRenderer): Pick<DesktopApi, "ssh"> {
@@ -30,6 +32,7 @@ export function createSshApi(ipc: IpcRenderer): Pick<DesktopApi, "ssh"> {
 			removeHost: (hostId) => ipc.invoke(CHANNELS.REMOVE_HOST, hostId),
 			rebindHost: (input) => ipc.invoke(CHANNELS.REBIND_HOST, input),
 			listConfigAliases: () => ipc.invoke(CHANNELS.LIST_CONFIG_ALIASES),
+			listWslDistros: () => ipc.invoke(CHANNELS.LIST_WSL_DISTROS),
 			importFromConfig: (aliases) => ipc.invoke(CHANNELS.IMPORT_CONFIG, [...aliases]),
 			testHost: (hostId) => ipc.invoke(CHANNELS.TEST_HOST, hostId),
 			getHostStatus: (hostId) => ipc.invoke(CHANNELS.HOST_STATUS, hostId),
@@ -39,6 +42,7 @@ export function createSshApi(ipc: IpcRenderer): Pick<DesktopApi, "ssh"> {
 			openPortForward: (request) => ipc.invoke(CHANNELS.OPEN_FORWARD, request),
 			closePortForward: (input) => ipc.invoke(CHANNELS.CLOSE_FORWARD, input),
 			terminateRemoteProcess: (input) => ipc.invoke(CHANNELS.TERMINATE_PROCESS, input),
+			inspectIdentityFile: (path) => ipc.invoke(CHANNELS.INSPECT_IDENTITY_FILE, path),
 			onPortForwardsChanged: (listener) => {
 				const handler = (): void => listener();
 				ipc.on(SSH_CHANNELS.PORT_FORWARDS_CHANGED, handler);

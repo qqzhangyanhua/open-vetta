@@ -1,4 +1,11 @@
 import type { DesktopNotificationPreferences } from "../../shared/notification-preferences.js";
+import type { SandboxDirectories, SandboxDirectoryProblem } from "../../shared/sandbox-directories.js";
+import type {
+	DesktopSessionAssistancePatch,
+	DesktopSessionAssistancePreferences,
+} from "../../shared/session-assistance-preferences.js";
+import type { SwarmSettings } from "../../shared/swarm-settings.js";
+import type { WorktreeCleanupSettings } from "../../shared/worktrees-ipc.js";
 import type { ProjectEntry } from "./shared.js";
 
 export type {
@@ -37,6 +44,7 @@ export interface DesktopConfigData {
 	workspacePath: string;
 	vettaAppPath?: string;
 	defaultExecutionMode?: "sandbox" | "full-access";
+	readonly executionModeDefaultSource?: "factory" | "user" | "legacy-unconfirmed";
 	/** 新会话的默认工作模式（agent_mode 轴）。缺省视为 "work"；已存在会话不受它影响。 */
 	defaultAgentMode?: string;
 	sandbox?: {
@@ -73,6 +81,8 @@ export interface DesktopConfigData {
 	notificationPreferences: DesktopNotificationPreferences;
 	/** 对话里的网址链接默认打开位置。缺省视为 "builtin"（内置浏览器）。 */
 	linkOpenTarget?: "builtin" | "system";
+	/** 自动清理 Vetta 建的 worktree（设置 → 存储）。缺省不清理。 */
+	worktreeCleanup?: WorktreeCleanupSettings;
 	/** 实验性功能开关分组（「Agent配置 → 扩展功能」）。缺省视为全部开启。 */
 	experimental?: {
 		/** Vetta CLI 提示词开关。仅对桌面端对话会话生效，缺省开。 */
@@ -81,6 +91,8 @@ export interface DesktopConfigData {
 		promptPrediction?: boolean;
 		/** 适配通用 Agent Skill 开关。发现 ~/.agents/skills 与 <cwd>/.agents/skills，缺省开。 */
 		agentSkills?: boolean;
+		/** Vetta Swarm 开关。缺省关；只对之后新建的会话生效。 */
+		swarm?: boolean;
 	};
 	/** 外部工具会话导入。缺省全关。 */
 	sessionImport?: {
@@ -103,14 +115,25 @@ export interface DesktopConfigData {
 	externalSessionDirectories?: Partial<Record<string, string>>;
 	/** 各工具默认会话目录（按用户 home 解析，目录不一定存在）。由主进程注入，不写入配置文件。 */
 	externalSessionDefaultDirectories?: Partial<Record<string, string>>;
-
+	/** 蜂群的上限与危险参数；主进程读出时已归一化。 */
+	swarm?: SwarmSettings;
+	/** 沙箱会话长期放行的工作区外目录。 */
+	sandboxDirectories?: SandboxDirectories;
+	/** 斜杠面板里列出 MCP 服务与工具供引用。缺省关。 */
+	inputMcpReferences?: boolean;
 	/** 图片生成 Provider 偏好；空值表示自动选择。 */
 	imageGeneration?: {
 		textToImageProviderId?: string | null;
 		textToImageModelId?: string | null;
+		/** 由模型在每次生图时自选可用模型（「由 Agent 选择」）。 */
+		textToImageModelChoice?: boolean | null;
 		imageToImageProviderId?: string | null;
 		imageToImageModelId?: string | null;
+		/** 由模型在每次改图时自选可用模型（「由 Agent 选择」）。 */
+		imageToImageModelChoice?: boolean | null;
 	};
+	/** 未配置的辅助任务使用会话的模型与思考强度。 */
+	sessionAssistance?: DesktopSessionAssistancePreferences;
 	/** 默认「对话」项目的绝对路径（~/.vetta/conversation），主进程已确保目录存在。 */
 	defaultConversationCwd?: string;
 	/** im-gateway 自己的 cwd（~/.vetta/im-gateway/conversation），与桌面「对话」物理分家（ADR-0005）。 */
@@ -164,9 +187,16 @@ export interface DesktopConfigData {
 	proxy?: DesktopProxyConfigData;
 }
 
-/** `config.set` 的补丁形态：proxy 走补丁语义，其余字段整体覆盖。 */
-export type DesktopConfigPatchData = Partial<Omit<DesktopConfigData, "proxy">> & {
+/** `config.set` 的补丁形态；辅助任务可按组更新或清除。 */
+export type DesktopConfigPatchData = Partial<
+	Omit<DesktopConfigData, "proxy" | "sessionAssistance" | "swarm" | "sandboxDirectories">
+> & {
 	proxy?: DesktopProxyConfigPatchData;
+	/** 按字段合并。 */
+	swarm?: Partial<SwarmSettings>;
+	/** 按字段合并。 */
+	sandboxDirectories?: Partial<SandboxDirectories>;
+	sessionAssistance?: DesktopSessionAssistancePatch;
 };
 
 export interface ShortcutsBindingsChangedEvent {
@@ -176,6 +206,10 @@ export interface ShortcutsBindingsChangedEvent {
 export interface DesktopConfigApi {
 	get(): Promise<DesktopConfigData>;
 	set(config: DesktopConfigPatchData): Promise<void>;
+	/** 目录能否加进沙箱放行列表；可以时返回 null。 */
+	checkSandboxDirectory(path: string): Promise<SandboxDirectoryProblem | null>;
+	/** 重新检测沙盒，不必重启应用；仍不可用时以最新原因拒绝。 */
+	recheckSandbox(): Promise<void>;
 	/** 全局快捷键绑定被 GUI 或 Action 更新后广播。 */
 	onShortcutsChanged(handler: (event: ShortcutsBindingsChangedEvent) => void): () => void;
 	/**

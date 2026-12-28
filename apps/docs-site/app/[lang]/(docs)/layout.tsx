@@ -12,10 +12,6 @@ interface LayoutProps {
 	children: ReactNode;
 }
 
-// The visible URL is shared by both languages; render per request so a shared cache
-// cannot serve one locale's HTML to another locale.
-export const dynamic = "force-dynamic";
-
 export default async function Layout({ params, children }: LayoutProps) {
 	const { lang } = await params;
 	if (!isDocsLanguage(lang)) notFound();
@@ -26,6 +22,8 @@ export default async function Layout({ params, children }: LayoutProps) {
 				tree={source.getPageTree(lang)}
 				{...baseOptions(lang)}
 				sidebar={{
+					// Prefetch requests still run the locale proxy and can repeat for the same link.
+					prefetch: false,
 					banner: <StudioBanner language={lang} />,
 				}}
 			>

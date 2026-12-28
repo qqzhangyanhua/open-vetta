@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { localModelsConfigAtom, remoteProvidersAtom } from "@shared/store/model-catalog-atoms";
+import { localModelsConfigAtom } from "@shared/store/model-catalog-atoms";
 import type { ModelsConfigData } from "@preload/api";
 import { renderHook } from "@testing-library/react";
 import { createStore, Provider } from "jotai";
@@ -14,10 +14,9 @@ vi.mock("@shared/store/model-catalog", async (importOriginal) => ({
 	modelCatalog: { revalidate: vi.fn(async () => undefined) },
 }));
 
-function renderOptions(config: ModelsConfigData, remote: Record<string, unknown> = {}) {
+function renderOptions(config: ModelsConfigData) {
 	const store = createStore();
 	store.set(localModelsConfigAtom, config);
-	store.set(remoteProvidersAtom, remote);
 	const wrapper = ({ children }: { children: ReactNode }) => <Provider store={store}>{children}</Provider>;
 	return renderHook(() => useModelOptions(), { wrapper }).result.current;
 }
@@ -50,5 +49,20 @@ describe("useModelOptions 停用的服务商", () => {
 	it("默认模型属于被停用的服务商时不再当作默认，避免自动选中一个不可用的模型", () => {
 		expect(renderOptions(config).defaultKey).toBeUndefined();
 		expect(renderOptions({ ...config, defaultModel: "kimi/k2" }).defaultKey).toBe("kimi/k2");
+	});
+
+	it("只有仍在启用服务商目录里的默认模型才会被自动选中", () => {
+		const enabled = {
+			defaultModel: "local/removed",
+			providers: { local: { displayName: "Local", models: [{ id: "available" }] } },
+		};
+		expect(renderOptions(enabled).defaultKey).toBeUndefined();
+		expect(renderOptions({ ...enabled, defaultModel: "local/available" }).defaultKey).toBe("local/available");
+		expect(
+			renderOptions({
+				defaultModel: "local/custom",
+				providers: { local: { displayName: "Local", models: [] } },
+			}).defaultKey,
+		).toBe("local/custom");
 	});
 });

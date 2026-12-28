@@ -65,9 +65,8 @@ export function getEnvApiKey(provider: string): string | undefined {
 		return process.env.COPILOT_GITHUB_TOKEN || process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
 	}
 
-	// ANTHROPIC_OAUTH_TOKEN takes precedence over ANTHROPIC_API_KEY
 	if (provider === "anthropic") {
-		return process.env.ANTHROPIC_OAUTH_TOKEN || process.env.ANTHROPIC_API_KEY;
+		return process.env.ANTHROPIC_API_KEY;
 	}
 
 	// Vertex AI uses Application Default Credentials, not API keys.
@@ -118,6 +117,7 @@ export function getEnvApiKey(provider: string): string | undefined {
 		"minimax-cn": "MINIMAX_CN_API_KEY",
 		huggingface: "HF_TOKEN",
 		opencode: "OPENCODE_API_KEY",
+		"opencode-go": "OPENCODE_API_KEY",
 		"kimi-coding": "KIMI_API_KEY",
 		qwen: "DASHSCOPE_API_KEY",
 		deepseek: "DEEPSEEK_API_KEY",

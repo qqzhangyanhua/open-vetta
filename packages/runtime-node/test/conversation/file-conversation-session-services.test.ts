@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { appendFile, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { diffHistory } from "@vetta/runtime-core/conversation";
 import type { MessageAppendedEvent, TurnCompletedEvent, TurnStartedEvent } from "@vetta/runtime-core/kernel";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -211,8 +212,8 @@ describe("Greenfield runtime session services", () => {
 			}),
 		]);
 		expect(await catalog.ownsSession(sessionPath)).toBe(true);
-		expect(reader.canRead(sessionPath)).toBe(true);
-		expect(reader.read(sessionPath).history).toEqual(
+		expect(await reader.canRead(sessionPath)).toBe(true);
+		expect((await reader.read(sessionPath)).history).toEqual(
 			expect.arrayContaining([
 				expect.objectContaining({
 					type: "message",
@@ -231,7 +232,7 @@ describe("Greenfield runtime session services", () => {
 		expect(existsSync(snapshotPath)).toBe(false);
 	});
 
-	it("reads only appended records of a watched session and keeps the history identity while unchanged", async () => {
+	it("reads only appended records of a watched session and keeps unchanged history entries", async () => {
 		const rootDir = await createTemporaryRoot();
 		const sessionId = "watched";
 		const repository = new FileConversationRepository({ rootDir });
@@ -252,27 +253,63 @@ describe("Greenfield runtime session services", () => {
 		]);
 		await repository.close();
 		const fullText = await readFile(sessionPath, "utf8");
-		const expected = new FileConversationRuntimeSessionFileHistoryReader().read(sessionPath).history;
+		const expected = (await new FileConversationRuntimeSessionFileHistoryReader().read(sessionPath)).history;
 		const appended = fullText.slice(firstText.length);
 		const cut = Math.floor(appended.indexOf("\n") / 2);
 
 		await writeFile(sessionPath, firstText, "utf8");
 		const reader = new FileConversationRuntimeSessionFileHistoryReader();
-		const initial = reader.read(sessionPath).history;
-		expect(reader.read(sessionPath).history).toBe(initial);
+		const initial = (await reader.read(sessionPath)).history;
+		expect((await reader.read(sessionPath)).history).toBe(initial);
 
 		// A writer caught mid-record: the half line is not parsed yet.
 		await appendFile(sessionPath, appended.slice(0, cut), "utf8");
-		expect(reader.read(sessionPath).history).toBe(initial);
+		expect((await reader.read(sessionPath)).history).toBe(initial);
 
 		await appendFile(sessionPath, appended.slice(cut), "utf8");
-		const grown = reader.read(sessionPath).history;
-		expect(grown).not.toBe(initial);
+		const grown = (await reader.read(sessionPath)).history;
 		expect(grown).toEqual(expected);
+		// Entries already read are the same objects, so a viewer only pushes what was appended.
+		expect(diffHistory(initial, grown)).toEqual({ start: initial.length, entries: expected.slice(initial.length) });
 
 		// Any rewrite other than an append falls back to a whole read.
 		await writeFile(sessionPath, firstText, "utf8");
-		expect(reader.read(sessionPath).history).toEqual(initial);
+		expect((await reader.read(sessionPath)).history).toEqual(initial);
+	});
+
+	it("reads without blocking the event loop and shares concurrent reads of one session", async () => {
+		const rootDir = await createTemporaryRoot();
+		const sessionId = "concurrent";
+		const repository = new FileConversationRepository({ rootDir });
+		await repository.create({ sessionId, createdAt: 10 });
+		const first = await repository.append(sessionId, 0, [
+			started(sessionId, 100),
+			userMessage(sessionId, "question", 110),
+			completed(sessionId, 130),
+		]);
+		const sessionPath = repository.resolveConversationPath(sessionId);
+		const reader = new FileConversationRuntimeSessionFileHistoryReader();
+
+		// 同步读盘会在 read() 返回前就读完，排在它之后的 setImmediate 来不及执行。
+		const yielded = (read: () => Promise<unknown>) =>
+			new Promise<boolean>((resolve) => {
+				let ticked = false;
+				setImmediate(() => {
+					ticked = true;
+				});
+				void read().then(() => resolve(ticked));
+			});
+		expect(await yielded(() => reader.read(sessionPath))).toBe(true);
+		await repository.append(sessionId, first.version, [
+			{ ...started(sessionId, 200), turnId: "turn-2" },
+			{ ...userMessage(sessionId, "follow up", 210), turnId: "turn-2" },
+		]);
+		await repository.close();
+
+		const [left, right] = await Promise.all([reader.read(sessionPath), reader.read(sessionPath)]);
+		expect(left.history).toBe(right.history);
+		expect(left.history).toHaveLength(2);
+		expect(await yielded(() => reader.read(sessionPath))).toBe(true);
 	});
 
 	it("keeps the session file when auxiliary artifact cleanup fails so deletion can be retried", async () => {
@@ -294,6 +331,45 @@ describe("Greenfield runtime session services", () => {
 		expect(existsSync(sessionPath)).toBe(true);
 	});
 
+	it("moves a session to another working directory in place, keeping its path, records and name", async () => {
+		const rootDir = await createTemporaryRoot();
+		const cwd = join(rootDir, "project");
+		const worktree = join(rootDir, "worktrees", "feature");
+		const repository = new FileConversationRepository({ rootDir });
+		const sessionId = "moving-session";
+		await repository.create({ sessionId, createdAt: 100, cwd });
+		await repository.append(sessionId, 0, [
+			started(sessionId),
+			userMessage(sessionId, "hello"),
+			assistantMessage(sessionId, "world"),
+			completed(sessionId),
+		]);
+		const sessionPath = repository.resolveConversationPath(sessionId);
+		await repository.close();
+		const catalog = new FileConversationRuntimeSessionCatalog({ roots: [{ cwd, sessionDir: rootDir }] });
+		await catalog.renameSession(sessionPath, "named");
+		const before = (await readFile(sessionPath, "utf8")).split("\n").slice(1).join("\n");
+
+		await catalog.relocateSession(sessionPath, worktree);
+
+		expect(await catalog.listSessions(cwd, rootDir)).toEqual([
+			expect.objectContaining({
+				id: sessionId,
+				path: sessionPath,
+				cwd: worktree,
+				name: "named",
+				firstMessage: "hello",
+			}),
+		]);
+		// Only the header changed: every record after it is byte for byte the same.
+		expect((await readFile(sessionPath, "utf8")).split("\n").slice(1).join("\n")).toBe(before);
+		const reopened = new FileConversationRepository({ rootDir });
+		expect((await reopened.load(sessionId)).messages).toHaveLength(2);
+		await reopened.append(sessionId, (await reopened.load(sessionId)).version, [started(sessionId, 5)]);
+		await reopened.close();
+		expect(existsSync(`${sessionPath}.lock`)).toBe(false);
+	});
+
 	it("rejects lifecycle writes while another process-lifetime owner holds the conversation", async () => {
 		const rootDir = await createTemporaryRoot();
 		const repository = new FileConversationRepository({ rootDir });
@@ -310,6 +386,9 @@ describe("Greenfield runtime session services", () => {
 				ConversationOwnershipConflictError,
 			);
 			await expect(catalog.deleteSessionArtifacts(sessionPath)).rejects.toBeInstanceOf(
+				ConversationOwnershipConflictError,
+			);
+			await expect(catalog.relocateSession(sessionPath, "/elsewhere")).rejects.toBeInstanceOf(
 				ConversationOwnershipConflictError,
 			);
 			expect(existsSync(sessionPath)).toBe(true);

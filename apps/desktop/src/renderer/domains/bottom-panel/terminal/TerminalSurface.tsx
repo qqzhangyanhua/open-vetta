@@ -10,6 +10,7 @@ import { useAtom } from "jotai";
 import { type JSX, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TerminalEventEnvelope } from "../../../../shared/terminal-ipc";
+import { isWindowResizing, onWindowResizeEnd } from "../../../shared/lib/window-resize";
 import { bottomPanelFocusRequestAtom } from "../registry/instance-atoms";
 import { useBottomPanelInstance } from "../registry/instance-context";
 import { detectWebgl2Support, selectTerminalRenderer } from "./select-terminal-renderer";
@@ -218,16 +219,45 @@ export function TerminalSurface(): JSX.Element {
 			}
 		})();
 
+		let lastCols = 0;
+		let lastRows = 0;
+		let fitFrame: number | null = null;
 		const applyFit = (): void => {
 			const size = fitIfMeasurable();
-			if (size && terminalId) void window.vetta.terminal.resize(terminalId, size.cols, size.rows);
+			if (!size || !terminalId) return;
+			if (size.cols === lastCols && size.rows === lastRows) return;
+			lastCols = size.cols;
+			lastRows = size.rows;
+			void window.vetta.terminal.resize(terminalId, size.cols, size.rows);
 		};
+		let pendingFitAfterWindowResize = false;
+		const scheduleFit = (): void => {
+			if (isWindowResizing()) {
+				pendingFitAfterWindowResize = true;
+				return;
+			}
+			if (fitFrame !== null) return;
+			fitFrame = requestAnimationFrame(() => {
+				fitFrame = null;
+				applyFit();
+			});
+		};
+		const unsubscribeWindowResizeEnd = onWindowResizeEnd(() => {
+			if (!pendingFitAfterWindowResize) return;
+			pendingFitAfterWindowResize = false;
+			scheduleFit();
+		});
 		refitRef.current = applyFit;
 		cleanups.push(() => {
+			unsubscribeWindowResizeEnd();
+			if (fitFrame !== null) {
+				cancelAnimationFrame(fitFrame);
+				fitFrame = null;
+			}
 			if (refitRef.current === applyFit) refitRef.current = null;
 		});
 
-		const observer = new ResizeObserver(applyFit);
+		const observer = new ResizeObserver(scheduleFit);
 		observer.observe(container);
 		cleanups.push(() => observer.disconnect());
 

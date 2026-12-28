@@ -1,14 +1,26 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ForegroundCommandOperations } from "@vetta/runtime-tools";
-import { getNodeShellCommandPrefix, prependCommandPrefixes } from "../../coding/host/node-shell.js";
+import {
+	classifyNodeShell,
+	findExecutableOnPath,
+	getNodeShellCommandPrefix,
+	prependCommandPrefixes,
+} from "../../coding/host/node-shell.js";
+import { lowerChildProcessPriority } from "../../coding/host/process-tree.js";
 import { getSandboxShellGrant } from "../sandbox-permissions.js";
-import type { NodeSandboxEnvironment } from "./contracts.js";
-import { buildWindowsSandboxPolicy } from "./windows-policy.js";
+import type { NodeSandboxEnvironment, NodeSandboxShell } from "./contracts.js";
+import type { WindowsToolchainInfo } from "./windows-policy.js";
+import {
+	buildWindowsSandboxPolicy,
+	buildWindowsSandboxPolicyArgs,
+	collectWindowsToolchainInfo,
+	readEnvValue,
+} from "./windows-policy.js";
 
 const WINDOWS_SANDBOX_HOST_FILENAME = "codex-windows-sandbox-host.exe";
 const WINDOWS_SANDBOX_HOST_RELATIVE_DIRS = [
@@ -19,8 +31,27 @@ const WINDOWS_SANDBOX_HOST_RELATIVE_DIRS = [
 ] as const;
 const ENV_WHITELIST = [
 	"PATH",
+	"PATHEXT",
+	"WINDIR",
+	"ProgramFiles",
+	"ProgramFiles(x86)",
+	"CommonProgramFiles",
+	"OS",
+	"PROCESSOR_ARCHITECTURE",
+	"NUMBER_OF_PROCESSORS",
+	"SCOOP",
+	"SCOOP_GLOBAL",
+	"MISE_DATA_DIR",
+	"MISE_CONFIG_DIR",
+	"VOLTA_HOME",
+	"PYENV",
+	"PYENV_HOME",
+	"PYENV_ROOT",
 	"SystemRoot",
 	"COMSPEC",
+	// POSIX 壳（Git Bash）要靠它展开 `~` 与定位用户配置；PowerShell 自己也会用它。
+	"USERPROFILE",
+	"HOME",
 	"npm_config_registry",
 	"npm_config_prefix",
 	"npm_config_cache",
@@ -91,23 +122,45 @@ async function createVettaCliShim(
 	return shimDir;
 }
 
-function buildSandboxEnv(
+function writableEnv(tempRoot: string) {
+	return {
+		TEMP: tempRoot,
+		TMP: tempRoot,
+		LOCALAPPDATA: join(tempRoot, "localappdata"),
+		APPDATA: join(tempRoot, "appdata"),
+		XDG_CACHE_HOME: join(tempRoot, "cache"),
+		XDG_STATE_HOME: join(tempRoot, "state"),
+		MISE_CACHE_DIR: join(tempRoot, "cache", "mise"),
+		MISE_STATE_DIR: join(tempRoot, "state", "mise"),
+	};
+}
+
+export function buildWindowsSandboxEnvArgs(
 	sourceEnv: NodeSandboxEnvironment | undefined,
 	tempRoot: string,
 	vettaShimDir: string | undefined,
+	toolchainInfo?: Pick<WindowsToolchainInfo, "detectedMiseDataDir" | "detectedMiseConfigDir" | "detectedVoltaHome">,
 ): string[] {
 	const baseEnv = sourceEnv ?? process.env;
 	const args: string[] = ["--clear-env"];
+	const values = new Map<string, string>();
 	for (const key of ENV_WHITELIST) {
-		const value =
-			key === "PATH" && vettaShimDir
-				? [vettaShimDir, baseEnv.PATH].filter((item): item is string => Boolean(item)).join(delimiter)
-				: key === "VETTA_CLI_APP_PATH"
-					? resolveVettaCliAppPath(sourceEnv)
-					: baseEnv[key];
-		if (typeof value === "string" && value.length > 0) args.push("--env", `${key}=${value}`);
+		let value = key === "VETTA_CLI_APP_PATH" ? resolveVettaCliAppPath(sourceEnv) : readEnvValue(baseEnv, key);
+		if (key === "PATH" && vettaShimDir) value = value ? `${vettaShimDir}${delimiter}${value}` : vettaShimDir;
+		if (value) values.set(key, value);
 	}
-	args.push("--env", `TEMP=${tempRoot}`, "--env", `TMP=${tempRoot}`, "--env", "VETTA_WINDOWS_SANDBOX=1");
+	// 重定向 LOCALAPPDATA 后，仍从宿主的只读安装目录加载工具。
+	const defaults = {
+		MISE_DATA_DIR: toolchainInfo?.detectedMiseDataDir,
+		MISE_CONFIG_DIR: toolchainInfo?.detectedMiseConfigDir,
+		VOLTA_HOME: toolchainInfo?.detectedVoltaHome,
+	};
+	for (const [key, value] of Object.entries(defaults)) {
+		if (value && !values.has(key)) values.set(key, value);
+	}
+	for (const [key, value] of Object.entries(writableEnv(tempRoot))) values.set(key, value);
+	values.set("VETTA_WINDOWS_SANDBOX", "1");
+	for (const [key, value] of values) args.push("--env", `${key}=${value}`);
 	return args;
 }
 
@@ -116,58 +169,72 @@ function resolveWindowsSandboxBackend(): WindowsSandboxBackend {
 	return raw === "auto" || raw === "elevated" || raw === "unelevated" ? raw : "auto";
 }
 
-function resolveWindowsShellCommand(): { command: string; args: string[] } {
-	const findOnPath = (binary: string): string | undefined => {
-		try {
-			const result = spawnSync("where", [binary], { encoding: "utf-8", timeout: 5000 });
-			if (result.status !== 0 || !result.stdout) return undefined;
-			const candidate = result.stdout.trim().split(/\r?\n/)[0];
-			return typeof candidate === "string" && candidate.length > 0 && existsSync(candidate) ? candidate : undefined;
-		} catch {
-			return undefined;
-		}
-	};
+function resolveWindowsShellCommand(resolveShell?: () => NodeSandboxShell): { command: string; args: string[] } {
+	if (resolveShell) {
+		// 用户在设置里选的 shell 必须沿用：沙盒开关不该悄悄把 Git Bash 换回 PowerShell。
+		// 解析失败（路径不存在、是 WSL 启动器）就让错误浮出去，那是用户能修的一条配置。
+		const resolved = resolveShell();
+		return { command: resolved.executable, args: [...resolved.args] };
+	}
 
-	const pwshPath = findOnPath("pwsh.exe");
+	const pwshPath = findExecutableOnPath("pwsh.exe", "win32");
 	if (pwshPath) return { command: pwshPath, args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"] };
-	const powershellPath = findOnPath("powershell.exe");
+	const powershellPath = findExecutableOnPath("powershell.exe", "win32");
 	if (powershellPath) {
 		return { command: powershellPath, args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"] };
 	}
-	return { command: findOnPath("cmd.exe") ?? "cmd.exe", args: ["/d", "/s", "/c"] };
+	return { command: findExecutableOnPath("cmd.exe", "win32") ?? "cmd.exe", args: ["/d", "/s", "/c"] };
 }
 
-export function createWindowsSandboxCommandOperations(sandboxHostPath?: string): ForegroundCommandOperations {
+/**
+ * POSIX 壳在沙盒里要读得到的安装根目录。
+ *
+ * `bin\bash.exe` 只是入口，真正的 MSYS 运行时（`msys-2.0.dll`）与 `/usr/bin` 下的工具在
+ * 安装根的 `usr\bin`；只放开 `bin` 时子进程会以加载 DLL 失败退出，报错还看不出原因。
+ */
+export function shellInstallReadRoots(shellCommandPath: string): string[] {
+	if (classifyNodeShell(shellCommandPath) !== "posix") return [];
+	const binDirectory = dirname(shellCommandPath);
+	const installRoot = dirname(binDirectory);
+	return installRoot === binDirectory ? [binDirectory] : [binDirectory, installRoot];
+}
+
+export function createWindowsSandboxCommandOperations(
+	sandboxHostPath?: string,
+	resolveShell?: () => NodeSandboxShell,
+): ForegroundCommandOperations {
 	const resolvedSandboxHostPath = resolveWindowsSandboxHostPath(sandboxHostPath);
 	return {
 		exec: (command, cwd, { onData, signal, timeout, env }) =>
 			new Promise<{ exitCode: number | null }>((resolve, reject) => {
 				void (async () => {
 					const tempRoot = await mkdtemp(join(tmpdir(), "vetta-windows-sandbox-"));
-					await mkdir(join(tempRoot, "home"), { recursive: true });
+					const directories = new Set([join(tempRoot, "home"), ...Object.values(writableEnv(tempRoot))]);
+					directories.delete(tempRoot);
+					await Promise.all(Array.from(directories, (path) => mkdir(path, { recursive: true })));
+					const baseEnv = env ?? process.env;
 					const vettaShimDir = await createVettaCliShim(tempRoot, env);
-					const shellCommand = resolveWindowsShellCommand();
+					const shellCommand = resolveWindowsShellCommand(resolveShell);
 					const policy = buildWindowsSandboxPolicy({
 						cwd,
 						shellCommandPath: shellCommand.command,
 						tempRoot,
 						grant: getSandboxShellGrant(cwd),
-						env,
+						env: baseEnv,
+						extraReadRoots: shellInstallReadRoots(shellCommand.command),
 					});
+					const toolchainInfo = collectWindowsToolchainInfo(baseEnv, policy.denyReadRoots);
 					const args = [
 						"--backend",
 						resolveWindowsSandboxBackend(),
-						"--policy",
-						"workspace-write",
+						...buildWindowsSandboxPolicyArgs(policy),
 						"--policy-cwd",
 						cwd,
 						"--cwd",
 						cwd,
 						"--temp-root",
 						policy.tempRoot,
-						"--network",
-						policy.allowNetwork ? "default" : "none",
-						...buildSandboxEnv(env, policy.tempRoot, vettaShimDir),
+						...buildWindowsSandboxEnvArgs(baseEnv, policy.tempRoot, vettaShimDir, toolchainInfo),
 					];
 					for (const root of policy.allowReadRoots) args.push("--read-root", root);
 					for (const root of policy.allowWriteRoots) args.push("--write-root", root);
@@ -181,6 +248,7 @@ export function createWindowsSandboxCommandOperations(sandboxHostPath?: string):
 					]);
 					args.push("--", shellCommand.command, ...shellCommand.args, resolvedCommand);
 					const child = spawn(resolvedSandboxHostPath, args, { cwd, stdio: ["ignore", "pipe", "pipe"] });
+					lowerChildProcessPriority(child.pid);
 					child.stdout?.on("data", onData);
 					child.stderr?.on("data", onData);
 

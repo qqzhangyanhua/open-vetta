@@ -3,13 +3,17 @@ import { basename, extname } from "node:path";
 import { dialog, ipcMain } from "electron";
 import {
 	PERSIST_IMAGE_FILES_CHANNEL,
+	PERSIST_PASTED_TEXT_CHANNEL,
 	type PersistImageFileInput,
 	type PersistImageInput,
+	STAGE_LOCAL_ATTACHMENTS_CHANNEL,
 } from "../../shared/image-cache.js";
-import { cleanupOldImageCaches, persistImageCache, persistImageFileCache } from "../image-cache/image-cache-service.js";
+import { mainT } from "../i18n/index.js";
+import { stageLocalAttachments } from "../image-cache/attachment-staging.js";
+import { persistImageCache, persistImageFileCache, persistPastedText } from "../image-cache/image-cache-service.js";
 import { getAppLogger } from "../logger.js";
+import { expandHomePath } from "../utils/home-path.js";
 import { allowProjectRoot, assertPathReadableForPreview } from "./fs.js";
-import { selectFoldersWithLinuxPortal } from "./linux-portal-dialog.js";
 
 const log = getAppLogger("dialog");
 
@@ -24,9 +28,6 @@ const IMAGE_MIME: Record<string, string> = {
 };
 
 export function registerDialogIpc(): () => void {
-	// 启动期顺手清理过期图片缓存（fire-and-forget，不阻塞 IPC 注册）。
-	void cleanupOldImageCaches();
-
 	// 把用户附加的图片（base64）落盘到按会话分目录的缓存，返回绝对路径。
 	// 调用方据此用 @路径 引用图片，交由 agent 的 Read 工具按需读取，
 	// 从而不再把 base64 直接塞进上下文（不支持视觉的模型也能用工具处理图片）。
@@ -36,11 +37,22 @@ export function registerDialogIpc(): () => void {
 	ipcMain.handle(PERSIST_IMAGE_FILES_CHANNEL, async (_event, sessionId: string, images: PersistImageFileInput[]) =>
 		Array.isArray(images) ? persistImageFileCache(sessionId, images) : [],
 	);
+	ipcMain.handle(PERSIST_PASTED_TEXT_CHANNEL, async (_event, sessionId: string, id: string, text: string) =>
+		persistPastedText(sessionId, id, text),
+	);
+	ipcMain.handle(STAGE_LOCAL_ATTACHMENTS_CHANNEL, async (_event, sessionId: unknown, paths: unknown) =>
+		typeof sessionId === "string" && sessionId && Array.isArray(paths)
+			? stageLocalAttachments(
+					sessionId,
+					paths.filter((path): path is string => typeof path === "string" && path.length > 0),
+				)
+			: [],
+	);
 
 	ipcMain.handle("vetta:dialog:select-images", async () => {
 		const result = await dialog.showOpenDialog({
 			properties: ["openFile", "multiSelections"],
-			title: "Select Images",
+			title: mainT("dialog.selectImages"),
 			filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp"] }],
 		});
 		if (result.canceled || result.filePaths.length === 0) return [];
@@ -59,7 +71,10 @@ export function registerDialogIpc(): () => void {
 	});
 
 	ipcMain.handle("vetta:dialog:select-folder", async () => {
-		const result = await dialog.showOpenDialog({ properties: ["openDirectory"], title: "Select Project Folder" });
+		const result = await dialog.showOpenDialog({
+			properties: ["openDirectory"],
+			title: mainT("dialog.selectProjectFolder"),
+		});
 		if (result.canceled || result.filePaths.length === 0) return null;
 		const selectedPath = result.filePaths[0];
 		allowProjectRoot(selectedPath);
@@ -69,11 +84,46 @@ export function registerDialogIpc(): () => void {
 	ipcMain.handle("vetta:dialog:select-files", async (_event, defaultPath?: string) => {
 		const result = await dialog.showOpenDialog({
 			properties: ["openFile", "multiSelections"],
-			title: "选择文件",
+			title: mainT("dialog.selectFiles"),
 			defaultPath: defaultPath || undefined,
 		});
 		if (result.canceled || result.filePaths.length === 0) return [];
 		return result.filePaths;
+	});
+
+	/**
+	 * 原生单选文件对话框，可带标题、初始路径与类型过滤。
+	 *
+	 * `defaultPath` 支持 `~`、`%USERPROFILE%` 等家目录写法：用户填写的路径可能带着这些
+	 * 记号，直接交给 Electron 的对话框会把它当字面路径定位失败；先展开再传。
+	 * 取消时返回 null，调用方据此区分「取消」与「选到了空路径」。
+	 */
+	ipcMain.handle("vetta:dialog:select-file", async (_event, options: unknown) => {
+		const input = (options ?? {}) as {
+			title?: unknown;
+			defaultPath?: unknown;
+			filters?: unknown;
+		};
+		const filters = Array.isArray(input.filters)
+			? input.filters.flatMap((filter) => {
+					const candidate = filter as { name?: unknown; extensions?: unknown };
+					if (typeof candidate?.name !== "string" || !Array.isArray(candidate.extensions)) return [];
+					const extensions = candidate.extensions.filter(
+						(ext): ext is string => typeof ext === "string" && ext.length > 0,
+					);
+					return extensions.length > 0 ? [{ name: candidate.name, extensions }] : [];
+				})
+			: [];
+		const rawDefaultPath = typeof input.defaultPath === "string" ? input.defaultPath.trim() : "";
+		const defaultPath = rawDefaultPath ? expandHomePath(rawDefaultPath) : "";
+		const result = await dialog.showOpenDialog({
+			properties: ["openFile"],
+			title: typeof input.title === "string" && input.title.trim() ? input.title : mainT("dialog.selectFile"),
+			...(defaultPath ? { defaultPath } : {}),
+			...(filters.length > 0 ? { filters } : {}),
+		});
+		if (result.canceled || result.filePaths.length === 0) return null;
+		return result.filePaths[0];
 	});
 
 	/**
@@ -103,7 +153,7 @@ export function registerDialogIpc(): () => void {
 			input.multiple === true ? ["openFile", "multiSelections"] : ["openFile"];
 		const result = await dialog.showOpenDialog({
 			properties,
-			title: typeof input.title === "string" && input.title.trim() ? input.title : "选择文件",
+			title: typeof input.title === "string" && input.title.trim() ? input.title : mainT("dialog.selectFile"),
 			...(filters.length > 0 ? { filters } : {}),
 		});
 		if (result.canceled || result.filePaths.length === 0) return [];
@@ -129,7 +179,7 @@ export function registerDialogIpc(): () => void {
 			throw new Error("Invalid HTML export content");
 		}
 		const result = await dialog.showSaveDialog({
-			title: "导出会话 HTML",
+			title: mainT("dialog.exportHtml"),
 			defaultPath: defaultFileName,
 			filters: [{ name: "HTML", extensions: ["html"] }],
 		});
@@ -179,7 +229,10 @@ export function registerDialogIpc(): () => void {
 						: undefined;
 
 			const result = await dialog.showSaveDialog({
-				title: typeof options?.title === "string" && options.title.trim() ? options.title.trim() : "Save File",
+				title:
+					typeof options?.title === "string" && options.title.trim()
+						? options.title.trim()
+						: mainT("dialog.saveFile"),
 				defaultPath: name,
 				filters,
 			});
@@ -224,7 +277,10 @@ export function registerDialogIpc(): () => void {
 				typeof options?.defaultFileName === "string" && options.defaultFileName.trim()
 					? options.defaultFileName.trim()
 					: basename(sourcePath);
-			const title = typeof options?.title === "string" && options.title.trim() ? options.title.trim() : "Save File";
+			const title =
+				typeof options?.title === "string" && options.title.trim()
+					? options.title.trim()
+					: mainT("dialog.saveFile");
 			const filters =
 				Array.isArray(options?.filters) && options.filters.length > 0
 					? options.filters.filter(
@@ -256,6 +312,7 @@ export function registerDialogIpc(): () => void {
 	ipcMain.handle("vetta:dialog:select-folders", async () => {
 		if (process.platform === "linux") {
 			try {
+				const { selectFoldersWithLinuxPortal } = await import("./linux-portal-dialog.js");
 				const selected = await selectFoldersWithLinuxPortal();
 				for (const p of selected) {
 					allowProjectRoot(p);
@@ -268,7 +325,7 @@ export function registerDialogIpc(): () => void {
 
 		const result = await dialog.showOpenDialog({
 			properties: ["openDirectory", "multiSelections"],
-			title: "Select Folders",
+			title: mainT("dialog.selectFolders"),
 		});
 		if (result.canceled || result.filePaths.length === 0) return [];
 		for (const p of result.filePaths) {
@@ -280,9 +337,12 @@ export function registerDialogIpc(): () => void {
 	return () => {
 		ipcMain.removeHandler("vetta:dialog:persist-images");
 		ipcMain.removeHandler(PERSIST_IMAGE_FILES_CHANNEL);
+		ipcMain.removeHandler(PERSIST_PASTED_TEXT_CHANNEL);
+		ipcMain.removeHandler(STAGE_LOCAL_ATTACHMENTS_CHANNEL);
 		ipcMain.removeHandler("vetta:dialog:select-images");
 		ipcMain.removeHandler("vetta:dialog:select-folder");
 		ipcMain.removeHandler("vetta:dialog:select-files");
+		ipcMain.removeHandler("vetta:dialog:select-file");
 		ipcMain.removeHandler("vetta:dialog:open-file-contents");
 		ipcMain.removeHandler("vetta:dialog:save-html");
 		ipcMain.removeHandler("vetta:dialog:save-data");

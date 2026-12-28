@@ -9,6 +9,7 @@ import { preparedPromptRef, prepareInputPrompt } from "../../renderer/shared/lib
 import type { AutomationSuspendReason, ScheduledTask, TaskExecutionRecord } from "../../shared/automation.js";
 import { formatScheduleSessionName } from "../../shared/scheduled-session.js";
 import { recordAutomationRunStarted } from "../app-monitor/app-monitor-service.js";
+import { releaseBackgroundSession } from "../conversations/background-session-release.js";
 import {
 	type DesktopConversationSession,
 	getDesktopConversationService,
@@ -22,6 +23,7 @@ import { getDesktopModelSettingsService } from "../models/model-settings-host.js
 import { recordSessionAttention } from "../notifications/index.js";
 import { sameProjectPath } from "../projects/project-path.js";
 import { notifyAutomationFinished } from "./automation-notifier.js";
+import { runAutomationPrecheck } from "./precheck-runner.js";
 import { generateId, updateTask, updateTaskLastRun, writeRecord } from "./task-storage.js";
 
 const log = getAppLogger("scheduler");
@@ -107,6 +109,47 @@ async function executeTaskInner(task: ScheduledTask, runtime: RuntimeHost, optio
 			throw new Error(mainT(`automation:suspended.${invalidTarget}`));
 		}
 
+		if (task.precheck) {
+			const precheck = await runAutomationPrecheck(
+				task.precheck,
+				task.runTarget.projectCwd,
+				executing.controller.signal,
+			);
+			if (precheck.kind === "skip") {
+				const completedAt = Date.now();
+				record = {
+					...record,
+					status: "skipped",
+					reason: "precheck-failed",
+					...(precheck.output ? { precheckOutput: precheck.output } : {}),
+					completedAt,
+					durationMs: completedAt - startedAt,
+				};
+				await writeRecord(record);
+				await updateTaskLastRun(task.id, "skipped");
+				// 一次性任务没有「下一次」，被运行条件挡下也按已结束处理，避免一直挂起。
+				if (task.schedule.kind === "once" && options.trigger === "schedule") {
+					const updated = await updateTask(task.id, (current) => ({
+						...current,
+						enabled: false,
+						updatedAt: Date.now(),
+					}));
+					if (updated) options.onTaskChanged?.(updated);
+				}
+				emitTaskEvent({ type: "record.updated", taskId: task.id });
+				emitTaskEvent({ type: "tasks.changed" });
+				return;
+			}
+			if (precheck.kind !== "passed") {
+				if (precheck.output) record = { ...record, precheckOutput: precheck.output };
+				if (precheck.kind === "aborted") throw new Error("Aborted");
+				if (precheck.kind === "timeout") {
+					throw new Error(mainT("automation:precheck.timeout", { seconds: precheck.timeoutSeconds }));
+				}
+				throw new Error(mainT("automation:precheck.launchFailed", { detail: precheck.error }));
+			}
+		}
+
 		const session = await acquireSession(task);
 		executing.sessionId = session.sessionId;
 		record = { ...record, sessionId: session.sessionId, sessionPath: session.sessionPath, cwd: session.cwd };
@@ -165,6 +208,9 @@ async function executeTaskInner(task: ScheduledTask, runtime: RuntimeHost, optio
 		log.warn(`automation run failed: ${task.name} (${task.id})`, error);
 	} finally {
 		executingTasks.delete(task.id);
+		if (executing.sessionId) {
+			await releaseBackgroundSession(runtime, executing.sessionId);
+		}
 	}
 
 	const notifyError = await notifyAutomationFinished(task, record, reply);
@@ -249,6 +295,7 @@ async function acquireSession(task: ScheduledTask): Promise<DesktopConversationS
 			cwd: runTarget.projectCwd,
 			executionMode: "full-access",
 			agentMode: "work",
+			// 指定了智能体时只传身份，人格与能力白名单由 createSession 在主进程折算。
 			// 每次新建的会话只为这一轮存在，用 automation 场景：不提供提问与计划模式。
 			// 「开启一个新会话」之后用户也会在里面手动聊天，保留普通场景，靠单轮否决兜底。
 			...(runTarget.mode === "new-session" ? { scenario: "automation" as const } : {}),

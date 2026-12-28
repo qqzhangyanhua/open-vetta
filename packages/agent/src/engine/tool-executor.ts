@@ -1,6 +1,7 @@
 import { Value } from "@sinclair/typebox/value";
 import type { Message, ToolCall, ToolResultMessage } from "@vetta/ai";
-import { AgentToolExecutionError } from "../tool-execution-error.js";
+import { AgentToolExecutionError, ToolCallSupersededError } from "../tool-execution-error.js";
+import { TRUNCATED_TOOL_CALL_ERROR_CODE, truncatedToolCallMessage } from "./truncated-tool-calls.js";
 import type {
 	AgentExecutionEvent,
 	AgentInputCollector,
@@ -19,6 +20,8 @@ interface ExecuteToolCallsRequest {
 	readonly policy: AgentToolPolicy;
 	readonly emit: (event: AgentExecutionEvent) => void;
 	readonly takeSteeringMessages?: AgentInputCollector;
+	readonly hasPendingSteering?: () => boolean;
+	readonly truncatedCallId?: string;
 }
 
 export interface ToolExecutionBatchResult {
@@ -26,25 +29,34 @@ export interface ToolExecutionBatchResult {
 	readonly steeringMessages?: readonly Message[];
 }
 
+/**
+ * 逐个执行是有意的：每个工具启动前都要能让位给用户插话（steering），跳过尚未启动的调用。
+ * 并发执行会失去这个边界，只能等整批完成或整体中止（openvetta/open-vetta#115）。
+ */
 export async function executeRuntimeToolCalls(request: ExecuteToolCallsRequest): Promise<ToolExecutionBatchResult> {
 	const results: ToolResultMessage[] = [];
-	for (let index = 0; index < request.calls.length; index += 1) {
-		const call = request.calls[index];
+	// 多走一步：最后一个工具结束后还要收一次。
+	for (let index = 0; index <= request.calls.length; index += 1) {
+		// 先确认未取消再收插话：取走后随回合中止会丢掉用户的消息。
 		request.signal.throwIfAborted();
-		const result = await executeOne(call, request);
-		results.push(result);
-
 		const steeringMessages = await request.takeSteeringMessages?.({
 			modelCallIndex: request.modelCallIndex + 1,
 			messages: [...request.messages, ...results],
 			signal: request.signal,
 		});
 		if (steeringMessages && steeringMessages.length > 0) {
-			for (const skippedCall of request.calls.slice(index + 1)) {
+			for (const skippedCall of request.calls.slice(index)) {
 				results.push(skipToolCall(skippedCall, request.emit));
 			}
 			return { results, steeringMessages };
 		}
+		const call = request.calls[index];
+		if (!call) break;
+		results.push(
+			call.id === request.truncatedCallId
+				? rejectTruncatedCall(call, request.emit)
+				: await executeOne(call, request),
+		);
 	}
 	return { results };
 }
@@ -92,6 +104,9 @@ async function executeValidatedTool(
 	startedAt: number,
 	phases: AgentToolPhase[],
 ): Promise<ToolResultMessage> {
+	const throwIfSuperseded = (): void => {
+		if (request.hasPendingSteering?.()) throw new ToolCallSupersededError();
+	};
 	try {
 		await request.policy.authorize({
 			call,
@@ -100,6 +115,7 @@ async function executeValidatedTool(
 			messages: request.messages,
 			signal: request.signal,
 		});
+		throwIfSuperseded();
 		const executed = await tool.execute(input, {
 			toolCallId: call.id,
 			messages: request.messages,
@@ -110,6 +126,7 @@ async function executeValidatedTool(
 				phases.push(phase);
 				request.emit({ type: "tool_execution_phase", call, phase });
 			},
+			throwIfSuperseded,
 		});
 		return {
 			role: "toolResult",
@@ -122,6 +139,7 @@ async function executeValidatedTool(
 		};
 	} catch (error) {
 		request.signal.throwIfAborted();
+		if (error instanceof ToolCallSupersededError) return skippedResult(call);
 		return toolError(
 			call,
 			error instanceof Error ? error.message : "Tool execution failed",
@@ -150,12 +168,26 @@ function validateToolInput(
 	}
 }
 
+function rejectTruncatedCall(call: ToolCall, emit: (event: AgentExecutionEvent) => void): ToolResultMessage {
+	const startedAt = Date.now();
+	const message = truncatedToolCallMessage(call);
+	emit({ type: "tool_validation", call, valid: false, error: message });
+	emit({ type: "tool_execution_start", call, startedAt });
+	const result = toolError(call, message, TRUNCATED_TOOL_CALL_ERROR_CODE);
+	emit({ type: "tool_execution_finish", call, result, startedAt, durationMs: 0, phases: [] });
+	return result;
+}
+
 function skipToolCall(call: ToolCall, emit: (event: AgentExecutionEvent) => void): ToolResultMessage {
 	const startedAt = Date.now();
-	const result = toolError(call, "Skipped due to queued user message.", "AGENT_TOOL_SKIPPED", {});
+	const result = skippedResult(call);
 	emit({ type: "tool_execution_start", call, startedAt });
 	emit({ type: "tool_execution_finish", call, result, startedAt, durationMs: 0, phases: [] });
 	return result;
+}
+
+function skippedResult(call: ToolCall): ToolResultMessage {
+	return toolError(call, new ToolCallSupersededError().message, "AGENT_TOOL_SKIPPED", {});
 }
 
 function toolError(call: ToolCall, message: string, code: string, details?: unknown): ToolResultMessage {

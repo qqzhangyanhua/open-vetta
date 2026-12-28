@@ -570,7 +570,14 @@ rules:
         steps:
           - op: when
             pathPrefix: packages/coding-agent/src/execution/sandbox/
+            pathNotExact: packages/coding-agent/src/execution/sandbox/tool-utils.ts
             specifierPrefix: "node:"
+            report: "{path}:{line}: OS sandbox implementation belongs to runtime-node"
+          # Upstream v0.6.71 uses node:path helpers in tool-utils.ts; keep blocking other node:* imports.
+          - op: when
+            pathExact: packages/coding-agent/src/execution/sandbox/tool-utils.ts
+            specifierPrefix: "node:"
+            specifierNot: "node:path"
             report: "{path}:{line}: OS sandbox implementation belongs to runtime-node"
           - op: when
             pathPrefix: packages/coding-agent/src/execution/sandbox/
@@ -680,7 +687,15 @@ rules:
         steps:
           - op: when
             pathPrefix: packages/coding-agent/src/theme/
+            pathNotExact: packages/coding-agent/src/theme/syntax-highlighting.ts
             specifierPrefixFrom: nodeSpecifierPrefixes
+            report: "{path}:{line}: Theme product policy must consume host-provided environment ports"
+          # Upstream v0.6.71 lazy-loads cli-highlight via node:module createRequire for cold-start perf;
+          # keep blocking other node:* and @vetta/runtime-node imports.
+          - op: when
+            pathExact: packages/coding-agent/src/theme/syntax-highlighting.ts
+            specifierPrefixFrom: nodeSpecifierPrefixes
+            specifierNot: "node:module"
             report: "{path}:{line}: Theme product policy must consume host-provided environment ports"
           - op: when
             pathNotExact: packages/coding-agent/src/modes/interactive/theme/theme.ts

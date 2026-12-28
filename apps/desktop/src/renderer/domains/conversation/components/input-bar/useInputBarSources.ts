@@ -11,15 +11,16 @@ import {
 	pendingPlanReviewsAtom,
 	pendingQuestionsAtom,
 	promptAttachmentAtom,
-	sandboxPermissionDrawerAtom,
+	sandboxPermissionDrawersAtom,
 	todoItemsBySessionAtom,
 } from "@shared/store/atoms";
 import { filePreviewAtom } from "@shared/store/file-preview-atoms";
 import {
-	getQueueForSession,
+	getCombinedQueueForSession,
 	isQueuePausedForSession,
 	messageQueueBySessionAtom,
 	messageQueuePausedBySessionAtom,
+	stashedRecalledBySessionAtom,
 } from "@shared/store/message-queue-atoms";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { selectAtom } from "jotai/utils";
@@ -76,7 +77,7 @@ export function useInputBarInteractionSource(runtimeId?: string | readonly strin
 	const pendingQuestions = useAtomValue(pendingQuestionsAtom);
 	const pendingMcpElicitations = useAtomValue(pendingMcpElicitationsAtom);
 	const pendingPlanReviews = useAtomValue(pendingPlanReviewsAtom);
-	const sandboxPermission = useAtomValue(sandboxPermissionDrawerAtom);
+	const sandboxPermissionDrawers = useAtomValue(sandboxPermissionDrawersAtom);
 	const runtimeIds =
 		runtimeId === undefined ? undefined : new Set(typeof runtimeId === "string" ? [runtimeId] : runtimeId);
 	const scopedRuntimeIds = runtimeIds ? [...runtimeIds] : [];
@@ -84,6 +85,7 @@ export function useInputBarInteractionSource(runtimeId?: string | readonly strin
 	const pendingQuestionRuntimeId = scopedRuntimeIds.find((id) => pendingQuestions[id]);
 	const pendingMcpRuntimeId = scopedRuntimeIds.find((id) => pendingMcpElicitations[id]);
 	const pendingPlanReviewRuntimeId = scopedRuntimeIds.find((id) => pendingPlanReviews[id]);
+	const sandboxPermissionRuntimeId = scopedRuntimeIds.find((id) => sandboxPermissionDrawers[id]);
 	return {
 		pendingPlanReview: pendingPlanReviewRuntimeId ? pendingPlanReviews[pendingPlanReviewRuntimeId] : undefined,
 		pendingMcpElicitation: runtimeIds
@@ -100,18 +102,21 @@ export function useInputBarInteractionSource(runtimeId?: string | readonly strin
 			: primaryRuntimeId
 				? pendingQuestions[primaryRuntimeId]
 				: undefined,
-		sandboxPermission:
-			sandboxPermission && (runtimeIds === undefined || runtimeIds.has(sandboxPermission.runtimeId))
-				? sandboxPermission
-				: null,
+		sandboxPermission: sandboxPermissionRuntimeId
+			? (sandboxPermissionDrawers[sandboxPermissionRuntimeId] ?? null)
+			: null,
 	};
 }
 
 export function useInputBarQueueSource(runtimeId?: string) {
 	const queueMap = useAtomValue(messageQueueBySessionAtom);
+	const stashedMap = useAtomValue(stashedRecalledBySessionAtom);
 	const pausedMap = useAtomValue(messageQueuePausedBySessionAtom);
 	return {
-		items: useMemo(() => getQueueForSession(queueMap, runtimeId ?? null), [queueMap, runtimeId]),
+		items: useMemo(
+			() => getCombinedQueueForSession(queueMap, stashedMap, runtimeId ?? null),
+			[queueMap, stashedMap, runtimeId],
+		),
 		paused: isQueuePausedForSession(pausedMap, runtimeId ?? null),
 	};
 }

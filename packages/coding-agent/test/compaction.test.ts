@@ -16,6 +16,7 @@ import {
 	prepareCompaction,
 	shouldCompact,
 } from "../src/compaction/index.js";
+import { COMPACTION_SUMMARY_PREFIX, COMPACTION_SUMMARY_SUFFIX } from "../src/model-context/index.js";
 import {
 	projectCodingAgentSessionContext as buildSessionContext,
 	type CodingAgentCompactionEntry as CompactionEntry,
@@ -176,7 +177,68 @@ describe("Token calculation", () => {
 		expect(tokens).toBeGreaterThan(183_616);
 		expect(shouldCompact(tokens, 200_000, DEFAULT_COMPACTION_SETTINGS)).toBe(true);
 	});
+
+	it.each([
+		["persisted summary", persistedCompactionSummary("summary", 1_000)],
+		["extension summary", { role: "compactionSummary", summary: "summary", tokensBefore: 6_000, timestamp: 1_000 }],
+	] as const)("does not reuse usage measured before a %s", (_label, summary) => {
+		// 压缩保留的尾部带着压缩前整段上下文的计量，沿用它会让压缩后的占用看起来没变。
+		const messages: AgentMessage[] = [
+			summary as AgentMessage,
+			{ ...createUserMessage("kept request"), timestamp: 10 },
+			{ ...createAssistantMessage("kept answer", createMockUsage(5_900, 100)), timestamp: 20 },
+		];
+
+		const estimate = estimateContextTokens(messages);
+
+		expect(estimate.tokens).toBe(messages.reduce((total, message) => total + estimateTokens(message), 0));
+		expect(estimate.lastUsageIndex).toBeNull();
+	});
+
+	it("uses usage reported after the latest compaction summary", () => {
+		const trailing = { ...createUserMessage("next request"), timestamp: 2_100 };
+		const messages: AgentMessage[] = [
+			persistedCompactionSummary("summary", 1_000),
+			{ ...createAssistantMessage("kept answer", createMockUsage(5_900, 100)), timestamp: 20 },
+			{ ...createAssistantMessage("fresh answer", createMockUsage(800, 100)), timestamp: 2_000 },
+			trailing,
+		];
+
+		expect(estimateContextTokens(messages)).toMatchObject({
+			tokens: 900 + estimateTokens(trailing),
+			lastUsageIndex: 2,
+		});
+	});
+
+	it.each([
+		["no usage at all", createMockUsage(0, 0)],
+		["only output tokens", createMockUsage(0, 563)],
+		// Antigravity 网关给 Gemini 后续工具调用回 1 个缓存命中、0 输出的占位用量。
+		["a one-token placeholder prompt", createMockUsage(0, 0, 1)],
+	])("keeps the last measured context when a later call reports %s", (_label, usage) => {
+		// Magpie 把一条消息里的多个工具调用拆成多次响应，只有第一次带输入用量，其余为 0。
+		const unmeasured = createAssistantMessage("second tool call", usage);
+		const result = createToolResult("a".repeat(4_000));
+		const messages: AgentMessage[] = [
+			createAssistantMessage("first tool call", createMockUsage(18_968, 533, 81_885)),
+			unmeasured,
+			result,
+		];
+
+		expect(estimateContextTokens(messages)).toMatchObject({
+			tokens: 101_386 + estimateTokens(unmeasured) + estimateTokens(result),
+			lastUsageIndex: 0,
+		});
+	});
 });
+
+function persistedCompactionSummary(summary: string, timestamp: number): AgentMessage {
+	return {
+		role: "user",
+		content: [{ type: "text", text: COMPACTION_SUMMARY_PREFIX + summary + COMPACTION_SUMMARY_SUFFIX }],
+		timestamp,
+	};
+}
 
 describe("getLastAssistantUsage", () => {
 	it("should find the last non-aborted assistant message usage", () => {
@@ -316,6 +378,23 @@ describe("findCutPoint", () => {
 			expect(result.isSplitTurn).toBe(true);
 			expect(result.turnStartIndex).toBe(2); // Turn 2 starts at index 2
 		}
+	});
+});
+
+describe("default keep-tail policy", () => {
+	it("keeps only the most recent step and summarizes everything before it", () => {
+		const entries = [
+			createMessageEntry(createUserMessage("Fix the compaction timeout")),
+			createMessageEntry(createAssistantMessage("Reading the strategy")),
+			createMessageEntry(createToolResult("strategy source")),
+			createMessageEntry(createAssistantMessage("Running the tests")),
+			createMessageEntry(createToolResult("tests passed")),
+		];
+
+		const preparation = prepareCompaction(entries, DEFAULT_COMPACTION_SETTINGS);
+
+		expect(preparation?.firstKeptEntryId).toBe(entries[3]?.id);
+		expect(preparation?.turnPrefixMessages.map(({ role }) => role)).toEqual(["user", "assistant", "toolResult"]);
 	});
 });
 

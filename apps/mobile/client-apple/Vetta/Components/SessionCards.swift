@@ -5,8 +5,8 @@ import VettaKit
 let projectSymbol = "folder.badge.gearshape"
 
 /// A session as Home and a project's page list it, on one line: a pin, the title, then at
-/// the far right its project as a badge and a status glyph while it needs a look.
-/// Conversations name no project, and a project's own page leaves it out.
+/// the far right its worktree branch, its project as a badge and a status glyph while it
+/// needs a look. Conversations name no project, and a project's own page leaves it out.
 struct SessionCard: View {
 	var session: RemoteSessionSummary
 	var conversationCwd: String?
@@ -31,9 +31,20 @@ struct SessionCard: View {
 			}
 			Text(title)
 				.font(.body.weight(.medium))
-				.foregroundStyle(Theme.ink)
+				.foregroundStyle(session.worktree?.removed == true ? Theme.dim : Theme.ink)
 				.lineLimit(1)
 			Spacer(minLength: 8)
+			if let worktree = worktreeText {
+				HStack(spacing: 3) {
+					Image(systemName: "arrow.triangle.branch").font(.caption2.weight(.semibold))
+					Text(worktree).lineLimit(1).truncationMode(.middle)
+				}
+				.font(.caption)
+				.foregroundStyle(Theme.dim)
+				// A long branch name stops short; the title still shows.
+				.frame(maxWidth: 130, alignment: .trailing)
+				.layoutPriority(1)
+			}
 			if let project {
 				HStack(spacing: 4) {
 					Image(systemName: projectSymbol).font(.caption2.weight(.semibold))
@@ -59,10 +70,21 @@ struct SessionCard: View {
 		.accessibilityLabel(accessibilityText(status))
 	}
 
+	/// The branch, or that the worktree is gone; nil for a session in its project directory.
+	private var worktreeText: String? {
+		guard let worktree = session.worktree else { return nil }
+		return worktree.removed ? L10n.Session.worktreeRemoved : worktree.branch
+	}
+
 	private func accessibilityText(_ status: StatusGlyph?) -> String {
 		var parts = [title]
 		if let status { parts.append(status.label) }
 		if session.pinned { parts.append(L10n.Session.pinned) }
+		if session.worktree?.removed == true {
+			parts.append(L10n.Session.worktreeRemoved)
+		} else if let branch = session.worktree?.branch {
+			parts.append(L10n.Session.worktree(branch))
+		}
 		if let project { parts.append(project) }
 		return parts.joined(separator: ", ")
 	}
@@ -186,12 +208,20 @@ private struct FilterIcon: View {
 struct SessionCardRows: View {
 	@Environment(AppModel.self) private var model
 	@Environment(Router.self) private var router
+	@Environment(\.homeBeside) private var homeBeside
 	var rows: [RemoteSessionSummary]
 	var showsProject = true
 	@Binding var deleting: RemoteSessionSummary?
 
+	private var selectedId: String? {
+		guard homeBeside, case let .session(slotted) = router.slot else { return nil }
+		return model.resolve(slotted)
+	}
+
 	var body: some View {
+		let selected = selectedId
 		ForEach(rows) { session in
+			let isSelected = session.id == selected
 			Button {
 				tapHaptic()
 				router.show(session.id)
@@ -200,10 +230,11 @@ struct SessionCardRows: View {
 			}
 			.buttonStyle(.plain)
 			.accessibilityIdentifier("session.\(session.id)")
+			.accessibilityAddTraits(isSelected ? .isSelected : [])
 			.listRowInsets(EdgeInsets())
 			.listRowSeparator(.hidden)
-			// Waiting on the user warms the whole row, not just its tag.
-			.listRowBackground(session.status == .waitingInput ? Theme.yellow.opacity(0.09) : Color.clear)
+			// Waiting on the user warms the whole row; in side-by-side mode, the open session is highlighted.
+			.listRowBackground(rowBackground(waiting: session.status == .waitingInput, selected: isSelected))
 			// A long press; delete asks first since it removes the session on the desktop too.
 			.contextMenu {
 				Button(session.pinned ? L10n.Session.unpin : L10n.Session.pin, systemImage: session.pinned ? "pin.slash" : "pin") {
@@ -213,6 +244,20 @@ struct SessionCardRows: View {
 					deleting = session
 				}
 			}
+		}
+	}
+
+	@ViewBuilder
+	private func rowBackground(waiting: Bool, selected: Bool) -> some View {
+		if selected {
+			RoundedRectangle(cornerRadius: 14, style: .continuous)
+				.fill(waiting ? Theme.yellow.opacity(0.16) : Theme.ink.opacity(0.08))
+				.padding(.horizontal, 10)
+				.padding(.vertical, 2)
+		} else if waiting {
+			Theme.yellow.opacity(0.09)
+		} else {
+			Color.clear
 		}
 	}
 }

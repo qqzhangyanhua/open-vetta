@@ -34,10 +34,12 @@ import type {
 	MediaProviderDescriptor,
 	ModelConfigSnapshot,
 	ModelDefaultResult,
+	ModelGatewayProvider,
 	ModelListResult,
 	ModelProbeResult,
 	ModelProviderConfigSnapshot,
 	ModelProviderDetail,
+	ModelProviderGateway,
 	ModelProviderUpsertData,
 	NotificationsSettingInput,
 	PersistedArtifact,
@@ -58,6 +60,10 @@ import type {
 	SkillType,
 	StorageUsageCleanResult,
 	StorageUsageScan,
+	SwarmSkillCreateInput,
+	SwarmSkillDeleteResult,
+	SwarmSkillDocument,
+	SwarmSkillUpdateInput,
 	UpdaterState,
 	WebhookCreateData,
 	WebhookEndpoint,
@@ -78,6 +84,7 @@ import type {
 	PluginAgentManifest,
 	PluginAppActionUsage,
 	PluginArtifactDestination,
+	PluginBackgroundSurface,
 	PluginBrowserAction,
 	PluginBrowserActionResult,
 	PluginBrowserPageState,
@@ -107,6 +114,8 @@ import type {
 	PluginServiceRequest,
 	PluginServiceResponse,
 	PluginServiceStatus,
+	PluginThemeFile,
+	PluginThemePairing,
 } from "@vetta-org/plugin-sdk";
 
 export type {
@@ -159,17 +168,56 @@ export interface PluginNpmDistribution {
 	integrity?: string;
 }
 
+/** 插件携带的一个配色主题；颜色已在主进程校验过，`label` 可能是 `%key%` 占位符。 */
+export interface InstalledPluginTheme extends PluginThemeFile {
+	id: string;
+	label: string;
+	/** 主题搭配的背景与装饰件，写的是同一插件里的 id。 */
+	pairing?: PluginThemePairing;
+}
+
+/** 同一张图的明暗两版地址；插件只给一张时两版相同。 */
+export interface InstalledPluginImage {
+	light: string;
+	dark: string;
+}
+
+/** 插件携带的页面背景：铺满的背景图或平铺的纹理。缺省值已在主进程补齐。 */
+export interface InstalledPluginBackground {
+	id: string;
+	label: string;
+	image: InstalledPluginImage;
+	fit: "cover" | "tile";
+	tileSize?: number;
+	opacity: number;
+	surfaces: PluginBackgroundSurface[];
+}
+
+/** 插件携带的装饰件：趴在新会话页输入框顶边上的静态图。 */
+export interface InstalledPluginOrnament {
+	id: string;
+	label: string;
+	image: InstalledPluginImage;
+	width: number;
+	overlap: number;
+}
+
 export interface InstalledPlugin {
 	id: string;
 	name: string;
 	version: string;
 	activeVersion: string;
 	pluginApiVersion: string;
-	entryUrl: string;
-	moduleFederation: {
+	/** 只带外观的插件没有代码，`entryUrl` 与 `moduleFederation` 同时缺省。 */
+	entryUrl?: string;
+	moduleFederation?: {
 		remoteName: string;
 		expose: string;
 	};
+	/** 旧宿主写入的注册表没有这三个字段，按没有处理。 */
+	themes?: InstalledPluginTheme[];
+	backgrounds?: InstalledPluginBackground[];
+	ornaments?: InstalledPluginOrnament[];
 	agent?: PluginAgentManifest;
 	/** Host-managed executable dependencies declared by this plugin. */
 	cliProviders?: PluginCliProviderManifest[];
@@ -229,8 +277,8 @@ export interface InstalledPlugin {
 
 export interface PluginInstallOptions {
 	source?: "archive" | "remote" | "npm";
-	/** Diagnostic initiator; the host uses it to distinguish CLI/workbench installs from manual package imports. */
-	initiator?: "plugin-cli" | "plugin-workbench";
+	/** Diagnostic initiator; the host uses it to distinguish CLI installs from manual package imports. */
+	initiator?: "plugin-cli";
 	grantedPermissions?: PluginPermission[];
 	/** When true, enable the plugin after install (default false for GUI parity; agent path may set true). */
 	enable?: boolean;
@@ -267,6 +315,8 @@ export interface PluginAgentToolRegistration {
 	 * 插件无需声明；宿主据此为它注入可选的 md_intro 参数。见 ADR-0047。
 	 */
 	rendersCard?: boolean;
+	/** 该工具会向用户展示界面（如结果里的 `cards`）；脚本里看不到，所以不放进 codemode 可调用集合。 */
+	presentsUi?: boolean;
 }
 
 export interface PluginAgentHookHostRegistration {
@@ -277,6 +327,7 @@ export interface PluginAgentHookHostRegistration {
 	timeoutMs?: number;
 	scope_use: readonly string[];
 	toolNames?: readonly string[];
+	required?: boolean;
 }
 
 export type PluginAppActionEffect = "read" | "write" | "execute";
@@ -389,6 +440,7 @@ export interface PluginSystemPromptProviderRegistration {
 	handlerId: string;
 	activationId?: string;
 	timeoutMs?: number;
+	refresh?: "turn" | "user-input";
 	context?: {
 		systemPrompt?: "none" | "blocks" | "rendered" | "full";
 		conversation?: "summary" | "messages";
@@ -477,8 +529,8 @@ export interface DesktopPluginCapabilityImApi {
 
 export interface DesktopPluginCapabilityAiApi {
 	listModels(sessionId: string): Promise<AiModelListResult>;
-	complete(sessionId: string, input: AiCompleteInput): Promise<AiCompleteResult>;
-	stream(sessionId: string, requestId: string, input: AiCompleteInput): Promise<AiCompleteResult>;
+	complete(sessionId: string, input: AiCompleteInput): Promise<PluginAiOutcome<AiCompleteResult>>;
+	stream(sessionId: string, requestId: string, input: AiCompleteInput): Promise<PluginAiOutcome<AiCompleteResult>>;
 	cancelStream(sessionId: string, requestId: string): Promise<void>;
 	onStreamEvent(
 		listener: (payload: {
@@ -487,12 +539,14 @@ export interface DesktopPluginCapabilityAiApi {
 			readonly event: AiCompleteEvent;
 		}) => void,
 	): () => void;
-	chat(sessionId: string, input: AiChatInput): Promise<AiChatResult>;
+	chat(sessionId: string, input: AiChatInput): Promise<PluginAiOutcome<AiChatResult>>;
 }
 
 export interface DesktopPluginCapabilityModelsApi {
 	replaceOwnedProviders(sessionId: string, providers: Record<string, ModelProviderUpsertData>): Promise<void>;
 	listOwnedProviders(sessionId: string): Promise<Record<string, ModelProviderConfigSnapshot>>;
+	listGatewayProviders(sessionId: string): Promise<ModelGatewayProvider[]>;
+	setProviderGateway(sessionId: string, providerId: string, gateway: ModelProviderGateway | null): Promise<boolean>;
 	list(sessionId: string): Promise<ModelListResult>;
 	getConfig(sessionId: string): Promise<ModelConfigSnapshot>;
 	getProvider(sessionId: string, provider: string): Promise<ModelProviderDetail>;
@@ -583,6 +637,10 @@ export interface DesktopPluginCapabilitySkillsApi {
 	listInstalled(sessionId: string): Promise<Record<string, InstalledSkill>>;
 	setEnabled(sessionId: string, name: string, enabled: boolean): Promise<SkillSetEnabledResult>;
 	uninstall(sessionId: string, name: string, type?: SkillType): Promise<void>;
+	readSwarm(sessionId: string, name: string): Promise<SwarmSkillDocument | null>;
+	createSwarm(sessionId: string, input: SwarmSkillCreateInput): Promise<SwarmSkillDocument>;
+	updateSwarm(sessionId: string, input: SwarmSkillUpdateInput): Promise<SwarmSkillDocument>;
+	deleteSwarm(sessionId: string, name: string): Promise<SwarmSkillDeleteResult>;
 }
 
 export interface DesktopPluginCapabilityShortcutsApi {
@@ -653,12 +711,13 @@ export interface DesktopPluginCapabilityWebhookApi {
 
 export interface DesktopPluginSystemApi {
 	list(sessionId: string): Promise<InstalledPlugin[]>;
+	hostApiVersion(sessionId: string): Promise<string>;
 	installFromUrl(sessionId: string, url: string, options?: { initiator?: "plugin-cli" }): Promise<InstalledPlugin>;
 	installFromPath(
 		sessionId: string,
 		path: string,
 		options?: {
-			initiator?: "plugin-cli" | "plugin-workbench";
+			initiator?: "plugin-cli";
 			grantedPermissions?: string[];
 			enable?: boolean;
 			source?: "archive" | "npm";
@@ -923,6 +982,11 @@ export interface DesktopPluginsApi {
 	onAppActionRequest(handler: (request: PluginAppActionInvocationRequest) => void): () => void;
 	onAppActionCancel(handler: (request: PluginAppActionCancelRequest) => void): () => void;
 	respondAppAction(requestId: string, result: unknown): Promise<void>;
+	/** Tool-call slots the loaded plugins registered; phones render these as plugin views (ADR-0173). */
+	setRemoteViewSlots(slots: readonly PluginRemoteViewSlot[]): Promise<void>;
+	/** A phone's `plugin.call`, to run on the named plugin's live context. */
+	onRemoteCall(handler: (request: PluginRemoteCallRequest) => void): () => void;
+	respondRemoteCall(requestId: string, result: PluginRemoteCallResult): Promise<void>;
 	registerContinuationProvider(pluginId: string, registration: PluginContinuationRegistration): Promise<void>;
 	unregisterContinuationProvider(pluginId: string, providerId: string, activationId?: string): Promise<void>;
 	onContinuationRequest(handler: (request: PluginContinuationInvocationRequest) => void): () => void;
@@ -1067,6 +1131,8 @@ export interface PluginCommandRunOptions {
 	cwd?: string;
 	env?: Record<string, string>;
 	timeoutMs?: number;
+	/** `"base64"` returns raw stdout bytes base64-encoded (binary output); default UTF-8. */
+	stdoutEncoding?: "utf8" | "base64";
 }
 
 export interface PluginCommandRunResult {
@@ -1126,6 +1192,8 @@ export interface PluginOffscreenCaptureOptions {
 	quality?: number;
 	/** 期望的设备像素比（不低于显示器缩放，上限 4）；宿主按页面缩放实现，窗口放不下时自动降低。 */
 	pixelRatio?: number;
+	/** 为 true 时低于显示器缩放也按 `pixelRatio` 出图；页面缩放最低 0.25（Chromium 的下限）。 */
+	exactPixelRatio?: boolean;
 }
 
 export interface PluginOffscreenCaptureResult {
@@ -1136,4 +1204,10 @@ export interface PluginOffscreenCaptureResult {
 	probe?: unknown;
 }
 
+import type { PluginAiOutcome } from "../../shared/plugin-ai-outcome.js";
+import type {
+	PluginRemoteCallRequest,
+	PluginRemoteCallResult,
+	PluginRemoteViewSlot,
+} from "../../shared/plugin-remote-views-ipc.js";
 import type { FsEntry, FsFileRef, FsStatResult } from "../fs-types.js";

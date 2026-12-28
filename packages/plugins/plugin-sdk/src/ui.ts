@@ -1,4 +1,5 @@
 import type { ComponentType, ReactNode } from "react";
+import type { PluginComposerActionContribution } from "./composer-action.js";
 import type { ConversationMessage } from "./conversation.js";
 import type { Disposable } from "./disposable.js";
 import type { PluginImageRef } from "./images.js";
@@ -598,8 +599,17 @@ export interface PluginNotifyOptions {
 	/**
 	 * Optional failure cause. Host formats message + stack and adds a
 	 * "复制堆栈" action so the user can paste it into bug reports / chat.
+	 *
+	 * A `PluginAiError` (also when wrapped as `cause`) is shown as a setup problem instead:
+	 * the host appends the reason and replaces the action with a link to the model settings.
 	 */
 	error?: unknown;
+	/**
+	 * Opens the place where the user picks this plugin's model. Used as the "change model"
+	 * action when `error` says the model the plugin asked for is unavailable; the host cannot
+	 * know where a plugin keeps that choice. Ignored for every other error.
+	 */
+	modelSettingsAction?: () => void;
 	/**
 	 * Auto-dismiss delay in ms. `0` keeps the toast until dismissed.
 	 * Defaults: sticky (`0`) when `error` is present, otherwise host default (~4s).
@@ -610,29 +620,16 @@ export interface PluginNotifyOptions {
 /**
  * 新会话上下文区的激活条件。**只能写本插件自己的东西**——填别人的 id 一律不生效。
  *
- * 这条限制是故意的：否则插件 A 可以声明「只要用户选了 B 的智能体我就上屏」，把别人的
+ * 这条限制是故意的：否则插件 A 可以声明「只要用户提到 B 的技能我就上屏」，把别人的
  * 使用场景劫持过来。
  *
  * 各字段取并集：任意一条命中即激活。至少要声明一条——全空等于「任何新会话都上屏」，宿主拒掉。
  */
 export interface PluginNewSessionContextActivation {
-	/** 本插件在 manifest 里声明的智能体 id（不带 `plugin:` 前缀）。 */
-	agents?: readonly string[];
-	/** 本插件在 manifest 里声明的团队 id。省略则任意「含本插件成员的团队」都算命中。 */
-	teams?: readonly string[];
 	/** 本插件提供的 skill 名；用户在输入框里提到时命中。 */
 	skills?: readonly string[];
 	/** 本插件提供的 MCP server 名。 */
 	mcpServers?: readonly string[];
-}
-
-/** 用户在新会话页当前选中的对话目标。 */
-export interface PluginNewSessionTarget {
-	readonly kind: "agent" | "team";
-	/** Agent 档案 id 或团队 id。 */
-	readonly id: string;
-	/** 目标若由本插件贡献，这里给出 manifest 里的那个 id。 */
-	readonly contributedId?: string;
 }
 
 /**
@@ -640,7 +637,6 @@ export interface PluginNewSessionTarget {
  * 解构、不要假定它只有这些键。
  */
 export interface PluginNewSessionContext {
-	readonly target: PluginNewSessionTarget | null;
 	/** 输入框里提到的、属于本插件的能力。 */
 	readonly mentionedAbilities: {
 		readonly skills: readonly string[];
@@ -925,6 +921,16 @@ export interface PluginUiApi {
 	 * permission (missing permission = **warn+noop**) and Plugin API `^2.9.0`.
 	 */
 	registerHeaderAction(contribution: PluginHeaderActionContribution): Disposable;
+	/**
+	 * Register a **composer action** — an icon button to the left of the input
+	 * bar's model picker (click, menu or popover, same declaration as a header
+	 * action minus the text label). Actions that do not fit collapse into a tray
+	 * at the right end of the row. Reading or replacing the draft from it needs
+	 * `conversation.draft.read` / `conversation.draft.write`. Needs the
+	 * `ui.slot.composer-action` permission (missing permission = **warn+noop**)
+	 * and Plugin API `^2.15.0`.
+	 */
+	registerComposerAction(contribution: PluginComposerActionContribution): Disposable;
 	/**
 	 * Navigate to one of this plugin's own workspace views. `viewId` is the
 	 * contribution id passed to {@link PluginUiApi.registerWorkspaceView}. No-op

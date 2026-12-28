@@ -10,6 +10,7 @@ function createFixture(initial?: Partial<DesktopConfig>) {
 		archivedProjects: [],
 		workspacePath: "C:\\workspace",
 		defaultExecutionMode: "full-access",
+		executionModeDefaultSource: "user",
 		notificationPreferences: DEFAULT_NOTIFICATION_PREFERENCES,
 		...initial,
 	};
@@ -202,5 +203,16 @@ describe("ProjectService 与远程项目", () => {
 		await fixture.service.open("ssh://build-01/srv/app");
 
 		expect(fixture.getConfig().projects).toHaveLength(2);
+	});
+
+	it("规范化带尾斜杠的远端项目路径，避免与会话 header 的 cwd 主键分叉", async () => {
+		const fixture = createFixture();
+
+		await expect(fixture.service.open("ssh://build-01/srv/app/")).resolves.toEqual({
+			path: "ssh://build-01/srv/app",
+			name: "app",
+		});
+		expect(fixture.getConfig().projects).toEqual([{ path: "ssh://build-01/srv/app", name: "app" }]);
+		expect(fixture.allowProjectRoot.mock.calls).toEqual([["ssh://build-01/srv/app"]]);
 	});
 });

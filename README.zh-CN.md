@@ -11,10 +11,11 @@
 <p align="center">
   <a href="https://www.openvetta.com"><img src="https://img.shields.io/badge/官网-openvetta.com-0b7285" alt="官网"></a>
   <a href="https://docs.openvetta.com"><img src="https://img.shields.io/badge/文档-docs.openvetta.com-f06449" alt="文档"></a>
-  <a href="https://t.me/openvetta"><img src="https://img.shields.io/badge/Telegram-@openvetta-26A5E4?logo=telegram&logoColor=white" alt="Open Vetta Telegram 频道"></a>
   <a href="https://discord.gg/qGqkk22Vg9"><img src="https://img.shields.io/badge/Discord-加入社区-5865F2?logo=discord&logoColor=white" alt="加入 Open Vetta Discord"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/许可-Apache--2.0-blue" alt="Apache-2.0 许可"></a>
   <img src="https://img.shields.io/badge/平台-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey" alt="macOS、Windows 与 Linux">
+  <a href="https://testflight.apple.com/join/PF18AF4K"><img src="https://img.shields.io/badge/TestFlight-iOS%20公测-0D96F6?logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0iI2ZmZiIgc3Ryb2tlPSIjZmZmIiBzdHJva2UtbGluZWpvaW49InJvdW5kIj48cGF0aCBkPSJNMTEgMWgybDEuNCA1LjJMMTMgMTFoLTJMOS42IDYuMnoiLz48cGF0aCBkPSJNMTEgMWgybDEuNCA1LjJMMTMgMTFoLTJMOS42IDYuMnoiIHRyYW5zZm9ybT0icm90YXRlKDEyMCAxMiAxMikiLz48cGF0aCBkPSJNMTEgMWgybDEuNCA1LjJMMTMgMTFoLTJMOS42IDYuMnoiIHRyYW5zZm9ybT0icm90YXRlKDI0MCAxMiAxMikiLz48L3N2Zz4%3D" alt="通过 TestFlight 加入 iOS 公测"></a>
+  <a href="https://github.com/openvetta/open-vetta/releases"><img src="https://img.shields.io/github/downloads/openvetta/open-vetta/total?label=下载" alt="总下载量"></a>
   <a href="https://coderabbit.ai"><img src="https://img.shields.io/coderabbit/prs/github/openvetta/open-vetta?utm_source=oss&utm_medium=github&utm_campaign=openvetta%2Fopen-vetta&labelColor=171717&color=FF570A&link=https%3A%2F%2Fcoderabbit.ai&label=CodeRabbit+Reviews" alt="CodeRabbit Pull Request Reviews"></a>
 </p>
 
@@ -24,7 +25,6 @@
   <a href="https://www.openvetta.com/download">下载</a> ·
   <a href="https://docs.openvetta.com/getting-started/">快速开始</a> ·
   <a href="https://github.com/openvetta/open-vetta/discussions">社区讨论</a> ·
-  <a href="https://t.me/openvetta">Telegram</a> ·
   <a href="https://discord.gg/qGqkk22Vg9">Discord</a> ·
   <a href="CONTRIBUTING.zh-CN.md">参与贡献</a>
 </p>
@@ -36,7 +36,7 @@ Open Vetta 把模型、项目文件、本机工具和可复用能力放进同一
 它不只是聊天界面：Vetta 能理解工作区、在可见的权限边界内调用工具、交付真实文件，并保留可供检查的执行过程。
 
 <p align="center">
-  <img src="docs/assets/screenshot.png" alt="Open Vetta 桌面工作区">
+  <img src="docs/assets/screenshot.webp" alt="Open Vetta 桌面工作区">
 </p>
 
 ## 为什么选择 Open Vetta
@@ -55,6 +55,7 @@ Open Vetta 把模型、项目文件、本机工具和可复用能力放进同一
 | 我想要…… | 从这里开始 |
 |---|---|
 | 使用桌面应用 | [下载 macOS、Windows 或 Linux 客户端](https://www.openvetta.com/download)，然后完成[安装与首次设置](https://docs.openvetta.com/getting-started/)。 |
+| 在 iPhone 或 iPad 上使用 | [通过 TestFlight 加入公测](https://testflight.apple.com/join/PF18AF4K)（需要 iOS / iPadOS 26 或更高版本）。 |
 | 跑通一个真实任务 | 跟随[第一个任务教程](https://docs.openvetta.com/getting-started/first-task/)。 |
 | 理解产品能力 | 阅读[使用指南](https://docs.openvetta.com/product/overview/)和[安全与数据边界](https://docs.openvetta.com/reference/security-and-data/)。 |
 | 开发扩展 | 在[技能、MCP、插件、主题、SDK、RPC 与 CLI](https://docs.openvetta.com/developers/overview/)之间选择正确入口。 |
@@ -78,13 +79,33 @@ bun run dev
 ## 可以用它做什么
 
 - **在项目和会话中工作。** 把任务历史、文件、上下文、产物和执行详情放在一起。
-- **使用本机与外部工具。** 运行命令、检查文件、连接 MCP 服务，并显式批准敏感操作。
+- **使用本机与外部工具。** 新会话默认在沙盒中运行工具，越出项目的操作需要你批准。
 - **处理专业产物。** 预览和处理源码、PDF、Office 文件、表格、图片、音视频、SVG 与生成式 UI。
 - **放大已经跑通的任务。** 用批量任务处理多个目录，或把稳定流程交给自动化定时执行。
 - **复用组织知识。** 建立本地知识库，安装可复用的技能。
 - **离开电脑也能继续。** 使用受支持的 IM 桥接、Webhook、通知、快捷输入和桌面原生集成。
 
 公开文档持续维护当前任务指南与截图：[浏览全部产品能力](https://docs.openvetta.com/product/overview/)。
+
+## 蜂巢协作
+
+把一件大事交给一个 Agent，让它带队完成。正在和你对话的 Agent 就是**蜂后**：它拆分任务，派出几只**工蜂**同时干活，检查结果，再向你汇报。
+
+<p align="center">
+  <img src="apps/docs-site/public/images/product/swarm-card-zh.webp" width="80%" alt="对话里的蜂群卡片，列出四项任务、负责的工蜂和整体进度">
+</p>
+
+- **不用提前设置。** 派几只工蜂、各做什么，都由蜂后按任务决定。Vetta 觉得任务合适时会自己开蜂群，你也可以输入 `/` 选择**蜂巢协作任务**。
+- **工蜂之间会沟通。** 它们在公开的留言板上互相提问和回复，每一条你都能看到。
+- **不会互相覆盖文件。** 默认每只工蜂在自己的副本里改，改好后由蜂后合回你的项目。蜂群结束前，合回的改动都能撤销。
+- **随时可以插手。** 想改要求就告诉蜂后，想找某只工蜂就 `@` 它，也可以暂停整个蜂群。
+- **好用的分工可以存下来。** 用大白话写成蜂巢技能，下次用 `/` 直接调用。
+
+<p align="center">
+  <img src="apps/docs-site/public/images/product/swarm-panel-zh.webp" alt="蜂群面板的三个视图：概览里是目标和任务，留言板里是工蜂之间的消息，蜂巢图里是每只工蜂的状态">
+</p>
+
+适合能拆成几块、各做各的任务，比如调研对比、多页面设计、同时涉及页面和服务端的功能。每只工蜂都会消耗模型用量，小改动交给一个 Agent 更快也更省。需要 Vetta 0.6.63 或更高版本，详见[蜂巢协作指南](https://docs.openvetta.com/product/swarm/)。
 
 ## Git 与代码审阅
 
@@ -131,6 +152,20 @@ bun run dev
 - **后台任务不中断。** 只要 Vetta 的小程序能在远端运行，Agent 启动的开发服务器在断线后会继续跑。
 
 远端需要是 Linux 或 macOS，本机用 macOS、Windows、Linux 都能连接。远程项目没有沙盒，命令以登录账号的权限执行。详见[远程主机上的项目](https://docs.openvetta.com/core/workspaces-and-sessions/)和[平台支持](https://docs.openvetta.com/reference/compatibility/)。
+
+## iPhone 与 iPad
+
+<p align="center">
+  <a href="https://testflight.apple.com/join/PF18AF4K"><img src="docs/assets/testflight-icon.webp" width="96" alt="TestFlight 图标"></a>
+</p>
+
+<p align="center">
+  <a href="https://testflight.apple.com/join/PF18AF4K"><b>通过 TestFlight 加入公测</b></a>
+</p>
+
+把手机和电脑上的 Vetta 配对，离开电脑也能查看会话进度、继续追问、回答 Agent 的提问、中止任务。连接走局域网或中继，全程端到端加密。
+
+需要 iOS 或 iPadOS 26 及以上，并在电脑上安装 Vetta 桌面端。先安装 Apple 的 TestFlight，再在设备上打开链接。
 
 <p align="center">
   <img src="docs/assets/design-banner.webp" alt="Vetta Design">
@@ -235,7 +270,7 @@ Logo 和应用图标也可以用 Vetta Design 来做。
 </p>
 
 - **不只扩展对话。** 插件可以增加整页视图、活动面板和底部面板、文件预览、消息卡片和顶栏按钮。
-- **给 Agent 加本事。** 插件可以注册工具和 Hook，也可以自带技能、MCP 服务、智能体和团队，还能接入模型、图像、视频和 OCR 服务。
+- **给 Agent 加本事。** 插件可以注册工具和 Hook，也可以自带技能和 MCP 服务，还能接入模型、图像、视频和 OCR 服务。
 - **权限由你批准。** 插件要声明自己需要什么权限，启用时由你授权，之后也能随时查看。
 - **可以用自己的来源。** 把 GitHub 仓库添加为能力来源，私有仓库也行；也可以直接导入 `.vettapkg` 文件。
 
@@ -322,16 +357,15 @@ Pull Request 发往 **`dev`** 分支。贡献地图、测试要求与评审门�
 
 ## 社区
 
-欢迎加入 Open Vetta 的 Telegram 与 Discord：提问、交流工作流，分享技能、插件与主题，获取版本发布动态，并直接和维护者对话。
+欢迎加入 Open Vetta 的 Discord：提问、交流工作流，分享技能、插件与主题，获取版本发布动态，并直接和维护者对话。
 
 <p align="center">
-  <a href="https://t.me/openvetta"><img src="https://img.shields.io/badge/Open%20Vetta-Telegram-26A5E4?logo=telegram&logoColor=white&style=for-the-badge" alt="Open Vetta Telegram 频道"></a>
   <a href="https://discord.gg/qGqkk22Vg9"><img src="https://img.shields.io/badge/Open%20Vetta-Discord-5865F2?logo=discord&logoColor=white&style=for-the-badge" alt="Open Vetta Discord"></a>
 </p>
 
-**https://t.me/openvetta** · **https://discord.gg/qGqkk22Vg9**
+**https://discord.gg/qGqkk22Vg9**
 
-需要长期留存、便于检索的讨论仍请发到 [GitHub Discussions](https://github.com/openvetta/open-vetta/discussions)；安全漏洞请走 [GitHub Security Advisories](https://github.com/openvetta/open-vetta/security/advisories/new)，请勿在 Telegram 或 Discord 中公开报告。
+需要长期留存、便于检索的讨论仍请发到 [GitHub Discussions](https://github.com/openvetta/open-vetta/discussions)；安全漏洞请走 [GitHub Security Advisories](https://github.com/openvetta/open-vetta/security/advisories/new)，请勿在 Discord 中公开报告。
 
 ## 致谢与许可
 

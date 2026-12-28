@@ -1,12 +1,17 @@
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { app, BrowserWindow, nativeTheme } from "electron";
+import { APP_LAUNCH_ID_ARG_PREFIX } from "../shared/app-lifecycle-ipc.js";
 import { isSpeechInputBuildEnabled } from "../shared/feature-flags.js";
 import { getWindowIconOverride } from "./app-icon/app-icon-service.js";
 import { setAppMonitorWindowVisible } from "./app-monitor/app-monitor-service.js";
+import { getLanguageState } from "./i18n/index.js";
 import { type RendererConsoleLevel, shouldPersistRendererConsoleMessage } from "./logger/renderer-console-policy.js";
 import { getAppLogger } from "./logger.js";
 import { isAppSelfNavigation } from "./main-window-navigation.js";
 import { openExternalUrl } from "./open-external.js";
+import { RendererReadyGate } from "./renderer-ready-gate.js";
+import { RendererSuspensionController } from "./renderer-suspension.js";
 import { configureMainWindowMediaPermissions } from "./speech-input/media-permissions.js";
 import { attachUiZoom, getInitialTrafficLightPosition } from "./ui-zoom/ui-zoom-service.js";
 
@@ -17,8 +22,9 @@ const buildDir = app.isPackaged ? join(process.resourcesPath, "build") : join(ap
 const devServerUrl = process.env.VETTA_DESKTOP_DEV_URL;
 const RESIZE_OBSERVER_DELIVERY_WARNING = "ResizeObserver loop completed with undelivered notifications.";
 
-function isChromiumResizeObserverDiagnostic(message: string, line: number, sourceId: string): boolean {
-	return line === 0 && sourceId === "" && message === RESIZE_OBSERVER_DELIVERY_WARNING;
+function isChromiumResizeObserverDiagnostic(message: string, line: number): boolean {
+	// Electron 37+ (Chromium 138) fills sourceId with the page URL instead of "", so match by line === 0 + exact text.
+	return line === 0 && message === RESIZE_OBSERVER_DELIVERY_WARNING;
 }
 
 export const iconPath: Record<string, string> = {
@@ -30,16 +36,73 @@ export const iconPath: Record<string, string> = {
 // 彩色 PNG logo：用作原生拖拽图标等需要位图的场合。
 export const appIconPngPath = join(buildDir, "icon.png");
 
-// 托盘图标：单色线框水滴。
+// 托盘图标：故障 V。
 // macOS 用模板图（文件名以 Template 结尾，同目录 @2x 自动加载），系统随菜单栏深浅反色。
-// Windows 按任务栏深浅二选一；Linux 仍用 iconPath.linux。
+// Windows 按任务栏深浅二选一，Linux 按面板深浅二选一。
 export const trayIconPaths = {
 	macTemplate: join(buildDir, "tray", "mac", "trayTemplate.png"),
 	winLightTaskbar: join(buildDir, "tray", "win", "tray-light-taskbar.ico"),
 	winDarkTaskbar: join(buildDir, "tray", "win", "tray-dark-taskbar.ico"),
+	linuxLightPanel: join(buildDir, "tray", "linux", "tray-light-panel.png"),
+	linuxDarkPanel: join(buildDir, "tray", "linux", "tray-dark-panel.png"),
 };
 
+/** 本次应用启动的标识：同一进程内重载或重建窗口时不变，renderer 据此区分重新打开应用与界面重载。 */
+const launchId = randomUUID();
+
 let mainWindow: BrowserWindow | null = null;
+
+/** 隐藏窗口闲置后释放渲染进程（下次显示时重新加载 renderer）。 */
+export const RENDERER_SUSPEND_DELAY_MS = 10 * 60_000;
+const RENDERER_SUSPEND_RETRY_MS = 30_000;
+/** 渲染进程意外崩溃自动重载的限流窗口与次数上限，防止坏页面陷入无限闪屏循环。 */
+export const RENDERER_CRASH_WINDOW_MS = 30_000;
+export const RENDERER_CRASH_MAX_RELOADS = 3;
+/** 恢复已回收的窗口时，最多等首帧这么久；加载异常也不能让窗口一直看不见。 */
+const RESUME_PAINT_TIMEOUT_MS = 2_000;
+
+const rendererSuspensions = new WeakMap<BrowserWindow, RendererSuspensionController>();
+const pendingCrashReloads = new WeakSet<BrowserWindow>();
+let externalSuspensionBlocker: () => boolean = () => false;
+let rendererReportedSuspensionBlocked = false;
+const rendererReadyGate = new RendererReadyGate();
+const rendererBootPaintGate = new RendererReadyGate();
+
+/** 主进程侧需要保留渲染进程的工作（运行中会话、终端等）。 */
+export function setRendererSuspensionBlocker(blocker: () => boolean): void {
+	externalSuspensionBlocker = blocker;
+}
+
+/** 渲染进程上报的保留原因（未保存编辑、非空输入草稿等）。 */
+export function setRendererSuspensionBlocked(blocked: boolean): void {
+	rendererReportedSuspensionBlocked = blocked;
+}
+
+export function resetRendererSuspensionBlocked(): void {
+	rendererReportedSuspensionBlocked = false;
+}
+
+function resetRendererIpcReady(): void {
+	rendererReadyGate.reset();
+}
+
+/** 渲染端报告启动骨架已绘制；恢复已回收的窗口时据此揭开窗口。 */
+export function markMainWindowBootPainted(): void {
+	rendererBootPaintGate.markReady();
+}
+
+/** 渲染端报告已完成挂载；主进程事件发送方据此等待重载完成。 */
+export function markMainWindowRendererReady(): void {
+	rendererReadyGate.markReady();
+}
+
+export function waitForMainWindowRendererReady(timeoutMs = 5_000): Promise<void> {
+	return rendererReadyGate.wait(timeoutMs);
+}
+
+function shouldBlockRendererSuspension(): boolean {
+	return rendererReportedSuspensionBlocked || externalSuspensionBlocker();
+}
 
 export function getMainWindow(): BrowserWindow | null {
 	return mainWindow;
@@ -54,6 +117,7 @@ export function createWindow(): BrowserWindow {
 	const rendererLog = getAppLogger("renderer", "render");
 	const preloadPath = join(resDir, "preload/index.js");
 	const rendererPath = join(resDir, "renderer/index.html");
+	const { language: initialLanguage, preference: initialLanguagePreference } = getLanguageState();
 	windowLog.info("create", {
 		devServerUrl,
 		iconPath: iconPath[process.platform],
@@ -79,12 +143,17 @@ export function createWindow(): BrowserWindow {
 		// 这里只给首帧的初始值，不再写死页头相关的数字。
 		trafficLightPosition: isMac ? getInitialTrafficLightPosition() : undefined,
 		vibrancy: isMac ? "sidebar" : undefined,
-		visualEffectState: isMac ? "active" : undefined,
+		visualEffectState: isMac ? "followWindow" : undefined,
 		backgroundColor: isMac ? "#00000000" : nativeTheme.shouldUseDarkColors ? "#161616" : "#f5f5f7",
 		webPreferences: {
 			contextIsolation: true,
 			nodeIntegration: false,
 			preload: preloadPath,
+			additionalArguments: [
+				`--vetta-lang=${initialLanguage}`,
+				`--vetta-lang-pref=${initialLanguagePreference}`,
+				`${APP_LAUNCH_ID_ARG_PREFIX}${launchId}`,
+			],
 			// 会话级内置浏览器用 <webview> 标签渲染预览页面。
 			webviewTag: true,
 		},
@@ -111,12 +180,42 @@ export function createWindow(): BrowserWindow {
 	mainWindow.on("ready-to-show", () => {
 		windowLog.info("ready-to-show");
 	});
+	const win = mainWindow;
+	if (!win) throw new Error("Main window was not created");
+	resetRendererIpcReady();
+	let intentionalSuspendInFlight = false;
+	let crashReloadTimestamps: number[] = [];
+	const suspension = new RendererSuspensionController({
+		delayMs: RENDERER_SUSPEND_DELAY_MS,
+		retryMs: RENDERER_SUSPEND_RETRY_MS,
+		isBlocked: shouldBlockRendererSuspension,
+		suspend: () => {
+			// macOS 上窗口被完全挡住也会发 hide，但此时 isVisible() 仍为 true，不能回收。
+			if (win.isDestroyed() || win.isVisible()) return false;
+			if (win.webContents.isDestroyed()) return false;
+			windowLog.info("renderer suspended while hidden");
+			intentionalSuspendInFlight = true;
+			try {
+				win.webContents.forcefullyCrashRenderer();
+			} finally {
+				intentionalSuspendInFlight = false;
+			}
+			return true;
+		},
+	});
+	rendererSuspensions.set(win, suspension);
 	mainWindow.on("show", () => {
 		windowLog.info("show");
+		suspension.onShown();
+		// ⌘Tab、从最小化还原等由系统直接显示窗口，不经过 showMainWindow。
+		if (!resumeSuspendedRenderer(win, false)) {
+			resumeCrashedRendererIfPending(win);
+		}
 		setAppMonitorWindowVisible(true);
 	});
 	mainWindow.on("hide", () => {
 		windowLog.info("hide");
+		suspension.onHidden();
 		setAppMonitorWindowVisible(false);
 	});
 	mainWindow.on("close", () => {
@@ -124,7 +223,48 @@ export function createWindow(): BrowserWindow {
 	});
 	mainWindow.on("closed", () => {
 		windowLog.info("closed");
+		suspension.dispose();
+		rendererSuspensions.delete(win);
+		pendingCrashReloads.delete(win);
 		setAppMonitorWindowVisible(false);
+	});
+	mainWindow.webContents.on("render-process-gone", (_event, details) => {
+		resetRendererSuspensionBlocked();
+		resetRendererIpcReady();
+		if (intentionalSuspendInFlight || suspension.isSuspended() || details?.reason === "clean-exit") {
+			return;
+		}
+		if (win.isDestroyed() || win.webContents.isDestroyed()) return;
+		if (!win.isVisible()) {
+			pendingCrashReloads.add(win);
+			windowLog.warn("renderer crashed while hidden; deferring reload until shown", {
+				reason: details?.reason,
+				exitCode: details?.exitCode,
+			});
+			return;
+		}
+		const now = Date.now();
+		crashReloadTimestamps = crashReloadTimestamps.filter((ts) => now - ts <= RENDERER_CRASH_WINDOW_MS);
+		if (crashReloadTimestamps.length >= RENDERER_CRASH_MAX_RELOADS) {
+			windowLog.error("renderer crash reload limit reached; skipping auto reload", {
+				reason: details?.reason,
+				exitCode: details?.exitCode,
+				attemptsInWindow: crashReloadTimestamps.length,
+			});
+			return;
+		}
+		crashReloadTimestamps.push(now);
+		windowLog.warn("renderer crashed unexpectedly; reloading main window", {
+			reason: details?.reason,
+			exitCode: details?.exitCode,
+			attempt: crashReloadTimestamps.length,
+		});
+		void loadMainWindow(win);
+	});
+	mainWindow.webContents.on("did-start-navigation", (_event, _url, _isInPlace, isMainFrame) => {
+		if (!isMainFrame) return;
+		resetRendererSuspensionBlocked();
+		resetRendererIpcReady();
 	});
 	mainWindow.webContents.on("did-finish-load", () => {
 		windowLog.info("did-finish-load", mainWindow?.webContents.getURL());
@@ -140,13 +280,20 @@ export function createWindow(): BrowserWindow {
 	mainWindow.webContents.on("preload-error", (_event, preloadPathForError, error) => {
 		windowLog.error("preload-error", { preloadPath: preloadPathForError, error });
 	});
-	mainWindow.webContents.on("console-message", (_event, level, message, line, sourceId) => {
+	mainWindow.webContents.on("console-message", (event) => {
+		const { level, message, lineNumber, sourceId } = event;
 		// Chromium defers remaining ResizeObserver callbacks to the next frame while a split pane is
 		// continuously resized. It reports that normal delivery behavior as an internal console error.
-		if (isChromiumResizeObserverDiagnostic(message, line, sourceId)) return;
-		const levelLabel: RendererConsoleLevel = (["log", "info", "warn", "error"] as const)[level] ?? "log";
+		if (isChromiumResizeObserverDiagnostic(message, lineNumber)) return;
+		const levelMap: Record<typeof level, RendererConsoleLevel> = {
+			debug: "log",
+			info: "info",
+			warning: "warn",
+			error: "error",
+		};
+		const levelLabel: RendererConsoleLevel = levelMap[level] ?? "log";
 		if (!shouldPersistRendererConsoleMessage(levelLabel, message)) return;
-		rendererLog[levelLabel](`[${sourceId}:${line}] ${message}`);
+		rendererLog[levelLabel](`[${sourceId}:${lineNumber}] ${message}`);
 	});
 	mainWindow.webContents.on("unresponsive", () => {
 		windowLog.error("unresponsive");
@@ -214,6 +361,47 @@ export function revealMainWindow(win: BrowserWindow): void {
 	}
 }
 
+/**
+ * mac 窗口背景是透明毛玻璃，加载期间会露出一块空玻璃，所以首帧画好前保持全透明。
+ * 不能改成先不显示：隐藏窗口不出帧，首帧永远等不到。
+ */
+function concealUntilBootPainted(win: BrowserWindow): void {
+	win.setOpacity(0);
+	void rendererBootPaintGate.wait(RESUME_PAINT_TIMEOUT_MS).then(() => {
+		if (!win.isDestroyed()) win.setOpacity(1);
+	});
+}
+
+function resumeCrashedRendererIfPending(win: BrowserWindow): boolean {
+	if (!pendingCrashReloads.delete(win)) return false;
+	if (win.isDestroyed() || win.webContents.isDestroyed()) return false;
+	getAppLogger("window").info("reloading renderer that crashed while hidden");
+	void loadMainWindow(win);
+	return true;
+}
+
+function resumeSuspendedRenderer(win: BrowserWindow, keepHidden: boolean): boolean {
+	const suspension = rendererSuspensions.get(win);
+	if (!suspension?.takeSuspension()) return false;
+	resetRendererSuspensionBlocked();
+	getAppLogger("window").info(
+		keepHidden ? "waking suspended renderer for background work" : "resuming suspended renderer",
+	);
+	if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+		rendererBootPaintGate.reset();
+		if (!keepHidden && isMac) concealUntilBootPainted(win);
+		void loadMainWindow(win);
+	}
+	if (keepHidden) suspension.onHidden();
+	return true;
+}
+
+/** 后台工作开始时唤醒仍隐藏的已回收 renderer，恢复插件工具与主进程事件的接收能力。 */
+export function wakeSuspendedMainWindowRenderer(): boolean {
+	if (!mainWindow || mainWindow.isDestroyed()) return false;
+	return resumeSuspendedRenderer(mainWindow, true);
+}
+
 export function showMainWindow(): BrowserWindow {
 	if (!mainWindow || mainWindow.isDestroyed()) {
 		const win = createWindow();
@@ -224,6 +412,10 @@ export function showMainWindow(): BrowserWindow {
 		});
 		void loadMainWindow(win);
 		return win;
+	}
+
+	if (!resumeSuspendedRenderer(mainWindow, false)) {
+		resumeCrashedRendererIfPending(mainWindow);
 	}
 
 	// macOS 上仅靠 BrowserWindow.focus() 无法将后台应用带到前台，

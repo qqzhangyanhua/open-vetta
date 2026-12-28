@@ -10,8 +10,8 @@
 
 ## 出图链路
 
-一律走宿主 `ctx.media` 协议，默认选择 desktop 内置的 `desktop-app:vetta` 图片 Provider；用户可在「设置 → Agent 配置 → 图片」分别为文生图和图生图指定 Provider，或恢复为自动选择。
-插件不感知模型、不持有任何 key，也不能指定网关路径；内置 Provider 在主进程固定调用
+一律走宿主 `ctx.media` 协议，默认选择 desktop 内置的 `desktop-app:vetta` 图片 Provider；用户可在「设置 → Agent 配置 → 图片」分别为文生图和图生图选择「自动选择」（跟随可用服务）、指定某个 Provider/模型，或「由 Agent 选择」：由对话模型在每次调用 `generate_image` / `edit_image` 时通过 `model` 参数从宿主注入的可用模型清单里自选本次使用的模型（可沿用上一次的模型，也可按请求换成更合适的模型），未传时走自动选择，传了无效的选择则不出图、返回可重试错误让模型重选（避免悄悄改用并消耗另一个服务的额度），工具结果会回传实际使用的 Provider/模型。
+插件只从宿主给出的清单里选 Provider/模型，不持有任何 key，也不能指定网关路径；内置 Provider 在主进程固定调用
 `POST /api/v1/images/{generate,edit}`。模型选择、provider 形态适配（含改图协议差异）、
 尺寸白名单与按次计费都在服务端，管理员在 admin 配置；能不能出图由用户的订阅档位决定
 （ADR-0056）。
@@ -22,7 +22,7 @@
 一份就是长期双维护。存量用户填过的 key 留在 CredentialVault 里不再被读取。
 
 **自定义 OpenAI 兼容服务（ADR-0151）**：用户可在「设置 → Agent 配置 → 图片」里添加自己的
-服务（名称、Base URL、API Key、模型名，并标注支持文生图 / 图生图），由**宿主**而不是插件提供：
+服务（名称、Base URL、API Key，以及一个或多个模型，每个模型各自标注支持文生图 / 图生图），由**宿主**而不是插件提供：
 主进程把每条配置注册成 `custom-openai:<id>` Provider，只说 OpenAI 兼容协议的
 `POST {baseUrl}/images/generations` 与 `POST {baseUrl}/images/edits` 两个端点，其它协议一律不支持。
 API Key 加密存放在 CredentialVault（`image-providers` 命名空间），渲染进程只能写入、读不到；

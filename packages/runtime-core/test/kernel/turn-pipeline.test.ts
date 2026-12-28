@@ -18,10 +18,12 @@ import {
 	type IdGenerator,
 	KERNEL_ERROR_CODES,
 	type KernelEvent,
+	type ModelCallSideRequestFactory,
 	type PreparedContext,
 	type RuntimeSessionContextBuffer,
 	type RuntimeSnapshot,
 	type RuntimeTurnModelBindingProvider,
+	resumeAgentSession,
 	StaticRuntimeSnapshotProvider,
 	type StoredConversation,
 	type StoredSessionEvent,
@@ -696,6 +698,45 @@ describe("greenfield runtime kernel", () => {
 		]);
 	});
 
+	it("hands the engine's side request factory to the context strategy", async () => {
+		const prepareSideRequest: ModelCallSideRequestFactory = async () => {
+			throw new Error("not sent in this test");
+		};
+		const received: (ModelCallSideRequestFactory | undefined)[] = [];
+		const contextStrategy: ContextStrategy = {
+			async prepare(input) {
+				if (input.reason === "model_call") received.push(input.prepareSideRequest);
+				return { messages: input.messages, estimatedTokens: input.messages.length };
+			},
+		};
+		const engine: TurnEnginePort = {
+			async *execute(request) {
+				await request.checkpoint?.(
+					{
+						reason: "model_call",
+						messages: [userMessage("current input")],
+						modelCallIndex: 0,
+						recoveryAttempt: 0,
+						prepareSideRequest,
+					},
+					request.signal,
+				);
+				yield { type: "message", message: assistantMessage("done") };
+				yield { type: "completed", stopReason: "stop" };
+			},
+		};
+		const harness = await createHarness({
+			contextStrategy,
+			runtimeSnapshot: snapshot(contextStrategy),
+			turnEngine: engine,
+			modelBindingProvider: { bind: () => ({ model: TEST_MODEL }) },
+		});
+
+		await harness.session.send({ message: userMessage("current input") });
+
+		expect(received).toEqual([prepareSideRequest]);
+	});
+
 	it("uses the admitted document only for the first model call and the latest document afterwards", async () => {
 		const admissionDocument = createEmptyConversationDocument({ sessionId: "session-1", createdAt: 1 });
 		const firstCheckpointDocument = { ...admissionDocument, journalVersion: 1 };
@@ -897,6 +938,48 @@ describe("greenfield runtime kernel", () => {
 		await next.catch(() => undefined);
 	});
 
+	it("publishes the stored terminal fact when another process already ended the running turn", async () => {
+		let markStarted: (() => void) | undefined;
+		const started = new Promise<void>((resolve) => {
+			markStarted = resolve;
+		});
+		let releaseModel: (() => void) | undefined;
+		const modelReturned = new Promise<void>((resolve) => {
+			releaseModel = resolve;
+		});
+		const engine: TurnEnginePort = {
+			async *execute() {
+				markStarted?.();
+				await modelReturned;
+				yield { type: "message", message: assistantMessage("late reply") };
+				yield { type: "completed", stopReason: "stop" };
+			},
+		};
+		const harness = await createHarness({ turnEngine: engine });
+		const turn = harness.session.send({ message: userMessage("long task") });
+		await started;
+
+		// A second app instance sharing the same conversation store resumes the session and
+		// recovers the still-running turn as interrupted.
+		const otherProcess = new TurnPipeline({
+			repository: harness.repository,
+			snapshotProvider: new StaticRuntimeSnapshotProvider(snapshot(new RecordingContextStrategy())),
+			turnEngine: engine,
+			eventSink: new CollectingEventSink(),
+			clock: new TestClock(),
+			idGenerator: new TestIdGenerator(),
+		});
+		await resumeAgentSession({ id: "session-1", pipeline: otherProcess });
+		releaseModel?.();
+
+		await expect(turn).resolves.toMatchObject({ status: "failed" });
+		expect(harness.session.state).toBe("idle");
+		const stored = (await harness.repository.load("session-1")).events.at(-1);
+		expect(stored).toMatchObject({ type: "turn.failed", turnId: "turn-1" });
+		const liveEvents = (harness.eventSink as CollectingEventSink).events;
+		expect(liveEvents.filter((event) => event.type === "turn.failed")).toEqual([stored]);
+	});
+
 	it("enters recovery_required when a terminal turn event cannot be persisted", async () => {
 		let markStarted: (() => void) | undefined;
 		const started = new Promise<void>((resolve) => {
@@ -974,6 +1057,30 @@ describe("greenfield runtime kernel", () => {
 
 		await harness.session.send({ message: userMessage("second") });
 		expect(contextStrategy.inputs[1].map((message) => message.content)).toContain("remember this");
+	});
+
+	it("opens the next turn with context appended while no turn ran, ahead of its input", async () => {
+		const runtimeContext = new BufferedRuntimeSessionContext();
+		const contextStrategy = new RecordingContextStrategy();
+		const harness = await createHarness({ contextStrategy, runtimeContext });
+		await harness.session.send({ message: userMessage("first") });
+
+		runtimeContext.append([
+			{ type: "task-notification", content: "the build finished", modelVisible: true, display: true },
+		]);
+		await harness.session.send({ message: userMessage("second") });
+
+		const firstCall = contextStrategy.inputs[1].map((message) => message.content);
+		expect(firstCall.indexOf("the build finished")).toBeGreaterThan(-1);
+		expect(firstCall.indexOf("the build finished")).toBeLessThan(firstCall.indexOf("second"));
+		const conversation = await harness.repository.load("session-1");
+		expect(conversation.events.slice(-5).map(({ type }) => type)).toEqual([
+			"turn.started",
+			"context.appended",
+			"message.appended",
+			"message.appended",
+			"turn.completed",
+		]);
 	});
 
 	it("starts a normal turn when streaming behavior is supplied while idle", async () => {

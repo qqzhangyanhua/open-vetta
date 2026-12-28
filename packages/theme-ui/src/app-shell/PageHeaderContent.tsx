@@ -3,11 +3,13 @@ import type { JSX, ReactNode } from "react";
 import { useThemeComponent } from "@vetta-org/theme-sdk";
 import type { PageHeaderContentProps as SdkPageHeaderContentProps } from "@vetta-org/theme-sdk/app-shell";
 import { ButtonGroup, ButtonGroupItem } from "@vetta-org/ui/button-group";
+import { Tooltip } from "@vetta-org/ui/tooltip";
 import { cn } from "@vetta-org/ui/utils";
 import { PageHeaderSidebarTrigger } from "./PageHeaderSidebarTrigger";
 import { PageHeaderTitle } from "./PageHeaderTitle";
 import { PageHeaderWindowActions } from "./PageHeaderWindowActions";
 import { HeaderCrowdingProvider, useHeaderCrowding } from "./header-crowding";
+import { PageHeaderTrailingProvider } from "./page-header-trailing";
 
 export interface PageHeaderContentProps extends SdkPageHeaderContentProps {
 	/** Host-provided window chrome (connected WindowControls). */
@@ -44,7 +46,7 @@ export function PageHeaderContent({
 							// 左簇被宿主压成 gap-1，按钮组与标题之间再让出 8px。
 							className="mr-2 shrink-0"
 						>
-							<ButtonGroup>
+							<ButtonGroup blur={false} data-chrome-group="true">
 								<ButtonGroupItem
 									title={model.sidebarTriggerTitle}
 									aria-label={model.sidebarTriggerTitle}
@@ -77,7 +79,31 @@ export function PageHeaderContent({
 					: null}
 				</AnimatePresence>
 				{model.leftSlot}
-				{!model.titleHidden && <ThemePageHeaderTitle title={model.title} className={classNames?.title} />}
+				{!model.titleHidden && (
+					<ThemePageHeaderTitle
+						title={model.title}
+						// 左侧有返回/搜索按钮时，标题与按钮组之间留出一点呼吸，别贴着。
+						className={cn(model.leftSlot ? "ms-1.5" : undefined, classNames?.title)}
+					/>
+				)}
+				{!model.titleHidden && model.titleInfo && (
+					<Tooltip content={model.titleInfo}>
+						<button
+							type="button"
+							aria-label={typeof model.titleInfo === "string" ? model.titleInfo : undefined}
+							className="group no-drag flex size-4 shrink-0 items-center justify-center rounded-full text-muted-foreground/40 outline-none transition-colors hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+						>
+							<span
+								aria-hidden="true"
+								className="icon-[solar--info-circle-linear] size-3.5 group-hover:hidden"
+							/>
+							<span
+								aria-hidden="true"
+								className="icon-[solar--info-circle-bold] hidden size-3.5 group-hover:block"
+							/>
+						</button>
+					</Tooltip>
+				)}
 				{typeof model.titleBadge === "string" ? (
 					<span
 						className="max-w-[min(40vw,22rem)] truncate text-[11px] font-normal text-muted-foreground/55"
@@ -90,9 +116,13 @@ export function PageHeaderContent({
 				)}
 			</div>
 			<div ref={crowding.rightRef} className="flex shrink-0">
-				<ThemePageHeaderWindowActions className={classNames?.actions} trailing={windowControls}>
-					<HeaderCrowdingProvider crowded={crowding.crowded}>{model.rightSlot}</HeaderCrowdingProvider>
-				</ThemePageHeaderWindowActions>
+				<PageHeaderTrailingProvider trailing={windowControls}>
+					{(trailing) => (
+						<ThemePageHeaderWindowActions className={classNames?.actions} trailing={trailing}>
+							<HeaderCrowdingProvider crowded={crowding.crowded}>{model.rightSlot}</HeaderCrowdingProvider>
+						</ThemePageHeaderWindowActions>
+					)}
+				</PageHeaderTrailingProvider>
 			</div>
 		</>
 	);

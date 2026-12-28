@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.vetta.android.domain.pluginviews.PluginViewSource
 import org.vetta.android.domain.remote.RemoteFileInfo
 import org.vetta.android.domain.remote.RemoteQuestionAnswer
 import org.vetta.android.domain.remote.RemoteSessionState
@@ -14,13 +15,14 @@ import org.vetta.android.domain.work.DesktopMirror
 import org.vetta.android.domain.work.MirrorPreferences
 import org.vetta.android.domain.work.MirrorState
 import org.vetta.android.domain.work.ModelChoice
+import org.vetta.android.domain.work.ProjectScope
 import org.vetta.android.domain.work.PromptDraft
 import org.vetta.android.domain.work.SessionFilter
 
 /** New Session's choices, kept to put back if starting the session fails. */
 data class NewSessionStart(
     val draft: PromptDraft,
-    val projectCwd: String?,
+    val target: ProjectScope.Target,
     val modelChoice: ModelChoice,
 )
 
@@ -50,6 +52,9 @@ interface WorkActions {
 
     /** The session's files on the desktop (ADR-0139); null where they cannot be read. */
     fun files(sessionId: String): FileSource? = null
+
+    /** What the session's plugin view cards need (ADR-0173); null where the phone keeps no plugin files. */
+    fun pluginViewSource(sessionId: String): PluginViewSource? = null
 
     /** Answers the question the desktop is waiting on, or cancels it. */
     fun respond(sessionId: String, requestId: String, answers: List<RemoteQuestionAnswer>, cancelled: Boolean = false)
@@ -126,7 +131,7 @@ class WorkViewModel(private val mirror: DesktopMirror) : ViewModel(), WorkAction
         val id =
             mirror.startSession(
                 text = start.draft.promptText,
-                projectCwd = start.projectCwd,
+                place = start.target,
                 modelKey = start.modelChoice.modelKey,
                 thinkingLevel = start.modelChoice.thinkingLevel,
                 attachments = start.draft.attachments,
@@ -221,6 +226,8 @@ class WorkViewModel(private val mirror: DesktopMirror) : ViewModel(), WorkAction
 
             override suspend fun read(info: RemoteFileInfo) = mirror.readFile(target, info)
         }
+
+    override fun pluginViewSource(sessionId: String): PluginViewSource? = mirror.pluginViewSource(sessionId)
 
     override fun loadSkills(cwd: String?) {
         viewModelScope.launch { mirror.loadSkills(cwd) }

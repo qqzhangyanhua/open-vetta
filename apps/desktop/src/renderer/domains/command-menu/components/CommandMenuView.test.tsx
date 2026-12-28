@@ -204,6 +204,8 @@ describe("CommandMenuView", () => {
 		expect(onClose).not.toHaveBeenCalled();
 
 		const backdrop = screen.getByRole("dialog").parentElement as HTMLElement;
+		// 有 no-drag 才能接管窗口顶部拖拽区的点击，否则那块空白点了不会关。
+		expect(backdrop.className).toContain("no-drag");
 		await userEvent.click(backdrop);
 		expect(onClose).toHaveBeenCalledTimes(1);
 	});
@@ -326,6 +328,24 @@ describe("CommandMenuView", () => {
 			expect(scrolled[0]?.row).toContain("alpha");
 		} finally {
 			HTMLElement.prototype.scrollIntoView = original;
+		}
+	});
+
+	it("renders splash-panel as a sibling of splash-overlay and avoids backdrop-blur on floating action groups", () => {
+		const groups = [group({ items: [item({ id: "a", title: "alpha" })] })];
+		render(<CommandMenuView {...props({ groups, selectedId: "a", onNewSession: vi.fn() })} />);
+
+		const overlay = document.querySelector<HTMLElement>('[data-slot="splash-overlay"]');
+		const panel = document.querySelector<HTMLElement>('[data-slot="splash-panel"]');
+		expect(overlay).not.toBeNull();
+		expect(panel).not.toBeNull();
+		expect(overlay?.contains(panel)).toBe(false);
+		expect(overlay?.parentElement).toBe(panel?.parentElement);
+
+		const floatingGroups = document.querySelectorAll<HTMLElement>("[data-splash-floating]");
+		expect(floatingGroups.length).toBeGreaterThan(0);
+		for (const floating of floatingGroups) {
+			expect(floating.className).not.toContain("backdrop-blur");
 		}
 	});
 });

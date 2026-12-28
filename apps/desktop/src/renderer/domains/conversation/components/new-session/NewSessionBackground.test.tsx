@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * 新会话页底衬按「设置 - 外观 - 纹理」的选择决定画哪一档：
- * 选「网格」（含未选过、存了脏值）时画网格那档，选「流光」「涟漪」「涂鸦」时各画各的，
+ * 选「涂鸦」（含未选过、存了脏值）时画涂鸦那档，选「网格」「流光」「涟漪」时各画各的，
  * 选「无」时整块背景什么都不画。
  */
 import { render, screen } from "@testing-library/react";
@@ -34,7 +34,7 @@ async function renderBackground(stored: string | null) {
 	else window.localStorage.setItem(STORAGE_KEY, stored);
 	vi.resetModules();
 	const { NewSessionBackground } = await import("./NewSessionBackground");
-	return render(<NewSessionBackground />);
+	return render(<NewSessionBackground layer="column" />);
 }
 
 beforeEach(() => {
@@ -46,10 +46,10 @@ afterEach(() => {
 });
 
 describe("NewSessionBackground", () => {
-	it("未选过时画默认的网格", async () => {
+	it("未选过时画默认的涂鸦", async () => {
 		await renderBackground(null);
 
-		expect(screen.getByTestId("grid")).toBeTruthy();
+		expect(screen.getByTestId("doodle")).toBeTruthy();
 	});
 
 	it("选「无」时整块背景一个节点都不留", async () => {
@@ -86,10 +86,10 @@ describe("NewSessionBackground", () => {
 		expect(screen.queryByTestId("grid")).toBeNull();
 	});
 
-	it("存了未知纹理时回落到默认的网格", async () => {
+	it("存了未知纹理时回落到默认的涂鸦", async () => {
 		await renderBackground("not-a-texture");
 
-		expect(screen.getByTestId("grid")).toBeTruthy();
+		expect(screen.getByTestId("doodle")).toBeTruthy();
 	});
 
 	it("在设置页改选「无」：底衬当场清空，重开应用后仍是「无」", async () => {
@@ -110,14 +110,57 @@ describe("NewSessionBackground", () => {
 		render(
 			<>
 				<TexturePicker />
-				<NewSessionBackground />
+				<NewSessionBackground layer="column" />
 			</>,
 		);
-		expect(screen.getByTestId("grid")).toBeTruthy();
+		expect(screen.getByTestId("doodle")).toBeTruthy();
 
 		await userEvent.click(screen.getByRole("button", { name: "无" }));
 
-		expect(screen.queryByTestId("grid")).toBeNull();
+		expect(screen.queryByTestId("doodle")).toBeNull();
 		expect(window.localStorage.getItem(STORAGE_KEY)).toBe("none");
+	});
+
+	it.each([
+		["cover", "page"],
+		["tile", "column"],
+	] as const)("插件背景 %s 只画在 %s 层", async (fit, expected) => {
+		window.localStorage.setItem(STORAGE_KEY, "winter/eve");
+		vi.resetModules();
+		const [{ NewSessionBackground }, { pluginDecorAtom }, { createStore, Provider }] = await Promise.all([
+			import("./NewSessionBackground"),
+			import("@shared/store/atoms"),
+			import("jotai"),
+		]);
+		const store = createStore();
+		store.set(pluginDecorAtom, {
+			backgrounds: [
+				{
+					id: "winter/eve",
+					label: "平安夜",
+					pluginName: "冬季",
+					surfaces: ["new-session"],
+					fit,
+					opacity: 1,
+					image: { light: "light.png", dark: "dark.png" },
+				},
+			],
+			ornaments: [],
+		});
+		render(
+			<Provider store={store}>
+				<div data-testid="page">
+					<NewSessionBackground layer="page" />
+				</div>
+				<div data-testid="column">
+					<NewSessionBackground layer="column" />
+				</div>
+			</Provider>,
+		);
+
+		for (const layer of ["page", "column"]) {
+			const drawn = screen.getByTestId(layer).querySelector("[data-plugin-background]");
+			expect(drawn !== null).toBe(layer === expected);
+		}
 	});
 });

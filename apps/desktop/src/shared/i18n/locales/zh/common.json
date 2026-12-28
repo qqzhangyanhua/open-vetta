@@ -298,6 +298,33 @@
 				}
 			}
 		},
+		"swarmSkills": {
+			"loading": "正在读取技能文件…",
+			"previewFailed": "无法预览这次写入：{{message}}",
+			"notFound": "找不到蜂巢技能 /{{name}}。",
+			"netChange": "净变化 {{net}} 行",
+			"ops": {
+				"create": {
+					"title": "新建蜂巢技能",
+					"summary": "确认后会把下面这份 SKILL.md 写入你的技能目录。蜂巢技能只能由你用 / 调用。",
+					"confirm": "确认新建",
+					"badge": "蜂巢技能"
+				},
+				"update": {
+					"title": "修改蜂巢技能",
+					"summary": "确认后按下面的差异改写这份技能。",
+					"confirm": "确认修改",
+					"badge": "蜂巢技能"
+				},
+				"delete": {
+					"title": "删除蜂巢技能",
+					"summary": "确认后这份蜂巢技能会从技能目录移除。",
+					"confirm": "确认删除",
+					"badge": "删除",
+					"warning": "删除后技能文件会被移除，无法撤销。"
+				}
+			}
+		},
 		"projects": {
 			"ops": {
 				"create": {
@@ -537,6 +564,63 @@
 					"badge": "重载",
 					"impact": "插件将重新加载。"
 				}
+			},
+			"stage": {
+				"eyebrows": {
+					"install": "插件安装请求",
+					"manage": "插件管理请求"
+				},
+				"tags": {
+					"reload": "重载",
+					"uninstall": "卸载",
+					"enable": "开启",
+					"disable": "关闭",
+					"devWatch": "热更新",
+					"devWatchStop": "关闭热更新"
+				},
+				"summaries": {
+					"reload": "重新加载插件，让它读入最新的文件。",
+					"uninstall": "插件会从 Vetta 移除，它提供的界面和能力随之消失。",
+					"devWatch": "插件改从工程目录加载，源码改动后自动生效；关闭热更新后恢复从安装目录加载。",
+					"devWatchStop": "停止监听工程目录，插件恢复从安装目录加载。"
+				},
+				"confirms": {
+					"devWatch": "开启热更新",
+					"devWatchStop": "关闭热更新"
+				},
+				"states": {
+					"enabled": "已开启",
+					"disabled": "已关闭"
+				},
+				"sources": {
+					"url": "网络地址",
+					"archive": "本地插件包",
+					"npm": "npm",
+					"system": "内置"
+				},
+				"titles": {
+					"url": "从网络地址安装插件",
+					"archive": "安装本地插件包",
+					"npm": "从 npm 安装插件",
+					"reload": "重载插件",
+					"uninstall": "卸载插件",
+					"devWatch": "开启插件热更新",
+					"devWatchStop": "关闭插件热更新"
+				},
+				"facts": {
+					"protocol": "协议",
+					"state": "当前状态",
+					"source": "来源",
+					"author": "作者",
+					"projectDir": "工程目录",
+					"requested": "请求版本",
+					"afterInstall": "安装后",
+					"permissions": "授予权限",
+					"digest": "SHA-256"
+				},
+				"enable": "立即启用",
+				"keepDisabled": "保持停用",
+				"edit": "修改"
 			}
 		},
 		"im": {
@@ -652,7 +736,10 @@
 				"dependencies": "项目依赖",
 				"npx-package": "npx 临时安装的工具",
 				"python-venv": "Python 虚拟环境",
-				"build-output": "构建产物"
+				"build-output": "构建产物",
+				"turn-snapshot": "本轮审阅快照",
+				"worktree": "Worktree",
+				"worktree-leftover": "残留的 worktree 目录"
 			},
 			"restore": {
 				"command": "恢复方式：{{command}}",
@@ -962,6 +1049,7 @@
 		},
 		"placeholder": "选择模型",
 		"searchPlaceholder": "搜索模型或供应商",
+		"openSettings": "打开模型设置",
 		"refresh": "刷新模型列表",
 		"refreshFailed": "刷新模型列表失败",
 		"clearSearch": "清除搜索",
@@ -999,6 +1087,15 @@
 			"computerUseTitle": "penguin Computer Use",
 			"computerUseDesc": "独立辅助程序负责前台窗口捕获，需单独完成辅助功能与屏幕录制授权",
 			"optionalHint": "权限均为可选，可随时在「设置 › 权限」中调整"
+		},
+		"executionMode": {
+			"title": "工具访问范围",
+			"subtitle": "新会话默认在沙盒中运行命令，越出项目的操作会先问你",
+			"sandbox": "沙盒受限（推荐）",
+			"sandboxDesc": "只能读写当前项目，敏感目录不可访问",
+			"fullAccess": "完全访问",
+			"fullAccessDesc": "命令可访问这台电脑上的所有文件，请只对可信任务使用",
+			"unavailable": "此电脑暂不支持沙盒：{{reason}}"
 		},
 		"languageAppearance": {
 			"title": "语言与外观",
@@ -1125,6 +1222,7 @@
 		"contentsLogs": "最近的应用日志文件",
 		"contentsRecentLogs": "本次运行期间内存里的最近日志",
 		"contentsSystem": "系统信息：Vetta 版本、操作系统、处理器架构和界面语言",
+		"contentsSystemWindows": "系统信息：Vetta 版本、操作系统、处理器架构和界面语言；以及沙盒组件的安装日志（不含命令记录）",
 		"privacyNote": "注意：诊断包里可能有项目路径、文件名和报错内容，请酌情发送。",
 		"stepsTitle": "怎么反馈",
 		"stepExport": "点下面的按钮，选好位置保存诊断包",
@@ -1140,5 +1238,21 @@
 		"openIssue": "去 GitHub 反馈问题",
 		"close": "关闭",
 		"saveDialogTitle": "保存诊断包"
+	},
+	"githubStar": {
+		"label": "给 Vetta 点 Star",
+		"title": "去 GitHub 给 Vetta 点个 Star"
+	},
+	"launchTips": {
+		"ariaLabel": "新版本启动提示",
+		"skip": "跳过",
+		"next": "下一步",
+		"back": "上一步",
+		"done": "完成",
+		"skipConfirmTitle": "确定跳过这次介绍吗？",
+		"skipConfirmMessage": "这次更新有几项值得先了解的变化。跳过后仍可在「设置 → 关于 Vetta」里重播。",
+		"skipConfirmAction": "仍然跳过",
+		"skipConfirmCancel": "继续查看",
+		"description": "这一版带来了几项新变化，可以一步步看完，也可以跳过。"
 	}
 }

@@ -1,4 +1,10 @@
 export type {
+	AboutSettingsLaunchTips,
+	AboutSettingsLink,
+	AboutSettingsViewProps,
+} from "./AboutSettingsView";
+export { AboutSettingsView } from "./AboutSettingsView";
+export type {
 	AppshotPermissionStatusView,
 	AppshotSettingsViewLabels,
 	AppshotSettingsViewProps,
@@ -23,6 +29,12 @@ export type {
 } from "./BuiltinMcpSectionView";
 export { BuiltinMcpSectionView } from "./BuiltinMcpSectionView";
 export type {
+	CodemodeSettingRowViewProps,
+	CodemodeSettingsSectionOption,
+	CodemodeSettingsSectionViewProps,
+} from "./CodemodeSettingsSectionView";
+export { CodemodeSettingRowView, CodemodeSettingsSectionView } from "./CodemodeSettingsSectionView";
+export type {
 	EnvironmentGitInstallGuideView,
 	EnvironmentGitRowViewProps,
 	EnvironmentGitStatusView,
@@ -36,6 +48,12 @@ export type {
 	EnvironmentSettingsViewProps,
 } from "./EnvironmentSettingsView";
 export { EnvironmentSettingsView } from "./EnvironmentSettingsView";
+export type {
+	EnvironmentShellCandidateView,
+	EnvironmentShellLabels,
+	EnvironmentShellRowViewProps,
+} from "./EnvironmentShellRowView";
+export { EnvironmentShellRowView } from "./EnvironmentShellRowView";
 export type { GeneralSettingsViewLabels, GeneralSettingsViewProps } from "./GeneralSettingsView";
 export { GeneralSettingsView } from "./GeneralSettingsView";
 export type {
@@ -82,6 +100,7 @@ export type { McpJsonEditorViewProps } from "./McpJsonEditorView";
 export { McpJsonEditorView } from "./McpJsonEditorView";
 export type {
 	FetchedModelRowView,
+	FetchedModelTestAction,
 	FetchedModelTestView,
 	ModelsFetchedModelsDrawerViewLabels,
 	ModelsFetchedModelsDrawerViewProps,
@@ -106,6 +125,12 @@ export type {
 	NotificationSettingsViewProps,
 } from "./NotificationSettingsView";
 export { NotificationSettingsView } from "./NotificationSettingsView";
+export type {
+	NotificationSoundOptionView,
+	NotificationSoundPlaybackView,
+	NotificationSoundStageProps,
+} from "./NotificationSoundStage";
+export { NotificationSoundStage } from "./NotificationSoundStage";
 export type {
 	PermissionItemView,
 	PermissionStatusView,
@@ -166,7 +191,13 @@ export type {
 } from "./RemoteMcpSectionView";
 export { RemoteMcpSectionView } from "./RemoteMcpSectionView";
 export type { SettingSectionMeta } from "./SettingChrome";
-export { SettingHeading, SettingRow, SettingSection } from "./SettingChrome";
+export {
+	SettingDescriptionHint,
+	SettingHeading,
+	SettingRow,
+	SettingSection,
+	settingRowDividerClass,
+} from "./SettingChrome";
 export type { SettingsAiAssistButtonViewProps } from "./SettingsAiAssistButtonView";
 export { SettingsAiAssistButtonView } from "./SettingsAiAssistButtonView";
 export type {
@@ -205,7 +236,9 @@ export type {
 export { SpacesSettingsView } from "./SpacesSettingsView";
 export type { StorageEntryView, StorageOwnerView } from "./StorageExplorer";
 export type {
+	StorageAutoCleanupView,
 	StorageCleanActionView,
+	StorageSettingSelectView,
 	StorageSettingsViewLabels,
 	StorageSettingsViewProps,
 	StorageShareKindView,
@@ -213,6 +246,7 @@ export type {
 	StorageTabView,
 } from "./StorageSettingsView";
 export { StorageSettingsView } from "./StorageSettingsView";
+export { settingsChildIconBackground } from "./settings-child-icon";
 export type {
 	WebhookEndpointListViewLabels,
 	WebhookEndpointListViewProps,

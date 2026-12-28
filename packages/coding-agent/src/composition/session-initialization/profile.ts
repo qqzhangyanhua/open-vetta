@@ -28,10 +28,16 @@ export type CodingAgentSessionInitializationProfile = Pick<
 	| "knowledgeRuntime"
 	| "maxStopHookContinuations"
 	| "modelInputImageProcessor"
+	| "imageTextRecognizer"
 	| "ocrMaxConcurrent"
 	| "promptResourceSource"
 	| "promptSettingsSource"
 	| "resolveCompactionSettings"
+	| "resolveModelForCall"
+	| "resolveToolDisclosure"
+	| "resolveCodemodeLevel"
+	| "codemodeSandboxAssets"
+	| "readSessionAssistancePreference"
 	| "resolveModePrompt"
 	| "resolvePromptResource"
 	| "resolveSystemPromptOptions"
@@ -39,7 +45,9 @@ export type CodingAgentSessionInitializationProfile = Pick<
 	| "subagentTypeRegistry"
 	| "subagentPathPort"
 	| "subagentWorkspacePort"
+	| "swarmHost"
 	| "systemPromptAdvertisedToolNames"
+	| "toolDisclosure"
 	| "streamFn"
 	| "workspaceFacts"
 >;
@@ -78,10 +86,16 @@ export function createCodingAgentSessionInitializationProfile(
 		knowledgeRuntime: options.knowledgeRuntime,
 		maxStopHookContinuations: options.maxStopHookContinuations,
 		modelInputImageProcessor: options.modelInputImageProcessor,
+		imageTextRecognizer: options.imageTextRecognizer,
 		ocrMaxConcurrent: options.ocrMaxConcurrent,
 		promptResourceSource: options.promptResourceSource,
 		promptSettingsSource: options.promptSettingsSource,
 		resolveCompactionSettings: options.resolveCompactionSettings,
+		resolveModelForCall: options.resolveModelForCall,
+		resolveToolDisclosure: options.resolveToolDisclosure,
+		resolveCodemodeLevel: options.resolveCodemodeLevel,
+		codemodeSandboxAssets: options.codemodeSandboxAssets,
+		readSessionAssistancePreference: options.readSessionAssistancePreference,
 		resolveModePrompt: options.resolveModePrompt,
 		resolvePromptResource: options.resolvePromptResource,
 		resolveSystemPromptOptions: options.resolveSystemPromptOptions,
@@ -89,7 +103,9 @@ export function createCodingAgentSessionInitializationProfile(
 		subagentTypeRegistry: options.subagentTypeRegistry,
 		subagentPathPort: options.subagentPathPort,
 		subagentWorkspacePort: options.subagentWorkspacePort,
+		swarmHost: options.swarmHost,
 		systemPromptAdvertisedToolNames: options.systemPromptAdvertisedToolNames,
+		toolDisclosure: options.toolDisclosure,
 		streamFn: options.streamFn,
 		workspaceFacts: options.workspaceFacts,
 	};

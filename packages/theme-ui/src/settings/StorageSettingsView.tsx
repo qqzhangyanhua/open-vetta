@@ -3,7 +3,8 @@ import { cn } from "@vetta-org/ui/utils";
 import { type JSX, type ReactNode, useId, useState } from "react";
 import { formatFileSize } from "../knowledge/types";
 import { SegmentedControl } from "../shared/SegmentedControl";
-import { SettingHeading, type SettingSectionMeta } from "./SettingChrome";
+import { MotionSelect } from "./MotionSelect";
+import { SettingHeading, SettingRow, SettingSection, type SettingSectionMeta } from "./SettingChrome";
 import { StorageBar, type StorageBarSegment } from "./StorageBar";
 import { StorageExplorer, type StorageExplorerLabels, type StorageExplorerProps } from "./StorageExplorer";
 
@@ -56,6 +57,24 @@ export interface StorageSettingsViewLabels extends StorageExplorerLabels {
 	readonly sections: { readonly overview: string; readonly clean: string; readonly largest: string };
 }
 
+/** 存储页里的一个下拉设置项。 */
+export interface StorageSettingSelectView {
+	readonly id: string;
+	readonly title: string;
+	readonly description?: string;
+	readonly value: string;
+	readonly options: readonly { readonly value: string; readonly label: string }[];
+	readonly onChange: (value: string) => void;
+}
+
+/** 概览页末尾的一组自动清理设置（例如自动清理 worktree）；宿主不提供时不显示。 */
+export interface StorageAutoCleanupView {
+	readonly section: SettingSectionMeta;
+	readonly title: string;
+	readonly description?: string;
+	readonly settings: readonly StorageSettingSelectView[];
+}
+
 export interface StorageSettingsViewProps {
 	readonly labels: StorageSettingsViewLabels;
 	readonly tab: StorageTabView;
@@ -84,6 +103,7 @@ export interface StorageSettingsViewProps {
 	readonly onAssist: () => void;
 	/** path 相对数据目录。 */
 	readonly onReveal: (path: string) => void;
+	readonly autoCleanup?: StorageAutoCleanupView;
 }
 
 /** 你的内容每类一个色相，可以清理单独一个暖色。 */
@@ -91,6 +111,7 @@ const CONTENT_COLORS: Record<string, string> = {
 	conversations: "var(--context-segment-1)",
 	projects: "var(--context-segment-2)",
 	knowledge: "var(--context-segment-3)",
+	worktrees: "var(--context-segment-4)",
 };
 const CLEANABLE_COLOR = "var(--context-segment-5)";
 
@@ -128,8 +149,6 @@ export function StorageSettingsView(props: StorageSettingsViewProps): JSX.Elemen
 	const { labels, tab, largestSection } = props;
 	return (
 		<div className="mx-auto w-full max-w-[680px] px-8 pt-2 pb-16">
-			<h1 className="mb-1.5 text-[20px] font-bold text-foreground">{labels.title}</h1>
-			<p className="text-[13px] text-muted-foreground">{labels.description}</p>
 			<SegmentedControl
 				className="mt-5"
 				items={[
@@ -178,6 +197,7 @@ function OverviewTab(props: StorageSettingsViewProps): JSX.Element {
 		<>
 			<StorageOverview {...props} />
 			<CleanSection {...props} />
+			{props.autoCleanup ? <AutoCleanupSection view={props.autoCleanup} /> : null}
 
 			<section className="mt-10 flex items-center gap-8">
 				<div className="min-w-0 flex-1">
@@ -191,6 +211,25 @@ function OverviewTab(props: StorageSettingsViewProps): JSX.Element {
 				</Button>
 			</section>
 		</>
+	);
+}
+
+function AutoCleanupSection({ view }: { readonly view: StorageAutoCleanupView }): JSX.Element {
+	return (
+		<div className="mt-10">
+			<SettingSection section={view.section} title={view.title} description={view.description}>
+				{view.settings.map((setting, index) => (
+					<SettingRow
+						key={setting.id}
+						title={setting.title}
+						description={setting.description}
+						border={index < view.settings.length - 1}
+					>
+						<MotionSelect value={setting.value} onValueChange={setting.onChange} options={setting.options} />
+					</SettingRow>
+				))}
+			</SettingSection>
+		</div>
 	);
 }
 

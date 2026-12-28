@@ -15,12 +15,16 @@ import {
 	type AssistantMessageEvent,
 	adaptApiProvider,
 	type Context,
+	createToolArgumentValidator,
+	decodeToolProxyStream,
+	encodeToolProxy,
 	type Message,
 	type Model,
+	type ModelStreamResponse,
 	streamSimple,
 	type Tool,
-	Type,
-	validateToolArguments,
+	type ToolCall,
+	type Type,
 } from "@vetta/ai";
 import type { RuntimeFailure } from "../failure-contract.js";
 import { runtimeFailureFromAIErrorDetails } from "../failure-projection.js";
@@ -36,6 +40,7 @@ import {
 import type {
 	ContinuationMessage,
 	ModelCallFrame,
+	ModelCallSideRequestFactory,
 	QueuedSessionInput,
 	RuntimeToolDefinition,
 	RuntimeToolResult,
@@ -47,6 +52,7 @@ import type {
 import { KERNEL_ERROR_CODES, TurnExecutionError, turnProtocolError } from "./errors.js";
 import { withPromptCacheDiagnostics } from "./model-call-diagnostics.js";
 import { composeModelCallSystemPrompt, resolveModelCallFrame } from "./model-call-frame.js";
+import { createReviewedModelResponse } from "./reviewed-model-response.js";
 import { RuntimeToolExecutionError } from "./tool-execution-error.js";
 
 const DEFAULT_MAX_RECOVERY_ATTEMPTS = 100;
@@ -122,6 +128,16 @@ export class StatelessAgentCoreTurnEngine implements TurnEnginePort {
 		let currentFrame = initialFrame;
 		const inputQueue = request.inputQueue;
 		const frames = new Map<number, ModelCallFrame>();
+		const toolsByCall = new Map<number, readonly AgentRuntimeToolDefinition[]>();
+		let userInputRevision = 0;
+		const policyMessages = new WeakSet<object>();
+		const consumeQueuedInputs = async (inputs: readonly QueuedSessionInput[], signal: AbortSignal) => {
+			const consumed = await this.consumeQueuedInputs(inputs, request, identities, eventDelivery, signal);
+			userInputRevision += consumed.filter(
+				(message) => identities.get(message)?.kind !== "context" && !policyMessages.has(message),
+			).length;
+			return consumed;
+		};
 		const lifecycle = request.snapshot.contextCompositionPublisher
 			? createContextCompositionLifecycle({
 					turnId: request.turnId,
@@ -133,8 +149,9 @@ export class StatelessAgentCoreTurnEngine implements TurnEnginePort {
 				})
 			: undefined;
 		const resolveFrame = async (modelCallIndex: number, frameMessages: readonly Message[], signal: AbortSignal) => {
+			// 预先编译的首个 Frame 不知道之后才并入的用户输入，已有新输入时重新编译。
 			const frame =
-				initialFrame ??
+				(userInputRevision === 0 ? initialFrame : undefined) ??
 				(await resolveModelCallFrame(request.snapshot, {
 					sessionId: request.sessionId,
 					turnId: request.turnId,
@@ -145,11 +162,94 @@ export class StatelessAgentCoreTurnEngine implements TurnEnginePort {
 						model,
 						reasoning: this.options.streamOptions?.reasoning,
 					},
+					userInputRevision,
 				}));
 			initialFrame = undefined;
 			currentFrame = frame;
 			frames.set(modelCallIndex, frame);
 			return frame;
+		};
+
+		const composeContext = async (
+			frame: ModelCallFrame,
+			callMessages: readonly Message[],
+			tools: readonly AgentRuntimeToolDefinition[],
+			signal: AbortSignal,
+		): Promise<Context> => {
+			const runtimeMessages = toRuntimeMessages(callMessages, identities);
+			const finalizedMessages = request.snapshot.modelCallMessageFinalizer
+				? [
+						...(await request.snapshot.modelCallMessageFinalizer.finalize(
+							{
+								sessionId: request.sessionId,
+								turnId: request.turnId,
+								messages: runtimeMessages,
+								modelBinding: request.modelBinding ?? {
+									model,
+									reasoning: this.options.streamOptions?.reasoning,
+								},
+							},
+							signal,
+						)),
+					]
+				: runtimeMessages;
+			// instructionOverride 替换整段 Prompt，Frame 上算出的稳定前缀长度随即失效，必须丢弃。
+			const stableLength = request.instructionOverride ? 0 : frame.systemPromptStableLength;
+			const promptCacheSystemPromptBlocks = request.instructionOverride
+				? undefined
+				: frame.promptCacheSystemPromptBlocks;
+			const context: Context = {
+				systemPrompt: composeModelCallSystemPrompt({
+					instructions: request.instructionOverride ?? frame.instructions,
+				}),
+				...(stableLength !== undefined ? { systemPromptStableLength: stableLength } : {}),
+				...(promptCacheSystemPromptBlocks ? { promptCacheSystemPromptBlocks } : {}),
+				messages: finalizedMessages,
+				// Unlisted tools stay executable, but the provider only ever sees the advertised ones.
+				tools: tools.filter(({ name }) => frame.tools.has(name)).map(toModelTool),
+			};
+			// Everything downstream of here, diagnostics included, sees the request as the provider gets it.
+			return frame.toolProxy ? encodeToolProxy(context, frame.toolProxy) : context;
+		};
+		/** The proxy is a wire detail: whoever reads a response sees the real tool names. */
+		const decodeResponse = (frame: ModelCallFrame, response: Awaited<ReturnType<StreamFn>>) =>
+			frame.toolProxy ? decodeToolProxyStream(response, frame.toolProxy) : response;
+		const frameStreamOptions = (frame: ModelCallFrame) => ({
+			...this.options.streamOptions,
+			...(request.modelBinding ? { reasoning: request.modelBinding.reasoning } : {}),
+			sessionId: request.sessionId,
+			...(frame.promptCacheKey ? { promptCacheKey: frame.promptCacheKey } : {}),
+		});
+		const resolveApiKey = async () =>
+			request.modelBinding?.credential
+				? await request.modelBinding.credential.resolve()
+				: this.options.resolveApiKey
+					? await this.options.resolveApiKey(model)
+					: await this.options.getApiKey?.(model.provider);
+		const sideRequestFactory = (modelCallIndex: number): ModelCallSideRequestFactory | undefined => {
+			const frame = frames.get(modelCallIndex);
+			const tools = toolsByCall.get(modelCallIndex);
+			if (!frame || !tools) return undefined;
+			return async (sideMessages, signal) => {
+				const context = await composeContext(frame, sideMessages, tools, signal);
+				const streamOptions = frameStreamOptions(frame);
+				const apiKey = await resolveApiKey();
+				// Side requests skip the model-call lifecycle: they are not part of the visible Turn.
+				const stream = this.options.streamFn ?? streamSimple;
+				return {
+					context,
+					stream: async ({ maxTokens, signal: streamSignal }) =>
+						decodeResponse(
+							frame,
+							await stream(model, context, {
+								...streamOptions,
+								...(maxTokens === undefined ? {} : { maxTokens }),
+								apiKey: apiKey || this.options.streamOptions?.apiKey,
+								signal: streamSignal,
+							}),
+						),
+				};
+			};
 		};
 
 		return {
@@ -159,56 +259,22 @@ export class StatelessAgentCoreTurnEngine implements TurnEnginePort {
 			observer: () => eventDelivery.recordEmission(),
 			resolveTools: async ({ modelCallIndex, messages: frameMessages, signal }) => {
 				const frame = await resolveFrame(modelCallIndex, frameMessages, signal);
-				return [...frame.tools.values()].map((tool) => toAgentTool(tool, request, identities));
+				const tools = [...frame.tools.values(), ...(frame.unlistedTools?.values() ?? [])].map((tool) =>
+					toAgentTool(tool, request, identities),
+				);
+				toolsByCall.set(modelCallIndex, tools);
+				return tools;
 			},
 			resolveModelCall: async ({ modelCallIndex, messages: callMessages, tools, signal }) => {
 				const frame = frames.get(modelCallIndex);
 				if (!frame) throw turnProtocolError(`Missing model-call frame at index ${modelCallIndex}`);
 				currentFrame = frame;
-				const runtimeMessages = toRuntimeMessages(callMessages, identities);
-				const finalizedMessages = request.snapshot.modelCallMessageFinalizer
-					? [
-							...(await request.snapshot.modelCallMessageFinalizer.finalize(
-								{
-									sessionId: request.sessionId,
-									turnId: request.turnId,
-									messages: runtimeMessages,
-									modelBinding: request.modelBinding ?? {
-										model,
-										reasoning: this.options.streamOptions?.reasoning,
-									},
-								},
-								signal,
-							)),
-						]
-					: runtimeMessages;
-				// instructionOverride 替换整段 Prompt，Frame 上算出的稳定前缀长度随即失效，必须丢弃。
-				const stableLength = request.instructionOverride ? 0 : frame.systemPromptStableLength;
-				const promptCacheSystemPromptBlocks = request.instructionOverride
-					? undefined
-					: frame.promptCacheSystemPromptBlocks;
-				const context: Context = {
-					systemPrompt: composeModelCallSystemPrompt({
-						instructions: request.instructionOverride ?? frame.instructions,
-					}),
-					...(stableLength !== undefined ? { systemPromptStableLength: stableLength } : {}),
-					...(promptCacheSystemPromptBlocks ? { promptCacheSystemPromptBlocks } : {}),
-					messages: finalizedMessages,
-					tools: tools.map(toModelTool),
-				};
-				const effectiveStreamOptions = {
-					...this.options.streamOptions,
-					...(request.modelBinding ? { reasoning: request.modelBinding.reasoning } : {}),
+				const review = await request.snapshot.replyReviewer?.open({
 					sessionId: request.sessionId,
-					...(frame.promptCacheKey ? { promptCacheKey: frame.promptCacheKey } : {}),
+					turnId: request.turnId,
 					signal,
-				};
-				const generation = telemetry.startGeneration(context, effectiveStreamOptions);
-				const apiKey = request.modelBinding?.credential
-					? await request.modelBinding.credential.resolve()
-					: this.options.resolveApiKey
-						? await this.options.resolveApiKey(model)
-						: await this.options.getApiKey?.(model.provider);
+				});
+				const effectiveStreamOptions = { ...frameStreamOptions(frame), signal };
 				const providerStream: StreamFn = async (...args) => {
 					// Context reports and credentials are preparation; only this boundary
 					// means the provider is being invoked. Preserve lifecycle event order.
@@ -216,30 +282,35 @@ export class StatelessAgentCoreTurnEngine implements TurnEnginePort {
 					signal.throwIfAborted();
 					await request.reportObservation?.({ type: "model.request.started", modelCallIndex, source: "agent" });
 					signal.throwIfAborted();
-					return (this.options.streamFn ?? streamSimple)(...args);
+					return decodeResponse(frame, await (this.options.streamFn ?? streamSimple)(...args));
 				};
 				const streamFn = lifecycle ? wrapStreamFnWithModelCallLifecycle(lifecycle, providerStream) : providerStream;
-				const response = await (async () => {
-					try {
-						const source = await streamFn(model, context, {
-							...effectiveStreamOptions,
-							apiKey: apiKey || this.options.streamOptions?.apiKey,
-						});
-						return await adaptApiProvider({
-							api: model.api,
-							stream: () => source,
-							streamSimple: () => source,
-						}).stream({ model, context });
-					} catch (error) {
-						generation.failed(error);
-						throw error;
-					}
-				})();
-				const diagnosedResponse = withPromptCacheDiagnostics(response, context);
-				return {
-					callId: `${request.turnId}:model-call:${modelCallIndex + 1}`,
-					snapshotId: request.snapshot.id,
-					response: {
+				const requestReply = async (
+					requestMessages: readonly Message[],
+					stream: StreamFn,
+					retry?: number,
+				): Promise<ModelStreamResponse> => {
+					const context = await composeContext(frame, requestMessages, tools, signal);
+					const generation = telemetry.startGeneration(context, effectiveStreamOptions, retry);
+					const apiKey = await resolveApiKey();
+					const response = await (async () => {
+						try {
+							const source = await stream(model, context, {
+								...effectiveStreamOptions,
+								apiKey: apiKey || this.options.streamOptions?.apiKey,
+							});
+							return await adaptApiProvider({
+								api: model.api,
+								stream: () => source,
+								streamSimple: () => source,
+							}).stream({ model, context });
+						} catch (error) {
+							generation.failed(error);
+							throw error;
+						}
+					})();
+					const diagnosedResponse = withPromptCacheDiagnostics(response, context);
+					return {
 						events: diagnosedResponse.events,
 						...(diagnosedResponse.metadata ? { metadata: diagnosedResponse.metadata } : {}),
 						result: diagnosedResponse.result.then(
@@ -255,7 +326,29 @@ export class StatelessAgentCoreTurnEngine implements TurnEnginePort {
 								throw error;
 							},
 						),
-					},
+					};
+				};
+				const response = await requestReply(callMessages, streamFn);
+				let retries = 0;
+				return {
+					callId: `${request.turnId}:model-call:${modelCallIndex + 1}`,
+					snapshotId: request.snapshot.id,
+					response: review
+						? createReviewedModelResponse({
+								first: response,
+								review,
+								// Like side requests, retries stay out of the lifecycle: the context report must keep
+								// describing the conversation, which never contains the withheld replies.
+								retry: async (transcript) =>
+									requestReply(
+										[...callMessages, ...transcript],
+										async (...args) =>
+											decodeResponse(frame, await (this.options.streamFn ?? streamSimple)(...args)),
+										++retries,
+									),
+								signal,
+							})
+						: response,
 				};
 			},
 			toolPolicy: {
@@ -294,6 +387,7 @@ export class StatelessAgentCoreTurnEngine implements TurnEnginePort {
 									)),
 								];
 							}
+							const prepareSideRequest = sideRequestFactory(checkpointRequest.modelCallIndex);
 							const result = await request.checkpoint?.(
 								{
 									reason: checkpointRequest.reason,
@@ -301,6 +395,7 @@ export class StatelessAgentCoreTurnEngine implements TurnEnginePort {
 									modelCallIndex: checkpointRequest.modelCallIndex,
 									assistantMessage: checkpointRequest.assistantMessage,
 									recoveryAttempt: checkpointRequest.recoveryAttempt,
+									...(prepareSideRequest ? { prepareSideRequest } : {}),
 								},
 								signal,
 							);
@@ -317,10 +412,24 @@ export class StatelessAgentCoreTurnEngine implements TurnEnginePort {
 						}
 					: undefined,
 			takeSteeringMessages: inputQueue
-				? async () =>
-						inputQueue.takeSteeringInputs
-							? this.consumeQueuedInputs(inputQueue.takeSteeringInputs(), request, identities)
-							: [...inputQueue.takeSteering()]
+				? async ({ signal }) =>
+						consumeQueuedInputs(
+							inputQueue.takeSteeringInputs?.() ?? inputQueue.takeSteering().map((message) => ({ message })),
+							signal,
+						)
+				: undefined,
+			...(inputQueue?.hasPendingSteering
+				? { hasPendingSteering: () => inputQueue.hasPendingSteering?.() ?? false }
+				: {}),
+			takeContextMessages: inputQueue?.takeAsyncContext
+				? async ({ signal }) => {
+						// 先等前置事件落盘再从 AgentSession 取走续跑上下文，确保等待期间触发 cancel() 时
+						// 未落盘的 continuation waiters 仍由 Session 持有并被正确拒绝，而非随 cancelled turn 误 resolve。
+						await eventDelivery.waitForCurrentDelivery(signal);
+						signal.throwIfAborted();
+						const context = inputQueue.takeAsyncContext?.() ?? [];
+						return context.length > 0 ? consumeQueuedInputs([{ context }], signal) : [];
+					}
 				: undefined,
 			takeContinuationMessages:
 				inputQueue || request.snapshot.continuationPolicy
@@ -333,7 +442,7 @@ export class StatelessAgentCoreTurnEngine implements TurnEnginePort {
 									messages: toRuntimeMessages(continuationMessages, identities),
 									modelBinding: request.modelBinding,
 								})) ?? [];
-							const policyMessages = policyEntries.map((entry) => {
+							const continuations = policyEntries.map((entry) => {
 								if (!isContinuationMessage(entry)) return entry;
 								identities.set(entry.message, {
 									kind: "message",
@@ -342,13 +451,15 @@ export class StatelessAgentCoreTurnEngine implements TurnEnginePort {
 								});
 								return entry.message;
 							});
-							if (!inputQueue) return policyMessages;
+							if (!inputQueue) return continuations;
 							// 仍借队列做排序与节流（用户 follow-up 优先、one-at-a-time），但标记为
 							// internal：这是内部控制信号，不该出现在面向用户的队列投影里。
-							inputQueue.enqueueFollowUps(policyMessages, { internal: true });
-							return inputQueue.takeFollowUpInputs
-								? this.consumeQueuedInputs(inputQueue.takeFollowUpInputs(), request, identities)
-								: [...inputQueue.takeFollowUps()];
+							for (const message of continuations) policyMessages.add(message);
+							inputQueue.enqueueFollowUps(continuations, { internal: true });
+							return consumeQueuedInputs(
+								inputQueue.takeFollowUpInputs?.() ?? inputQueue.takeFollowUps().map((message) => ({ message })),
+								signal,
+							);
 						}
 					: undefined,
 		};
@@ -358,6 +469,8 @@ export class StatelessAgentCoreTurnEngine implements TurnEnginePort {
 		inputs: readonly QueuedSessionInput[],
 		request: TurnEngineRequest,
 		identities: WeakMap<object, RuntimeMessageEnvelope>,
+		eventDelivery: AgentEventDeliveryBarrier,
+		signal: AbortSignal,
 	): Promise<Message[]> {
 		const preparedInputs = await Promise.all(
 			inputs.map(async (input): Promise<QueuedSessionInput | undefined> => {
@@ -367,7 +480,7 @@ export class StatelessAgentCoreTurnEngine implements TurnEnginePort {
 				const prepared = await preparer.prepare(input.request, {
 					sessionId: request.sessionId,
 					turnId: request.turnId,
-					signal: request.signal,
+					signal,
 					queueing: true,
 					modelBinding: request.modelBinding,
 				});
@@ -384,7 +497,13 @@ export class StatelessAgentCoreTurnEngine implements TurnEnginePort {
 			}
 		}
 		const context = admittedInputs.flatMap((input) => input.context ?? []);
-		if (context.length > 0) await request.appendQueuedContext?.(context);
+		if (context.length > 0 && request.appendQueuedContext) {
+			// appendQueuedContext 直接写回会话存储，必须先等此前发出的事件完成落盘并推进
+			// state.version，避免与主事件循环并发写冲突或打乱因果顺序。
+			await eventDelivery.waitForCurrentDelivery(signal);
+			signal.throwIfAborted();
+			await request.appendQueuedContext(context);
+		}
 		return admittedInputs.flatMap((input) => {
 			const contextMessages = (input.context ?? []).map((record) => {
 				const message = contextRecordToUserMessage(record);
@@ -696,25 +815,16 @@ function toAgentTool(
 	request: TurnEngineRequest,
 	identities: WeakMap<object, RuntimeMessageEnvelope>,
 ): AgentRuntimeToolDefinition<RuntimeInputSchema, unknown | undefined> {
-	const modelTool: Tool<RuntimeInputSchema> = {
-		name: tool.name,
-		description: tool.description,
-		parameters: Type.Unsafe<Record<string, unknown>>({ ...tool.inputSchema }),
-	};
+	const parameters = tool.inputSchema as unknown as RuntimeInputSchema;
 	const validateInput = tool.validateInput;
+	const boundValidateInput = validateInput
+		? (input: Record<string, unknown>) => validateInput(input)
+		: bindRuntimeValidationInput(tool.name, createToolArgumentValidator(tool.inputSchema));
 	return {
 		name: tool.name,
 		description: tool.description,
-		inputSchema: modelTool.parameters,
-		validateInput: validateInput
-			? (input) => validateInput(input)
-			: (input) =>
-					validateToolArguments(modelTool, {
-						type: "toolCall",
-						id: "runtime-validation",
-						name: tool.name,
-						arguments: input,
-					}),
+		inputSchema: parameters,
+		validateInput: boundValidateInput,
 		async execute(input, context) {
 			try {
 				const result = await tool.execute({
@@ -727,6 +837,7 @@ function toAgentTool(
 					onUpdate: (update) =>
 						context.onUpdate({ content: update.content, details: update.details, isError: update.isError }),
 					reportPhase: context.reportPhase,
+					throwIfSuperseded: context.throwIfSuperseded,
 				});
 				return {
 					content: [...result.content],
@@ -741,6 +852,19 @@ function toAgentTool(
 			}
 		},
 	};
+}
+
+function bindRuntimeValidationInput(
+	toolName: string,
+	validateArguments: (toolCall: ToolCall) => unknown,
+): (input: Record<string, unknown>) => Record<string, unknown> {
+	return (input) =>
+		validateArguments({
+			type: "toolCall",
+			id: "runtime-validation",
+			name: toolName,
+			arguments: input,
+		}) as Record<string, unknown>;
 }
 
 function toModelTool(tool: AgentRuntimeToolDefinition): Tool {

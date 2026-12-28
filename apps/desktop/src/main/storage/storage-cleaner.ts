@@ -48,6 +48,8 @@ export function findBlockReason(
 ): StorageBlockReason | undefined {
 	// 主进程的模型请求走 Chromium 网络栈，清缓存会掐断进行中的请求。
 	if (candidate.kind === "app-cache") return usage.hasRunningSession ? "running-session" : undefined;
+	// 生成中的回合结束时要拿开头的快照比对，删掉它这一轮就没有审阅了。
+	if (candidate.kind === "turn-snapshot" && usage.hasRunningSession) return "running-session";
 	const owners = candidate.owner ? homes.map((home) => join(home, candidate.owner ?? "")) : [];
 	if (owners.some((owner) => usage.runningCwds.some((cwd) => isWithin(cwd, owner) || isWithin(owner, cwd)))) {
 		return "running-session";
@@ -186,6 +188,8 @@ async function refuse(
 	deps: StorageCleanerDependencies,
 ): Promise<StorageCleanFailure | undefined> {
 	if (origin === "settings" && candidate.tier !== "manual") return "not-allowed";
+	// 一个 worktree 要连同里面的会话一起删、分支按规则收拾，只走 worktree 删除流程。
+	if (candidate.kind === "worktree") return "not-allowed";
 	const blocked = findBlockReason(candidate, homes, usage);
 	if (blocked) return blocked;
 	if (origin === "settings" && candidate.owner) {

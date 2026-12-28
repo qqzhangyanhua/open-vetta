@@ -1,8 +1,8 @@
+import type { ImTransportSelector } from "@preload/api";
 import { ModelSelect } from "@shared/components/ModelSelect";
 import { Button, Switch, cn } from "@vetta-org/ui";
 import { ImChannelIconView, SettingHeading, SettingRow, SettingSection } from "@vetta-org/theme-ui/settings";
 import { useTranslation } from "react-i18next";
-import { SettingsAiAssist } from "../ai-assist";
 import { SETTINGS_SECTION } from "../registry";
 import { ImChannelCard } from "./ImChannelCard";
 import { FeishuBindDialog } from "./FeishuBindDialog";
@@ -16,11 +16,33 @@ import {
 	type ImChannelDescriptor,
 	type ImGenericChannelTransport,
 } from "./im-channel-catalog";
+import { useSettingsPageHeader } from "./useSettingsPageHeader";
 import type { ImBridgeSettingsModel } from "./useImBridgeSettingsModel";
 import { ImChannelConfigDialog } from "./ImChannelConfigDialog";
 import { ImChannelGuideDialog } from "./ImChannelGuideDialog";
 import { SignalBindDialog } from "./SignalBindDialog";
 import { WechatBindDialog } from "./WechatBindDialog";
+
+function isEmptyAllowlist(config: NonNullable<ImBridgeSettingsModel["config"]>, transport: ImTransportSelector): boolean {
+	switch (transport) {
+		case "feishu":
+			return (config.feishu.allowedUserIds?.length ?? 0) === 0;
+		case "wechat":
+			return (config.wechat.allowedUserIds?.length ?? 0) === 0;
+		case "telegram":
+			return (config.telegram.allowedUserIds?.length ?? 0) === 0;
+		case "slack":
+			return (config.slack.allowedUserIds?.length ?? 0) === 0;
+		case "discord":
+			return (config.discord.allowedUserIds?.length ?? 0) === 0;
+		case "signal":
+			return (config.signal.allowedNumbers?.length ?? 0) === 0;
+		case "whatsapp":
+			return (config.whatsapp.allowedNumbers?.length ?? 0) === 0;
+		case "imessage":
+			return (config.imessage.allowedHandles?.length ?? 0) === 0;
+	}
+}
 
 const GENERIC_CHANNEL_DESC_KEY = {
 	telegram: "imChannelDialogDesc.telegram",
@@ -41,11 +63,11 @@ interface ChannelPresentation {
 export function ImBridgeSettingsView({ model }: { model: ImBridgeSettingsModel }): JSX.Element {
 	const { t } = useTranslation("settings");
 	const config = model.config;
+	useSettingsPageHeader({ title: "penguin Claw" });
 
 	if (!config) {
 		return (
 			<div className="mx-auto w-full max-w-[680px] px-8 pt-2 pb-4">
-				<h1 className="mb-6 text-[20px] font-bold text-foreground">penguin Claw</h1>
 				<div className="text-[13px] text-muted-foreground">{t("loadFailed")}</div>
 			</div>
 		);
@@ -96,11 +118,6 @@ export function ImBridgeSettingsView({ model }: { model: ImBridgeSettingsModel }
 
 	return (
 		<div className="mx-auto w-full max-w-[680px] px-8 pt-2 pb-4">
-			<div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-				<h1 className="text-[20px] font-bold text-foreground">penguin Claw</h1>
-				<SettingsAiAssist tabId="im" />
-			</div>
-
 			{model.legacy?.hasLegacyData && (
 				<ImLegacyImportBanner
 					legacy={model.legacy}
@@ -155,14 +172,14 @@ export function ImBridgeSettingsView({ model }: { model: ImBridgeSettingsModel }
 					</div>
 					<ImStatusBadge status={model.transportStatus} />
 				</div>
-				<SettingRow title={t("enableImBridge")} description={t("enableImBridgeDesc")}>
+				<SettingRow title={t("enableImBridge")}>
 					<Switch
 						checked={config.enabled}
 						onCheckedChange={(checked) => void model.onToggleEnabled(checked)}
 						disabled={model.saving}
 					/>
 				</SettingRow>
-				<SettingRow title={t("dialogModel")} description={t("dialogModelDesc")}>
+				<SettingRow title={t("dialogModel")}>
 					<div className="flex flex-wrap items-center justify-end gap-2">
 						<ModelSelect
 							value={config.agentModel ? `${config.agentModel.provider}/${config.agentModel.model}` : null}
@@ -214,7 +231,6 @@ export function ImBridgeSettingsView({ model }: { model: ImBridgeSettingsModel }
 				</SettingRow>
 				<SettingRow
 					title={t("imbAutomationDeliveryChat")}
-					description={t("imbAutomationDeliveryChatDesc")}
 					border={false}
 				>
 					<div className="flex flex-wrap items-center justify-end gap-2">
@@ -256,6 +272,11 @@ export function ImBridgeSettingsView({ model }: { model: ImBridgeSettingsModel }
 								configured={isImChannelConfigured(config, channel.transport)}
 								isActive={isActive}
 								transportStatus={model.transportStatus}
+								allowlistEmpty={
+									isActive &&
+									config.enabled &&
+									isEmptyAllowlist(config, channel.transport)
+								}
 								configureLabel={presentation.configureLabel}
 								onConfigure={presentation.onConfigure}
 								onActivate={

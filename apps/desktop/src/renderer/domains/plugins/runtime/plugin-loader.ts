@@ -4,11 +4,13 @@ import { PluginActivationCleanupController } from "./plugin-activation-cleanup";
 import { clearAgentToolLabelsForPlugin } from "./plugin-agent-context";
 import { createPluginContext } from "./plugin-context";
 import { createPluginSecretsApi } from "./plugin-host-apis";
+import { registerLivePluginContext } from "./plugin-live-contexts";
 import { type LoadedPlugin, PluginLocalContributions } from "./plugin-local-contributions";
 import { loadPluginDefinition } from "./plugin-module-loader";
 import { pluginRendererCapabilityHost } from "./plugin-renderer-capability-host";
 import { logPluginRuntimeError, logPluginRuntimeInfo } from "./plugin-runtime-log";
 import { loadPluginStyles } from "./plugin-style-loader";
+import { retainSupersededSession } from "./superseded-capability-sessions";
 
 export type { LoadedPlugin } from "./plugin-local-contributions";
 
@@ -91,7 +93,9 @@ export async function loadPlugin(plugin: InstalledPlugin, onChanged: () => void)
 			stage: "active",
 			count: pendingRuntimeRegistrations.length,
 		});
-		return contributions.toLoadedPlugin(plugin, async () => {
+		const releaseLiveContext = registerLivePluginContext(plugin.id, activationId, context);
+		const loadedPlugin = contributions.toLoadedPlugin(plugin, async (successor) => {
+			releaseLiveContext();
 			logPluginRuntimeInfo("deactivation started", {
 				...logFields,
 				capabilitySessionId: capabilitySessionDiagnosticId,
@@ -128,12 +132,20 @@ export async function loadPlugin(plugin: InstalledPlugin, onChanged: () => void)
 					try {
 						disposeLocalContributions();
 					} finally {
-						await closeCapabilitySession();
+						const retained = retainSupersededSession({
+							pluginId: plugin.id,
+							activationId,
+							authority: loadedPlugin.authority,
+							successor,
+							closeSession: closeCapabilitySession,
+						});
+						if (!retained) await closeCapabilitySession();
 					}
 				}
 			}
 			logPluginRuntimeInfo("deactivation completed", { ...logFields, stage: "closed" });
 		});
+		return loadedPlugin;
 	} catch (error) {
 		logPluginRuntimeError(
 			"activation failed",

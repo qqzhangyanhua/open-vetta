@@ -5,10 +5,10 @@ import { isImagePath } from "@shared/lib/input-tokens";
 import { perfSendBegin, perfSendMark } from "@shared/lib/perf-send";
 import { matchesShortcut } from "@shared/lib/platform";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ConnectorGridItem } from "../../hooks/useConnectorGrid";
 import type { AtPanelItem, AtPanelSelection } from "../AtPanel";
 import { PANEL_REVEAL_MS } from "../command-panel/constants";
 import {
+	type ConnectorTokenInput,
 	focusInputEditor,
 	insertConnectorToken,
 	insertFileToken,
@@ -34,6 +34,7 @@ export function useInputBarTriggerModel({
 	activeSession,
 	focusInputRequest,
 	activityWorkspaceId,
+	attentionDrawerTabId,
 	onExpandedChange,
 	onSend,
 	onAbort,
@@ -47,6 +48,7 @@ export function useInputBarTriggerModel({
 	activeSession: { cwd: string; runtimeId: string } | null;
 	focusInputRequest: number;
 	activityWorkspaceId?: string;
+	attentionDrawerTabId?: string | null;
 	onExpandedChange?: (expanded: boolean) => void;
 	onSend: (overrideText?: string, context?: SendInteractionContext) => Promise<void>;
 	onAbort: () => Promise<void>;
@@ -64,6 +66,7 @@ export function useInputBarTriggerModel({
 	const { drawerActiveTab, setDrawerActiveTab, openTodoPanel } = useInputBarPanelModel(
 		activeSession,
 		activityWorkspaceId,
+		attentionDrawerTabId,
 	);
 
 	const slashOpen = trigger?.kind === "slash" && dismissedTriggerRef.current !== `/${trigger.query}`;
@@ -147,8 +150,8 @@ export function useInputBarTriggerModel({
 		setTrigger(null);
 		focusInputEditor();
 	}, []);
-	const handleConnectorSelect = useCallback((connector: ConnectorGridItem) => {
-		insertConnectorToken(connector.name, connector.label, connector.iconUrl, { replaceTrigger: true });
+	const handleConnectorSelect = useCallback((connector: ConnectorTokenInput) => {
+		insertConnectorToken(connector, { replaceTrigger: true });
 		setTrigger(null);
 		focusInputEditor();
 	}, []);

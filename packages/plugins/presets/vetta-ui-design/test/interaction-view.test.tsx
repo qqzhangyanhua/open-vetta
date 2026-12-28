@@ -53,7 +53,16 @@ beforeEach(() => {
 afterEach(() => {
 	act(() => root.unmount());
 	host.remove();
+	document.body.innerHTML = "";
 });
+
+function openDeviceMenu(): void {
+	act(() => {
+		host
+			.querySelector("[aria-label='interaction.switchDevice']")
+			?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+	});
+}
 
 let instance = 0;
 
@@ -94,10 +103,10 @@ describe("InteractionView", () => {
 	it("选一个纸张预设，设备类型随之写回会话（没有单独的类型选择）", async () => {
 		const { session, modes } = fakeSession({ frames: [frame("index", 1440, 900)] });
 		await render(session);
-		act(() => (host.querySelector("[aria-label='interaction.switchDevice']") as HTMLElement).click());
-		expect(host.textContent).not.toContain("interaction.deviceType");
-		act(() => (host.querySelector("[aria-label='canvas.size.category.paper']") as HTMLElement).click());
-		const a4 = [...host.querySelectorAll<HTMLElement>("[role=menuitemradio]")].find((item) => item.textContent?.startsWith("A4"));
+		openDeviceMenu();
+		expect(document.body.textContent).not.toContain("interaction.deviceType");
+		act(() => (document.body.querySelector("[aria-label='canvas.size.category.paper']") as HTMLElement).click());
+		const a4 = [...document.body.querySelectorAll<HTMLElement>("[role=menuitemradio]")].find((item) => item.textContent?.startsWith("A4"));
 		await act(async () => a4?.click());
 		expect(modes).toEqual(["other"]);
 	});
@@ -146,17 +155,74 @@ describe("InteractionView", () => {
 		await render(session);
 		const iframeWidth = (): string => (host.querySelector("iframe") as HTMLElement).style.width;
 		expect(iframeWidth()).toBe("393px");
-		const open = (): void => act(() => (host.querySelector("[aria-label='interaction.switchDevice']") as HTMLElement).click());
+		const open = (): void => openDeviceMenu();
 		open();
-		act(() => (host.querySelector("[aria-label='canvas.size.category.desktop']") as HTMLElement).click());
-		const mac = [...host.querySelectorAll<HTMLElement>("[role=menuitemradio]")].find((item) => item.textContent?.startsWith('MacBook Pro 14"'));
+		act(() => (document.body.querySelector("[aria-label='canvas.size.category.desktop']") as HTMLElement).click());
+		const mac = [...document.body.querySelectorAll<HTMLElement>("[role=menuitemradio]")].find((item) => item.textContent?.startsWith('MacBook Pro 14"'));
 		await act(async () => mac?.click());
 		expect(modes).toEqual(["desktop"]);
 		expect(iframeWidth()).toBe("1512px");
 		// 选回「跟随设计稿」：设备类型还是桌面端（它已经改了），但视口回到稿子自己的尺寸。
 		open();
-		const follow = [...host.querySelectorAll<HTMLElement>("[role=menuitemradio]")].find((item) => item.textContent === "interaction.device.follow");
+		const follow = [...document.body.querySelectorAll<HTMLElement>("[role=menuitemradio]")].find((item) => item.textContent === "interaction.device.follow");
 		await act(async () => follow?.click());
 		expect(iframeWidth()).toBe("393px");
+	});
+
+	describe("从某个 frame 运行交互", () => {
+		const { session } = fakeSession({ frames: [frame("index", 390, 844), frame("login", 390, 844)] });
+		const show = async (entry: { frameId: string } | null): Promise<void> => {
+			await act(async () => {
+				root.render(<InteractionView port={5173} session={session} active entry={entry} trailingSlot={null} />);
+			});
+		};
+		const iframe = (): HTMLIFrameElement => host.querySelector("iframe") as HTMLIFrameElement;
+		const report = (path: string, frameId: string): void =>
+			act(() => {
+				window.dispatchEvent(
+					new MessageEvent("message", {
+						data: { vetd: true, type: "navigated", path, frameId },
+						source: iframe().contentWindow,
+					}),
+				);
+			});
+		const spyNavigations = (): string[] => {
+			const sent: string[] = [];
+			vi.spyOn(iframe().contentWindow as Window, "postMessage").mockImplementation(((data: { type: string; to?: string }) => {
+				if (data.type === "navigate" && data.to) sent.push(data.to);
+			}) as never);
+			return sent;
+		};
+
+		it("首次进入直接加载那一帧，不先闪过首页", async () => {
+			await show({ frameId: "login" });
+			expect(iframe().getAttribute("src")).toBe("http://127.0.0.1:5173/login");
+			const sent = spyNavigations();
+			report("/login", "login");
+			expect(sent).toEqual([]);
+		});
+
+		it("已经加载过：换到那一帧但不重载；之后用户自己跳页不会被拉回来，再点同一帧仍然生效", async () => {
+			await show(null);
+			const sent = spyNavigations();
+			report("/", "index");
+			await show({ frameId: "login" });
+			expect(sent).toEqual(["/login"]);
+			expect(iframe().getAttribute("src")).toBe("http://127.0.0.1:5173/");
+			report("/login", "login");
+			report("/", "index");
+			expect(sent).toEqual(["/login"]);
+			await show({ frameId: "login" });
+			expect(sent).toEqual(["/login", "/login"]);
+		});
+
+		it("页面还没加载完就换了目标：等它就绪再跳过去", async () => {
+			await show(null);
+			const sent = spyNavigations();
+			await show({ frameId: "login" });
+			expect(sent).toEqual([]);
+			report("/", "index");
+			expect(sent).toEqual(["/login"]);
+		});
 	});
 });

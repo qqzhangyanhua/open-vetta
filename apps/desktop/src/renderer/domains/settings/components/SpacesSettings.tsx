@@ -1,4 +1,4 @@
-import { deleteSpaceTeamSession, readSpaceRemoval, runningSpaceConversations } from "@domains/project/services/space-removal";
+import { readSpaceRemoval, runningSpaceConversations } from "@domains/project/services/space-removal";
 import type { SpaceRemovalContents } from "@domains/project/services/space-removal";
 import { SpaceGlyph } from "@domains/project/components/sidebar/SpaceSwitcher";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@shared/components/ui/dialog";
@@ -7,6 +7,8 @@ import { forgetSpace, MAIN_SPACE, MAIN_SPACE_ICON, reorderSpace, spaceEditorAtom
 import type { Space } from "@shared/store/spaces";
 import { SpacesSettingsView } from "@vetta-org/theme-ui/settings";
 import { Button } from "@vetta-org/ui/button";
+import { ButtonGroup, ButtonGroupItem } from "@vetta-org/ui/button-group";
+import { useSettingsPageHeader } from "./useSettingsPageHeader";
 import { useAtomValue, useSetAtom, useStore } from "jotai";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -22,10 +24,30 @@ const SPACES_FEATURES = [
 
 export function SpacesSettings(): JSX.Element {
 	const { t } = useTranslation("project");
+	const { t: tCommon } = useTranslation("common");
 	const state = useAtomValue(spacesAtom);
 	const setSpaces = useSetAtom(spacesAtom);
 	const edit = useSetAtom(spaceEditorAtom);
 	const [remove, setRemove] = useState<Space>();
+	const [guideOpen, setGuideOpen] = useState(false);
+	useSettingsPageHeader({
+		title: t("spaces.settingsTitle"),
+		description: t("spaces.intro.subtitle"),
+		action: (
+			<ButtonGroup blur={false}>
+				<ButtonGroupItem
+					label={t("spaces.intro.guide")}
+					icon={<span className="icon-[mdi--book-open-page-variant-outline] size-3.5" aria-hidden="true" />}
+					onClick={() => setGuideOpen(true)}
+				/>
+				<ButtonGroupItem
+					label={t("spaces.new")}
+					icon={<span className="icon-[solar--add-circle-linear] size-3.5" aria-hidden="true" />}
+					onClick={() => edit({})}
+				/>
+			</ButtonGroup>
+		),
+	});
 	return (
 		<>
 			<SpacesSettingsView
@@ -35,12 +57,12 @@ export function SpacesSettings(): JSX.Element {
 					title: t(`spaces.intro.${key}.title`),
 					description: t(`spaces.intro.${key}.description`),
 				}))}
+				guideOpen={guideOpen}
+				onGuideOpenChange={setGuideOpen}
 				labels={{
-					title: t("spaces.settingsTitle"),
 					subtitle: t("spaces.intro.subtitle"),
 					featuresTitle: t("spaces.intro.title"),
-					listTitle: t("spaces.intro.listTitle"),
-					newSpace: t("spaces.new"),
+					close: tCommon("actions.close"),
 					edit: (name) => t("spaces.spaceEdit", { name }),
 					remove: (name) => t("spaces.spaceRemove", { name }),
 					main: { id: MAIN_SPACE, name: t("spaces.main"), icon: <SpaceGlyph icon={MAIN_SPACE_ICON} /> },
@@ -50,7 +72,6 @@ export function SpacesSettings(): JSX.Element {
 					name: space.name,
 					icon: <SpaceGlyph icon={space.icon} />,
 				}))}
-				onCreate={() => edit({})}
 				onEdit={(id) => {
 					const space = state.spaces.find((item) => item.id === id);
 					if (space) edit({ space });
@@ -95,7 +116,6 @@ function RemoveSpaceDialog({ space, onClose }: { space: Space; onClose: () => vo
 				const working = await runningSpaceConversations(latest);
 				if (working.length > 0) { setRunning(working); return; }
 				for (const session of latest.sessions) await window.vetta.session.delete(session.path);
-				for (const session of latest.teamSessions) await deleteSpaceTeamSession(session);
 				for (const project of latest.projects) await window.vetta.project.remove(project.path);
 			}
 			store.set(spacesAtom, (state) => forgetSpace(state, space.id));
@@ -117,7 +137,7 @@ function RemoveSpaceDialog({ space, onClose }: { space: Space; onClose: () => vo
 				<label className="flex items-center gap-2 text-sm"><input type="radio" checked={!destructive} onChange={() => setDestructive(false)} />{t("spaces.remove")}</label>
 				<label className="flex items-center gap-2 text-sm"><input type="radio" checked={destructive} onChange={() => setDestructive(true)} />{t("spaces.removeWithProjects")}</label>
 				{destructive && <>
-					{contents && <p className="text-sm text-muted-foreground">{t("spaces.removalImpact", { projects: contents.projects.length, sessions: contents.sessions.length + contents.teamSessions.length, archived: contents.archived.length })}</p>}
+					{contents && <p className="text-sm text-muted-foreground">{t("spaces.removalImpact", { projects: contents.projects.length, sessions: contents.sessions.length, archived: contents.archived.length })}</p>}
 					<label className="grid gap-1 text-sm">{t("spaces.confirmName", { name: space.name })}<input className="rounded-md border bg-background p-2" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} /></label>
 					{running.length > 0 && <div role="alert" className="text-sm text-destructive"><p>{t("spaces.running")}</p><ul className="list-disc pl-5">{running.map((name, index) => <li key={`${index}-${name}`}>{name}</li>)}</ul></div>}
 				</>}

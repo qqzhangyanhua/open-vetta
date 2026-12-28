@@ -2,7 +2,48 @@
 
 All notable changes to `@vetta-org/ui` are documented in this file.
 
-## [Unreleased]
+## [0.1.6] — 2026-12-22
+
+### Changed
+
+- `SessionTopItem` 的气泡模式（`popoverContent`）改用与 `Tooltip` 同一套外观的点击气泡（`PopoverBubbleContent`）：带指向按钮的尖角，向下弹出、放不下时翻到上方，底色不透明（深色保留玻璃的投影与内阴影）。行为仍是点击浮层（可输入、可嵌套下拉与对话框），props 不变；`popoverClassName` 作用于气泡内的内容区（默认 `p-2.5`，滚动也在这一层）。插件顶栏动作的 `popover` 随宿主一起换外观，插件无需改动。
+- `DialogFooter` 去掉顶部分割线。
+
+### Added
+
+- `TooltipContent` 与 `PopoverBubbleContent` 新增可选的 `surfaceOpacity`（0–1）：调高深色 `glass` 底色的不透明度，浅色与 `flat` 不受影响。
+- `./session-top-item` 子路径新增 `SessionTopPopoverContent`（及 `SessionTopPopoverContentProps` / `SessionTopPopoverSize` 类型）：顶栏动作的点击气泡，`size` 取 `sm` / `md` / `lg` 宽度档位，供宿主在顶栏与收纳托盘共用。只从子路径导出，不进包根入口，插件运行时不提供。
+
+## [0.1.5] — 2026-12-16
+
+### Added
+
+- 新增 `DropdownMenuCheckboxItem`：下拉菜单里的多选项，选中标记与 `DropdownMenuRadioItem` 一致；`trailing` 放贴右的附加信息（如数量），选中标记会让到它左边。默认选中后菜单会关闭，要连续勾选时在 `onSelect` 里 `preventDefault()`。插件里的运行时随 Desktop 0.6.50 起提供。
+- `DropdownMenuContent` / `DropdownMenuSubContent` 新增 `variant`（类型 `DropdownMenuVariant`）：`glass`（默认，深色是带背景模糊的玻璃，浅色与 `flat` 相同）或 `flat`（实色底加细边）。子菜单默认跟随父菜单。Desktop 在 Windows / Linux 上把 `glass` 按 `flat` 画。插件里的运行时随 Desktop 0.6.50 起提供。
+- `DropdownMenuRadioItem` 支持 `asChild`：只提供单选行为与键盘导航，外观由子元素决定，例如把一组单选画成菜单里横排的 `ButtonGroup`。插件里的运行时随 Desktop 0.6.50 起提供。
+
+### Changed
+
+- `DropdownMenu` 换了外观：行更矮（28px）、圆角和内边距收小，高亮项用前景色叠加（不再用 `accent`，部分主题下它比菜单底色还暗），分隔线改淡，两端与文字对齐、不再通栏；子菜单紧贴触发项展开。放不下时在菜单内滚动，不再被窗口边缘裁掉。默认外观是 `glass`。原有 props 不变；自己给菜单项写过 `px-*` / `py-*` 的地方建议去掉，跟随默认值。插件里的运行时随 Desktop 0.6.50 起跟随。
+- 包声明 `sideEffects: ["**/*.css"]`：除样式表外都可以被打包工具摇树，只用到几个组件时不再把整个包打进去。
+- `Button` 与 `Switch` 的过渡只作用于颜色、边框、透明度（`Button` 另含位移），不再是 `transition-all`，尺寸与布局变化不再跟着做动画。
+
+## [0.1.4] — 2026-12-09
+
+### Changed
+
+- `Tooltip` 与 `PopoverBubbleContent` 的 `glass` 外观在浅色下改为与 `flat` 相同：实色底，不加投影和背景模糊，只留一圈细边；深色不变。与 `ButtonGroup` 的 `glass` 同一个约定，props 与类型不变。插件里的运行时随 Desktop 0.6.46 起跟随。
+
+## [0.1.3] — 2026-12-07
+
+### Added
+
+- 新增通用悬停提示 `Tooltip`（及 `TooltipProps` / `TooltipApi` / `TooltipShape` / `TooltipVariant` 类型，另有子路径 `./tooltip`）：圆角矩形加指向触发器的小尖角，外观参数与 `ButtonGroup` 同一套（`shape` / `variant` / `blur`）。默认从上方弹出、放不下时翻到下方；按下触发器立即收起、不随键盘焦点弹出，避免点按钮或关闭浮层时闪一下；指针可以移进气泡，停在上面就不收起，`content` 写成函数可拿到 `close`，用来放可点的入口。插件里的运行时随 Desktop 0.6.43 起提供。
+- `./popover` 新增 `PopoverBubbleContent`（及 `PopoverBubbleContentProps` 类型）：点击弹出的同款气泡，尖角跟随触发器。气泡外观相关类型 `BubbleLookProps` / `BubbleShape` / `BubbleVariant` 一并导出。插件里的运行时随 Desktop 0.6.43 起提供。
+
+### Changed
+
+- `ButtonGroup` 玻璃态在深色下的边缘高光减淡；悬停某一项时，与选中项一样隐藏它两侧的分隔线。
 
 ## [0.1.2] — 2026-11-27
 

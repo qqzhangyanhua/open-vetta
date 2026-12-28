@@ -3,6 +3,7 @@ import {
 	type ConversationUserMessageViewModel,
 	createConversationAgentMessage,
 	createConversationUserMessage,
+	readConversationWakeReason,
 	reduceConversationMessageEvent,
 } from "@shared/conversation";
 import type {
@@ -188,8 +189,16 @@ function applyRuntimeEvent(state: ConversationFeedState, event: SessionEvent): C
 	}
 	if (event.channel === "assistant") return applyAssistantEvent(state, event);
 	switch (event.type) {
+		case "retry.start":
+			return startRetry(state);
+		case "retry.end":
+			return event.success ? state : endRetry(state);
 		case "conversation.turn.started": {
-			const resolved = resolveTurnAssistant(state, event.turnId, event.timestamp);
+			const resolved = resolveTurnAssistant(
+				continueRetriedReply(state, event.turnId),
+				event.turnId,
+				event.timestamp,
+			);
 			const item = resolved.items[resolved.index] as AgentItem;
 			const active =
 				item.phase === "streaming" && item.endedAt === undefined && item.startedAt !== undefined
@@ -210,6 +219,8 @@ function applyRuntimeEvent(state: ConversationFeedState, event: SessionEvent): C
 		}
 		case "conversation.message.appended":
 			return event.message.role === "user" ? commitUserMessage(state, event) : state;
+		case "conversation.context.appended":
+			return recordWakeReason(state, event);
 		case "model.request.started": {
 			const resolved = resolveTurnAssistant(state, event.turnId, event.timestamp);
 			const item = resolved.items[resolved.index] as AgentItem;
@@ -278,7 +289,8 @@ function applyRuntimeEvent(state: ConversationFeedState, event: SessionEvent): C
 		case "compaction.end":
 			return applyCompactionEvent(state, event);
 		case "error":
-			return appendFeedError(state, {
+			// The terminal error of a retry operation: no further attempt continues the reply.
+			return appendFeedError(endRetry(state), {
 				type: "error.appended",
 				message: event.error.message,
 				timestamp: event.timestamp,
@@ -339,7 +351,9 @@ function commitUserMessage(
 		existingUser?.kind === "user"
 			? {
 					...existingUser,
-					entryId: existingUser.entryId ?? event.messageId,
+					// Only store the real ConversationDocument entryId; never fall back to
+					// client/runtime messageId, which fork/delete/edit reject as unknown.
+					entryId: event.entryId ?? existingUser.entryId,
 					turnId: event.turnId,
 					deliveryPhase: "completed",
 					text,
@@ -347,7 +361,7 @@ function commitUserMessage(
 				}
 			: createConversationUserMessage({
 					id: event.messageId,
-					entryId: event.messageId,
+					...(event.entryId ? { entryId: event.entryId } : {}),
 					turnId: event.turnId,
 					deliveryPhase: "completed",
 					text,
@@ -438,6 +452,54 @@ function applyCompactionEvent(
 	return withItems(resolved.state, replaceAt(resolved.items, resolved.index, { ...item, blocks }));
 }
 
+/**
+ * The tail reply's Turn failed and an automatic retry is about to run it again. The
+ * reply shows in progress while the retry waits, so each attempt does not flash its
+ * failure; the failure shows once the retry stops.
+ */
+function startRetry(state: ConversationFeedState): ConversationFeedState {
+	const index = findLastIndex(state.items, (item) => item.kind === "agent");
+	const reply = state.items[index];
+	if (reply?.kind !== "agent" || reply.phase !== "failed") return state;
+	const blocks = reply.blocks.filter((block) => block.type !== "error");
+	const waiting: AgentItem = {
+		...reply,
+		phase: "streaming",
+		text: blocks.flatMap((block) => (block.type === "text" ? [block.text] : [])).join(""),
+		blocks,
+		endedAt: undefined,
+		durationSeconds: undefined,
+		modelRequestStartedAt: undefined,
+	};
+	return { ...state, items: replaceAt(state.items, index, waiting), awaitingRetry: reply };
+}
+
+/**
+ * A retry runs the failed Turn again as a new Turn, which continues the waiting
+ * reply in the same row, the way history projects the attempts the Runtime persisted.
+ */
+function continueRetriedReply(state: ConversationFeedState, turnId: string): ConversationFeedState {
+	if (!state.awaitingRetry) return state;
+	const index = awaitingRetryIndex(state.items, state.awaitingRetry);
+	if (index < 0) return { ...state, awaitingRetry: null };
+	const waiting = state.items[index] as AgentItem;
+	const continued = withStableRenderKey(waiting, { ...waiting, id: currentAssistantId(state.items, turnId), turnId });
+	return { ...state, items: replaceAt(state.items, index, continued), awaitingRetry: null };
+}
+
+/** The retry stopped before another attempt ran: the waiting reply is the failure it was. */
+function endRetry(state: ConversationFeedState): ConversationFeedState {
+	const failed = state.awaitingRetry;
+	if (!failed) return state;
+	const index = awaitingRetryIndex(state.items, failed);
+	if (index < 0) return { ...state, awaitingRetry: null };
+	return { ...state, items: replaceAt(state.items, index, failed), awaitingRetry: null };
+}
+
+function awaitingRetryIndex(items: readonly ChatConversationItem[], failed: AgentItem): number {
+	return findLastIndex(items, (item) => item.kind === "agent" && item.id === failed.id);
+}
+
 /** Settle only the assistant message owned by the terminal Turn. */
 function finishTurn(
 	state: ConversationFeedState,
@@ -509,6 +571,21 @@ function resolveTurnAssistant(
 	return { state, items: [...items, created], index: items.length };
 }
 
+/**
+ * Context committed before a reply produced anything is what started its Turn. Context the
+ * running reply takes in between tool calls changes nothing on screen.
+ */
+function recordWakeReason(
+	state: ConversationFeedState,
+	event: Extract<SessionEvent, { readonly type: "conversation.context.appended" }>,
+): ConversationFeedState {
+	const resolved = resolveTurnAssistant(state, event.turnId, event.timestamp);
+	const item = resolved.items[resolved.index] as AgentItem;
+	if (item.blocks.length > 0 || item.text) return state;
+	const wakeReasons = [...(item.wakeReasons ?? []), readConversationWakeReason(event.contextType, event.text)];
+	return withItems(resolved.state, replaceAt(resolved.items, resolved.index, { ...item, wakeReasons }));
+}
+
 /** Segment numbering matches history projection: one segment per user message in the Turn. */
 function currentAssistantId(items: readonly ChatConversationItem[], turnId: string): string {
 	const segment = items.filter((item) => item.kind === "user" && item.turnId === turnId).length;
@@ -568,10 +645,15 @@ function attachFeed(
 		return state.durableIds.has(item.id) || item.id.startsWith(LOCAL_ITEM_PREFIX);
 	});
 	const kept = filtered.length === state.items.length ? state.items : filtered;
-	const merged = mergeHistorySnapshot({ ...state, items: kept, activeTurnId: null }, durable, revision);
+	const merged = mergeHistorySnapshot(
+		{ ...state, items: kept, activeTurnId: null, awaitingRetry: null },
+		durable,
+		revision,
+	);
 	return {
 		...merged,
 		sequence: 0,
+		awaitingRetry: null,
 		queuedUsers: awaitingAppend.length > 0 ? [...merged.queuedUsers, ...awaitingAppend] : merged.queuedUsers,
 	};
 }
@@ -608,25 +690,36 @@ function appendFeedError(
 		: -1;
 	const existing = existingIndex >= 0 ? blocks[existingIndex] : undefined;
 	if (existing?.type === "error") {
+		const mergedDetails = action.details ? { ...existing.details, ...action.details } : existing.details;
 		blocks[existingIndex] = {
 			...existing,
 			text: action.message,
+			kind: classifyChatError(action.message, mergedDetails),
 			...(action.attempts ? { attempts: action.attempts } : {}),
-			...(action.details ? { details: { ...existing.details, ...action.details } } : {}),
+			...(mergedDetails ? { details: mergedDetails } : {}),
 		};
 	} else {
 		const last = blocks.at(-1);
 		// The same local failure reported twice (IPC rejection and its error event) shows once.
-		if (!action.turnId && last?.type === "error" && !last.turnId && last.text === action.message) return next;
-		blocks.push({
-			type: "error",
-			id: `${target.id}:error:${blocks.length}`,
-			...(action.turnId ? { turnId: action.turnId } : {}),
-			text: action.message,
-			kind: classifyChatError(action.message),
-			...(action.attempts ? { attempts: action.attempts } : {}),
-			...(action.details ? { details: action.details } : {}),
-		});
+		if (!action.turnId && last?.type === "error" && !last.turnId && last.text === action.message) {
+			if (!action.details) return next;
+			const mergedDetails = { ...last.details, ...action.details };
+			blocks[blocks.length - 1] = {
+				...last,
+				kind: classifyChatError(action.message, mergedDetails),
+				details: mergedDetails,
+			};
+		} else {
+			blocks.push({
+				type: "error",
+				id: `${target.id}:error:${blocks.length}`,
+				...(action.turnId ? { turnId: action.turnId } : {}),
+				text: action.message,
+				kind: classifyChatError(action.message, action.details),
+				...(action.attempts ? { attempts: action.attempts } : {}),
+				...(action.details ? { details: action.details } : {}),
+			});
+		}
 	}
 	const settled: AgentItem =
 		target.id.startsWith(LOCAL_ITEM_PREFIX) && !action.turnId ? { ...target, phase: "failed" } : target;

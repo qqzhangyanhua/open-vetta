@@ -24,18 +24,18 @@ async function writeExecutable(path, { productName, iconPath }) {
 
 test("Windows layout branding rejects an unbranded application behind a branded launcher", async () => {
 	const root = await mkdtemp(join(tmpdir(), "vetta-windows-branding-"));
-	const launcherPath = join(root, "Vetta.exe");
-	const applicationPath = join(root, "versions", "1.2.3", "Vetta.exe");
+	const launcherPath = join(root, "penguin.exe");
+	const applicationPath = join(root, "versions", "1.2.3", "penguin.exe");
 	try {
 		await mkdir(join(root, "versions", "1.2.3"), { recursive: true });
-		await writeExecutable(launcherPath, { productName: "Vetta", iconPath: vettaIconPath });
-		await writeExecutable(applicationPath, { productName: "Vetta", iconPath: vettaIconPath });
+		await writeExecutable(launcherPath, { productName: "penguin", iconPath: vettaIconPath });
+		await writeExecutable(applicationPath, { productName: "penguin", iconPath: vettaIconPath });
 		await verifyWindowsLayoutBranding(root, "1.2.3");
 
 		await writeExecutable(applicationPath, { productName: "Electron", iconPath: vettaIconPath });
 		await assert.rejects(() => verifyWindowsLayoutBranding(root, "1.2.3"), /has product name Electron/);
 
-		await writeExecutable(applicationPath, { productName: "Vetta", iconPath: otherIconPath });
+		await writeExecutable(applicationPath, { productName: "penguin", iconPath: otherIconPath });
 		await assert.rejects(() => verifyWindowsLayoutBranding(root, "1.2.3"), /does not use the Vetta icon/);
 	} finally {
 		await rm(root, { recursive: true, force: true });

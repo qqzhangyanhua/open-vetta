@@ -4,10 +4,14 @@ import { cn } from "@vetta-org/ui/utils";
 import { Switch } from "@vetta-org/ui/switch";
 import { useRef } from "react";
 import { useTranslation } from "react-i18next";
-import type { AutomationNotifyWhen, AutomationRunTargetMode } from "../../../../shared/automation";
+import {
+	AUTOMATION_PRECHECK_MAX_TIMEOUT_SECONDS,
+	type AutomationNotifyWhen,
+	type AutomationRunTargetMode,
+} from "../../../../shared/automation";
 import { NEW_SESSION_OPTION, type SchedulerTaskFieldsModel } from "../hooks/useSchedulerTaskFieldsModel";
 import { AutomationPromptField } from "./AutomationPromptField";
-import { FieldGroup, FieldRow, RowSelect } from "./AutomationFieldRows";
+import { FieldGroup, FieldRow, RowSelect, rowInputClass } from "./AutomationFieldRows";
 import { ScheduleEditorView } from "./schedule-picker/ScheduleEditorView";
 
 export interface SchedulerTaskFieldsViewProps extends SchedulerTaskFieldsModel {
@@ -75,6 +79,10 @@ export function SchedulerTaskFieldsView({
 			/>
 
 			<FieldGroup title={t("form.sectionDetails")}>
+				<div className="flex items-center gap-2 px-3 py-2 text-[11px] text-muted-foreground">
+					<span className="icon-[mdi--shield-alert-outline] h-3.5 w-3.5 shrink-0 text-amber-400" />
+					<span>{t("taskForm.runsWithFullAccess")}</span>
+				</div>
 				<FieldRow label={t("form.runTarget")}>
 					<RowSelect
 						ariaLabel={t("form.runTarget")}
@@ -153,6 +161,39 @@ export function SchedulerTaskFieldsView({
 					onKindChange={onScheduleKindChange}
 					onChange={(schedule) => onChange({ schedule })}
 				/>
+			</FieldGroup>
+
+			<FieldGroup title={t("form.sectionPrecheck")}>
+				<FieldRow label={t("form.precheckCommand")} hint={t("form.precheckHint")} stacked>
+					<input
+						type="text"
+						value={draft.precheckCommand}
+						onChange={(event) => onChange({ precheckCommand: event.target.value })}
+						aria-label={t("form.precheckCommand")}
+						placeholder={t("form.precheckCommandPlaceholder")}
+						className={cn("w-full font-mono text-[12px]", rowInputClass)}
+						spellCheck={false}
+					/>
+				</FieldRow>
+				<FieldRow label={t("form.precheckTimeout")} hint={t("form.precheckTimeoutHint")}>
+					<div className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
+						<input
+							type="number"
+							min={1}
+							max={AUTOMATION_PRECHECK_MAX_TIMEOUT_SECONDS}
+							step={1}
+							value={draft.precheckTimeoutSeconds ?? ""}
+							onChange={(event) => {
+								const raw = event.target.value;
+								onChange({ precheckTimeoutSeconds: raw === "" ? null : Number(raw) });
+							}}
+							aria-label={t("form.precheckTimeout")}
+							placeholder={t("form.precheckTimeoutPlaceholder")}
+							className={cn("w-20 text-right tabular-nums", rowInputClass)}
+						/>
+						<span>{t("form.precheckTimeoutUnit")}</span>
+					</div>
+				</FieldRow>
 			</FieldGroup>
 
 			<FieldGroup title={t("form.sectionNotify")}>

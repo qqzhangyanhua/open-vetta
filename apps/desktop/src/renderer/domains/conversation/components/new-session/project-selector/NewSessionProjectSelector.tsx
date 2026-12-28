@@ -1,7 +1,8 @@
 import { useProjectActions } from "@domains/project/hooks/useProjects";
-import { NewProjectDialog } from "@shared/components/NewProjectDialog";
+import { AddProjectNameStep } from "@domains/project/components/sidebar/add-project/AddProjectNameStep";
 import { isDuplicateProjectName } from "@shared/lib/project-name";
 import { ProjectSelectorView } from "@vetta-org/theme-ui/chat/ProjectSelectorView";
+import { SplashPanel } from "@vetta-org/theme-ui/overlays/SplashPanel";
 import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -34,6 +35,7 @@ export function NewSessionProjectSelector({
 	className,
 }: NewSessionProjectSelectorProps): JSX.Element {
 	const { t } = useTranslation("chat");
+	const { t: tProject } = useTranslation("project");
 	const { openProject } = useProjectActions();
 	const [open, setOpen] = useState(false);
 	const [query, setQuery] = useState("");
@@ -81,6 +83,8 @@ export function NewSessionProjectSelector({
 		<>
 			<ProjectSelectorView
 				className={className}
+				// 项目名任意长，封顶到 12rem 并省略号：给同一行的分支与智能体 chip 留出可读宽度。
+				classNames={{ trigger: "max-w-[12rem]" }}
 				open={open}
 				options={visibleOptions.map((option) => ({
 					cwd: option.cwd,
@@ -97,6 +101,8 @@ export function NewSessionProjectSelector({
 					pendingHint: t("newSession.projectSelector.pendingHint"),
 					creating: t("newSession.projectSelector.creating"),
 					triggerTitle: t("newSession.projectSelector.triggerTitle"),
+					close: t("newSession.projectSelector.close"),
+					description: t("newSession.projectSelector.description"),
 				}}
 				selectedName={selectedName}
 				pendingCreate={selection?.kind === "pending-create"}
@@ -120,17 +126,23 @@ export function NewSessionProjectSelector({
 				}}
 				onOpenProject={handleOpenProject}
 			/>
-			{showNewProject && (
-				<NewProjectDialog
+			{/* 与侧边栏「添加项目」里的新建同一块命名面板，校验规则也一致；这里只登记意向，
+			    目录与 config 要等用户真的发出第一条消息时才落盘。 */}
+			<SplashPanel
+				open={showNewProject}
+				onClose={() => setShowNewProject(false)}
+				label={tProject("newProjectDialog.title")}
+				width="520px"
+			>
+				<AddProjectNameStep
 					onConfirm={(name) => {
 						setShowNewProject(false);
-						// 这里只登记意向：目录与 config 要等用户真的发出第一条消息时才落盘。
 						onSelectPendingProject(name);
 					}}
-					onCancel={() => setShowNewProject(false)}
+					onBack={() => setShowNewProject(false)}
 					isNameTaken={(name) => isDuplicateProjectName(name, takenNames)}
 				/>
-			)}
+			</SplashPanel>
 		</>
 	);
 }

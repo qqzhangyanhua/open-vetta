@@ -64,6 +64,10 @@ type Options struct {
 	// `<conversationCwd>/MEMORY.md`) because the agent's run cwd is a daily
 	// date directory, not the conversation root. Only emitted when MemoryMode.
 	MemoryFile string
+
+	// ExecutionMode, when non-empty ("sandbox" or "full-access"), is forwarded
+	// as `--execution-mode`. Empty lets coding-agent use its default ("sandbox").
+	ExecutionMode string
 }
 
 const (
@@ -136,6 +140,9 @@ func (c *Client) OpenSession(ctx context.Context, cwd, sessionPath string) (host
 		if c.opts.MemoryFile != "" {
 			args = append(args, "--memory-file", c.opts.MemoryFile)
 		}
+	}
+	if c.opts.ExecutionMode != "" {
+		args = append(args, "--execution-mode", c.opts.ExecutionMode)
 	}
 	cmd := exec.CommandContext(ctx, c.opts.Bin, args...)
 	// CRITICAL: explicitly set the subprocess's working directory.
@@ -251,13 +258,12 @@ func (s *session) handshake(ctx context.Context, timeout time.Duration) error {
 		if resp.ID != "" && resp.Command != "" && !resp.Success {
 			return err
 		}
+		exited := s.awaitExit(handshakeCtx, handshakeExitGrace)
 		if lockErr := s.detectStartupLockError(); lockErr != nil {
 			return lockErr
 		}
-		select {
-		case <-s.exited:
+		if exited {
 			return newHostFailure(hostclient.FailureCodeProcessExited, hostclient.FailurePhaseStartup, hostclient.FailureRetrySafe, fmt.Sprintf("hostclient/local: subprocess exited during handshake: %s", s.tailStderr()), err)
-		default:
 		}
 		if errors.Is(err, context.DeadlineExceeded) {
 			// The subprocess is still alive (otherwise the s.exited branch
@@ -286,6 +292,29 @@ func (s *session) handshake(ctx context.Context, timeout time.Duration) error {
 		}
 	}
 	return nil
+}
+
+// handshakeExitGrace bounds how long a failed handshake waits for s.exited. A crashing child breaks
+// the stdin pipe before the reader goroutine has drained stdout to EOF, so the write error usually
+// arrives first; without this wait the crash is misreported as a generic command failure.
+const handshakeExitGrace = time.Second
+
+// awaitExit reports whether the subprocess has exited, waiting up to grace (and never past ctx).
+func (s *session) awaitExit(ctx context.Context, grace time.Duration) bool {
+	timer := time.NewTimer(grace)
+	defer timer.Stop()
+	select {
+	case <-s.exited:
+		return true
+	case <-ctx.Done():
+	case <-timer.C:
+	}
+	select {
+	case <-s.exited:
+		return true
+	default:
+		return false
+	}
 }
 
 // detectStartupLockError scans the events channel (non-blockingly) for the

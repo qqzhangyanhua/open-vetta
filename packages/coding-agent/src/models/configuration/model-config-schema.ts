@@ -20,6 +20,7 @@ const OpenAICompletionsCompatSchema = Type.Object({
 	),
 	openRouterRouting: Type.Optional(RoutingSchema),
 	vercelGatewayRouting: Type.Optional(RoutingSchema),
+	supportsPromptCacheKey: Type.Optional(Type.Boolean()),
 });
 
 const OpenAICompatSchema = Type.Union([OpenAICompletionsCompatSchema, Type.Object({})]);
@@ -72,6 +73,7 @@ export const ProviderModelConfigSchema = Type.Object({
 	api: Type.Optional(Type.String({ minLength: 1 })),
 	headers: Type.Optional(Type.Record(Type.String(), Type.String())),
 	authHeader: Type.Optional(Type.Boolean()),
+	contextManagement: Type.Optional(Type.Literal("external")),
 	compat: Type.Optional(OpenAICompatSchema),
 	source: Type.Optional(Type.String()),
 	templateId: Type.Optional(Type.String()),

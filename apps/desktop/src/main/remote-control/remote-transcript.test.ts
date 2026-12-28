@@ -2,7 +2,7 @@ import type { RemoteTranscriptEntry } from "@vetta/remote-control";
 import { REMOTE_MAX_TOOL_RESULT_CHARS } from "@vetta/remote-control";
 import type { HistoryEntry } from "@vetta/runtime-core";
 import { describe, expect, it } from "vitest";
-import { findToolResult, keyForPath, pageTranscript, toTranscript } from "./remote-transcript.js";
+import { findToolCall, findToolResult, keyForPath, pageTranscript, toTranscript } from "./remote-transcript.js";
 
 describe("remote transcript conversion", () => {
 	it("derives a stable opaque key that never leaks the path", () => {
@@ -92,6 +92,67 @@ describe("remote transcript conversion", () => {
 		]);
 	});
 
+	describe("findToolCall", () => {
+		const call = (id: string, args: Record<string, unknown>) => ({
+			type: "message",
+			message: {
+				role: "assistant",
+				content: [{ type: "toolCall", id, name: "render_ui", arguments: args }],
+				stopReason: "toolUse",
+				timestamp: 1,
+			},
+		});
+		const answer = (toolCallId: string, text: string, isError = false) => ({
+			type: "message",
+			message: {
+				role: "toolResult",
+				toolCallId,
+				toolName: "render_ui",
+				content: [{ type: "text", text }],
+				isError,
+				timestamp: 2,
+			},
+		});
+
+		it("returns the complete arguments that history previews, with the result once there is one", () => {
+			const args = { view: { rows: Array.from({ length: 300 }, (_, id) => ({ id, label: `row ${id}` })) } };
+			const history = [
+				call("t1", args),
+				answer("t1", "rendered"),
+				call("t2", { a: 1 }),
+			] as unknown as HistoryEntry[];
+			const preview = toTranscript(history)[0];
+			expect(preview?.kind === "assistant" && (preview.toolCalls[0]?.args?.length ?? 0)).toBeLessThan(
+				JSON.stringify(args).length,
+			);
+
+			expect(findToolCall(history, "t1")).toEqual({
+				toolCallId: "t1",
+				toolName: "render_ui",
+				args: JSON.stringify(args),
+				result: "rendered",
+				isError: false,
+			});
+			expect(findToolCall(history, "t2")).toEqual({ toolCallId: "t2", toolName: "render_ui", args: '{"a":1}' });
+		});
+
+		it("pairs a repeated call id with the result that followed the newest call, and keeps the error flag", () => {
+			const history = [
+				call("t1", { n: 1 }),
+				answer("t1", "old"),
+				call("t1", { n: 2 }),
+				answer("t1", "boom", true),
+			] as unknown as HistoryEntry[];
+			expect(findToolCall(history, "t1")).toMatchObject({ args: '{"n":2}', result: "boom", isError: true });
+		});
+
+		it("answers not_found for an unknown call and too_large past what a frame carries", () => {
+			const history = [call("t1", { text: "x".repeat(REMOTE_MAX_TOOL_RESULT_CHARS) })] as unknown as HistoryEntry[];
+			expect(() => findToolCall(history, "t9")).toThrow(expect.objectContaining({ code: "not_found" }));
+			expect(() => findToolCall(history, "t1")).toThrow(expect.objectContaining({ code: "too_large" }));
+		});
+	});
+
 	describe("findToolResult", () => {
 		const result = (toolCallId: string, text: string, isError = false) => ({
 			type: "message",
@@ -142,6 +203,11 @@ describe("remote transcript conversion", () => {
 	});
 
 	describe("history pages", () => {
+		/** Past this a WebRTC data channel fails instead of sending. */
+		const DATA_CHANNEL_MESSAGE_BYTES = 256 * 1024;
+		/** What a page weighs once sealed: base64 over its JSON. */
+		const sealedSize = (entries: readonly RemoteTranscriptEntry[]) =>
+			Math.ceil(Buffer.byteLength(JSON.stringify(entries)) / 3) * 4;
 		const turns = (count: number): RemoteTranscriptEntry[] =>
 			Array.from({ length: count }, (_, turn): RemoteTranscriptEntry[] => [
 				{ kind: "user", id: `u${turn}`, text: `question ${turn}` },
@@ -201,7 +267,7 @@ describe("remote transcript conversion", () => {
 				}),
 			);
 			const page = pageTranscript(entries, { limit: 20 });
-			expect(Buffer.byteLength(JSON.stringify(page.entries))).toBeLessThanOrEqual(400 * 1024);
+			expect(sealedSize(page.entries)).toBeLessThan(DATA_CHANNEL_MESSAGE_BYTES);
 			expect(page.entries.length).toBeGreaterThan(0);
 			expect(page.entries.at(-1)?.id).toBe("a19");
 			expect(page.hasMore).toBe(true);
@@ -211,13 +277,14 @@ describe("remote transcript conversion", () => {
 			const huge: RemoteTranscriptEntry = {
 				kind: "assistant",
 				id: "a",
-				text: "x".repeat(600_000),
-				thinking: "t".repeat(600_000),
+				text: "长".repeat(600_000),
+				thinking: "想".repeat(600_000),
 				toolCalls: [],
 			};
 			const [entry] = pageTranscript([huge], { limit: 10 }).entries;
-			expect(entry?.kind === "assistant" && entry.text.length).toBe(100_001);
-			expect(entry?.kind === "assistant" && entry.thinking?.length).toBe(20_001);
+			expect(entry?.kind === "assistant" && entry.text.length).toBe(40_001);
+			expect(entry?.kind === "assistant" && entry.thinking?.length).toBe(10_001);
+			expect(sealedSize(entry ? [entry] : [])).toBeLessThan(DATA_CHANNEL_MESSAGE_BYTES);
 		});
 	});
 });

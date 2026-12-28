@@ -2,7 +2,38 @@
 
 All notable changes to `@vetta-org/capability-sdk` are documented in this file.
 
-## [Unreleased]
+## [0.2.4] — 2026-12-25
+
+### Added
+
+- Agent settings domain: image generation settings accept `textToImageModelChoice` and `imageToImageModelChoice`, which let the agent pick an available model on every call instead of using the fixed provider and model. Additive on version 1.
+
+## [0.2.3] — 2026-12-22
+
+### Added
+
+- Skill domain: `SkillInfo.swarm` (`{ color: 0-15 }`) marks swarm skills, which only the user can invoke explicitly; `skill.swarm.read` / `create` / `update` / `delete` let official plugins manage the user's swarm skills. The host validates frontmatter, always writes `disable-model-invocation: true` and a palette color, refuses to overwrite an existing skill, and treats built-in skills as read-only. Additive on version 1.
+
+## [0.2.2] — 2026-12-16
+
+### Added
+
+- Scheduler task capabilities accept optional `precheck` (`command`, optional `timeoutSeconds` 1-3600 defaulting to 30 seconds) on create/update (`null` clears it), expose `precheck` on task outputs, and add `precheckOutput` plus the `precheck-failed` not-run reason to history records. A non-zero exit skips the run without creating a session or calling the model. Additive on version 2.
+
+## [0.2.1] — 2026-12-14
+
+### Added
+
+- Model domain capabilities add `model.gateway.list-providers` and `model.gateway.set` (`DOMAIN_MODEL_CAPABILITIES`, `ModelGatewayProvider`, `ModelProviderGateway`), allowing plugins with `models.gateway` permission to route configured API-key model providers through a local plugin service.
+- `ModelProviderConfig` adds optional `contextManagement: "external"` so providers managed by an external compression gateway can opt out of automatic host-side compaction.
+
+## [0.2.0] — 2026-12-07
+
+> 升到 0.2.0：下面「Removed」里的能力与导出已删除，桌面端已不再提供快捷面板。
+
+### Removed
+
+- Quick panel domain capabilities (`quick-panel.trigger.set` / `quick-panel.post-send-behavior.set`) and their exports (`DOMAIN_QUICK_PANEL_CAPABILITIES`, `DOMAIN_QUICK_PANEL_CAPABILITY_CATALOG`, `QUICK_PANEL_TRIGGERS`, `QUICK_PANEL_POST_SEND_BEHAVIORS`, `QuickPanel*` types). Vetta Desktop removed the double-tap modifier quick panel, so these capabilities have nothing to act on. Shortcut binding capabilities (`shortcut.*`) are unchanged.
 
 ### Added
 

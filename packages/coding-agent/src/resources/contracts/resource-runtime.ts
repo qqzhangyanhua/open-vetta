@@ -10,7 +10,12 @@ import type { PromptTemplate } from "../prompts/index.js";
 import type { Skill } from "../skills/index.js";
 import type { ResourceDiagnostic } from "./diagnostics.js";
 import type { ResourceAccessPort } from "./resource-access.js";
-import type { ResourcePackageRuntime, ResourcePathMetadata, ResourceSettingsPort } from "./resource-source.js";
+import type {
+	ResourceDiscoveryScope,
+	ResourcePackageRuntime,
+	ResourcePathMetadata,
+	ResourceSettingsPort,
+} from "./resource-source.js";
 
 export interface ResourceExtensionPaths {
 	skillPaths?: Array<{ path: string; metadata: ResourcePathMetadata }>;
@@ -39,13 +44,15 @@ export interface SessionResourceRuntime {
 	setRuntimeSkillPaths(paths: string[], signal?: AbortSignal): Promise<void>;
 	setAdditionalExtensionPaths(paths: string[]): void;
 	reloadSkills(signal?: AbortSignal): Promise<void>;
-	reload(): Promise<void>;
+	reload(signal?: AbortSignal): Promise<void>;
 	refreshSkillsIfChanged(signal?: AbortSignal): Promise<boolean>;
 	refreshContextResourcesIfChanged(signal?: AbortSignal): Promise<boolean>;
 }
 
 export interface SessionResourceRuntimeOptions {
 	cwd: string;
+	/** Workspace discovery includes project resources. Global discovery only includes global and explicit resources. */
+	scope?: ResourceDiscoveryScope;
 	agentDir: string;
 	resourceAccess: ResourceAccessPort;
 	themeParser: ThemeResourceParser;

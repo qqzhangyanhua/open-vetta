@@ -8,6 +8,9 @@ import type {
 	PluginCodingAgentHookResult,
 	PluginContext,
 	PluginOfficialApi,
+	PluginOfficialSchedulerPrecheck,
+	PluginOfficialSchedulerTaskCreateData,
+	PluginOfficialSchedulerTaskUpdateData,
 	PluginOfficialSessionSummary,
 } from "../src/index.js";
 import { PLUGIN_CODING_AGENT_HOOK_EVENT_NAMES, PLUGIN_PERMISSIONS, resolveOfficialSessionOrigin } from "../src/index.js";
@@ -20,6 +23,15 @@ describe("plugin-sdk public API", () => {
 		expect(PLUGIN_PERMISSIONS).toContain("browser.interact");
 		expect(PLUGIN_PERMISSIONS).toContain("shell.openExternal");
 		expect(PLUGIN_PERMISSIONS).toContain("terminal.run");
+	});
+
+	it("exposes an optional scheduler precheck in official plugin task data", () => {
+		expectTypeOf<PluginOfficialSchedulerTaskCreateData["precheck"]>().toEqualTypeOf<
+			PluginOfficialSchedulerPrecheck | undefined
+		>();
+		expectTypeOf<PluginOfficialSchedulerTaskUpdateData["precheck"]>().toEqualTypeOf<
+			PluginOfficialSchedulerPrecheck | null | undefined
+		>();
 	});
 
 	it("lets bottom panels open a host terminal and reveal instances", () => {
@@ -35,7 +47,7 @@ describe("plugin-sdk public API", () => {
 	});
 
 	it("exports the canonical Coding Agent Hook event catalog and event-specific types", () => {
-		expect(PLUGIN_CODING_AGENT_HOOK_EVENT_NAMES).toHaveLength(12);
+		expect(PLUGIN_CODING_AGENT_HOOK_EVENT_NAMES).toHaveLength(13);
 		expect(PLUGIN_CODING_AGENT_HOOK_EVENT_NAMES).toContain("PermissionRequest");
 		expectTypeOf<PluginCodingAgentHookEventOf<"PreToolUse">["eventName"]>().toEqualTypeOf<"PreToolUse">();
 		expectTypeOf<
@@ -44,6 +56,10 @@ describe("plugin-sdk public API", () => {
 			action: "continue-agent";
 			continuationFragments: readonly string[];
 		}>();
+		expectTypeOf<PluginCodingAgentHookResult<"AssistantMessagePreCommit">["action"]>().toEqualTypeOf<
+			"continue" | "reject"
+		>();
+		expectTypeOf<Extract<PluginCodingAgentHookResult<"Stop">, { action: "reject" }>>().toBeNever();
 		const registration = {
 			id: "guard",
 			eventName: "PreToolUse",

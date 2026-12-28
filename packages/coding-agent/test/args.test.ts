@@ -247,6 +247,13 @@ describe("parseArgs", () => {
 		});
 	});
 
+	describe("--all-tools flag", () => {
+		test("parses --all-tools flag", () => {
+			expect(parseArgs(["--all-tools"]).allTools).toBe(true);
+			expect(parseArgs([]).allTools).toBeUndefined();
+		});
+	});
+
 	describe("messages and file args", () => {
 		test("parses plain text messages", () => {
 			const result = parseArgs(["hello", "world"]);
@@ -289,6 +296,23 @@ describe("parseArgs", () => {
 			expect(result.thinking).toBe("high");
 			expect(result.fileArgs).toEqual(["prompt.md"]);
 			expect(result.messages).toEqual(["Do the task"]);
+		});
+	});
+
+	describe("--execution-mode flag", () => {
+		test("parses valid --execution-mode values", () => {
+			expect(parseArgs(["--execution-mode", "full-access"]).executionMode).toBe("full-access");
+			expect(parseArgs(["--execution-mode", "sandbox"]).executionMode).toBe("sandbox");
+		});
+
+		test("warns and leaves executionMode unset on invalid value", () => {
+			const warnings: string[] = [];
+			const result = parseArgs(["--execution-mode", "bogus"], {
+				onWarning: (warning) => warnings.push(warning),
+			});
+			expect(result.executionMode).toBeUndefined();
+			expect(warnings).toHaveLength(1);
+			expect(warnings[0]).toContain("bogus");
 		});
 	});
 });

@@ -8,6 +8,7 @@ import {
 	type AutomationTaskUpdateRequest,
 	isAutomationModel,
 	isAutomationNotification,
+	isAutomationPrecheck,
 	isAutomationRunTarget,
 	isAutomationSchedule,
 	type ScheduledTask,
@@ -15,6 +16,7 @@ import {
 } from "../../shared/automation.js";
 import { recordAutomationTaskCreated } from "../app-monitor/app-monitor-service.js";
 import { isValidSchedule } from "./cron.js";
+import { SchedulerServiceError } from "./scheduler-error.js";
 import { AutomationAlreadyRunningError, abortTask, executeTask, isTaskRunning } from "./task-executor.js";
 import {
 	deleteRecordsBySessionPaths,
@@ -45,16 +47,7 @@ export interface SchedulerServiceDependencies {
 	conversationCwd: string;
 }
 
-export class SchedulerServiceError extends Error {
-	constructor(
-		readonly code: string,
-		message: string,
-		readonly details?: Record<string, string | string[]>,
-	) {
-		super(message);
-		this.name = "SchedulerServiceError";
-	}
-}
+export { SchedulerServiceError } from "./scheduler-error.js";
 
 const INPUT_KEYS = new Set([
 	"name",
@@ -62,6 +55,7 @@ const INPUT_KEYS = new Set([
 	"schedule",
 	"runTarget",
 	"model",
+	"precheck",
 	"notification",
 	"notifyClaw",
 	"enabled",
@@ -92,6 +86,9 @@ function assertFieldShapes(input: Record<string, unknown>): void {
 	if (input.model !== undefined && input.model !== null && !isAutomationModel(input.model)) {
 		throw invalid("Invalid model selection.");
 	}
+	if (input.precheck !== undefined && input.precheck !== null && !isAutomationPrecheck(input.precheck)) {
+		throw invalid("Invalid pre-check settings.");
+	}
 	if (
 		input.notification !== undefined &&
 		input.notification !== null &&
@@ -107,6 +104,9 @@ function assertCreateInput(value: unknown): asserts value is AutomationTaskInput
 	}
 	const input = value as Record<string, unknown>;
 	assertFieldShapes(input);
+	if (input.precheck === null) {
+		throw invalid("Invalid pre-check settings.");
+	}
 	if (
 		input.name === undefined ||
 		input.prompt === undefined ||
@@ -127,11 +127,12 @@ function assertPatchInput(value: unknown): asserts value is AutomationTaskPatch 
 
 /** 应用补丁：null 清除可选字段；目标（运行会话 / 项目）变化后清掉因目标失效产生的暂停原因。 */
 function applyPatch(task: ScheduledTask, patch: AutomationTaskPatch, now: number): ScheduledTask {
-	const { model, notification, ...rest } = patch;
+	const { model, precheck, notification, ...rest } = patch;
 	const next: ScheduledTask = { ...task, ...rest, updatedAt: now };
 	const withOptional: ScheduledTask = {
 		...next,
 		...(model === null ? { model: undefined } : model !== undefined ? { model } : {}),
+		...(precheck === null ? { precheck: undefined } : precheck !== undefined ? { precheck } : {}),
 		...(notification === null ? { notification: undefined } : notification !== undefined ? { notification } : {}),
 	};
 	const cleaned = JSON.parse(JSON.stringify(withOptional)) as ScheduledTask;

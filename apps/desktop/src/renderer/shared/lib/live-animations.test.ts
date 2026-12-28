@@ -101,6 +101,22 @@ describe("installLiveAnimations", () => {
 		expect(created).toHaveLength(0);
 	});
 
+	it("drives sidebar waiting/ripple indicators on the shared stepped clock and ignores unrelated leaf nodes", async () => {
+		uninstall = installLiveAnimations();
+		const pulse = mount("vetta-live-pulse");
+		const ping = mount("vetta-live-ping");
+		mount("vetta-live-spin");
+		const leaf = mount("streaming-fade");
+		leaf.textContent = "token";
+		await flush();
+		// 旋转图标改用 CSS animate-spin，不再由步进时钟驱动。
+		expect(created.map((entry) => entry.element)).toEqual([pulse, ping]);
+		for (const { animation } of created) {
+			expect(animation.options.easing).toBe("steps(16, end)");
+			expect(animation.startTime).toBe(0);
+		}
+	});
+
 	it("cancels everything it created on uninstall", () => {
 		mount("processing-shimmer");
 		uninstall = installLiveAnimations();

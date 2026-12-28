@@ -50,8 +50,6 @@ export function SessionConversation({
 									<EventMessage.Compaction />
 									<EventMessage.OmittedReasoning />
 									<SessionExternalInvocationEvent />
-									<EventMessage.Delegation />
-									<EventMessage.TeamMemberReply />
 								</EventMessage.Root>
 							</Conversation.EventMessage>
 						</Conversation.Messages>

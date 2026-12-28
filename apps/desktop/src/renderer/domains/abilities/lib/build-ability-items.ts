@@ -37,6 +37,7 @@ import type {
 	PluginAbility,
 	SkillAbility,
 } from "../types";
+import { isReadonlyLocalSkillSource } from "./local-skill-source-policy";
 import { buildMarketAbilityId, getMarketCatalogSource, getOpenCatalogOrigin } from "./merge-ability-catalogs";
 
 /**
@@ -55,6 +56,8 @@ export interface LocalAbilityState {
 	ledger: AbilityLedger;
 	skillManifest: Record<string, InstalledSkill>;
 	localSkills: SkillInfo[];
+	/** 蜂巢技能名 → 色板序号（含本地清单里用户自建的）。 */
+	swarmSkillColors?: Readonly<Record<string, number>>;
 	plugins: InstalledPlugin[];
 	mcpConfig: McpConfigData | null;
 	oauthAuthByName: Record<string, boolean>;
@@ -119,6 +122,10 @@ function terms(...values: Array<string | undefined | string[]>): string[] {
 
 export function buildSkillAbilities(market: MarketAbility[], state: LocalAbilityState): SkillAbility[] {
 	const { ledger, skillManifest, localSkills, busyIds } = state;
+	const swarmOf = (name: string): { swarm?: { color: number } } => {
+		const color = state.swarmSkillColors?.[name];
+		return color === undefined ? {} : { swarm: { color } };
+	};
 	const items: SkillAbility[] = [];
 	const seen = new Set<string>();
 	/** 已由市场行 / 本地清单认领的 `type:name`：listSkills 会把它们再列一遍，不能重复建条目。 */
@@ -206,17 +213,24 @@ export function buildSkillAbilities(market: MarketAbility[], state: LocalAbility
 			origin: ledgerEntry?.origin?.kind === "github-marketplace" ? ledgerEntry.origin : undefined,
 			searchTerms: terms(name, local.alias),
 			skillProvenance: { kind: "native", scope: local.source },
+			...swarmOf(name),
 		});
 	}
 
 	// 运行时列出、但不进台账的只读 skill：随 App 分发的内置（source=builtin）走 builtin 来源，
 	// `~/.agents/skills` 里用户自己放的、插件贡献的都是本地来源，不能算 Vetta 内置。
 	for (const skill of localSkills) {
-		if (claimedNames.has(`${skill.type}:${skill.name}`)) continue;
-		if (!isSkillVisibleOnSurface(skill, "abilityCatalog")) continue;
 		const isBuiltin = skill.source === "builtin";
+		const isExternal = !isBuiltin && isReadonlyLocalSkillSource(skill.source);
+		if (!isExternal && claimedNames.has(`${skill.type}:${skill.name}`)) continue;
+		// 插件技能默认只在插件详情里出现；蜂巢技能例外，默认收进「蜂巢技能」栏，插件明确隐藏的才不列。
+		const visible = skill.swarm
+			? skill.presentation?.surfaces?.abilityCatalog !== "hidden"
+			: isSkillVisibleOnSurface(skill, "abilityCatalog");
+		if (!visible) continue;
 		const source = isBuiltin ? BUILTIN_SOURCE : LOCAL_SOURCE;
-		const id = abilityId(skill.type, skill.name, source);
+		const localId = abilityId(skill.type, skill.name, source);
+		const id = isExternal ? `${localId}:${skill.source}` : localId;
 		if (seen.has(id)) continue;
 		seen.add(id);
 		items.push({
@@ -252,6 +266,8 @@ export function buildSkillAbilities(market: MarketAbility[], state: LocalAbility
 						? { kind: "builtin", providerId: "vetta" }
 						: { kind: "native", scope: skill.source }),
 			searchTerms: terms(skill.name, getSkillDisplayName(skill), getSkillDisplayDescription(skill)),
+			...(skill.swarm ? { swarm: { color: skill.swarm.color } } : {}),
+			...(skill.sourcePluginName ? { providerName: skill.sourcePluginName } : {}),
 		});
 	}
 

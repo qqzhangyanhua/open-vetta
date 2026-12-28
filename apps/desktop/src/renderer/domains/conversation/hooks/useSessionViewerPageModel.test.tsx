@@ -13,8 +13,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const captured = vi.hoisted(() => ({
 	path: "/tmp/grok/sessions/demo/a/summary.json",
-	openViewer: vi.fn(),
-	subscribeViewer: vi.fn(async () => () => {}),
+	subscribeViewer: vi.fn(),
 }));
 
 vi.mock("@tanstack/react-router", () => ({
@@ -29,45 +28,49 @@ const { useSessionViewerPageModel } = await import("./useSessionViewerPageModel.
 afterEach(() => {
 	vi.clearAllMocks();
 	captured.path = "/tmp/grok/sessions/demo/a/summary.json";
-	captured.openViewer.mockReset();
-	captured.subscribeViewer.mockReset().mockResolvedValue(() => {});
+	captured.subscribeViewer.mockReset();
 });
 
 describe("useSessionViewerPageModel external Grok viewer", () => {
 	it("loads a Grok transcript into the read-only viewer with a source banner", async () => {
-		captured.openViewer.mockResolvedValue({
-			history: [
-				{
-					type: "custom_marker",
-					customType: EXTERNAL_ORIGIN_MARKER_TYPE,
-					details: { tool: GROK_TOOL_ID },
-					timestamp: "",
-				},
-				{
-					type: "message",
-					message: { role: "user", content: "Fix the login redirect.", timestamp: 1 },
-				},
-				{
-					type: "custom_marker",
-					customType: OMITTED_REASONING_MARKER_TYPE,
-					details: { count: 2 },
-					timestamp: "",
-				},
-				{
-					type: "message",
-					message: {
-						role: "assistant",
-						content: [{ type: "text", text: "Looking at the auth router." }],
-						timestamp: 2,
-					},
-				},
-			],
-		});
+		captured.subscribeViewer.mockImplementation(
+			async (_path: string, handler: (patch: { start: number; entries: unknown[] }) => void) => {
+				handler({
+					start: 0,
+					entries: [
+						{
+							type: "custom_marker",
+							customType: EXTERNAL_ORIGIN_MARKER_TYPE,
+							details: { tool: GROK_TOOL_ID },
+							timestamp: "",
+						},
+						{
+							type: "message",
+							message: { role: "user", content: "Fix the login redirect.", timestamp: 1 },
+						},
+						{
+							type: "custom_marker",
+							customType: OMITTED_REASONING_MARKER_TYPE,
+							details: { count: 2 },
+							timestamp: "",
+						},
+						{
+							type: "message",
+							message: {
+								role: "assistant",
+								content: [{ type: "text", text: "Looking at the auth router." }],
+								timestamp: 2,
+							},
+						},
+					],
+				});
+				return () => {};
+			},
+		);
 		Object.defineProperty(window, "vetta", {
 			configurable: true,
 			value: {
 				session: {
-					openViewer: captured.openViewer,
 					subscribeViewer: captured.subscribeViewer,
 				},
 			},
@@ -80,7 +83,7 @@ describe("useSessionViewerPageModel external Grok viewer", () => {
 
 		await waitFor(() => expect(result.current.sourceBannerLabel).toBe("sessionViewer.sourceBanner.grok"));
 		expect(result.current.canContinueFrom).toBe(true);
-		expect(captured.openViewer).toHaveBeenCalledWith(captured.path);
+		expect(captured.subscribeViewer).toHaveBeenCalledWith(captured.path, expect.any(Function));
 		expect(result.current.messages.map((message) => message.kind)).toEqual(["user", "event", "agent"]);
 		expect(result.current.messages[1]).toMatchObject({
 			kind: "event",
@@ -90,12 +93,11 @@ describe("useSessionViewerPageModel external Grok viewer", () => {
 	});
 
 	it("surfaces a damaged Grok header as a localized unavailable error", async () => {
-		captured.openViewer.mockRejectedValue(new Error(EXTERNAL_SESSION_HISTORY_UNAVAILABLE.corrupted_header));
+		captured.subscribeViewer.mockRejectedValue(new Error(EXTERNAL_SESSION_HISTORY_UNAVAILABLE.corrupted_header));
 		Object.defineProperty(window, "vetta", {
 			configurable: true,
 			value: {
 				session: {
-					openViewer: captured.openViewer,
 					subscribeViewer: captured.subscribeViewer,
 				},
 			},
@@ -113,16 +115,15 @@ describe("useSessionViewerPageModel external Grok viewer", () => {
 	});
 
 	it("maps Electron's wrapped corrupted-header error to the localized message", async () => {
-		captured.openViewer.mockRejectedValue(
+		captured.subscribeViewer.mockRejectedValue(
 			new Error(
-				"Error invoking remote method 'vetta:session:viewer-open': Error: EXTERNAL_SESSION_CORRUPTED_HEADER",
+				"Error invoking remote method 'vetta:session:viewer-subscribe': Error: EXTERNAL_SESSION_CORRUPTED_HEADER",
 			),
 		);
 		Object.defineProperty(window, "vetta", {
 			configurable: true,
 			value: {
 				session: {
-					openViewer: captured.openViewer,
 					subscribeViewer: captured.subscribeViewer,
 				},
 			},

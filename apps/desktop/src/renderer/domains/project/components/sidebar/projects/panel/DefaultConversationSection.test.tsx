@@ -51,7 +51,6 @@ function renderSection(sessionsCwd: string, filter: "conversation" | "claw" | "e
 	render(
 		<DefaultConversationSection
 			activeSessionPath=""
-			activeTeamSessionId=""
 			defaultConversationFilter={filter}
 			onNewSession={() => {}}
 			onRenameSession={() => {}}

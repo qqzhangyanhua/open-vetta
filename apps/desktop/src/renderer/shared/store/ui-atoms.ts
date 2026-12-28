@@ -1,5 +1,6 @@
 import { DEFAULT_THEME_ID, resolveThemeId } from "@shared/theme/themes";
 import { atom } from "jotai";
+import { atomWithStorage } from "jotai/utils";
 import type { ReactNode } from "react";
 import {
 	type AppLanguage,
@@ -12,6 +13,7 @@ import {
 import { type ChatBackgroundId, getStoredChatBackgroundId } from "../theme/chat-background";
 import { getStoredNewSessionTextureId, type NewSessionTextureId } from "../theme/new-session-texture";
 import { getStoredOrnamentId, type OrnamentId } from "../theme/ornament";
+import type { PluginDecor, PluginDecorId } from "../theme/plugin-decor";
 
 // ─── i18n ───
 // 初值取主进程同步暴露的语言状态（preference + 解析后 language）。
@@ -37,6 +39,10 @@ export const languageAtom = atom<AppLanguage>(initialResolved);
 // Pages can set these to override the default route-based title and inject
 // custom right-side action buttons into the global PageHeader.
 export const pageHeaderTitleAtom = atom<string | null>(null);
+/** 设置内容区底部的悬浮层（如已归档的多选操作条），由页面写入、设置页渲染。 */
+export const settingsOverlayAtom = atom<ReactNode | null>(null);
+/** 标题右侧的 info 说明（如设置页的页面描述），悬停展开。 */
+export const pageHeaderInfoAtom = atom<ReactNode | null>(null);
 export const pageHeaderRightSlotAtom = atom<ReactNode | null>(null);
 /** 顶栏左侧（侧边栏触发按钮之后、标题之前）的自定义插槽，如设置页的返回按钮。 */
 export const pageHeaderLeftSlotAtom = atom<ReactNode | null>(null);
@@ -72,11 +78,14 @@ export type SettingsTab =
 	| "spaces"
 	| "archive"
 	| "context"
+	| "swarm"
 	| "knowledge"
 	| "pet"
 	| "remote"
 	| "sshHosts"
-	| "memory";
+	| "memory"
+	| "experimental"
+	| "about";
 
 // ─── Theme ───
 
@@ -87,14 +96,25 @@ export const themeNameAtom = atom<string>(
 	resolveThemeId(localStorage.getItem("vetta-color-theme") || DEFAULT_THEME_ID),
 );
 export type { OrnamentId };
-/** 新会话页装饰件位当前挂着谁。 */
-export const heroOrnamentAtom = atom<OrnamentId>(getStoredOrnamentId());
+/** 新会话页装饰件位当前挂着谁（企鹅品牌化版本不自动切走默认站立企鹅）。 */
+export const heroOrnamentAtom = atom<OrnamentId | PluginDecorId>(getStoredOrnamentId());
 export type { NewSessionTextureId };
 /** 新会话页背后当前铺着哪层纹理。 */
-export const newSessionTextureAtom = atom<NewSessionTextureId>(getStoredNewSessionTextureId());
+export const newSessionTextureAtom = atom<NewSessionTextureId | PluginDecorId>(getStoredNewSessionTextureId());
+/** 新会话页问候语末尾是否显示「给 Vetta 点 Star」；外观设置里可关。设置页、更新弹窗里的入口常驻，不受它影响。 */
+export const newSessionGithubStarVisibleAtom = atomWithStorage<boolean>(
+	"vetta-new-session-github-star",
+	true,
+	undefined,
+	{
+		getOnInit: true,
+	},
+);
 export type { ChatBackgroundId };
 /** 对话页背后当前铺着哪档聊天背景。 */
-export const chatBackgroundAtom = atom<ChatBackgroundId>(getStoredChatBackgroundId());
+export const chatBackgroundAtom = atom<ChatBackgroundId | PluginDecorId>(getStoredChatBackgroundId());
+/** 已启用插件携带的背景与装饰件；插件列表还没加载时为 null。 */
+export const pluginDecorAtom = atom<PluginDecor | null>(null);
 
 // ─── Confirm dialog ───
 
@@ -129,7 +149,8 @@ export interface SandboxPermissionDrawerState {
 	onAllowSession?: () => void;
 }
 
-export const sandboxPermissionDrawerAtom = atom<SandboxPermissionDrawerState | null>(null);
+/** 每个会话当前要展示的沙箱审批抽屉；按会话 runtimeId 索引，互不阻塞。 */
+export const sandboxPermissionDrawersAtom = atom<Record<string, SandboxPermissionDrawerState>>({});
 
 /**
  * 全局 Command Menu（⌘T）的开合。放 atom 而非组件内部 state：唤起点有两个

@@ -9,11 +9,14 @@ import type {
 import type { CodingAgentLegacyImageSettingsSource } from "../model-context/image-settings-source.js";
 import type { BuildSystemPromptOptions, PersonalizationSettingsSource } from "../model-context/index.js";
 import type { SessionResourceRuntime } from "../resources/index.js";
+import type { SkillProvenance } from "../resources/skills/contracts.js";
 
 export interface CodingAgentPromptResourceExpansion {
 	readonly text: string;
 	readonly promptRef?: PromptResourceRef;
 	readonly skillInjection?: string;
+	/** The expanded skill, so the Session can load the tools it needs. */
+	readonly skill?: { readonly name: string; readonly provenance?: SkillProvenance; readonly body: string };
 	readonly promptResourceHookContribution?: EcosystemHookContributionSource;
 	/** @deprecated Use promptResourceHookContribution. */
 	readonly skillHookContribution?: EcosystemHookContributionSource;
@@ -25,10 +28,18 @@ export type CodingAgentPromptResourceResolver = {
 		promptRef: PromptResourceRef,
 		context: RuntimeInputRequestPreparationContext,
 	): Promise<CodingAgentPromptResourceExpansion> | CodingAgentPromptResourceExpansion;
+	/**
+	 * Names of the skills only the user may invoke. The model neither sees nor can load them, so an
+	 * inline `@skill:name` the user wrote is expanded with the prompt instead of left to `invoke_skill`.
+	 */
+	readUserOnlySkillNames?(context: RuntimeInputRequestPreparationContext): Promise<readonly string[]>;
 	bindForTurn?(
 		context: RuntimeSnapshotAcquireContext,
 	): Promise<CodingAgentPromptResourceResolver> | CodingAgentPromptResourceResolver;
 };
+
+/** Prompt metadata: a model wrote this text (a worker's brief), so it cannot invoke user-only skills. */
+export const CODING_AGENT_MODEL_AUTHORED_PROMPT_METADATA_KEY = "modelAuthored";
 
 /** Coding Agent Prompt policy that turns one admitted request into Kernel input. */
 export interface CodingAgentPromptRequestRuntime {

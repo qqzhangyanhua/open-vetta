@@ -5,7 +5,6 @@ import { SettingRow, SettingSection, type SettingSectionMeta } from "./SettingCh
 export type PermissionStatusView = "granted" | "denied" | "unknown";
 
 export interface PermissionItemView {
-	readonly description: string;
 	readonly hideStatus?: boolean;
 	readonly id: string;
 	readonly status: PermissionStatusView;
@@ -65,9 +64,6 @@ export function PermissionsSettingsView({
 }: PermissionsSettingsViewProps): JSX.Element {
 	return (
 		<div className="mx-auto w-full max-w-[680px] px-8 pt-2 pb-4">
-			<h1 className="mb-1.5 text-[20px] font-bold text-foreground">{labels.title}</h1>
-			<p className="mb-6 text-[13px] text-muted-foreground">{labels.subtitle}</p>
-
 			{error && (
 				<div className="mb-4 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-2.5 text-[12px] text-destructive">
 					{error}
@@ -83,7 +79,6 @@ export function PermissionsSettingsView({
 						<SettingRow
 							key={item.id}
 							title={item.title}
-							description={item.description}
 							border={idx < items.length - 1}
 						>
 							<div className="flex items-center gap-3">

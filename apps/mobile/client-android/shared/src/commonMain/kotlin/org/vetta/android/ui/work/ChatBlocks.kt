@@ -76,10 +76,13 @@ import org.vetta.android.domain.remote.TranscriptAttachment
 import org.vetta.android.domain.work.AgentTurn
 import org.vetta.android.domain.work.SkillReference
 import org.vetta.android.domain.work.SkillTokens
+import org.vetta.android.domain.work.ToolArguments
 import org.vetta.android.domain.work.TurnSegment
+import org.vetta.android.domain.work.WorkStage
 import org.vetta.android.domain.work.WorkStep
 import org.vetta.android.resources.Res
 import org.vetta.android.resources.chat_duration_ms
+import org.vetta.android.resources.chat_process_done
 import org.vetta.android.resources.chat_steps_done
 import org.vetta.android.resources.chat_thinking
 import org.vetta.android.resources.chat_thinking_activity
@@ -92,6 +95,7 @@ import org.vetta.android.resources.chat_waiting_model
 import org.vetta.android.resources.chat_working
 import org.vetta.android.resources.copied
 import org.vetta.android.resources.copy
+import org.vetta.android.resources.plugin_view_retry
 import org.vetta.android.ui.i18n.relativeTimeLabel
 import org.vetta.android.ui.theme.vettaExtra
 
@@ -163,7 +167,9 @@ fun MarkerRow(text: String) {
  * content does not show, e.g. a retry.
  */
 @Composable
-fun AgentTurnView(turn: AgentTurn, note: String?) {
+fun AgentTurnView(turn: AgentTurn, note: String?, pluginViews: PluginViewContext? = null) {
+    val process = remember(turn) { turn.process }
+    var opened by rememberSaveable(turn.id) { mutableStateOf(false) }
     Column(
         Modifier.fillMaxWidth().padding(bottom = 20.dp).testTag("turn.${turn.id}"),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -184,10 +190,15 @@ fun AgentTurnView(turn: AgentTurn, note: String?) {
                 )
             }
         }
+        if (process.isNotEmpty()) TurnFoldBar(opened) { opened = !opened }
         turn.segments.forEachIndexed { index, segment ->
+            if (!opened && segment.id in process) return@forEachIndexed
             when (segment) {
-                is TurnSegment.Work ->
-                    WorkGroupView(segment.steps, live = turn.streaming && index == turn.segments.lastIndex, activity = turn.activity)
+                is TurnSegment.Work -> {
+                    val live = turn.streaming && index == turn.segments.lastIndex
+                    WorkGroupView(segment.steps, stage = segment.stage, live = live, activity = turn.activity.takeIf { it?.id in segment.steps.map(WorkStep::id) })
+                }
+                is TurnSegment.View -> PluginStep(segment.card, pluginViews)
                 is TurnSegment.Text ->
                     // The segment still growing plays out at an even pace; the rest is shown whole.
                     if (index == turn.segments.lastIndex) {
@@ -200,6 +211,12 @@ fun AgentTurnView(turn: AgentTurn, note: String?) {
         }
         if (!turn.streaming && turn.conclusion.isNotEmpty()) CopyButton(turn.conclusion)
     }
+}
+
+@Composable
+private fun PluginStep(card: ToolCard, pluginViews: PluginViewContext?) {
+    val view = pluginViews?.viewFor(card.toolName)
+    if (pluginViews != null && view != null) PluginViewCard(card, view, pluginViews) else ToolCardView(card)
 }
 
 @Composable
@@ -254,16 +271,41 @@ private fun CopyButton(text: String) {
     }
 }
 
+/** Stands for a finished turn's work; tapping it shows or hides the steps that led to the answer. */
+@Composable
+private fun TurnFoldBar(open: Boolean, onToggle: () -> Unit) {
+    val arrow by animateFloatAsState(if (open) 90f else 0f, label = "turn fold arrow")
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onToggle)
+            .padding(vertical = 4.dp)
+            .testTag("turn.fold"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            stringResource(Res.string.chat_process_done),
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.vettaExtra.secondaryText,
+        )
+        Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null, modifier = Modifier.size(16.dp).rotate(arrow), tint = MaterialTheme.workColors.faint)
+    }
+}
+
 /**
  * Consecutive thinking and tool calls folded into one row: while live it names
- * the current step, afterwards it counts them; expanding lists every step.
+ * the current step, afterwards the stage they belong to, or how many there were
+ * when the agent named none; expanding lists every step.
  */
 @Composable
-fun WorkGroupView(steps: List<WorkStep>, live: Boolean, activity: WorkStep?) {
+fun WorkGroupView(steps: List<WorkStep>, stage: WorkStage? = null, live: Boolean, activity: WorkStep?) {
     var open by rememberSaveable { mutableStateOf(false) }
     val colors = MaterialTheme.workColors
     val title =
         when {
+            !live && stage != null -> stage.title
             !live -> pluralStringResource(Res.plurals.chat_steps_done, steps.size, steps.size)
             activity is WorkStep.Thinking -> {
                 val tail = activity.text.lines().lastOrNull { it.isNotBlank() } ?: activity.text
@@ -272,9 +314,9 @@ fun WorkGroupView(steps: List<WorkStep>, live: Boolean, activity: WorkStep?) {
             activity is WorkStep.Tool -> {
                 val card = activity.card
                 val summary = summarizeArgs(card.args)
-                card.label ?: if (summary.isEmpty()) card.toolName else "${card.toolName} · $summary"
+                card.label ?: ToolArguments.text(card.args, "description") ?: if (summary.isEmpty()) card.toolName else "${card.toolName} · $summary"
             }
-            else -> stringResource(Res.string.chat_working)
+            else -> stage?.title ?: stringResource(Res.string.chat_working)
         }
     val failed = steps.any { it is WorkStep.Tool && it.card.status == ToolCardStatus.Failed }
     val arrow by animateFloatAsState(if (open) 90f else 0f, label = "work group arrow")
@@ -288,7 +330,8 @@ fun WorkGroupView(steps: List<WorkStep>, live: Boolean, activity: WorkStep?) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .clickable { open = !open }
+                // A stage only just named has nothing to list yet.
+                .clickable(enabled = steps.isNotEmpty()) { open = !open }
                 .padding(horizontal = 12.dp, vertical = 10.dp)
                 .testTag("turn.work"),
             verticalAlignment = Alignment.CenterVertically,
@@ -312,7 +355,9 @@ fun WorkGroupView(steps: List<WorkStep>, live: Boolean, activity: WorkStep?) {
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null, modifier = Modifier.size(16.dp).rotate(arrow), tint = colors.faint)
+            if (steps.isNotEmpty()) {
+                Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null, modifier = Modifier.size(16.dp).rotate(arrow), tint = colors.faint)
+            }
         }
         AnimatedVisibility(open) {
             Column(Modifier.padding(start = 8.dp, end = 8.dp, bottom = 4.dp)) {
@@ -359,7 +404,7 @@ fun ThinkingBlock(text: String, live: Boolean) {
 }
 
 @Composable
-fun ToolCardView(tool: ToolCard) {
+fun ToolCardView(tool: ToolCard, note: String? = null, onRetry: (() -> Unit)? = null) {
     var open by rememberSaveable(tool.toolCallId) { mutableStateOf(false) }
     val colors = MaterialTheme.workColors
     val summary = summarizeArgs(tool.args)
@@ -411,6 +456,22 @@ fun ToolCardView(tool: ToolCard) {
                         .padding(horizontal = 10.dp, vertical = 4.dp),
             )
             Icon(if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, contentDescription = null, modifier = Modifier.size(14.dp), tint = colors.faint)
+        }
+        if (note != null) {
+            Text(
+                note,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.vettaExtra.secondaryText,
+                modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = if (onRetry == null) 12.dp else 4.dp).testTag("tool.note"),
+            )
+        }
+        if (onRetry != null) {
+            Text(
+                stringResource(Res.string.plugin_view_retry),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onRetry).padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 12.dp).testTag("tool.retry"),
+            )
         }
         if (open && !detail.isNullOrEmpty()) {
             HorizontalDivider(color = MaterialTheme.vettaExtra.border)

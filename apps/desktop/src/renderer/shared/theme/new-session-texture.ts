@@ -3,6 +3,7 @@ import { DoodleTexture } from "@shared/components/chat-doodle/DoodleTexture";
 import { RippleTexture } from "@shared/components/ripple/RippleTexture";
 import { NewSessionBackground } from "@vetta-org/theme-ui/chat/NewSessionBackground";
 import type { ComponentType } from "react";
+import { isPluginDecorId, type PluginDecorId } from "./plugin-decor";
 
 /**
  * 纹理（Texture）：新会话页整页背后那层底衬。
@@ -17,8 +18,8 @@ export type NewSessionTextureId = "aurora" | "doodle" | "grid" | "none" | "rippl
 
 export const NEW_SESSION_TEXTURE_STORAGE_KEY = "vetta-new-session-texture";
 
-/** 默认铺「网格」：这是纹理可选之前一直在用的那层，老用户升级后观感不变。 */
-export const DEFAULT_NEW_SESSION_TEXTURE_ID: NewSessionTextureId = "grid";
+/** 默认铺「涂鸦」，与对话页默认的聊天背景同一层纹路，两页观感连贯。 */
+export const DEFAULT_NEW_SESSION_TEXTURE_ID: NewSessionTextureId = "doodle";
 
 export interface NewSessionTextureCatalogEntry {
 	/** i18n 描述文案（settings 命名空间）。 */
@@ -44,12 +45,12 @@ export function isNewSessionTextureId(value: string | null | undefined): value i
 	return NEW_SESSION_TEXTURE_CATALOG.some((entry) => entry.id === value);
 }
 
-export function getStoredNewSessionTextureId(): NewSessionTextureId {
+export function getStoredNewSessionTextureId(): NewSessionTextureId | PluginDecorId {
 	const stored = localStorage.getItem(NEW_SESSION_TEXTURE_STORAGE_KEY);
-	return isNewSessionTextureId(stored) ? stored : DEFAULT_NEW_SESSION_TEXTURE_ID;
+	return isNewSessionTextureId(stored) || isPluginDecorId(stored) ? stored : DEFAULT_NEW_SESSION_TEXTURE_ID;
 }
 
-export function setStoredNewSessionTextureId(id: NewSessionTextureId): void {
+export function setStoredNewSessionTextureId(id: NewSessionTextureId | PluginDecorId): void {
 	localStorage.setItem(NEW_SESSION_TEXTURE_STORAGE_KEY, id);
 }
 

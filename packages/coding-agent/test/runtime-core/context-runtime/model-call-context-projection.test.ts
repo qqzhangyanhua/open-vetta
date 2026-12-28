@@ -47,7 +47,6 @@ describe("model call context projection", () => {
 			undefined,
 			new AbortController().signal,
 			{
-				timeBoundary: 3,
 				pinnedContext: {
 					id: "generation",
 					records: [{ type: "public", content: "public answer", modelVisible: true, timestamp: 2 }],
@@ -150,10 +149,100 @@ describe("model call context projection", () => {
 		);
 		expect(projected.messages.map(messageText)).toEqual(["shared", "shared"]);
 	});
+
+	it("keeps earlier reasoning intact so each later model call only appends to the previous request", async () => {
+		const history: Message[] = [userMessage("start", 1)];
+		for (let index = 0; index < 10; index += 1) history.push(...reasoningStep(index, 10 + index * 2));
+		const project = (messages: readonly Message[]) =>
+			projectModelCallContext(
+				{ sessionId: "session", turnId: "turn", messages, modelBinding: { model: LARGE_MODEL } },
+				undefined,
+				new AbortController().signal,
+			);
+
+		const earlier = await project(history);
+		const later = await project([...history, ...reasoningStep(10, 1_000_000)]);
+
+		expect(later.messages.slice(0, earlier.messages.length)).toEqual(earlier.messages);
+		expect(earlier.messages).toEqual(history);
+	});
+
+	it("shortens old tool results under context pressure unless the model's context is managed externally", async () => {
+		const bulky: Message = {
+			role: "toolResult",
+			toolCallId: "tool-1",
+			toolName: "read",
+			isError: false,
+			content: [{ type: "text", text: "x".repeat(20_000) }],
+			timestamp: 2,
+		};
+		const messages = [
+			userMessage("first", 1),
+			bulky,
+			userMessage("second", 3),
+			userMessage("third", 4),
+			userMessage("fourth", 5),
+		];
+		const project = (model: Model<Api>) =>
+			projectModelCallContext(
+				{ sessionId: "session", turnId: "turn", messages, modelBinding: { model } },
+				undefined,
+				new AbortController().signal,
+			);
+
+		const hostManaged = await project(MODEL);
+		const externallyManaged = await project({ ...MODEL, contextManagement: "external" });
+
+		expect(messageText(hostManaged.messages[1] as Message).length).toBeLessThan(20_000);
+		expect(messageText(externallyManaged.messages[1] as Message)).toBe("x".repeat(20_000));
+
+		// A Session model the host routes through such a gateway for this call keeps the full result too.
+		const routed = await projectModelCallContext(
+			{ sessionId: "session", turnId: "turn", messages, modelBinding: { model: MODEL } },
+			undefined,
+			new AbortController().signal,
+			{ resolveModelForCall: (model) => ({ ...model, contextManagement: "external" }) },
+		);
+		expect(messageText(routed.messages[1] as Message)).toBe("x".repeat(20_000));
+	});
 });
 
 function userMessage(text: string, timestamp: number): UserMessage {
 	return { role: "user", content: text, timestamp };
+}
+
+function reasoningStep(index: number, timestamp: number): Message[] {
+	const callId = `call-${index}`;
+	return [
+		{
+			role: "assistant",
+			api: "openai-completions",
+			provider: "test",
+			model: "model",
+			timestamp,
+			stopReason: "toolUse",
+			usage: {
+				input: 1,
+				output: 1,
+				totalTokens: 2,
+				cacheRead: 0,
+				cacheWrite: 0,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			},
+			content: [
+				{ type: "thinking", thinking: `reasoning ${index}`, thinkingSignature: "reasoning_content" },
+				{ type: "toolCall", id: callId, name: "read", arguments: { path: `file-${index}` } },
+			],
+		},
+		{
+			role: "toolResult",
+			toolCallId: callId,
+			toolName: "read",
+			isError: false,
+			content: [{ type: "text", text: `result ${index}` }],
+			timestamp: timestamp + 1,
+		},
+	];
 }
 
 function messageText(message: Message): string {
@@ -176,3 +265,5 @@ const MODEL: Model<Api> = {
 	contextWindow: 100,
 	maxTokens: 20,
 };
+
+const LARGE_MODEL: Model<Api> = { ...MODEL, api: "openai-completions", contextWindow: 1_000_000 };

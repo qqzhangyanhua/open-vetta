@@ -3,19 +3,6 @@
     <string name="app_name">Vetta</string>
     <string name="appearance">外观</string>
     <string name="back">返回</string>
-    <string name="board_empty">这台电脑现在没有要处理的事</string>
-    <string name="board_empty_description">等你回复、还在进行，或刚刚停下来的会话会出现在这里。</string>
-    <plurals name="board_more">
-        <item quantity="other">还有 %1$d 条</item>
-    </plurals>
-    <string name="board_section_running">正在进行</string>
-    <string name="board_section_running_empty">没有正在进行的会话</string>
-    <string name="board_section_stopped">刚刚停下来</string>
-    <string name="board_section_stopped_empty">最近没有停下来的会话</string>
-    <string name="board_section_waiting">等你回复</string>
-    <string name="board_section_waiting_empty">没有在等你回复的会话</string>
-    <string name="board_stale">显示的是上次同步的状态</string>
-    <string name="board_view_all">查看全部</string>
     <string name="camera_permission_required">需要相机权限才能扫码</string>
     <string name="camera_unavailable">相机暂时不可用，请稍后重试</string>
     <string name="cancel">取消</string>
@@ -45,6 +32,8 @@
     <string name="files_updated">文件已更新，点按重新载入</string>
     <string name="chat_attach_skills">技能</string>
     <string name="chat_attach_skills_hint">引用电脑上的技能或场景</string>
+    <string name="space_all_sessions">此工作空间的全部会话</string>
+    <string name="space_main">主工作空间</string>
     <string name="skills_title">技能</string>
     <string name="skills_search">搜索技能</string>
     <string name="skills_loading">正在读取技能…</string>
@@ -95,6 +84,7 @@
     <string name="chat_resync">刷新</string>
     <string name="chat_retrying">正在重试（%1$d/%2$d）</string>
     <string name="chat_scroll_to_bottom">回到最新</string>
+    <string name="chat_process_done">已完成</string>
     <plurals name="chat_steps_done">
         <item quantity="other">完成了 %1$d 步操作</item>
     </plurals>
@@ -130,7 +120,6 @@
     <plurals name="home_session_count">
         <item quantity="other">%1$d 个会话</item>
     </plurals>
-    <string name="home_task_board">任务看板</string>
     <string name="home_tasks">任务</string>
     <string name="home_updated">更新于 %1$s</string>
     <plurals name="hours_ago">
@@ -211,6 +200,10 @@
     <string name="pair_invite_relay_toggle">电脑使用的是自建中继</string>
     <string name="pair_invite_unreachable">连不上中继，请检查网络，或确认电脑是否使用了自建中继。</string>
     <string name="pair_invite_wrong_password">密码不对，请核对电脑上显示的 6 位数字。</string>
+    <string name="plugin_view_generating">正在生成视图…</string>
+    <string name="plugin_view_loading">正在加载视图…</string>
+    <string name="plugin_view_unavailable">这个视图暂时无法在手机上显示</string>
+    <string name="plugin_view_retry">重新加载</string>
     <string name="pair_manual">手动输入地址</string>
     <string name="pair_manual_hint">输入电脑端显示的 IP 和端口，例如 192.168.1.20:43117</string>
     <string name="pair_manual_invalid">请输入形如 192.168.1.20:43117 的地址</string>
@@ -255,6 +248,8 @@
     <string name="session_rename">重命名</string>
     <string name="session_rename_title">重命名会话</string>
     <string name="session_unpin">取消置顶</string>
+    <string name="session_worktree_removed">worktree 已删除</string>
+    <string name="session_worktree_removed_message">这个会话运行所在的 worktree 已被删除，无法再打开。删除会话会把电脑上的这个会话一并删除。</string>
     <string name="settings_background_link">后台保持连接</string>
     <string name="settings_background_link_denied">需要先在系统设置里允许 Vetta 发送通知。</string>
     <string name="settings_background_link_hint">关掉后仍会通知你。通知栏留一条提示，耗电略增。</string>
@@ -319,4 +314,26 @@
     <string name="work_unpaired_scan">扫码连接</string>
     <string name="work_unpaired_title">还没有连接电脑</string>
     <string name="work_untitled">未命名对话</string>
+    <string name="swarm_title">蜂群</string>
+    <string name="swarm_stop">停止</string>
+    <string name="swarm_more">+%1$d</string>
+    <string name="swarm_retired_header">已退役 %1$d</string>
+    <string name="swarm_state_working">工作中</string>
+    <string name="swarm_state_waiting">等待中</string>
+    <string name="swarm_state_idle">空闲</string>
+    <string name="swarm_state_queued">排队中</string>
+    <string name="swarm_state_blocked">受阻</string>
+    <string name="swarm_state_retired">已退役</string>
+    <string name="swarm_state_paused">已暂停</string>
+    <string name="swarm_detail_retry">重试 %1$d/%2$d</string>
+    <string name="swarm_detail_waiting">%1$s · %2$d 分</string>
+    <string name="swarm_detail_waiting_browser">浏览器 · %1$d 分</string>
+    <string name="swarm_detail_conflict">同步冲突 · %1$d 个文件</string>
+    <string name="swarm_detail_request_failed">请求失败</string>
+    <string name="swarm_summary_busy">%1$d 个在忙</string>
+    <string name="swarm_summary_blocked">%1$d 个受阻</string>
+    <string name="swarm_summary_workers">%1$d 个工蜂</string>
+    <string name="swarm_summary_paused">已暂停 · %1$d 个工蜂 · 改动都还在</string>
+    <string name="swarm_notice_ending">未落地的改动需要你来决定，请到电脑上处理</string>
+    <string name="swarm_notice_restart">应用重启后蜂群已暂停，请到电脑上选择继续或结束</string>
 </resources>

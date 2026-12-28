@@ -61,7 +61,7 @@ describe("ExternalSessionImportSettingsSection", () => {
 		expect(screen.getByRole("heading", { name: "外部工具会话导入" })).toBeTruthy();
 		expect(screen.getByRole("switch", { name: "Grok" })).toBeTruthy();
 		expect(screen.getByRole("switch", { name: "Claude Code" })).toBeTruthy();
-		expect(screen.getByText("将读取：/Users/ada/.grok/sessions")).toBeTruthy();
+		expect(screen.getByRole("button", { name: "将读取：/Users/ada/.grok/sessions" })).toBeTruthy();
 		expect(screen.queryByRole("textbox")).toBeNull();
 		expect(screen.queryByRole("button", { name: "指定目录" })).toBeNull();
 
@@ -104,7 +104,7 @@ describe("ExternalSessionImportSettingsSection", () => {
 		});
 		render(<ExternalSessionImportSettingsSection model={current} />);
 
-		expect(screen.getByText("没有找到 Grok 的默认会话目录。")).toBeTruthy();
+		expect(screen.getByRole("button", { name: "没有找到 Grok 的默认会话目录。" })).toBeTruthy();
 		await userEvent.click(screen.getByRole("button", { name: "指定目录" }));
 		expect(specifySessionDir).toHaveBeenCalledWith("grok");
 	});

@@ -6,6 +6,7 @@ import {
 	type CodingAgentRuntimeModelSource,
 } from "../../src/adapters/runtime-core/model-runtime-adapter.js";
 import { CodingAgentPromptRequestAdapter } from "../../src/adapters/runtime-core/prompt-request-adapter.js";
+import { CodingAgentToolDisclosureRuntime } from "../../src/features/tool-disclosure/index.js";
 import { buildSystemPrompt } from "../../src/model-context/index.js";
 import { CodingAgentModelCallFrameComposer } from "../../src/model-context/model-call-frame-composer.js";
 import { CodingAgentPromptRuntime } from "../../src/model-context/prompt-runtime.js";
@@ -185,22 +186,22 @@ describe("Coding Agent model call and prompt runtime", () => {
 		expect(releaseTurnBinding).toHaveBeenCalledOnce();
 	});
 
-	it("exposes a deferred MCP tool activated between model calls in the same Turn", async () => {
-		let activated = false;
-		const mcpTool = runtimeTool("mcp_search_lookup");
-		const toolSearch = runtimeTool("tool_search");
+	it("keeps a deferred MCP tool loaded between model calls in the same Turn out of the tool list but runnable", async () => {
+		const executed: unknown[] = [];
+		const mcpTools = Array.from({ length: 3 }, (_, index) => ({
+			...runtimeTool(`mcp_search_tool_${index}`),
+			async execute(request: { readonly input: unknown }) {
+				executed.push(request.input);
+				return { content: [{ type: "text" as const, text: `tool ${index} ran` }] };
+			},
+		}));
+		const disclosure = new CodingAgentToolDisclosureRuntime({
+			readMcpCatalog: () => mcpTools.map(({ name, description }) => ({ name, description, serverName: "search" })),
+		});
 		const composer = new CodingAgentModelCallFrameComposer({
 			resolveSystemPromptOptions: () => ({ customPrompt: "test", cwd: "C:\\workspace" }),
-			readAvailableTools: () =>
-				new Map([
-					[mcpTool.name, mcpTool],
-					[toolSearch.name, toolSearch],
-				]),
-			readMcpPromptState: () => ({
-				tools: [{ name: mcpTool.name, description: mcpTool.description }],
-				deferred: true,
-			}),
-			bindMcpToolVisibility: () => (toolName) => toolName === mcpTool.name && activated,
+			readAvailableTools: () => new Map(mcpTools.map((tool) => [tool.name, tool])),
+			toolDisclosure: disclosure,
 		});
 		const bound = await composer.bindForTurn({
 			sessionId: "session-1",
@@ -213,12 +214,45 @@ describe("Coding Agent model call and prompt runtime", () => {
 			turnId: "turn-1",
 			signal: new AbortController().signal,
 			messages: [],
-			frame: { instructions: [], tools: new Map([[toolSearch.name, toolSearch]]) },
+			frame: { instructions: [], tools: new Map(mcpTools.map((tool) => [tool.name, tool])) },
 		};
+		const call = (toolCallId: string, input: Record<string, unknown>) => ({
+			sessionId: "session-1",
+			turnId: "turn-1",
+			toolCallId,
+			input,
+			signal: new AbortController().signal,
+		});
 
-		expect([...(await bound.compose(context)).tools.keys()]).toEqual(["tool_search"]);
-		activated = true;
-		expect([...(await bound.compose(context)).tools.keys()]).toEqual(["mcp_search_lookup", "tool_search"]);
+		const first = await bound.compose(context);
+		const search = await first.tools
+			.get("tool_search")
+			?.execute(call("search-1", { query: "select:mcp_search_tool_2" }));
+		const second = await bound.compose(context);
+
+		expect([...first.tools.keys()]).toEqual(["tool_search"]);
+		expect(first.toolProxy?.name).toBe("call_tool");
+		expect([...(first.unlistedTools?.keys() ?? [])]).toEqual([
+			"mcp_search_tool_0",
+			"mcp_search_tool_1",
+			"mcp_search_tool_2",
+			"call_tool",
+		]);
+		// The load shows up in the result the model reads, not in the tools it is offered.
+		expect(search?.content.map((part) => (part.type === "text" ? part.text : ""))).toEqual([
+			expect.stringContaining("Loaded 1 tool(s)"),
+			expect.stringContaining("## mcp_search_tool_2"),
+		]);
+		expect([...second.tools.keys()]).toEqual(["tool_search"]);
+		expect([...(second.unlistedTools?.keys() ?? [])]).toEqual([
+			"mcp_search_tool_2",
+			"mcp_search_tool_0",
+			"mcp_search_tool_1",
+			"call_tool",
+		]);
+		expect(second.toolProxy).toEqual(first.toolProxy);
+		await second.unlistedTools?.get("mcp_search_tool_2")?.execute(call("late-1", { query: "x" }));
+		expect(executed).toEqual([{ query: "x" }]);
 	});
 
 	it("adapts the live model runtime to catalog, credentials and auth refresh ports", async () => {
@@ -460,6 +494,40 @@ describe("Coding Agent model call and prompt runtime", () => {
 		expect(queuedPrompt.input.context?.[1]?.content).toBe("<skill>deploy</skill>");
 	});
 
+	it("hands the definitions of tools a skill command loaded to the same prompt as injected context, not as the user's words", async () => {
+		const mcpTools = [runtimeTool("mcp_docs_lookup"), runtimeTool("mcp_docs_index")];
+		const disclosure = new CodingAgentToolDisclosureRuntime({
+			readMcpCatalog: () => mcpTools.map(({ name, description }) => ({ name, description, serverName: "docs" })),
+		});
+		const adapter = new CodingAgentPromptRequestAdapter({
+			now: () => 42,
+			toolDisclosure: disclosure,
+			// No model call has offered the tools yet, as in the first prompt of a new Session.
+			readAnnouncementSources: () => new Map(mcpTools.map((tool) => [tool.name, tool])),
+			resolvePromptResource: (text, promptRef) => ({
+				text,
+				promptRef,
+				skillInjection: "<skill>docs</skill>",
+				skill: { name: "docs", body: "Search with mcp_docs_lookup." },
+			}),
+		});
+
+		const prepared = await preparePrompt(
+			adapter,
+			{ text: "look it up", promptRef: { kind: "skill", name: "docs" } },
+			{ sessionId: "session-1", queueing: false },
+		);
+
+		expect(prepared.input.message.content).toEqual([{ type: "text", text: "look it up" }]);
+		expect(prepared.input.context?.map(({ type, modelVisible }) => ({ type, modelVisible }))).toEqual([
+			{ type: "skill_expansion", modelVisible: true },
+			{ type: "tool_load_announcement", modelVisible: true },
+		]);
+		expect(prepared.input.context?.[1]?.content).toContain("## mcp_docs_lookup");
+		expect(prepared.input.context?.[1]?.content).not.toContain("mcp_docs_index");
+		expect(disclosure.takeAnnouncement()).toBeUndefined();
+	});
+
 	it("compiles the exact legacy structured prompt from the current model-call tools and context", async () => {
 		vi.useFakeTimers();
 		vi.setSystemTime(new Date("2026-07-28T06:00:00.000Z"));
@@ -663,7 +731,7 @@ describe("Coding Agent model call and prompt runtime", () => {
 			"followup_task",
 			"shell",
 			"read",
-			"doc_to_pdf",
+			"grep",
 			"spawn_agent",
 			"kb_filter_by_tags",
 			"plugin_second",
@@ -672,7 +740,7 @@ describe("Coding Agent model call and prompt runtime", () => {
 		const orders = new Map<string, number>([
 			["read", CODING_AGENT_MODEL_TOOL_ORDER.read],
 			["shell", CODING_AGENT_MODEL_TOOL_ORDER.command],
-			["doc_to_pdf", CODING_AGENT_MODEL_TOOL_ORDER.docToPdf],
+			["grep", CODING_AGENT_MODEL_TOOL_ORDER.grep],
 			["current_time", CODING_AGENT_MODEL_TOOL_ORDER.currentTime],
 			["progress", CODING_AGENT_MODEL_TOOL_ORDER.progress],
 			["kb_filter_by_tags", CODING_AGENT_MODEL_TOOL_ORDER.knowledgeFilter],
@@ -697,7 +765,7 @@ describe("Coding Agent model call and prompt runtime", () => {
 		expect([...frame.tools.keys()]).toEqual([
 			"read",
 			"shell",
-			"doc_to_pdf",
+			"grep",
 			"current_time",
 			"progress",
 			"kb_filter_by_tags",

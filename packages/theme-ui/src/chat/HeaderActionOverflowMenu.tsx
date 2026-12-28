@@ -1,4 +1,4 @@
-import { Fragment, type JSX, type ReactNode, useState } from "react";
+import { type JSX, type ReactNode, useState } from "react";
 import {
 	DropdownMenu,
 	DropdownMenuContent,
@@ -9,7 +9,6 @@ import {
 	DropdownMenuTrigger,
 } from "@vetta-org/ui";
 import { ButtonGroup, ButtonGroupItem } from "@vetta-org/ui/button-group";
-import { chromeButtonGroupVariant } from "../shared/platform";
 import { SessionTopMenuItems } from "@vetta-org/ui/session-top-item";
 import type { HeaderActionBarItem } from "./HeaderActionBarView";
 import { headerActionToneBadgeClass } from "./HeaderActionBarView";
@@ -96,6 +95,26 @@ function OverflowEntry({
 	);
 }
 
+/**
+ * 收进下拉里的一组动作：普通项直接执行，菜单项展开二级菜单，气泡内容在二级浮层里内联展开。
+ * 放在 `DropdownMenuContent` 里用；顶栏挤窄时的「更多」与输入栏的收纳共用这一份。
+ */
+export function ActionOverflowEntries({
+	items,
+	onClose,
+}: {
+	readonly items: readonly HeaderActionBarItem[];
+	readonly onClose: () => void;
+}): JSX.Element {
+	return (
+		<>
+			{items.map((item) => (
+				<OverflowEntry key={item.key} item={item} onClose={onClose} />
+			))}
+		</>
+	);
+}
+
 /** 页头挤窄时替代整排按钮的那一个下拉：点开仍能用到原来的动作。 */
 export function HeaderActionOverflowMenu({
 	items,
@@ -107,7 +126,7 @@ export function HeaderActionOverflowMenu({
 	const [menuOpen, setMenuOpen] = useState(false);
 	return (
 		<DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
-			<ButtonGroup blur={false} variant={chromeButtonGroupVariant}>
+			<ButtonGroup blur={false} data-chrome-group>
 				<DropdownMenuTrigger asChild>
 					<ButtonGroupItem
 						title={label}
@@ -119,9 +138,7 @@ export function HeaderActionOverflowMenu({
 				</DropdownMenuTrigger>
 			</ButtonGroup>
 			<DropdownMenuContent align="end" sideOffset={6} className="min-w-44">
-				{items.map((item) => (
-					<OverflowEntry key={item.key} item={item} onClose={() => setMenuOpen(false)} />
-				))}
+				<ActionOverflowEntries items={items} onClose={() => setMenuOpen(false)} />
 			</DropdownMenuContent>
 		</DropdownMenu>
 	);

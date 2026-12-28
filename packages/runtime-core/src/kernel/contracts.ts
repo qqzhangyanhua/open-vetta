@@ -1,6 +1,8 @@
 import type {
 	Api,
 	AssistantMessage,
+	AssistantMessageEventStream,
+	Context,
 	ImageContent,
 	Message,
 	Model,
@@ -8,6 +10,7 @@ import type {
 	SimpleStreamOptions,
 	StopReason,
 	TextContent,
+	ToolProxy,
 	UserMessage,
 } from "@vetta/ai";
 import type {
@@ -97,8 +100,15 @@ export interface TurnInputQueue {
 	takeSteering(): readonly UserMessage[];
 	takeFollowUps(): readonly UserMessage[];
 	takeSteeringInputs?(): readonly QueuedSessionInput[];
+	/** 只探测不消费：此刻 takeSteeringInputs() 是否会取到内容。 */
+	hasPendingSteering?(): boolean;
 	takeFollowUpInputs?(): readonly QueuedSessionInput[];
 	enqueueFollowUps(messages: readonly UserMessage[], options?: { readonly internal?: boolean }): void;
+	/**
+	 * 取走回合进行中到达的异步上下文（后台任务、子代理通知）。Engine 只在工具批次结束、
+	 * 下一次模型调用之前调用；取走后这些记录随当前 Turn 落盘，不再另起续跑。
+	 */
+	takeAsyncContext?(): readonly SessionContextRecord[];
 }
 
 export type InstructionCacheability = "stable" | "volatile";
@@ -133,6 +143,11 @@ export interface RuntimeToolDefinition<TInput extends object = Readonly<Record<s
 	/** 模型工具数组中的可选稳定顺序；未声明时保持贡献顺序并排在已声明工具之后。 */
 	readonly modelOrder?: number;
 	/**
+	 * 该工具从自己这一行工具调用里向用户展示界面（卡片、渲染视图、交互提问、阶段进度等）。
+	 * 这些界面依赖顶层工具调用记录，codemode 脚本里无法呈现，因此脚本的可调用集合不包含这类工具。
+	 */
+	readonly presentsUi?: boolean;
+	/**
 	 * 在 Turn admission 获取实现身份及其 owner lease；普通 reload 只退休旧实体。
 	 * Lease 不保证进程、连接或远端服务健康，物理失败仍由 execute() 传播。
 	 */
@@ -155,6 +170,11 @@ export interface RuntimeToolExecutionRequest<TInput extends object = Readonly<Re
 	readonly signal: AbortSignal;
 	readonly onUpdate?: (result: RuntimeToolResult) => void;
 	readonly reportPhase?: (label: string) => void;
+	/**
+	 * 异步检查或审批结束后、真正产生副作用之前调用；用户已插话时抛出 `ToolCallSupersededError`。
+	 * 包装层转发请求时必须带上它，并让该错误原样传出。
+	 */
+	readonly throwIfSuperseded?: () => void;
 }
 
 export interface RuntimeToolResult {
@@ -229,8 +249,30 @@ export interface ContextPreparationInput {
 	readonly document?: ConversationDocument;
 	/** 计算压缩切点的显式稳定分支；首个模型调用可固定为当前 Turn 的进入时视图。 */
 	readonly compactionSourceDocument?: ConversationDocument;
+	/** 在触发本检查点的模型调用框架上准备一次旁路请求；没有已解析的框架时不提供。 */
+	readonly prepareSideRequest?: ModelCallSideRequestFactory;
 	reportObservation(observation: RuntimeSessionObservationEvent): Promise<void>;
 }
+
+/**
+ * 复用某次模型调用框架的旁路请求：指令、工具、会话缓存键与推理档位都相同，消息按模型调用同样定稿，
+ * 因而与主对话共享 Provider 提示词缓存前缀。准备时就捕获所需的一切，之后可以在 Turn 结束后继续发送。
+ */
+export interface ModelCallSideRequest {
+	/** 实际发送的 Provider 上下文。 */
+	readonly context: Context;
+	stream(options: ModelCallSideRequestStreamOptions): Promise<AssistantMessageEventStream>;
+}
+
+export interface ModelCallSideRequestStreamOptions {
+	readonly maxTokens?: number;
+	readonly signal: AbortSignal;
+}
+
+export type ModelCallSideRequestFactory = (
+	messages: readonly Message[],
+	signal: AbortSignal,
+) => Promise<ModelCallSideRequest>;
 
 export interface PreparedContext {
 	readonly messages: readonly Message[];
@@ -389,6 +431,11 @@ export interface ModelCallContributionContext {
 	readonly messages?: readonly Message[];
 	/** 当前 Turn 的不可变模型绑定。 */
 	readonly modelBinding?: RuntimeTurnModelBinding;
+	/**
+	 * 模型循环开始后并入的用户输入条数（steering 与排队消息）；首次调用为 0。
+	 * 工具续跑、策略续跑和异步上下文不推进它，依赖用户要求的内容据此判断是否需要重新求值。
+	 */
+	readonly userInputRevision?: number;
 }
 
 export interface ModelCallContribution {
@@ -410,6 +457,19 @@ export interface ModelCallContributionProvider {
 export interface ModelCallFrame {
 	readonly instructions: readonly InstructionBlock[];
 	readonly tools: ReadonlyMap<string, RuntimeToolDefinition>;
+	/**
+	 * Executable when the model calls them by name, but never sent to the provider. Names must not
+	 * overlap `tools`. Lets a product answer a call to a tool it has not advertised yet.
+	 */
+	readonly unlistedTools?: ReadonlyMap<string, RuntimeToolDefinition>;
+	/**
+	 * The proxy through which the model reaches tools the product keeps out of `tools`. Every request
+	 * of this frame declares it after `tools`, replays `proxied` calls as calls to it, and every
+	 * response is decoded, so the Runtime and its observers only ever see the real tool names.
+	 * The proxy's name must not be one of `tools`; an `unlistedTools` entry under it can answer a call
+	 * the codec could not decode.
+	 */
+	readonly toolProxy?: ToolProxy;
 	/**
 	 * `instructions` 合成后的系统提示词中，稳定前缀的字符长度。Provider 可据此切出缓存断点。
 	 *
@@ -436,6 +496,8 @@ export interface ModelCallFrameCompositionContext {
 	readonly input?: SessionInput;
 	readonly messages: readonly Message[];
 	readonly modelBinding?: RuntimeTurnModelBinding;
+	/** 见 `ModelCallContributionContext.userInputRevision`。 */
+	readonly userInputRevision?: number;
 	/** 已汇总静态和动态 Feature 贡献的只读候选 Frame。 */
 	readonly frame: ModelCallFrame;
 }
@@ -504,6 +566,36 @@ export interface ContinuationPolicy {
 	collect(context: ContinuationPolicyContext): Promise<readonly (UserMessage | ContinuationMessage)[]>;
 }
 
+export interface ReplyReviewContext {
+	readonly sessionId: string;
+	readonly turnId: string;
+	readonly signal: AbortSignal;
+}
+
+export type ReplyReviewDecision =
+	| { readonly action: "accept" }
+	| {
+			readonly action: "reject";
+			/** Shown to the model only. */
+			readonly feedback: string;
+			readonly maxRetries?: number;
+			/** What the user gets once the retries are used up: the last reply, or an error in its place. */
+			readonly onExhausted: "deliver" | "fail";
+	  };
+
+/** `rejections` counts the replies already withheld within this model call. */
+export type ReplyReview = (candidate: AssistantMessage, rejections: number) => Promise<ReplyReviewDecision>;
+
+/**
+ * Decides whether a finished model reply may be shown and stored.
+ *
+ * `open` runs before each model call. Returning undefined keeps normal streaming; returning a review
+ * holds the reply back until it is accepted.
+ */
+export interface ReplyReviewer {
+	open(context: ReplyReviewContext): Promise<ReplyReview | undefined>;
+}
+
 export interface RuntimeSnapshot {
 	readonly id: string;
 	/** 允许 Agent Core 从模型正文恢复的无副作用工具调用白名单。 */
@@ -516,6 +608,7 @@ export interface RuntimeSnapshot {
 	readonly contextCompositionPublisher?: ContextCompositionPublisher;
 	readonly agentRunPreparer?: AgentRunPreparer;
 	readonly continuationPolicy?: ContinuationPolicy;
+	readonly replyReviewer?: ReplyReviewer;
 	readonly modelCallContextTransformer?: ModelCallContextTransformer;
 	readonly modelCallMessageFinalizer?: ModelCallMessageFinalizer;
 	readonly conversationContextProjector?: ConversationContextProjector;
@@ -640,6 +733,7 @@ export interface RuntimeCapabilityDefinition {
 	readonly contextCompositionPublisher?: ContextCompositionPublisher;
 	readonly agentRunPreparer?: AgentRunPreparer;
 	readonly continuationPolicy?: ContinuationPolicy;
+	readonly replyReviewer?: ReplyReviewer;
 	readonly modelCallContextTransformer?: ModelCallContextTransformer;
 	readonly modelCallMessageFinalizer?: ModelCallMessageFinalizer;
 	readonly conversationContextProjector?: ConversationContextProjector;
@@ -973,6 +1067,7 @@ export interface TurnEngineContextCheckpointRequest {
 	readonly modelCallIndex?: number;
 	readonly assistantMessage?: AssistantMessage;
 	readonly recoveryAttempt: number;
+	readonly prepareSideRequest?: ModelCallSideRequestFactory;
 }
 
 export type TurnEngineContextCheckpointHandler = (

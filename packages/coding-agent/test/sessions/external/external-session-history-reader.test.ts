@@ -39,7 +39,7 @@ describe("external session history reader public entry", () => {
 		});
 	});
 
-	it("projects a Grok conversation with hidden reasoning, folded tools, and origin", () => {
+	it("projects a Grok conversation with hidden reasoning, folded tools, and origin", async () => {
 		const root = createSessionsRoot();
 		const sidecarPath = writeGrokSession(root, "demo-session", {
 			id: "demo-session",
@@ -95,10 +95,10 @@ describe("external session history reader public entry", () => {
 		writeFileSync(join(sidecarPath, "..", "events.jsonl"), '{"type":"should-be-ignored"}\n');
 
 		const reader = createReader(root);
-		expect(reader.canRead(sidecarPath)).toBe(true);
-		expect(reader.canRead(join(sidecarPath, "..", GROK_CONVERSATION_BODY_NAME))).toBe(false);
+		expect(await reader.canRead(sidecarPath)).toBe(true);
+		expect(await reader.canRead(join(sidecarPath, "..", GROK_CONVERSATION_BODY_NAME))).toBe(false);
 
-		const { history } = reader.read(sidecarPath);
+		const { history } = await reader.read(sidecarPath);
 		expect(history[0]).toMatchObject({
 			type: "custom_marker",
 			customType: EXTERNAL_ORIGIN_MARKER_TYPE,
@@ -171,7 +171,7 @@ describe("external session history reader public entry", () => {
 		expect(readFileSync(sidecarPath, "utf8")).toContain("Fix the login bug");
 	});
 
-	it("skips a truncated last line and keeps the rest readable", () => {
+	it("skips a truncated last line and keeps the rest readable", async () => {
 		const root = createSessionsRoot();
 		const sidecarPath = writeGrokSession(root, "truncated", {
 			id: "truncated-session",
@@ -191,7 +191,7 @@ describe("external session history reader public entry", () => {
 			].join("\n"),
 		});
 
-		const { history } = createReader(root).read(sidecarPath);
+		const { history } = await createReader(root).read(sidecarPath);
 		expect(history).toEqual(
 			expect.arrayContaining([
 				expect.objectContaining({
@@ -215,7 +215,7 @@ describe("external session history reader public entry", () => {
 		expect(JSON.stringify(history)).not.toContain("cut off mid");
 	});
 
-	it("marks a folded tool as failed from the tool result", () => {
+	it("marks a folded tool as failed from the tool result", async () => {
 		const root = createSessionsRoot();
 		const sidecarPath = writeGrokSession(root, "failed-tool", {
 			id: "failed-tool",
@@ -245,7 +245,7 @@ describe("external session history reader public entry", () => {
 			].join("\n"),
 		});
 
-		const { history } = createReader(root).read(sidecarPath);
+		const { history } = await createReader(root).read(sidecarPath);
 		expect(history).toEqual(
 			expect.arrayContaining([
 				expect.objectContaining({
@@ -275,7 +275,7 @@ describe("external session history reader public entry", () => {
 		expect(JSON.stringify(history)).not.toContain("No such file");
 	});
 
-	it("leaves a tool without a result pending instead of inventing success", () => {
+	it("leaves a tool without a result pending instead of inventing success", async () => {
 		const root = createSessionsRoot();
 		const sidecarPath = writeGrokSession(root, "pending-tool", {
 			id: "pending-tool",
@@ -300,7 +300,7 @@ describe("external session history reader public entry", () => {
 			].join("\n"),
 		});
 
-		const { history } = createReader(root).read(sidecarPath);
+		const { history } = await createReader(root).read(sidecarPath);
 		expect(history).toEqual(
 			expect.arrayContaining([
 				expect.objectContaining({
@@ -321,7 +321,7 @@ describe("external session history reader public entry", () => {
 		expect(history.some((entry) => entry.type === "message" && entry.message.role === "toolResult")).toBe(false);
 	});
 
-	it("opens a Grok summary whose pretty-printed header runs past 32 lines", () => {
+	it("opens a Grok summary whose pretty-printed header runs past 32 lines", async () => {
 		const root = createSessionsRoot();
 		const contents = prettyGrokSummaryPastLineCap({ id: "long-header", title: "Wrapped recap" });
 		expect(contents.split(/\r?\n/).filter((line) => line.length > 0).length).toBeGreaterThan(32);
@@ -335,7 +335,7 @@ describe("external session history reader public entry", () => {
 			})}\n`,
 		);
 
-		const { history } = createReader(root).read(sidecarPath);
+		const { history } = await createReader(root).read(sidecarPath);
 		expect(history).toEqual(
 			expect.arrayContaining([
 				expect.objectContaining({
@@ -346,7 +346,7 @@ describe("external session history reader public entry", () => {
 		);
 	});
 
-	it("refuses to guess when the sidecar header is corrupted", () => {
+	it("refuses to guess when the sidecar header is corrupted", async () => {
 		const root = createSessionsRoot();
 		const sidecarPath = writeRawSidecar(root, "broken", '{\n  "info": {\n    "id": "broken"');
 		writeFileSync(
@@ -359,12 +359,12 @@ describe("external session history reader public entry", () => {
 		);
 
 		const reader = createReader(root);
-		expect(reader.canRead(sidecarPath)).toBe(true);
-		expect(() => reader.read(sidecarPath)).toThrow(EXTERNAL_SESSION_HISTORY_UNAVAILABLE.corrupted_header);
+		expect(await reader.canRead(sidecarPath)).toBe(true);
+		await expect(reader.read(sidecarPath)).rejects.toThrow(EXTERNAL_SESSION_HISTORY_UNAVAILABLE.corrupted_header);
 		expect(reads.filter((path) => basename(path) === GROK_CONVERSATION_BODY_NAME)).toEqual([]);
 	});
 
-	it("refuses unsupported sidecar versions without reading the body", () => {
+	it("refuses unsupported sidecar versions without reading the body", async () => {
 		const root = createSessionsRoot();
 		const sidecarPath = writeGrokSession(root, "future", {
 			id: "future-session",
@@ -374,8 +374,8 @@ describe("external session history reader public entry", () => {
 		});
 
 		const reader = createReader(root);
-		expect(reader.canRead(sidecarPath)).toBe(true);
-		expect(() => reader.read(sidecarPath)).toThrow(EXTERNAL_SESSION_HISTORY_UNAVAILABLE.unsupported_version);
+		expect(await reader.canRead(sidecarPath)).toBe(true);
+		await expect(reader.read(sidecarPath)).rejects.toThrow(EXTERNAL_SESSION_HISTORY_UNAVAILABLE.unsupported_version);
 		expect(reads.filter((path) => basename(path) === GROK_CONVERSATION_BODY_NAME)).toEqual([]);
 	});
 

@@ -282,7 +282,11 @@ describe("installed standalone CLI artifact", () => {
 			),
 		).toBe(false);
 
-		activeProcess = startInstalledCli(artifact.binaryPath, fixture, isolatedEnv, { skillPath });
+		// 用全量工具模式跑打包/宿主能力验证；按需加载有专门的合同测试，这里不依赖它。
+		activeProcess = startInstalledCli(artifact.binaryPath, fixture, isolatedEnv, {
+			skillPath,
+			extraArgs: ["--all-tools"],
+		});
 		const initialState = await activeProcess.request("installed-state-a", "get_state");
 		const sessionFile = readSessionFile(initialState);
 		const sessionId = readSessionId(initialState);
@@ -313,7 +317,7 @@ describe("installed standalone CLI artifact", () => {
 
 		activeProcess = startInstalledCli(artifact.binaryPath, fixture, isolatedEnv, {
 			skillPath,
-			extraArgs: ["--session", sessionFile],
+			extraArgs: ["--all-tools", "--session", sessionFile],
 		});
 		const resumedState = await activeProcess.request("installed-state-b", "get_state");
 		expect(readSessionFile(resumedState)).toBe(sessionFile);
@@ -652,7 +656,8 @@ describe("installed standalone CLI artifact", () => {
 		}));
 		fixture = await createAgentRpcFixture({ baseUrl: providerServer.baseUrl });
 		const isolatedEnv = createIsolatedArtifactEnv(fixture);
-		activeProcess = startInstalledCli(artifact.binaryPath, fixture, isolatedEnv);
+		// 工具描述断言需要 MCP 工具直接出现在 tools 里，用全量工具模式关闭按需加载。
+		activeProcess = startInstalledCli(artifact.binaryPath, fixture, isolatedEnv, { extraArgs: ["--all-tools"] });
 		const initialState = await activeProcess.request("installed-dynamic-state-before", "get_state");
 		const sessionFile = readSessionFile(initialState);
 		const sessionId = readSessionId(initialState);
@@ -1194,6 +1199,9 @@ function startInstalledCli(
 			"--mode",
 			"rpc",
 			...(options.hostProfile === "im-claw" ? ["--enable-host-bridge", "--scenario", "im-claw"] : []),
+			// CLI 默认是沙盒模式，沙盒能否创建取决于机器；这里验证的是制品本身，与源码版夹具一致显式用完全访问。
+			"--execution-mode",
+			"full-access",
 			"--session-dir",
 			currentFixture.conversationDir,
 			"--provider",

@@ -1,3 +1,4 @@
+import { isMac, isWindows } from "@shared/lib/platform";
 import type { ReadImageViewProps } from "@vetta-org/theme-ui/chat";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
@@ -7,6 +8,7 @@ import { formatBytes, formatDimensions } from "../components/blocks/tool-views/s
 export interface ToolImagePreviewLike {
 	mimeType: string;
 	data: string;
+	url?: string;
 	processedWidth?: number;
 	processedHeight?: number;
 	originalWidth?: number;
@@ -39,7 +41,7 @@ export function useReadImageViewModel(image: ToolImagePreviewLike): ReadImageVie
 				: null;
 
 		return {
-			src: `data:${image.mimeType};base64,${image.data}`,
+			src: image.url ?? `data:${image.mimeType};base64,${image.data}`,
 			alt: t("imagePreview.altText"),
 			sizeLinePrefix: wasProcessed ? t("imagePreview.processedLabel") : t("imagePreview.imageLabel"),
 			processedSizeLabel: formatBytes(image.processedSizeBytes),
@@ -47,7 +49,13 @@ export function useReadImageViewModel(image: ToolImagePreviewLike): ReadImageVie
 			unknownDimsLabel: formatDimensions(undefined, undefined),
 			originalLine,
 			originalPath,
-			showInFolderLabel: t("imagePreview.showInFolderButton"),
+			showInFolderLabel: t(
+				isMac
+					? "imagePreview.showInFinderButton"
+					: isWindows
+						? "imagePreview.showInExplorerButton"
+						: "imagePreview.showInFolderButton",
+			),
 			onOpenOriginal: originalPath
 				? () => {
 						void window.vetta.shell.showItemInFolder(originalPath);

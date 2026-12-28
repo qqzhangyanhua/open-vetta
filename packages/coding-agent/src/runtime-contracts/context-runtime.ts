@@ -5,6 +5,7 @@ import type {
 	ContextCompositionReport,
 	RuntimeDocumentParticipant,
 	RuntimeObservationPublisher,
+	SessionNoticeCode,
 } from "@vetta/runtime-core";
 import type {
 	ContextCompositionPublisher,
@@ -17,9 +18,15 @@ import type {
 	SessionContextRecord,
 	TurnObserver,
 } from "@vetta/runtime-core/kernel";
-import type { CompactionPreparation, CompactionResult, CompactionSettings } from "../compaction/index.js";
+import type {
+	CompactionGenerationContext,
+	CompactionPreparation,
+	CompactionResult,
+	CompactionSettings,
+} from "../compaction/index.js";
 import type { CompactionWorkStateSnapshot } from "../compaction/work-state-recovery.js";
 import type { CodingAgentMemoryCompactionPolicy } from "../memory/index.js";
+import type { CodingAgentImageTextProjection } from "../model-context/model-call-message-finalizer.js";
 import type { CodingAgentCompactionEntry, CodingAgentSessionEntry } from "../sessions/index.js";
 
 export type ContextHookRuntime = Pick<EcosystemHookRuntime, "markSessionStart" | "runPostCompact" | "runPreCompact">;
@@ -28,10 +35,20 @@ export interface CodingAgentModelCallFailureRecoveryInput {
 	readonly messages: readonly Message[];
 	readonly assistantMessage: AssistantMessage;
 	readonly recoveryAttempt: number;
+	/** 失败的那次模型调用所用的模型；缺省时无法判断"模型不收图片"。 */
+	readonly model?: Model<Api>;
+}
+
+/** 恢复过程中发现、需要告知用户的非致命情况。 */
+export interface CodingAgentModelCallRecoveryNotice {
+	readonly code: SessionNoticeCode;
+	readonly provider: string;
+	readonly modelId: string;
 }
 
 export interface CodingAgentModelCallFailureRecoveryResult {
 	readonly messages: readonly Message[];
+	readonly notice?: CodingAgentModelCallRecoveryNotice;
 }
 
 export interface CodingAgentModelCallFailureRecovery {
@@ -58,17 +75,23 @@ export type CodingAgentPinnedModelContextBinder = (
 	context: RuntimeSnapshotAcquireContext,
 ) => CodingAgentPinnedModelContext | undefined | Promise<CodingAgentPinnedModelContext | undefined>;
 
+/** Generates one compaction summary; automatic compaction also passes the conversation's generation context. */
+export type CodingAgentCompactionGenerator = (
+	preparation: CompactionPreparation,
+	model: Model<Api>,
+	apiKey: string,
+	customInstructions: string | undefined,
+	signal: AbortSignal,
+	context?: CompactionGenerationContext,
+) => Promise<CompactionResult>;
+
 export interface CodingAgentContextRuntimeOptions {
 	readonly hookRuntime: ContextHookRuntime;
 	readonly resolveApiKey: (model: Model<Api>) => Promise<string | undefined> | string | undefined;
 	readonly resolveSettings?: () => CompactionSettings;
-	readonly generateCompaction?: (
-		preparation: CompactionPreparation,
-		model: Model<Api>,
-		apiKey: string,
-		customInstructions: string | undefined,
-		signal: AbortSignal,
-	) => Promise<CompactionResult>;
+	/** The model a call is actually sent to; compaction decisions follow it rather than the Session's snapshot. */
+	readonly resolveModelForCall?: (model: Model<Api>) => Model<Api>;
+	readonly generateCompaction?: CodingAgentCompactionGenerator;
 	readonly extensionRuntime?: CodingAgentCompactionExtensionRuntime;
 	readonly memoryRollover?: CodingAgentMemoryCompactionPolicy;
 	readonly transformAgentContext?: (
@@ -81,7 +104,11 @@ export interface CodingAgentContextRuntimeOptions {
 	};
 	readonly bindPinnedModelContext?: CodingAgentPinnedModelContextBinder;
 	readonly failureRecovery?: CodingAgentModelCallFailureRecovery;
+	/** 默认恢复在模型拒绝图片时用它改为文字识别并让本会话不再发图；缺省则只能省略图片重试。 */
+	readonly imageTextProjection?: CodingAgentImageTextProjection;
 	readonly now?: () => number;
+	/** Time budget for one automatic compaction; past it the Turn continues with the uncompacted context. */
+	readonly automaticCompactionTimeoutMs?: number;
 	readonly readCompactionWorkState?: () => CompactionWorkStateSnapshot;
 	/** Receives privacy-safe Context/Compaction diagnostics; failures are isolated by the publisher. */
 	readonly observationPublisher?: RuntimeObservationPublisher;
@@ -145,11 +172,5 @@ export interface CodingAgentCompactionExtensionRuntime {
 
 export interface CodingAgentCompactionRuntimeOptions {
 	readonly resolveSettings?: () => CompactionSettings;
-	readonly generateCompaction?: (
-		preparation: CompactionPreparation,
-		model: Model<Api>,
-		apiKey: string,
-		customInstructions: string | undefined,
-		signal: AbortSignal,
-	) => Promise<CompactionResult>;
+	readonly generateCompaction?: CodingAgentCompactionGenerator;
 }

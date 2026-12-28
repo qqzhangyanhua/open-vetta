@@ -40,8 +40,8 @@ import {
 	prepareCompaction,
 } from "../index.js";
 import { CodingAgentAutomaticCompactionStrategy } from "./automatic-compaction-strategy.js";
+import { BackgroundCompaction } from "./background-compaction.js";
 import { CodingAgentCompactionCommitLifecycle } from "./compaction-commit-lifecycle.js";
-import { CompactionPrefireCache } from "./compaction-prefire-cache.js";
 import { CodingAgentContextSummaryStrategy } from "./context-summary-strategy.js";
 import { isRuntimeMessage, toCompactionSessionEntries } from "./conversation-compaction-projection.js";
 import { CodingAgentImageRequestFailureRecovery } from "./image-request-failure-recovery.js";
@@ -68,7 +68,7 @@ export class DefaultCodingAgentContextRuntime
 	private readonly extensionRuntime: CodingAgentCompactionExtensionRuntime | undefined;
 	private readonly now: () => number;
 	private readonly usage: RuntimeContextUsageTracker;
-	private readonly prefire: CompactionPrefireCache;
+	private readonly background: BackgroundCompaction;
 	private readonly automaticCompaction: CodingAgentAutomaticCompactionStrategy;
 	private readonly manualCompaction: CodingAgentManualCompactionStrategy;
 	private readonly contextSummary: CodingAgentContextSummaryStrategy;
@@ -81,17 +81,18 @@ export class DefaultCodingAgentContextRuntime
 		this.now = options.now ?? Date.now;
 		const generateCompaction =
 			options.generateCompaction ??
-			((preparation, model, apiKey, customInstructions, signal) =>
-				compact(preparation, model, apiKey, customInstructions, signal));
+			((preparation, model, apiKey, customInstructions, signal, context) =>
+				compact(preparation, model, apiKey, customInstructions, signal, {
+					...(context?.reasoning === undefined ? {} : { reasoning: context.reasoning }),
+					...(context?.sideRequest ? { sideRequest: context.sideRequest } : {}),
+				}));
 		const circuitBreaker = new ConsecutiveFailureCircuitBreaker({ now: this.now });
 		this.usage = new RuntimeContextUsageTracker({
 			estimateDocumentTokens: (document) =>
 				estimateContextTokens(selectConversationDocumentModelMessages(document).filter(isRuntimeMessage)).tokens,
 		});
-		this.prefire = new CompactionPrefireCache({
-			resolveApiKey: options.resolveApiKey,
-			generateCompaction,
-			canAttempt: () => circuitBreaker.canAttempt(),
+		this.background = new BackgroundCompaction({
+			recordFailure: () => circuitBreaker.recordFailure(),
 			observations: options.observationPublisher,
 		});
 		const recordFactory = {
@@ -100,14 +101,17 @@ export class DefaultCodingAgentContextRuntime
 		};
 		this.automaticCompaction = new CodingAgentAutomaticCompactionStrategy({
 			resolveApiKey: options.resolveApiKey,
+			resolveModelForCall: options.resolveModelForCall,
 			hookRuntime: options.hookRuntime,
 			memoryRollover: options.memoryRollover,
 			generateCompaction,
-			failureRecovery: options.failureRecovery ?? new CodingAgentImageRequestFailureRecovery(),
+			failureRecovery:
+				options.failureRecovery ?? new CodingAgentImageRequestFailureRecovery(options.imageTextProjection),
 			circuitBreaker,
-			prefire: this.prefire,
+			background: this.background,
 			recordFactory,
 			recordEstimatedTokens: (tokens) => this.usage.recordEstimatedTokens(tokens),
+			timeoutMs: options.automaticCompactionTimeoutMs,
 		});
 		this.manualCompaction = new CodingAgentManualCompactionStrategy({
 			resolveApiKey: options.resolveApiKey,
@@ -138,7 +142,6 @@ export class DefaultCodingAgentContextRuntime
 	async bindForTurn(context: RuntimeSnapshotAcquireContext): Promise<CodingAgentBoundContextRuntime> {
 		context.signal.throwIfAborted();
 		const settings = Object.freeze({ ...this.readSettings() });
-		const projectionTimeBoundary = this.now();
 		const pinnedSource = this.options.bindPinnedModelContext?.(context);
 		const pinnedCapture =
 			pinnedSource && "then" in pinnedSource
@@ -199,7 +202,6 @@ export class DefaultCodingAgentContextRuntime
 					input,
 					signal,
 					transformBinding?.transform ?? this.options.transformAgentContext,
-					projectionTimeBoundary,
 					pinnedContext,
 				),
 			releaseTurnBinding: release,
@@ -287,19 +289,18 @@ export class DefaultCodingAgentContextRuntime
 	}
 
 	dispose(): void {
-		this.prefire.dispose();
+		this.background.dispose();
 	}
 
 	private async transformWith(
 		input: ModelCallContextTransformationInput,
 		signal: AbortSignal,
 		transformAgentContext: CodingAgentContextRuntimeOptions["transformAgentContext"],
-		timeBoundary?: number,
 		pinnedContext?: CodingAgentPinnedModelContext,
 	): Promise<readonly Message[]> {
 		const projected = await projectModelCallContext(input, transformAgentContext, signal, {
-			timeBoundary,
 			pinnedContext,
+			resolveModelForCall: this.options.resolveModelForCall,
 		});
 		this.usage.recordEstimatedTokens(projected.estimatedTokens);
 		return projected.messages;

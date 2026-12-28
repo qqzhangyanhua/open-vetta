@@ -207,6 +207,10 @@ export default defineConfig({
 				replacement: fileURLToPath(new URL("../../packages/runtime-node/src/sandbox/index.ts", import.meta.url)),
 			},
 			{
+				find: "@vetta/runtime-node/working-copy",
+				replacement: fileURLToPath(new URL("../../packages/runtime-node/src/working-copy/index.ts", import.meta.url)),
+			},
+			{
 				find: "@vetta/runtime-node/coding",
 				replacement: fileURLToPath(new URL("../../packages/runtime-node/src/coding/index.ts", import.meta.url)),
 			},
@@ -217,6 +221,10 @@ export default defineConfig({
 			{
 				find: "@vetta/runtime-subagents",
 				replacement: fileURLToPath(new URL("../../packages/runtime-subagents/src/index.ts", import.meta.url)),
+			},
+			{
+				find: "@vetta/runtime-swarm",
+				replacement: fileURLToPath(new URL("../../packages/runtime-swarm/src/index.ts", import.meta.url)),
 			},
 			{
 				find: "@vetta/runtime-tools/coding",

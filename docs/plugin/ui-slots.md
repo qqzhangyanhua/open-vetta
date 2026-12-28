@@ -12,6 +12,7 @@
 
 - 权限：无
 - 传入 `error` 时：variant 默认 `error`、Toast **不自动消失**，并提供 **「复制堆栈」** 一键复制（含 `pluginId@version`、Error.stack / 序列化详情）；同时 `console.error` 一份便于 DevTools
+- `error` 是 `ctx.ai` 抛出的模型配置错误时（见 [ai](./ai.md#模型配置错误pluginaierror)），改为 `warning`，在 `message` 下补一行原因，按钮换成去设置模型；同一插件的同类提示还在屏幕上时原地更新，不叠加
 - React 组件拿不到 `ctx`：在 `activate` 里把 `ctx.ui.notify` 存到模块变量再调用
 
 ```ts
@@ -21,6 +22,7 @@ interface PluginNotifyOptions {
   variant?: "info" | "success" | "warning" | "error";
   error?: unknown;                 // 有则附加「复制堆栈」
   durationMs?: number;             // 0 = 手动关闭；有 error 时默认 0
+  modelSettingsAction?: () => void; // 插件自己选的模型失效时，「更换模型」按钮打开的位置；不提供就没有按钮
 }
 ```
 
@@ -348,7 +350,7 @@ pdfjs.getDocument({ url: file.getUrl() });
 - **`order` 决定默认排位**（越小越靠前，缺省 100 即排在全部内置之后）。内置取值可作标尺：文件 0、批量 10、浏览器 15、计划 18、待办 20、后台任务 30。宿主把下限钳到 10，「文件」永远第一；用户拖出来的顺序优先于它
 - 权限：`ui.slot.activity-tab`（注册 **warn+noop**；`openActivityTab` / `setActivityTabVisible` **抛错**）
 - **`scope_use` fail-closed**（必写，否则任何场景不显示）
-- **默认注册即上栏**（`initiallyVisible` 缺省 `true`）。声明 `initiallyVisible: false` 表示「出现条件我自己管」：注册只入池，之后用 `setActivityTabVisible` 静默上栏/下栏（如 git 只在仓库目录上栏、工作台跟随输入栏 toggle），或用 `openActivityTab` 上栏并抢焦点打开（如图像生成完成后跳到历史）
+- **默认注册即上栏**（`initiallyVisible` 缺省 `true`）。声明 `initiallyVisible: false` 表示「出现条件我自己管」：注册只入池，之后用 `setActivityTabVisible` 静默上栏/下栏（如 git 只在仓库目录上栏、模式面板跟随输入栏 toggle），或用 `openActivityTab` 上栏并抢焦点打开（如图像生成完成后跳到历史）
 - 显隐记录按 **会话 cwd** 持久化（ADR-0026）：插件表过态就听插件的，没表过态才看 `initiallyVisible`。用户随时可用减号手动隐藏
 - 插件禁用时 tab 隐藏，重新启用可回来
 - **默认按访问驻留**：首次激活后进入宿主的 warm LRU，切换时保留组件状态与 DOM；每个面板最多保留 2 个非活动 warm tab，超出的旧 tab 在浏览器空闲阶段淘汰。`retention: "active-only"` 可关闭驻留，`retention: "pinned"` 表示只要贡献可用就不参与淘汰。当前活动和浮动 tab 始终驻留。
@@ -453,7 +455,7 @@ tool handler 还应传 `sessionId: session.id`（Plugin API `^2.14.0`）。用�
 ctx.ui.openActivityTab("preview", { width: "max", cwd: session.cwd, sessionId: session.id });
 ```
 
-工具的其它副作用要不要落到用户眼前，用 `ctx.ui.isSessionInView?.(session.id)` 判断（普通会话即正在显示的那一个，团队会话含全部成员；旧宿主没有这个方法）。
+工具的其它副作用要不要落到用户眼前，用 `ctx.ui.isSessionInView?.(session.id)` 判断（即正在显示的那个会话；旧宿主没有这个方法）。
 
 面板宽度跟着选中的标签卡走（Plugin API `^2.14.0`）：`width` 是这张卡的**默认宽度**，与注册时的 `defaultWidth` 同义（首选在注册时声明）。用户在这张卡上拖过就以用户为准，别的标签卡各用各的宽度；重复调用（含 `activate()` 重放）不会冲掉用户的宽度。没有声明宽度的卡共用用户给普通卡定的宽度（默认 360），双击分隔条回到默认。标签卡内部切换模式时的临时宽度用 `setActivityPanelWidth`：只对本插件正在显示的卡生效，切走即失效。
 
@@ -485,7 +487,7 @@ ctx.conversation.on((event) => {
   );
 });
 
-// 插件工作台：跟随输入栏 toggle（硬隔离只负责关掉时藏起来，不会帮你上栏）。
+// 示例：面板跟随输入栏 toggle（硬隔离只负责关掉时藏起来，不会帮你上栏）。
 ctx.ui.registerInputAction({
   id: "mode",
   hardIsolation: true,
@@ -650,7 +652,7 @@ ctx.ui.registerInputAction({
 - Toggle **默认关**时，该插件的 **tools / skills / MCP / systemPrompt 贡献**不进入 agent；**Activity Tab 也隐藏**。
 - Toggle 打开后恢复贡献（宿主 `setContributionMode` + `reconfigureAgentPlugins`）。
 - 可与清单 `contributionMode.hardIsolation` 联用（冷启动即 gate，见 [manifest](./manifest.md#contributionmode)）。
-- **用户自建插件默认不要开**；模式型系统插件（如插件工作台）使用。
+- **用户自建插件默认不要开**；仅模式型系统插件使用。
 
 `requiresActiveTool`：badge 跟随工具 `scope_use`，避免工具被场景屏蔽时仍显示无效开关。
 
@@ -679,8 +681,8 @@ interface PluginNewSessionContextContribution {
 ctx.ui.registerNewSessionContext({
   id: "design-styles",
   label: "%tab.label%",
-  // 选中本插件的设计师、或在输入框提到本插件的 skill 时上屏。
-  activateWhen: { agents: ["designer"], skills: ["vetta-ui-design"] },
+  // 在输入框提到本插件的 skill 时上屏。
+  activateWhen: { skills: ["vetta-ui-design"] },
   // 画廊类内容压在输入框宽度里，每一项都会小到看不出风格。
   width: "wide",
   render: (context) => <DesignStyleLibrary context={context} />,
@@ -689,20 +691,17 @@ ctx.ui.registerNewSessionContext({
 
 ### 激活条件 activateWhen
 
-**只能写本插件自己的东西**，填别人的 id 一律不生效。这条限制是故意的：否则插件 A 可以声明「只要用户选了 B 的智能体我就上屏」，把别人的使用场景劫持过来。
+**只能写本插件自己的东西**，填别人的 id 一律不生效。这条限制是故意的：否则插件 A 可以声明「只要用户提到 B 的技能我就上屏」，把别人的使用场景劫持过来。
 
 | 字段 | 含义 |
 | --- | --- |
-| `agents` | 本插件在 manifest `agent.agents` 里声明的智能体 id（**不带 `plugin:` 前缀**）。省略表示「本插件的任意智能体」。 |
-| `teams` | 把团队命中收窄到指定团队。团队本身按**成员**推导：队里有本插件贡献的角色就算相关，通常省略即可。 |
 | `skills` | 本插件提供的 skill 名；用户在输入框里提到时命中。 |
 | `mcpServers` | 本插件提供的 MCP server 名。 |
 
 - 各字段取**并集**：任意一条命中即激活。
 - **至少要声明一条**：全空等于「任何新会话都上屏」，那不是上下文区该有的行为，宿主直接抛错。
-- 上屏顺序：选中目标（`target`）排在提及能力（`mention`）之前——选了设计师，设计资源就该是第一个 tab，而不是因为另一个插件装得早就抢到首位；同强度按插件 id 与注册顺序稳定排序。
-
-> ⚠️ `teams` 当前按**宿主团队 id** 比对，而插件贡献的团队在宿主侧用的是推导 id，写 manifest 里的团队 id 匹配不上。要按团队激活，先靠成员推导（省略 `teams`）。
+- `agents`、`teams` 已随智能体档案与团队一起移除（ADR-0186、ADR-0184）：存量插件只写了它们时，宿主跳过这块上下文区而不抛错。
+- 上屏顺序按插件 id 与注册顺序稳定排序。
 
 ### 渲染上下文
 
@@ -710,7 +709,6 @@ ctx.ui.registerNewSessionContext({
 
 ```ts
 interface PluginNewSessionContext {
-  target: { kind: "agent" | "team"; id: string; contributedId?: string } | null;
   mentionedAbilities: { skills: readonly string[]; mcpServers: readonly string[] };
   draft: string;          // 需 conversation.draft.read，未授予时恒为空串
   cwd: string | null;     // 未选择项目时 null
@@ -721,7 +719,6 @@ interface PluginNewSessionContext {
 }
 ```
 
-- `target.contributedId`：目标由本插件贡献时，给出 manifest 里的那个 id。
 - `draft` **只在本贡献处于激活状态时提供**——插件拿不到「用户随便打点什么」的全程流水。
 - `composer.insertText` 始终是**插入**而非替换，免得抹掉用户已经打的内容；`position` 缺省 `"end"`（光标处），`"start"` 适合「先定题、细节由用户补」。
 - 刻意**不提供「直接发送」**：越过发送前这道关不属于本区职责。
@@ -732,10 +729,6 @@ interface PluginNewSessionContext {
 - `width: "wide"` 铺满页面可用宽度（窄窗口铺满、宽屏取八成），留给画廊、素材墙这类「内容本身就是主角」的东西。
 - 该区在输入栏**下方**独立成块，跟着内容长高；命令面板展开时整块让位——那是打断式交互。
 - 没有贡献上屏时连槽位都不给，页面不会留一块空白。
-
-### 团队会话
-
-团队会话与单智能体会话一样会把**工作区**与**轮次开始**报给插件，因此本区里挂的东西（附件、插入的文本）在团队会话里同样有去处。
 
 ## 会话页顶栏动作 registerHeaderAction
 
@@ -871,6 +864,85 @@ function useStatus({ cwd }) {
 **状态读数（tok/s、费用、上下文占用这类）**：给 `label` 配上 `labelRole: "readout"`，顶栏超过 4 格时读数也不会收起（宿主用等宽数字渲染，数字变化时按钮不抖）。读数没有个数限制，顶栏真放不下时整排收进「更多」，由用户自己决定收起哪些。被收纳或挤窄时仍只剩图标，所以读数要同时写进 `title`（悬浮提示和「更多」菜单里看得到），需要细节的放进 `popover`；想默认就被看见再加 `pin: "prefer"`。旧宿主（低于 2.13.0）忽略 `labelRole`，读数按普通文字处理。生成速度的数据源见 [生成指标](./conversation-and-agent.md#生成指标)。
 
 官方示例：`packages/plugins/presets/open-in-app`（最小动作）与 `packages/plugins/presets/git`（状态 + 快捷操作气泡）。
+
+## 输入框按钮 registerComposerAction
+
+在输入框**模型选择器左侧**放一个图标按钮，点它直接执行、弹菜单或弹气泡。适合「对我正在写的这段话做点什么」：优化提示词、套模板、翻译草稿。需要 Plugin API `^2.15.0`。
+
+- 权限：`ui.slot.composer-action`（缺权限 **warn + noop**）
+- 读草稿要 `conversation.draft.read`，改写草稿要 `conversation.draft.write`；未授予时读到空串、写入被忽略并在控制台警告
+- 会话页与新会话页都会出现，`surfaces` 可以收窄
+
+与 [输入栏动作 registerInputAction](#输入栏动作-registerinputaction) 的分工：那是输入框下方的**开关**，开着时给下一次发送加料；这是一次性的**动作**，点了就做完。
+
+声明方式与 [顶栏动作](#会话页顶栏动作-registerheaderaction) 相同：`useAction` 是一个 React hook，返回此刻的声明，`onClick` / `menuItems` / `popover` 三选一，校验与截断规则一样。区别有三点：没有文字（`label` 不生效，名称全靠 `title`），多了 `busy`，多了提示卡入口 `tooltipLinks` 与说明 `tooltipDescription`。
+
+```tsx
+ctx.ui.registerComposerAction({
+  id: "polish",
+  order: 10,
+  useAction: ({ hasDraft, draft }) => {
+    const [busy, setBusy] = useState(false);
+    return {
+      title: t("polish.title"),
+      icon: <span className="icon-[solar--magic-stick-3-linear]" />,
+      disabled: !hasDraft,
+      disabledReason: t("polish.empty"),
+      busy,
+      onClick: async () => {
+        setBusy(true);
+        try {
+          const { text } = await ctx.ai.complete({ prompt: draft.read() });
+          draft.replace(text);
+        } finally {
+          setBusy(false);
+        }
+      },
+    };
+  },
+});
+```
+
+上下文（`PluginComposerActionContext`）：
+
+| 字段 | 说明 |
+| --- | --- |
+| `surface` | `"conversation"` 或 `"new-session"` |
+| `cwd` | 当前工作目录，没有项目时为 `null` |
+| `hasDraft` | 输入框有没有内容。只在空与非空之间切换时变化，hook 不会每敲一个字重跑一次 |
+| `draft.read()` | 此刻的草稿全文，在点击回调里调用；引用的文件、技能以文本形式出现 |
+| `draft.replace(text)` | 整体替换草稿并把焦点还给输入框；用户按撤销能回到替换前 |
+
+`busy: true` 时宿主把图标换成转圈并拦下点击。等模型、等网络这类事情要设它，否则用户会以为没点上而连点。
+
+图标按 14px 显示，与右侧模型选择器的图标同高，比顶栏按钮小一号；`icon` 里不必再写尺寸。
+
+鼠标停在按钮上时宿主弹出写着 `title` 的提示卡（代替原生悬浮提示，鼠标可以移进去）。`tooltipLinks` 里的入口最多 3 个，每项 `{ id, label, icon?, onSelect }`，名称最长 24 字；点了提示卡先收起再调 `onSelect`。入口有两种摆法：给了 `icon` 的排在标题右边、只显示图标，`label` 作悬浮提示与读屏名称；不给 `icon` 的是主题色加粗的文字链接，接在 `tooltipDescription` 末尾（没有说明时在标题下一行），名称要写成能单独读懂的动作，例如「配置优化提示词」而不是「设置」。用来放「设置」这类和按钮有关、又不值得单占一格的去处：
+
+```tsx
+tooltipLinks: [
+  {
+    id: "settings",
+    label: t("polish.settings"),
+    icon: <span className="icon-[solar--settings-linear]" />,
+    onSelect: () => ctx.ui.openWorkspaceView("settings"),
+  },
+],
+```
+
+`tooltipDescription`（Plugin API `^2.16.0`）是提示卡里标题下面的一句说明，最长 80 字，讲清按钮做什么；只有图标的按钮光看标题往往猜不出点了会怎样。旧宿主忽略它，不需要为它提高 `pluginApiVersion` 下限。
+
+按钮禁用时收不到悬停，退回原生提示（先写 `disabledReason`）；按钮收进收纳时不显示提示卡。
+
+### 宿主怎么摆放
+
+- 所有插件的按钮排成一行，按 `order` 从左到右，紧挨模型选择器；`useAction` 返回 `null` 的不占位；
+- 输入框变窄时这一行先让位：放不下的按钮**从右往左**收进这一行最右边的「收纳」按钮，点开是一个列表；收纳里的菜单动作展开二级菜单，气泡动作的内容在二级浮层里内联展开（宽度随内容，最宽约 32rem）；
+- 被收纳的按钮带角标时，收纳按钮也带一个点。
+
+所以不要假定自己一定露在输入框上，也不要在文案里写「左边的按钮」。需要全屏展示结果（多个候选让用户挑一个）时，在 [全局浮层](#全局浮层-registerglobalslot) 里放 `StageDialogContent`，由按钮的回调打开它，见 [styling-and-pitfalls](./styling-and-pitfalls.md#全屏舞台浮层-stagedialogcontent)。
+
+官方示例：`packages/plugins/presets/prompt-optimizer`（优化提示词：直接改写、挑方向、多版本挑选）。
 
 ## 工具行内渲染 registerToolCallSlot
 

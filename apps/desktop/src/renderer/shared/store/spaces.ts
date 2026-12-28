@@ -92,8 +92,7 @@ export function spaceShowsSiblingProjects(space: Pick<Space, "siblingProjects">)
 export type SpaceItem = { kind: "project" | "conversation"; key: string };
 export type SpaceLocation =
 	| { kind: "project"; cwd: string }
-	| { kind: "conversation"; cwd: string; path: string; viewer?: boolean }
-	| { kind: "team"; teamId: string; sessionId: string; projectCwd?: string };
+	| { kind: "conversation"; cwd: string; path: string; viewer?: boolean };
 
 export interface SpaceState {
 	spaces: Space[];
@@ -146,12 +145,6 @@ function isLocation(value: unknown): value is SpaceLocation {
 				typeof value.cwd === "string" &&
 				typeof value.path === "string" &&
 				(value.viewer === undefined || typeof value.viewer === "boolean")
-			);
-		case "team":
-			return (
-				typeof value.teamId === "string" &&
-				typeof value.sessionId === "string" &&
-				(value.projectCwd === undefined || typeof value.projectCwd === "string")
 			);
 		default:
 			return false;
@@ -244,6 +237,36 @@ export function reorderSpace(state: SpaceState, source: string, target: string):
 	const spaces = [...state.spaces];
 	spaces.splice(to, 0, ...spaces.splice(from, 1));
 	return { ...state, spaces };
+}
+
+/** 会话被删除后清掉空间里指向它的位置与归属，避免下次启动拿着已不存在的会话路径恢复。 */
+export function forgetRemovedConversationPaths(state: SpaceState, sessionPaths: ReadonlySet<string>): SpaceState {
+	if (sessionPaths.size === 0) return state;
+	let changed = false;
+	const locations: Record<string, SpaceLocation> = {};
+	for (const [spaceId, location] of Object.entries(state.locations)) {
+		if (location.kind === "conversation" && sessionPaths.has(location.path)) {
+			changed = true;
+			continue;
+		}
+		locations[spaceId] = location;
+	}
+	let conversations = state.conversations;
+	for (const path of sessionPaths) {
+		if (!Object.hasOwn(conversations, path)) continue;
+		if (conversations === state.conversations) conversations = { ...state.conversations };
+		delete conversations[path];
+		changed = true;
+	}
+	return changed ? { ...state, locations, conversations } : state;
+}
+
+/** 忘掉当前空间的上次位置；选中的空间、归属和其他空间的位置不变。 */
+export function forgetSelectedSpaceLocation(state: SpaceState): SpaceState {
+	if (!Object.hasOwn(state.locations, state.selected)) return state;
+	const locations = { ...state.locations };
+	delete locations[state.selected];
+	return { ...state, locations };
 }
 
 export function forgetSpace(state: SpaceState, id: string): SpaceState {

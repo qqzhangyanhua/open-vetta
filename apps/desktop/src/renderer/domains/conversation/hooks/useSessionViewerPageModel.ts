@@ -10,10 +10,10 @@ import { useParams } from "@tanstack/react-router";
 import type { HistoryEntry } from "@vetta/runtime-core";
 import type { TFunction } from "i18next";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { EXTERNAL_ORIGIN_MARKER_TYPE, EXTERNAL_SESSION_HISTORY_UNAVAILABLE } from "../external-history-display";
-import { fullHistoryToChat } from "../services/chat-service";
+import { useSessionHistoryViewer } from "./useSessionHistoryViewer";
 
 /**
  * 判断 filePath 是否位于 dir 目录之下，分隔符无关（Windows 上 session path 用反斜杠、
@@ -51,10 +51,10 @@ export function useSessionViewerPageModel(): SessionViewerPageModel {
 	const encodedPath = params.path as string | undefined;
 	const path = encodedPath ? decodeURIComponent(encodedPath) : "";
 
-	const [messages, setMessages] = useState<ChatConversationItem[]>([]);
-	const [error, setError] = useState<string | null>(null);
-	const [sourceBannerLabel, setSourceBannerLabel] = useState<string | null>(null);
-	const [canContinueFrom, setCanContinueFrom] = useState(false);
+	const { messages, history, error: rawError } = useSessionHistoryViewer(path || undefined);
+	const error = useMemo(() => (rawError ? mapViewerLoadError(rawError, t) : null), [rawError, t]);
+	const sourceBannerLabel = useMemo(() => resolveSourceBannerLabel(history, t), [history, t]);
+	const canContinueFrom = useMemo(() => isExternalToolHistory(history), [history]);
 	const [exporting, setExporting] = useState(false);
 	const imCwd = useAtomValue(defaultImConversationCwdAtom);
 	const kbCwd = useAtomValue(knowledgeProcessingCwdAtom);
@@ -79,37 +79,6 @@ export function useSessionViewerPageModel(): SessionViewerPageModel {
 		}
 		setPanelOpen((o) => !o);
 	}, [inlinePreviewActive, closeInlinePreview, setPanelOpen]);
-
-	useEffect(() => {
-		if (!path) return;
-		let cancelled = false;
-		let unsubscribe: (() => void) | undefined;
-
-		setCanContinueFrom(false);
-		(async () => {
-			try {
-				const initial = await window.vetta.session.openViewer(path);
-				if (cancelled) return;
-				setSourceBannerLabel(resolveSourceBannerLabel(initial.history, t));
-				setCanContinueFrom(isExternalToolHistory(initial.history));
-				setMessages(fullHistoryToChat(initial.history));
-
-				unsubscribe = await window.vetta.session.subscribeViewer(path, (snapshot) => {
-					setSourceBannerLabel(resolveSourceBannerLabel(snapshot.history, t));
-					setCanContinueFrom(isExternalToolHistory(snapshot.history));
-					setMessages(fullHistoryToChat(snapshot.history));
-				});
-				if (cancelled) unsubscribe?.();
-			} catch (err) {
-				if (!cancelled) setError(mapViewerLoadError((err as Error).message, t));
-			}
-		})();
-
-		return () => {
-			cancelled = true;
-			unsubscribe?.();
-		};
-	}, [path, t]);
 
 	return {
 		path,

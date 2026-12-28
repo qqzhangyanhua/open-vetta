@@ -40,16 +40,17 @@ import type { ChatViewModelResult } from "../components/chat-view/types";
  * 一起重跑，低配机上发送时的级联提交主要来自这里。
  */
 const activeSessionPathAtom = selectAtom(activeSessionAtom, (session) => session?.sessionPath ?? null);
+const hasChatMessagesAtom = selectAtom(chatMessagesAtom, (messages) => messages.length > 0);
 
 export function useChatViewModel(): ChatViewModelResult {
-	const { t } = useTranslation("chat");
+	const { t, i18n } = useTranslation("chat");
 	const surface = useThemeSurface("chat.view");
 	const activeSessionPath = useAtomValue(activeSessionPathAtom);
 	const activeSessionCwd = useAtomValue(activeSessionCwdAtom);
 	const pendingSessionOpen = useAtomValue(pendingSessionOpenAtom);
 	const pendingSessionCreation = useAtomValue(pendingSessionCreationAtom);
 	const scenario = useAtomValue(currentScenarioAtom) ?? undefined;
-	const messages = useAtomValue(chatMessagesAtom);
+	const hasMessages = useAtomValue(hasChatMessagesAtom);
 	const isStreaming = useAtomValue(isConversationBusyAtom);
 	const [panelOpen, setPanelOpen] = useAtom(activityPanelOpenAtom);
 	const setHeaderTitle = useSetAtom(pageHeaderTitleAtom);
@@ -65,14 +66,18 @@ export function useChatViewModel(): ChatViewModelResult {
 	// 落盘主要在 toggle 时完成；此处负责切会话时保存上一会话工作集并加载下一会话。
 	// 不在 unmount 落盘：NewSession 会先清工作集，unmount 再写会把空状态覆盖旧会话。
 	const prevSessionPathRef = useRef<string | null | undefined>(undefined);
+	const prevSessionCwdRef = useRef<string | null | undefined>(undefined);
 
 	useEffect(() => {
 		const nextPath = activeSessionPath || null;
+		const nextCwd = activeSessionCwd || null;
 		const prevPath = prevSessionPathRef.current;
+		const prevCwd = prevSessionCwdRef.current ?? null;
 
 		if (prevPath === undefined) {
 			// ChatView 首次挂载：优先保留新建页草稿（工作集非空），否则从持久化恢复。
 			prevSessionPathRef.current = nextPath;
+			prevSessionCwdRef.current = nextCwd;
 			if (!nextPath) return;
 			const working = captureInputActionWorkingState();
 			const hasDraft = working.actionIds.length > 0 || working.knowledgeRetrieval;
@@ -85,10 +90,15 @@ export function useChatViewModel(): ChatViewModelResult {
 			return;
 		}
 
-		if (prevPath === nextPath) return;
+		if (prevPath === nextPath) {
+			prevSessionCwdRef.current = nextCwd;
+			return;
+		}
 
-		// 插件 prompt attachment 是一次性的，不跨会话。
-		setPromptAttachment(null);
+		// 一次性附件不跨会话；sticky 附件（如右侧画布当前选中）在新建会话首条消息落地
+		// 或同工作区切会话时保留，切到不同工作区或退出会话时清空。
+		const keepSticky = nextPath !== null && (prevPath === null || (prevCwd !== null && nextCwd === prevCwd));
+		setPromptAttachment((current) => (keepSticky && current?.lifecycle === "sticky" ? current : null));
 
 		if (prevPath) {
 			persistCurrentInputActionState(prevPath);
@@ -108,7 +118,8 @@ export function useChatViewModel(): ChatViewModelResult {
 		}
 
 		prevSessionPathRef.current = nextPath;
-	}, [activeSessionPath, setPromptAttachment]);
+		prevSessionCwdRef.current = nextCwd;
+	}, [activeSessionPath, activeSessionCwd, setPromptAttachment]);
 
 	const [exporting, setExporting] = useState(false);
 	const finishExport = useCallback(() => setExporting(false), []);
@@ -123,14 +134,16 @@ export function useChatViewModel(): ChatViewModelResult {
 		setPanelOpen((open) => !open);
 	}, [closeInlinePreview, inlinePreviewActive, setPanelOpen]);
 
+	// 默认「对话」项目的名字随语言翻译；t 在 changeLanguage 后可能保持同一引用，所以读 i18n.language 强制重算。
 	const sessionTitle = useMemo(() => {
+		void i18n.language;
 		if (activeSessionPath === null && activeSessionCwd === null) return null;
 		for (const list of sessionsMap.values()) {
 			const found = list.find((session) => session.path === activeSessionPath);
 			if (found) return sessionDisplayLabel(found);
 		}
 		return getProjectDisplayName(activeSessionCwd ?? "", defaultCwd);
-	}, [activeSessionPath, activeSessionCwd, defaultCwd, sessionsMap]);
+	}, [activeSessionPath, activeSessionCwd, defaultCwd, i18n.language, sessionsMap]);
 
 	useEffect(() => {
 		setHeaderTitle(sessionTitle);
@@ -178,7 +191,6 @@ export function useChatViewModel(): ChatViewModelResult {
 		[finishExport, openExport, togglePanel],
 	);
 
-	const hasMessages = messages.length > 0;
 	const header = useMemo(
 		() => ({
 			exportDisabled: !hasMessages || isStreaming || exporting,
@@ -203,8 +215,9 @@ export function useChatViewModel(): ChatViewModelResult {
 			exportTitle: sessionTitle ?? t("chatView.defaultSessionTitle"),
 			header,
 			isStreaming,
-			messages,
-			pendingLabel: pendingSessionCreation ? t("messageList.assistantMessage.creatingSession") : undefined,
+			pendingLabel: pendingSessionCreation
+				? (pendingSessionCreation.statusLabel ?? t("messageList.assistantMessage.creatingSession"))
+				: undefined,
 			rootClassName: surface?.rootClassName,
 			// pending path is the visual identity. It avoids old -> null -> target
 			// Virtuoso resets while Runtime-bound activeSession is intentionally absent.

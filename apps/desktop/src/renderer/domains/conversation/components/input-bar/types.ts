@@ -7,8 +7,7 @@ import type { CodingAgentPlanReviewRequest } from "@vetta/coding-agent/function-
 import type { CodingAgentGoalState } from "@vetta/coding-agent/session-extensions";
 import type { BottomPanelTabViewModel } from "@vetta-org/theme-ui/bottom-panel";
 import type { InputBarContextMenuViewProps, SessionDropZoneViewProps } from "@vetta-org/theme-ui/chat";
-import type { ComponentProps, MouseEvent, ReactNode } from "react";
-import type { ConnectorGridItem } from "../../hooks/useConnectorGrid";
+import type { ComponentProps, ComponentType, MouseEvent, ReactNode } from "react";
 import type { ContextRingModel } from "../../hooks/useContextRingModel";
 import type { StartNewSessionGoal } from "../../services/goal-mode-entry";
 import type { AtPanelItem, AtPanelSelection } from "../AtPanel";
@@ -17,7 +16,12 @@ import type { McpElicitationPanel } from "../McpElicitationPanel";
 import type { QuestionPanel } from "../QuestionPanel";
 import type { InputActionBarModel } from "../useInputActionBarModel";
 import type { ActiveActionCapsule } from "./ActiveActionCapsules";
+import type { ConnectorTokenInput } from "./editor/inputEditorHandle";
 import type { TriggerMatch } from "./editor/tokens/trigger";
+
+export interface InputBarCardDecorProps {
+	readonly topConnected: boolean;
+}
 
 export interface ConnectedInputBarProps {
 	onSend: (overrideText?: string, context?: SendInteractionContext) => Promise<void>;
@@ -47,6 +51,10 @@ export interface ConnectedInputBarProps {
 	 * 不向 penguin 发消息。创建失败或放弃时返回 null，输入留在原地。
 	 */
 	onEnsureSession?: () => Promise<{ sessionId: string; cwd: string } | null>;
+	/** 工具栏左侧紧跟命令按钮（分隔线之后）的宿主扩展动作，例如新会话页的分支选择。 */
+	toolbarLeading?: ReactNode;
+	/** 画在输入框卡片内部、内容之下的宿主装饰，例如新会话页的冬季积雪；命令区接上卡片顶边时 topConnected 为真。 */
+	cardDecor?: ComponentType<InputBarCardDecorProps>;
 	/** 新会话没有 runtimeId 时，由页面 Connector 负责先创建 Session 再启动目标。 */
 	startNewSessionGoal?: StartNewSessionGoal;
 }
@@ -155,7 +163,7 @@ export interface InputBarCommandModel {
 	readonly onSlashClose: () => void;
 	readonly onSlashSelect: (skill: SkillInfo, icon?: string) => void;
 	readonly allowCompaction?: boolean;
-	readonly onConnectorSelect: (connector: ConnectorGridItem) => void;
+	readonly onConnectorSelect: (connector: ConnectorTokenInput) => void;
 	readonly onAtClose: () => void;
 	readonly onAtSelect: (selection: AtPanelSelection) => void;
 	readonly onOpen: () => void;
@@ -173,6 +181,8 @@ export type InputBarTrailingTool = {
 };
 
 export interface InputBarModel {
+	/** 宿主传入的卡片装饰，原样透给卡片。 */
+	cardDecor?: ComponentType<InputBarCardDecorProps>;
 	contentWidth: InputBarContentWidth;
 	dropZone: Omit<SessionDropZoneViewProps, "children" | "className">;
 	isStreaming: boolean;
@@ -234,31 +244,8 @@ export interface InputBarModel {
 		readonly history?: readonly string[];
 		readonly onValueChange?: (value: string, segments?: readonly InputSegment[]) => void;
 		readonly persistenceId?: string | null;
-	};
-	/** Team @ 指定成员：工具栏里的 @ 入口 + 选择面板，未选中时由负责人兜底。 */
-	routing?: {
-		readonly labels: {
-			/** 未选中任何成员时的 @ 图标提示。 */
-			readonly trigger: string;
-			readonly title: string;
-			readonly hint: string;
-			readonly empty: string;
-			readonly clear: string;
-			/** 已选中时的胶囊提示，如「已指定 2 位成员」。 */
-			readonly selected: (count: number) => string;
-		};
-		readonly participants: readonly {
-			readonly id: string;
-			readonly name: string;
-			readonly avatar?: string;
-			readonly blueprintId: string;
-			readonly badgeLabel?: string;
-			/** Visible status text for Team member activity (for example, "Replying"). */
-			readonly statusLabel?: string;
-			readonly selected: boolean;
-			readonly status: "idle" | "working" | "error";
-			readonly onSelect: () => void;
-		}[];
+		/** 输入框所属项目；远程项目里从本机粘贴的文件要先复制进会话缓存。 */
+		readonly cwd?: string | null;
 	};
 	/** 当前接收方是外部智能体：命令和模型选择让开，发送仍用同一颗圆形按钮。 */
 	sendingExternally?: boolean;

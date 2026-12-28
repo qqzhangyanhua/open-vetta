@@ -15,6 +15,30 @@ export {
 	readCodingAgentSubagentsObservation,
 } from "../composition/subagent/subagent-session-extension-contract.js";
 export {
+	CODING_AGENT_SWARM_BOARD_PAGE,
+	CODING_AGENT_SWARM_DIRECT_MESSAGE,
+	CODING_AGENT_SWARM_END,
+	CODING_AGENT_SWARM_EXTENSION_ID,
+	CODING_AGENT_SWARM_HOLD_BROWSER_PROFILE,
+	CODING_AGENT_SWARM_POSTS_OBSERVATION,
+	CODING_AGENT_SWARM_READ_EARLIER,
+	CODING_AGENT_SWARM_READ_VIEW,
+	CODING_AGENT_SWARM_RESTORE_DISCARD,
+	CODING_AGENT_SWARM_RESUME_AFTER_RESTART,
+	CODING_AGENT_SWARM_UNDO_LANDING,
+	CODING_AGENT_SWARM_VIEW_OBSERVATION,
+	type CodingAgentEarlierSwarm,
+	type CodingAgentEarlierSwarmRecord,
+	type CodingAgentSwarmActionResult,
+	type CodingAgentSwarmEndChoice,
+	type CodingAgentSwarmMemberCopy,
+	type CodingAgentSwarmMemberView,
+	type CodingAgentSwarmView,
+	readCodingAgentSwarmPostsObservation,
+	readCodingAgentSwarmViewObservation,
+} from "../composition/swarm/swarm-session-extension-contract.js";
+export { SWARM_TOOL_PHASES } from "../composition/swarm/swarm-tool-phases.js";
+export {
 	CODING_AGENT_MCP_EXTENSION_ID,
 	CODING_AGENT_MCP_RELOAD_FINISHED,
 	CODING_AGENT_MCP_RELOAD_STARTED,
@@ -24,6 +48,7 @@ export {
 } from "../composition/tool-surface/mcp-session-extension-contract.js";
 export {
 	CODING_AGENT_BACKGROUND_TASK_KILL,
+	CODING_AGENT_BACKGROUND_TASK_OUTPUT_READ,
 	CODING_AGENT_BACKGROUND_TASKS_CLEAR_FINISHED,
 	CODING_AGENT_BACKGROUND_TASKS_OBSERVATION,
 	CODING_AGENT_BACKGROUND_TASKS_READ,
@@ -33,6 +58,12 @@ export {
 	CODING_AGENT_WORK_STOP_ALL,
 	readCodingAgentBackgroundTasksObservation,
 } from "../execution/background/background-work-session-extension-contract.js";
+export {
+	CODING_AGENT_BACKGROUND_TASK_NOTIFICATION,
+	type CodingAgentBackgroundTaskNotification,
+	type CodingAgentBackgroundTaskOutcome,
+	readCodingAgentBackgroundTaskNotification,
+} from "../execution/background/notification.js";
 export {
 	CODING_AGENT_GOAL_CLEAR,
 	CODING_AGENT_GOAL_CREATE,
@@ -61,6 +92,7 @@ export {
 	readCodingAgentPlanModeObservation,
 } from "../features/plan-mode/plan-mode-session-extension-contract.js";
 export {
+	CODING_AGENT_BRANCH_NAME_GENERATE,
 	CODING_AGENT_NEXT_PROMPT_SUGGESTIONS,
 	CODING_AGENT_SESSION_TITLE_GENERATE,
 	type CodingAgentSessionTitleRequest,

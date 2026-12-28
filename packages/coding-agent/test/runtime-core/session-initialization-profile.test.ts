@@ -21,6 +21,7 @@ describe("Coding Agent session initialization profile", () => {
 		const streamFn = (() => {
 			throw new Error("not called by profile projection");
 		}) as NonNullable<CodingAgentRuntimeCompositionOptions["streamFn"]>;
+		const readSessionAssistancePreference = async () => ({ modelKey: "test/title" });
 		const options = {
 			...createBaseOptions(),
 			promptResourceSource,
@@ -29,6 +30,7 @@ describe("Coding Agent session initialization profile", () => {
 			createPluginRuntime,
 			createSessionHookAdapterFactories,
 			createContextRuntime,
+			readSessionAssistancePreference,
 			streamFn,
 			enableSubagents: false,
 			subagentMaxConcurrent: 4,
@@ -41,6 +43,7 @@ describe("Coding Agent session initialization profile", () => {
 			"activation",
 			"additionalHookAdapterFactories",
 			"agentDir",
+			"codemodeSandboxAssets",
 			"createCompactionExtensionRuntime",
 			"createContextRuntime",
 			"createMemoryRolloverRuntime",
@@ -58,6 +61,7 @@ describe("Coding Agent session initialization profile", () => {
 			"enableSubagents",
 			"generateCompaction",
 			"hookConfigLayers",
+			"imageTextRecognizer",
 			"initialModel",
 			"initialThinkingLevel",
 			"knowledgeRuntime",
@@ -66,17 +70,23 @@ describe("Coding Agent session initialization profile", () => {
 			"ocrMaxConcurrent",
 			"promptResourceSource",
 			"promptSettingsSource",
+			"readSessionAssistancePreference",
+			"resolveCodemodeLevel",
 			"resolveCompactionSettings",
 			"resolveModePrompt",
+			"resolveModelForCall",
 			"resolvePromptResource",
 			"resolveSystemPromptOptions",
+			"resolveToolDisclosure",
 			"sessionExtensionFunctions",
 			"streamFn",
 			"subagentMaxConcurrent",
 			"subagentPathPort",
 			"subagentTypeRegistry",
 			"subagentWorkspacePort",
+			"swarmHost",
 			"systemPromptAdvertisedToolNames",
+			"toolDisclosure",
 			"workspaceFacts",
 		]);
 		expect(profile.createSessionHookAdapterFactories).toBe(createSessionHookAdapterFactories);
@@ -85,6 +95,7 @@ describe("Coding Agent session initialization profile", () => {
 		expect(profile.createPromptRuntimeSources).toBe(createPromptRuntimeSources);
 		expect(profile.createPluginRuntime).toBe(createPluginRuntime);
 		expect(profile.createContextRuntime).toBe(createContextRuntime);
+		expect(profile.readSessionAssistancePreference).toBe(readSessionAssistancePreference);
 		expect(profile.streamFn).toBe(streamFn);
 		expect(profile.initialModel).toBe(MODEL);
 		expect("conversationDir" in profile).toBe(false);

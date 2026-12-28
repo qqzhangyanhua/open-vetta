@@ -171,14 +171,14 @@ describe("设置页记忆列表", () => {
 		);
 
 		expect(await screen.findByText("记忆模型")).toBeTruthy();
-		expect(screen.getByText("不指定时，用这条会话当前的模型。")).toBeTruthy();
+		expect(screen.getByRole("button", { name: "不指定时，用这条会话当前的模型。" })).toBeTruthy();
 		await user.click(screen.getByRole("button", { name: "记忆模型" }));
-		await user.click(await screen.findByRole("button", { name: "Memory Model" }));
+		await user.click(await screen.findByRole("menuitemradio", { name: "Memory Model" }));
 		await waitFor(() => expect(setModelOverride).toHaveBeenCalledWith("openai/memory-model"));
 		expect(screen.getByRole("button", { name: "记忆模型" }).textContent).toContain("Memory Model");
 
 		await user.click(screen.getByRole("button", { name: "记忆模型" }));
-		await user.click(await screen.findByRole("button", { name: "使用会话当前模型" }));
+		await user.click(await screen.findByRole("menuitemradio", { name: "使用会话当前模型" }));
 		await waitFor(() => expect(setModelOverride).toHaveBeenLastCalledWith(null));
 		expect(screen.getByRole("button", { name: "记忆模型" }).textContent).toContain("使用会话当前模型");
 	});
@@ -200,11 +200,11 @@ describe("设置页记忆列表", () => {
 
 		expect((await screen.findByRole("alert")).textContent).toContain("记忆模型设置无法读取");
 		await user.click(screen.getByRole("button", { name: "记忆模型" }));
-		await user.click(await screen.findByRole("button", { name: "Memory Model" }));
+		await user.click(await screen.findByRole("menuitemradio", { name: "Memory Model" }));
 		await waitFor(() => expect(setModelOverride).toHaveBeenCalledWith("openai/memory-model"));
 
 		await user.click(screen.getByRole("button", { name: "记忆模型" }));
-		await user.click(await screen.findByRole("button", { name: "使用会话当前模型" }));
+		await user.click(await screen.findByRole("menuitemradio", { name: "使用会话当前模型" }));
 		await waitFor(() => expect(setModelOverride).toHaveBeenLastCalledWith(null));
 	});
 
@@ -267,7 +267,7 @@ describe("设置页记忆列表", () => {
 		expect(screen.getByRole("button", { name: "筛选项目" }).textContent).toContain("/tmp/alpha");
 
 		await user.click(screen.getByRole("button", { name: "筛选项目" }));
-		await user.click(await screen.findByRole("button", { name: "对话" }));
+		await user.click(await screen.findByRole("menuitemradio", { name: "对话" }));
 		expect(screen.getByText("对话里用中文")).toBeTruthy();
 		expect(screen.queryByText("这个仓库用 bun")).toBeNull();
 		expect(screen.getByRole("button", { name: "筛选项目" }).textContent).toContain("对话");
@@ -338,12 +338,12 @@ describe("设置页记忆列表", () => {
 		expect(screen.queryByRole("textbox")).toBeNull();
 
 		await user.click(screen.getByRole("button", { name: "筛选分类" }));
-		await user.click(await screen.findByRole("button", { name: "位置" }));
+		await user.click(await screen.findByRole("menuitemradio", { name: "位置" }));
 		expect(screen.getByText("我住在昆山")).toBeTruthy();
 		expect(screen.queryByText("喜欢喝茶")).toBeNull();
 
 		await user.click(screen.getByRole("button", { name: "筛选分类" }));
-		await user.click(await screen.findByRole("button", { name: "全部分类" }));
+		await user.click(await screen.findByRole("menuitemradio", { name: "全部分类" }));
 		expect(screen.getByText("喜欢喝茶")).toBeTruthy();
 
 		await user.click(screen.getByRole("button", { name: "编辑「我住在昆山」" }));
@@ -351,9 +351,9 @@ describe("设置页记忆列表", () => {
 		await user.clear(textbox);
 		await user.type(textbox, "我住在苏州");
 		await user.click(screen.getByRole("button", { name: "分类" }));
-		await user.click(await screen.findByRole("button", { name: "家庭" }));
+		await user.click(await screen.findByRole("menuitemradio", { name: "家庭" }));
 		await user.click(screen.getByRole("button", { name: "范围" }));
-		await user.click(await screen.findByRole("button", { name: "放到项目" }));
+		await user.click(await screen.findByRole("menuitemradio", { name: "放到项目" }));
 		expect(screen.getByRole("button", { name: "目标项目" }).textContent).toContain("/tmp/alpha");
 		expect(screen.getByRole("button", { name: "保存这条记忆" }).getAttribute("title")).toBe("从下一条消息起生效");
 
@@ -377,7 +377,7 @@ describe("设置页记忆列表", () => {
 		expect(screen.getByText("这个仓库用 bun")).toBeTruthy();
 
 		await user.click(screen.getByRole("button", { name: "筛选分类" }));
-		await user.click(await screen.findByRole("button", { name: "家庭" }));
+		await user.click(await screen.findByRole("menuitemradio", { name: "家庭" }));
 		expect(screen.getByText("我住在苏州")).toBeTruthy();
 		expect(screen.queryByText("这个仓库用 bun")).toBeNull();
 
@@ -396,7 +396,7 @@ describe("设置页记忆列表", () => {
 		expect(screen.getByText("这个分类下没有记忆。")).toBeTruthy();
 
 		await user.click(screen.getByRole("button", { name: "筛选分类" }));
-		await user.click(await screen.findByRole("button", { name: "全部分类" }));
+		await user.click(await screen.findByRole("menuitemradio", { name: "全部分类" }));
 		expect(screen.getByText("这个仓库用 bun")).toBeTruthy();
 		expect(screen.queryByRole("button", { name: "新建" })).toBeNull();
 	});
@@ -586,8 +586,8 @@ describe("设置页记忆列表", () => {
 		expect(screen.getByText("/tmp/gone")).toBeTruthy();
 		expect(screen.getByText("旧事实")).toBeTruthy();
 		await user.click(screen.getByRole("button", { name: "筛选项目" }));
-		expect(screen.queryByRole("button", { name: "/tmp/gone" })).toBeNull();
-		await user.click(screen.getByRole("button", { name: "/tmp/alpha" }));
+		expect(screen.queryByRole("menuitemradio", { name: "/tmp/gone" })).toBeNull();
+		await user.click(await screen.findByRole("menuitemradio", { name: "/tmp/alpha" }));
 
 		await user.click(screen.getByRole("button", { name: "删除这条记忆：旧事实" }));
 		const confirmation = getDefaultStore().get(confirmDialogAtom);
@@ -647,14 +647,14 @@ describe("设置页记忆列表", () => {
 		await user.click(await screen.findByRole("tab", { name: "项目" }));
 		expect(await screen.findByText("项目已不存在")).toBeTruthy();
 		await user.click(screen.getByRole("button", { name: "把这组记忆挂到的项目：/tmp/gone" }));
-		await user.click(await screen.findByRole("button", { name: "/tmp/fresh" }));
+		await user.click(await screen.findByRole("menuitemradio", { name: "/tmp/fresh" }));
 		await user.click(screen.getByRole("button", { name: "重新挂靠这组记忆：/tmp/gone" }));
 		await waitFor(() =>
 			expect(reattachOrphanedProjectMemory).toHaveBeenCalledWith({ path: "/tmp/gone", targetPath: "/tmp/fresh" }),
 		);
 		await waitFor(() => expect(screen.queryByText("项目已不存在")).toBeNull());
 		await user.click(screen.getByRole("button", { name: "筛选项目" }));
-		await user.click(await screen.findByRole("button", { name: "/tmp/fresh" }));
+		await user.click(await screen.findByRole("menuitemradio", { name: "/tmp/fresh" }));
 		expect(screen.getByText("旧事实")).toBeTruthy();
 	});
 

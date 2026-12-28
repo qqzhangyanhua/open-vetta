@@ -6,6 +6,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { StorageSettingsView, type StorageSettingsViewProps } from "./StorageSettingsView";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+globalThis.ResizeObserver ??= class {
+	observe(): void {}
+	unobserve(): void {}
+	disconnect(): void {}
+};
 
 const mounted: Array<{ root: Root; container: HTMLDivElement }> = [];
 
@@ -124,6 +129,40 @@ describe("StorageSettingsView", () => {
 		expect(button(render({ scanning: true }), "Clear 1.00 KB")?.disabled).toBe(true);
 	});
 
+	it("宿主提供自动清理设置时在概览末尾列出，选项改动交回宿主；不提供时不显示", () => {
+		expect(render().textContent).not.toContain("Clean up worktrees");
+		const changes: string[] = [];
+		const container = render({
+			autoCleanup: {
+				section: { id: "storage-worktree-cleanup" },
+				title: "Clean up worktrees",
+				description: "Snapshots first",
+				settings: [
+					{
+						id: "maxKept",
+						title: "Keep at most",
+						value: "off",
+						options: [
+							{ value: "off", label: "No limit" },
+							{ value: "5", label: "5" },
+						],
+						onChange: (value) => changes.push(value),
+					},
+				],
+			},
+		});
+		expect(container.querySelector('[data-setting-section-id="storage-worktree-cleanup"]')).not.toBeNull();
+		expect(container.textContent).toContain("Keep at most");
+		const trigger = button(container, "No limit") ?? [...container.querySelectorAll("button")].find((item) => item.textContent?.includes("No limit"));
+		expect(trigger).toBeDefined();
+		act(() => {
+			trigger?.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, button: 0 }));
+		});
+		const option = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((item) => item.textContent === "5");
+		act(() => option?.click());
+		expect(changes).toEqual(["5"]);
+	});
+
 	it("没有可清理内容时只留一句说明，不显示清理按钮", () => {
 		const container = render({ cleanActions: [] });
 		expect(container.textContent).toContain("Nothing to clear");
@@ -163,6 +202,36 @@ describe("StorageSettingsView", () => {
 		expect(deleted).toEqual(["P13"]);
 		click(container, "View P14");
 		expect(rows(container)).toEqual(["a.md2.00 KB"]);
+	});
+
+	it("滚动期间忽略行悬停，静止时悬停仍联动读数", () => {
+		const container = render({
+			tab: "content",
+			explorer: {
+				totalBytes: 6144,
+				owners: [
+					owner("Alpha", 4096, []),
+					owner("Beta", 2048, []),
+				],
+			},
+		});
+		const listItems = [...container.querySelectorAll("li")];
+		expect(listItems).toHaveLength(2);
+		expect(container.textContent).toContain("Your content");
+
+		// 静止时悬停行会联动顶部读数
+		act(() => {
+			listItems[0]?.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+		});
+		expect(container.textContent).toContain("67%");
+
+		// 滚动期间经过其他行不触发 activeId 更新，避免重渲染风暴
+		act(() => {
+			window.dispatchEvent(new Event("wheel"));
+			listItems[1]?.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+		});
+		expect(container.textContent).toContain("67%");
+		expect(container.textContent).not.toContain("33%");
 	});
 });
 

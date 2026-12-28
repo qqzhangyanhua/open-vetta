@@ -20,6 +20,7 @@ import org.vetta.android.domain.remote.pairing.PairingPhase
 import org.vetta.android.domain.remote.parsePairingInvite
 import org.vetta.android.domain.remote.protocol.InviteCode
 import org.vetta.android.domain.work.NotificationPrefs
+import org.vetta.android.domain.work.ProjectScope
 import org.vetta.android.resources.Res
 import org.vetta.android.resources.invalid_pairing_invite
 import org.vetta.android.resources.invalid_pairing_invite_hint
@@ -49,8 +50,6 @@ data class AppUiState(
     val drawerOpen: Boolean = false,
     val homePath: List<HomePage> = emptyList(),
     val showPairing: Boolean = false,
-    /** The task board, a sheet over whatever is showing. */
-    val showBoard: Boolean = false,
     /** The computer's screen, full size over everything. */
     val showRemote: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.Light,
@@ -111,30 +110,26 @@ class AppViewModel(
 
     fun closeDrawer() = _state.update { it.copy(drawerOpen = false) }
 
-    /** A blank New Session in the slot, starting in `projectCwd`. */
-    fun startNewSession(projectCwd: String? = null) = fill(Slot.NewSession(projectCwd))
+    /** A blank New Session in the slot, starting at `target`. */
+    fun startNewSession(target: ProjectScope.Target = ProjectScope.Conversations()) = fill(Slot.NewSession(target))
 
     /** Puts `sessionId`'s chat in the slot. */
     fun show(sessionId: String) = fill(Slot.Session(sessionId))
 
     /** Back to New Session with what was typed, unless the user already left `sessionId`'s chat. */
-    fun returnToNewSession(sessionId: String, projectCwd: String?) {
-        if (_state.value.slot == Slot.Session(sessionId)) _state.update { it.copy(slot = Slot.NewSession(projectCwd)) }
+    fun returnToNewSession(sessionId: String, target: ProjectScope.Target) {
+        if (_state.value.slot == Slot.Session(sessionId)) _state.update { it.copy(slot = Slot.NewSession(target)) }
     }
 
-    /** The slot changes at once, under the drawer as it slides away; the board makes way too. */
-    private fun fill(next: Slot) = _state.update { it.copy(slot = next, drawerOpen = false, showBoard = false) }
-
-    fun openBoard() = _state.update { it.copy(showBoard = true) }
+    /** The slot changes at once, under the drawer as it slides away. */
+    private fun fill(next: Slot) = _state.update { it.copy(slot = next, drawerOpen = false) }
 
     fun openRemote() = _state.update { it.copy(showRemote = true) }
 
     fun closeRemote() = _state.update { it.copy(showRemote = false) }
 
-    fun closeBoard() = _state.update { it.copy(showBoard = false) }
-
-    /** From the board to Home's whole list. */
-    fun showAllSessions() = _state.update { it.copy(showBoard = false, homePath = emptyList(), drawerOpen = true) }
+    /** Home's own session list, from outside the app: over whatever page or screen was left open. */
+    fun showAllSessions() = _state.update { it.copy(showRemote = false, homePath = emptyList(), drawerOpen = true) }
 
     fun push(page: HomePage) = _state.update { it.copy(homePath = it.homePath + page, drawerOpen = true) }
 
@@ -160,7 +155,7 @@ class AppViewModel(
     }
 
     private fun reset() =
-        _state.update { it.copy(slot = Slot.NewSession(), homePath = emptyList(), drawerOpen = false, showBoard = false, showRemote = false) }
+        _state.update { it.copy(slot = Slot.NewSession(), homePath = emptyList(), drawerOpen = false, showRemote = false) }
 
     // Pairing
 
@@ -200,10 +195,12 @@ class AppViewModel(
      */
     fun connectDesktopWithCode(code: String, password: String, relayBaseUrl: String? = null) =
         pair {
-            // A bare host name is taken to mean the secure WebSocket address.
-            val relay =
-                relayBaseUrl?.let { normalizeRelayBaseUrl(it) ?: normalizeRelayBaseUrl("wss://$it") } ?: InviteCode.DEFAULT_RELAY_BASE_URL
-            when (val found = inviteCodes.lookup(code, password, relay)) {
+            // A bare host name is taken to mean the secure WebSocket address. Nothing typed:
+            // the default relay, then the earlier ones a desktop not yet updated still uses.
+            val relays =
+                relayBaseUrl?.let { normalizeRelayBaseUrl(it) ?: normalizeRelayBaseUrl("wss://$it") }?.let(::listOf)
+                    ?: (listOf(InviteCode.DEFAULT_RELAY_BASE_URL) + InviteCode.LEGACY_RELAY_BASE_URLS)
+            when (val found = inviteCodes.lookup(code, password, relays)) {
                 is InviteLookup.Found -> container.mirror.pairWithCode(found.uri)
                 else -> {
                     _state.update { it.copy(pairingError = inviteError(found), inviteFailure = found) }

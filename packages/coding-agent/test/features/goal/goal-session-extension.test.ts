@@ -42,6 +42,7 @@ describe("Coding Agent goal session extension", () => {
 		if (!startup) throw new Error("Expected goal startup context provider");
 		return {
 			composition,
+			provider,
 			contribute: () => provider.contribute({ signal } as ModelCallContributionContext),
 			provideStartup: (requestSignal = signal) =>
 				startup.provide(
@@ -83,6 +84,52 @@ describe("Coding Agent goal session extension", () => {
 		});
 		expect(completed.status).toBe("complete");
 		expect(await session.composition.continuationSources[0]?.collect({ signal } as never)).toEqual([]);
+	});
+
+	it("keeps goal instructions unchanged as usage and continuations grow while reporting continuation counts in ephemeral messages", async () => {
+		const session = await createSession();
+		const goal = session.composition.invokeSync(CODING_AGENT_GOAL_CREATE, {
+			objective: "Keep the system prompt stable",
+		});
+		const initialInstructions = (await session.contribute?.())?.instructions?.[0]?.content;
+		expect(initialInstructions).toContain("<goal_objective>\nKeep the system prompt stable\n</goal_objective>");
+		expect(initialInstructions).toContain("get_goal");
+		expect(initialInstructions).not.toContain("tokens used");
+
+		const participant = session.composition.documentParticipants[0];
+		if (!participant?.onSessionEvent) throw new Error("Expected goal document participant");
+		await participant.onSessionEvent({ type: "turn.started", turnId: "t1" } as never);
+		await participant.onSessionEvent({
+			type: "message.appended",
+			turnId: "t1",
+			message: {
+				role: "assistant",
+				content: [{ type: "text", text: "step 1" }],
+				usage: { totalTokens: 1234, input: 1000, output: 234, cacheRead: 0, cacheWrite: 0 },
+			},
+		} as never);
+		const firstContinuation = await session.composition.continuationSources[0]?.collect({ signal } as never);
+		const secondContinuation = await session.composition.continuationSources[0]?.collect({ signal } as never);
+
+		const laterInstructions = (await session.contribute?.())?.instructions?.[0]?.content;
+		expect(laterInstructions).toBe(initialInstructions);
+		expect(firstContinuation).toEqual([
+			expect.objectContaining({
+				role: "user",
+				content: [expect.objectContaining({ text: expect.stringContaining("Automatic continuation #1") })],
+			}),
+		]);
+		expect(secondContinuation).toEqual([
+			expect.objectContaining({
+				role: "user",
+				content: [expect.objectContaining({ text: expect.stringContaining("Automatic continuation #2") })],
+			}),
+		]);
+		expect(session.composition.invokeSync(CODING_AGENT_GOAL_STATE_READ, undefined)).toMatchObject({
+			goalId: goal.goalId,
+			tokensUsed: 1234,
+			continuationCount: 2,
+		});
 	});
 
 	it("rejects replacement and stale updates while allowing user pause and resume", async () => {
@@ -154,6 +201,66 @@ describe("Coding Agent goal session extension", () => {
 		expect(() => composition.invokeSync(CODING_AGENT_GOAL_CREATE, { objective: "A" })).toThrow(
 			"unavailable in the batch scenario",
 		);
+	});
+
+	it.each(["complete", "blocked", "paused"] as const)(
+		"retains goal instructions for the rest of the turn after transitioning to %s, then drops them on the next turn",
+		async (terminalStatus) => {
+			const session = await createSession();
+			const goal = session.composition.invokeSync(CODING_AGENT_GOAL_CREATE, {
+				objective: "Keep closing turn cache stable",
+			});
+			const turnOne = await session.provider?.bindForTurn?.({
+				sessionId: "s",
+				operationId: "turn-1",
+				reason: "turn",
+				signal,
+			});
+			if (!turnOne) throw new Error("Expected turn-bound goal provider");
+			const duringGoal = await turnOne.contribute({ signal } as ModelCallContributionContext);
+			expect(duringGoal.instructions?.[0]?.content).toContain("Keep closing turn cache stable");
+
+			session.composition.invokeSync(CODING_AGENT_GOAL_UPDATE, { goalId: goal.goalId, status: terminalStatus });
+
+			const closingCall = await turnOne.contribute({ signal } as ModelCallContributionContext);
+			expect(closingCall.instructions).toEqual(duringGoal.instructions);
+
+			const turnTwo = await session.provider?.bindForTurn?.({
+				sessionId: "s",
+				operationId: "turn-2",
+				reason: "turn",
+				signal,
+			});
+			const nextTurnCall = await turnTwo?.contribute({ signal } as ModelCallContributionContext);
+			expect(nextTurnCall?.instructions).toBeUndefined();
+		},
+	);
+
+	it("retains instructions for a goal created and completed within the same turn, but drops them if cleared", async () => {
+		const session = await createSession();
+		const turn = await session.provider?.bindForTurn?.({
+			sessionId: "s",
+			operationId: "turn-1",
+			reason: "turn",
+			signal,
+		});
+		if (!turn) throw new Error("Expected turn-bound goal provider");
+
+		expect((await turn.contribute({ signal } as ModelCallContributionContext)).instructions).toBeUndefined();
+
+		const goal = session.composition.invokeSync(CODING_AGENT_GOAL_CREATE, {
+			objective: "Mid-turn goal",
+		});
+		const activeCall = await turn.contribute({ signal } as ModelCallContributionContext);
+		expect(activeCall.instructions?.[0]?.content).toContain("Mid-turn goal");
+
+		session.composition.invokeSync(CODING_AGENT_GOAL_UPDATE, { goalId: goal.goalId, status: "complete" });
+		const closingCall = await turn.contribute({ signal } as ModelCallContributionContext);
+		expect(closingCall.instructions).toEqual(activeCall.instructions);
+
+		session.composition.invokeSync(CODING_AGENT_GOAL_CLEAR, { goalId: goal.goalId });
+		const afterClear = await turn.contribute({ signal } as ModelCallContributionContext);
+		expect(afterClear.instructions).toBeUndefined();
 	});
 });
 

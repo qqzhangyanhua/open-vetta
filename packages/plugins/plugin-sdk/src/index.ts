@@ -26,6 +26,16 @@ export type {
 	PluginNetworkManifest,
 	PluginSkillPresentation,
 	PluginSkillPresentationRule,
+	PluginAppearanceImage,
+	PluginBackgroundManifest,
+	PluginBackgroundSurface,
+	PluginOrnamentManifest,
+	PluginThemeColorToken,
+	PluginThemeFile,
+	PluginThemeManifest,
+	PluginThemePairing,
+	PluginThemeShadowToken,
+	PluginThemeTokens,
 } from "./manifest.js";
 
 // File explorer
@@ -107,7 +117,6 @@ export type {
 	PluginNewSessionContext,
 	PluginNewSessionContextActivation,
 	PluginNewSessionContextContribution,
-	PluginNewSessionTarget,
 	CardDescriptor,
 	PluginPendingToolCall,
 	PluginCardProps,
@@ -119,6 +128,14 @@ export type {
 	PluginNotifyOptions,
 	PluginUiApi,
 } from "./ui.js";
+export type {
+	PluginComposerActionContext,
+	PluginComposerActionContribution,
+	PluginComposerActionState,
+	PluginComposerActionSurface,
+	PluginComposerDraftApi,
+	PluginComposerTooltipLink,
+} from "./composer-action.js";
 
 // Keyboard shortcuts (host ShortcutScopeStack)
 export type {
@@ -146,6 +163,7 @@ export type {
 	PluginAgentToolHandler,
 	PluginCodingAgentHookEvent,
 	PluginCodingAgentHookEventName,
+	PluginReplyRejection,
 	PluginCodingAgentHookEventOf,
 	PluginCodingAgentHookHandler,
 	PluginCodingAgentHookHandlerContext,
@@ -189,6 +207,8 @@ export type {
 	PluginAiChatUserMessage,
 	PluginAiCompleteRequest,
 	PluginAiCompleteResult,
+	PluginAiErrorCode,
+	PluginAiFailure,
 	PluginAiStreamOptions,
 	PluginAiTextDeltaEvent,
 	PluginAiModel,
@@ -196,6 +216,7 @@ export type {
 	PluginAiToolCall,
 	PluginAiUsage,
 } from "./ai.js";
+export { PluginAiError } from "./ai.js";
 
 // Official host capabilities
 export type {
@@ -216,6 +237,9 @@ export type {
 	PluginOfficialWebhookMessage,
 	PluginOfficialWebhookSendResult,
 	PluginOfficialSkillInfo,
+	PluginOfficialSwarmSkill,
+	PluginOfficialSwarmSkillDraft,
+	PluginOfficialSwarmSkillPatch,
 	PluginOfficialInstalledSkill,
 	PluginOfficialShortcutBinding,
 	PluginOfficialImStatus,
@@ -291,7 +315,14 @@ export type {
 	PluginServiceStatus,
 	PluginServiceDataEncoding,
 } from "./service-provider.js";
-export type { PluginModelDefinition, PluginModelProviderConfig, PluginModelsApi } from "./models.js";
+export type {
+	PluginGatewayModel,
+	PluginGatewayProvider,
+	PluginModelDefinition,
+	PluginModelProviderConfig,
+	PluginModelsApi,
+	PluginProviderGateway,
+} from "./models.js";
 export type {
 	PluginBrowserAction,
 	PluginBrowserActionResult,

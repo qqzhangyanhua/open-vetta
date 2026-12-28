@@ -4,6 +4,8 @@ import type {
 	PluginActivityTabContribution,
 	PluginBottomPanelContribution,
 	PluginCardRendererContribution,
+	PluginComposerActionContribution,
+	PluginComposerActionSurface,
 	PluginFileExplorerContextMenuContribution,
 	PluginFileExplorerDecorationProvider,
 	PluginFileExplorerEntry,
@@ -23,6 +25,7 @@ import type {
 	PluginWorkspaceViewHeader,
 } from "@vetta-org/plugin-sdk";
 import { atom, getDefaultStore } from "jotai";
+import type { ChatConversationItem } from "./chat-atoms";
 
 /** A loaded plugin's i18n catalogs + fallback locale, keyed by plugin id. */
 export interface PluginI18nEntry {
@@ -250,6 +253,22 @@ export interface RegisteredHeaderAction {
 
 /** 会话页顶栏的插件动作，由 PluginGlobalSlotHost 发布。 */
 export const pluginHeaderActionsAtom = atom<RegisteredHeaderAction[]>([]);
+
+/** 输入栏模型选择器左侧的一个插件动作。已按 `order`、插件 id、注册顺序排好，就是显示顺序。 */
+export interface RegisteredComposerAction {
+	pluginId: string;
+	/** Namespaced id (`${pluginId}:${contributionId}`). */
+	actionId: string;
+	/** 出现在哪些页面；省略视为两处都出现。 */
+	surfaces?: readonly PluginComposerActionSurface[];
+	useAction: PluginComposerActionContribution["useAction"];
+	/** 注册时是否获授 `conversation.draft.read` / `conversation.draft.write`。 */
+	canReadDraft: boolean;
+	canWriteDraft: boolean;
+}
+
+/** 输入栏的插件动作，由 PluginGlobalSlotHost 发布。 */
+export const pluginComposerActionsAtom = atom<RegisteredComposerAction[]>([]);
 
 /**
  * 当前「正在查看」会话的 input-action 工作集（插件 toggle ids）。
@@ -513,6 +532,11 @@ export interface PluginConversationOverride {
 	/** 团队会话 id；仅用于识别「换了一个会话」。 */
 	id: string | null;
 	cwd: string | null;
+	/**
+	 * 团队会话此刻的对话流。单智能体的 `chatMessagesAtom` 在团队页上是别的会话留下的，
+	 * 插件读最近消息时走这里；新会话页没有对话，不提供。
+	 */
+	readItems?: () => readonly ChatConversationItem[];
 }
 
 export const pluginConversationOverrideAtom = atom<PluginConversationOverride | null>(null);

@@ -1,19 +1,21 @@
+import { useWorktreeRemoval } from "@domains/conversation/components/worktree-cleanup";
 import { useProjectActions } from "@domains/project/hooks/useProjects";
 import type { StorageCandidate, StorageScan } from "@preload/api";
 import { useModelOptions } from "@shared/components/ModelSelect";
 import {
 	activeSessionAtom,
 	automationSessionLinksAtom,
+	busySessionPathsAtom,
 	confirmDialogAtom,
 	defaultConversationCwdAtom,
 	openSessionFnRef,
-	runningSessionPathsAtom,
 } from "@shared/store/atoms";
+import { forgetRemovedSessionReferencesInDirectory } from "@shared/store/session-reference-cleanup";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { formatFileSize as formatSize } from "@vetta-org/theme-ui/knowledge";
 import type { StorageSettingsViewProps, StorageTabView } from "@vetta-org/theme-ui/settings";
-import { useAtom, useAtomValue, useSetAtom } from "jotai";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useAtom, useAtomValue, useSetAtom, useStore } from "jotai";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { SETTINGS_SECTION } from "../registry";
 import { prefillStorageCleanupChat } from "./prefillStorageCleanupChat";
@@ -22,15 +24,27 @@ const CLEAN_ACTIONS = [
 	{ id: "downloads", kinds: ["npm-cache", "pip-cache"] },
 	{ id: "interface", kinds: ["app-cache"] },
 	{ id: "dependencies", kinds: ["dependencies"] },
+	{ id: "snapshots", kinds: ["turn-snapshot"] },
+	{ id: "worktrees", kinds: ["worktree", "worktree-leftover"] },
 ] as const satisfies readonly { id: string; kinds: readonly StorageCandidate["kind"][] }[];
 type CleanActionId = (typeof CLEAN_ACTIONS)[number]["id"];
 
-const YOURS = ["conversations", "projects", "knowledge"] as const;
+const YOURS = ["conversations", "projects", "knowledge", "worktrees"] as const;
+
+const relativeTimeFormatters = new Map<string, Intl.RelativeTimeFormat>();
+
+function getRelativeTimeFormatter(language: string): Intl.RelativeTimeFormat {
+	let formatter = relativeTimeFormatters.get(language);
+	if (!formatter) {
+		formatter = new Intl.RelativeTimeFormat(language, { numeric: "auto" });
+		relativeTimeFormatters.set(language, formatter);
+	}
+	return formatter;
+}
 
 /** 相对时间跟随界面语言；一天以内不必精确到小时。 */
-function formatLastActive(timestamp: number, language: string): string {
-	const days = Math.floor((Date.now() - timestamp) / 86_400_000);
-	const formatter = new Intl.RelativeTimeFormat(language, { numeric: "auto" });
+function formatLastActive(timestamp: number, formatter: Intl.RelativeTimeFormat, now: number): string {
+	const days = Math.floor((now - timestamp) / 86_400_000);
 	if (days < 30) return formatter.format(-Math.max(0, days), "day");
 	if (days < 365) return formatter.format(-Math.floor(days / 30), "month");
 	return formatter.format(-Math.floor(days / 365), "year");
@@ -67,8 +81,10 @@ export function useStorageSettingsModel(): StorageSettingsViewProps {
 		if (targetSection) setTab(targetSection === SETTINGS_SECTION["storage-largest"].id ? "content" : "overview");
 	}
 	const setConfirm = useSetAtom(confirmDialogAtom);
+	const store = useStore();
+	const worktreeRemoval = useWorktreeRemoval();
 	const conversationCwd = useAtomValue(defaultConversationCwdAtom);
-	const runningSessions = useAtomValue(runningSessionPathsAtom);
+	const runningSessions = useAtomValue(busySessionPathsAtom);
 	const automationLinks = useAtomValue(automationSessionLinksAtom);
 	const [activeSession, setActiveSession] = useAtom(activeSessionAtom);
 	const { deleteSession, removeProject } = useProjectActions();
@@ -119,12 +135,39 @@ export function useStorageSettingsModel(): StorageSettingsViewProps {
 		};
 	}, [conversationCwd]);
 
+	/**
+	 * 收尾了的 worktree 走 worktree 删除流程，连同在里面运行的会话一起删（ADR-0172）；
+	 * 存储清理器不直接删它们。返回删掉的那些。
+	 */
+	const removeWorktrees = async (candidates: readonly StorageCandidate[]) => {
+		const removed: StorageCandidate[] = [];
+		for (const candidate of candidates) {
+			const plan = await worktreeRemoval.inspect({ worktreePath: `${scan?.home}/${candidate.path}` });
+			if (plan && !plan.running && (await worktreeRemoval.remove(plan, { quiet: true }))) removed.push(candidate);
+		}
+		return removed;
+	};
+
 	const clean = async (ids: string[]) => {
 		setCleaning(true);
 		setError(null);
 		setCleanResult(null);
 		try {
-			const result = await window.vetta.storage.clean(ids);
+			const byId = new Map(scan?.candidates.map((item) => [item.id, item]));
+			const worktrees = ids.flatMap((id) => {
+				const item = byId.get(id);
+				return item?.kind === "worktree" ? [item] : [];
+			});
+			const others = ids.filter((id) => byId.get(id)?.kind !== "worktree");
+			const removedWorktrees = await removeWorktrees(worktrees);
+			const cleaned = others.length > 0 ? await window.vetta.storage.clean(others) : null;
+			const result = {
+				freedBytes: (cleaned?.freedBytes ?? 0) + sumBytes(removedWorktrees),
+				items: [
+					...(cleaned?.items ?? []),
+					...worktrees.map((item) => ({ id: item.id, ok: removedWorktrees.includes(item) })),
+				],
+			};
 			const done = result.items.filter((item) => item.ok);
 			const freed = formatSize(result.freedBytes);
 			const skipped = result.items.length - done.length;
@@ -176,6 +219,7 @@ export function useStorageSettingsModel(): StorageSettingsViewProps {
 			return;
 		}
 		dropOwner((owner) => owner.path === path);
+		forgetRemovedSessionReferencesInDirectory(store, absolutePath);
 		if (activeSession && `${activeSession.cwd}/`.startsWith(`${absolutePath}/`)) setActiveSession(null);
 		// 没登记在项目列表里的目录会报找不到，文件夹已经删掉，不算失败。
 		await removeProject(absolutePath).catch(() => undefined);
@@ -233,6 +277,10 @@ export function useStorageSettingsModel(): StorageSettingsViewProps {
 			label: t(`storage.groups.${id}`),
 			bytes: bytesOf(id),
 			...(id === "knowledge" ? { onOpen: () => void navigate({ to: "/knowledge" }) } : {}),
+			// 「内容」页只逐层列对话与项目；worktree 直接在文件管理器里看。
+			...(id === "worktrees"
+				? { onOpen: () => void window.vetta.shell.showItemInFolder(`${scan.home}/worktrees`) }
+				: {}),
 		}));
 		return {
 			totalBytes: contentBytes(scan),
@@ -245,35 +293,45 @@ export function useStorageSettingsModel(): StorageSettingsViewProps {
 		};
 	}, [capacityBytes, navigate, scan, t]);
 
-	const explorer: StorageSettingsViewProps["explorer"] = scan && {
-		totalBytes: scan.explorer.totalBytes,
-		owners: scan.explorer.owners.map((owner) => {
-			const { sessionPath } = owner;
-			const absolutePath = `${scan.home}/${owner.path}`;
-			const title = (sessionPath && titles.get(sessionPath)) || (owner.path.split("/").at(-1) ?? owner.path);
-			let onDelete: (() => void) | undefined;
-			if (sessionPath) {
-				if (!runningSessions.has(sessionPath)) {
-					onDelete = () => confirmRemoveConversation(title, absolutePath, sessionPath);
+	const confirmActionsRef = useRef({ confirmRemoveConversation, confirmTrashOwner });
+	confirmActionsRef.current = { confirmRemoveConversation, confirmTrashOwner };
+
+	const explorer = useMemo<StorageSettingsViewProps["explorer"]>(() => {
+		if (!scan) return null;
+		const formatter = getRelativeTimeFormatter(i18n.language);
+		const now = Date.now();
+		return {
+			totalBytes: scan.explorer.totalBytes,
+			owners: scan.explorer.owners.map((owner) => {
+				const { sessionPath } = owner;
+				const absolutePath = `${scan.home}/${owner.path}`;
+				const title = (sessionPath && titles.get(sessionPath)) || (owner.path.split("/").at(-1) ?? owner.path);
+				let onDelete: (() => void) | undefined;
+				if (sessionPath) {
+					if (!runningSessions.has(sessionPath)) {
+						onDelete = () =>
+							confirmActionsRef.current.confirmRemoveConversation(title, absolutePath, sessionPath);
+					}
+				} else if (!owner.path.startsWith("im-gateway/")) {
+					onDelete = () =>
+						confirmActionsRef.current.confirmTrashOwner(title, owner.group, owner.path, absolutePath);
 				}
-			} else if (!owner.path.startsWith("im-gateway/")) {
-				onDelete = () => confirmTrashOwner(title, owner.group, owner.path, absolutePath);
-			}
-			return {
-				id: owner.path,
-				title,
-				kind: owner.group,
-				meta: [
-					t(`storage.owner.${owner.group}`),
-					...(owner.lastActiveAt === null ? [] : [formatLastActive(owner.lastActiveAt, i18n.language)]),
-				].join(" · "),
-				bytes: owner.bytes,
-				children: owner.children,
-				...(sessionPath ? { onOpen: () => void openSessionFnRef.current?.(absolutePath, sessionPath) } : {}),
-				...(onDelete ? { onDelete } : {}),
-			};
-		}),
-	};
+				return {
+					id: owner.path,
+					title,
+					kind: owner.group,
+					meta: [
+						t(`storage.owner.${owner.group}`),
+						...(owner.lastActiveAt === null ? [] : [formatLastActive(owner.lastActiveAt, formatter, now)]),
+					].join(" · "),
+					bytes: owner.bytes,
+					children: owner.children,
+					...(sessionPath ? { onOpen: () => void openSessionFnRef.current?.(absolutePath, sessionPath) } : {}),
+					...(onDelete ? { onDelete } : {}),
+				};
+			}),
+		};
+	}, [i18n.language, runningSessions, scan, t, titles]);
 
 	const hasModel = models.length > 0;
 	const reviewBytes = sumBytes(scan?.candidates.filter((item) => item.tier === "review" && !item.blocked) ?? []);

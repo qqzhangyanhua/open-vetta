@@ -3,20 +3,6 @@
     <string name="app_name">Vetta</string>
     <string name="appearance">Appearance</string>
     <string name="back">Back</string>
-    <string name="board_empty">Nothing needs you on this computer</string>
-    <string name="board_empty_description">Sessions waiting on you, still running, or just stopped show up here.</string>
-    <plurals name="board_more">
-        <item quantity="one">%1$d more</item>
-        <item quantity="other">%1$d more</item>
-    </plurals>
-    <string name="board_section_running">In progress</string>
-    <string name="board_section_running_empty">Nothing is running</string>
-    <string name="board_section_stopped">Just stopped</string>
-    <string name="board_section_stopped_empty">Nothing just stopped</string>
-    <string name="board_section_waiting">Waiting on you</string>
-    <string name="board_section_waiting_empty">Nothing is waiting on you</string>
-    <string name="board_stale">Showing the last synced state</string>
-    <string name="board_view_all">View all</string>
     <string name="camera_permission_required">Camera access is needed to scan</string>
     <string name="camera_unavailable">The camera isn’t available right now. Try again later</string>
     <string name="cancel">Cancel</string>
@@ -46,6 +32,8 @@
     <string name="files_updated">This file has changed. Tap to reload.</string>
     <string name="chat_attach_skills">Skills</string>
     <string name="chat_attach_skills_hint">Use a skill or scene from your computer</string>
+    <string name="space_all_sessions">All in this workspace</string>
+    <string name="space_main">Main workspace</string>
     <string name="skills_title">Skills</string>
     <string name="skills_search">Search skills</string>
     <string name="skills_loading">Loading skills…</string>
@@ -97,6 +85,7 @@
     <string name="chat_resync">Refresh</string>
     <string name="chat_retrying">Retrying (%1$d/%2$d)</string>
     <string name="chat_scroll_to_bottom">Jump to the latest</string>
+    <string name="chat_process_done">Completed</string>
     <plurals name="chat_steps_done">
         <item quantity="one">Completed %1$d step</item>
         <item quantity="other">Completed %1$d steps</item>
@@ -135,7 +124,6 @@
         <item quantity="one">%1$d session</item>
         <item quantity="other">%1$d sessions</item>
     </plurals>
-    <string name="home_task_board">Task Board</string>
     <string name="home_tasks">Tasks</string>
     <string name="home_updated">Updated %1$s</string>
     <plurals name="hours_ago">
@@ -220,6 +208,10 @@
     <string name="pair_invite_relay_toggle">My computer uses its own relay</string>
     <string name="pair_invite_unreachable">Can’t reach the relay. Check your network, or whether your computer uses its own relay.</string>
     <string name="pair_invite_wrong_password">Wrong password. Check the 6 digits shown on your computer.</string>
+    <string name="plugin_view_generating">Generating view…</string>
+    <string name="plugin_view_loading">Loading view…</string>
+    <string name="plugin_view_unavailable">This view can’t be shown on the phone</string>
+    <string name="plugin_view_retry">Try again</string>
     <string name="pair_manual">Enter Address Manually</string>
     <string name="pair_manual_hint">Enter the IP and port shown on your computer, e.g. 192.168.1.20:43117</string>
     <string name="pair_manual_invalid">Enter an address like 192.168.1.20:43117</string>
@@ -264,6 +256,8 @@
     <string name="session_rename">Rename</string>
     <string name="session_rename_title">Rename Session</string>
     <string name="session_unpin">Unpin</string>
+    <string name="session_worktree_removed">Worktree deleted</string>
+    <string name="session_worktree_removed_message">The worktree this conversation ran in was deleted, so it can no longer be opened. Deleting the conversation removes it from your computer too.</string>
     <string name="settings_background_link">Stay connected in the background</string>
     <string name="settings_background_link_denied">Allow notifications for Vetta in the system settings to use this.</string>
     <string name="settings_background_link_hint">Still notifies you after you close the app. One notification stays up, and battery use rises a little.</string>
@@ -329,4 +323,26 @@
     <string name="work_unpaired_scan">Scan to Connect</string>
     <string name="work_unpaired_title">No Computer Connected</string>
     <string name="work_untitled">Untitled chat</string>
+    <string name="swarm_title">Swarm</string>
+    <string name="swarm_stop">Stop</string>
+    <string name="swarm_more">+%1$d</string>
+    <string name="swarm_retired_header">Retired (%1$d)</string>
+    <string name="swarm_state_working">Working</string>
+    <string name="swarm_state_waiting">Waiting</string>
+    <string name="swarm_state_idle">Idle</string>
+    <string name="swarm_state_queued">Queued</string>
+    <string name="swarm_state_blocked">Blocked</string>
+    <string name="swarm_state_retired">Retired</string>
+    <string name="swarm_state_paused">Paused</string>
+    <string name="swarm_detail_retry">Retry %1$d/%2$d</string>
+    <string name="swarm_detail_waiting">%1$s · %2$d min</string>
+    <string name="swarm_detail_waiting_browser">Browser · %1$d min</string>
+    <string name="swarm_detail_conflict">Sync conflict · %1$d files</string>
+    <string name="swarm_detail_request_failed">Request failed</string>
+    <string name="swarm_summary_busy">%1$d busy</string>
+    <string name="swarm_summary_blocked">%1$d blocked</string>
+    <string name="swarm_summary_workers">%1$d workers</string>
+    <string name="swarm_summary_paused">Paused · %1$d workers · all changes kept</string>
+    <string name="swarm_notice_ending">Unlanded changes need a decision. Continue on your computer.</string>
+    <string name="swarm_notice_restart">The swarm paused when the app restarted. Choose to continue or end it on your computer.</string>
 </resources>

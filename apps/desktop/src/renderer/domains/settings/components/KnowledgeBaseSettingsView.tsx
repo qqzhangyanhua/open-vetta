@@ -1,10 +1,11 @@
 import { KnowledgeHowItWorksDialog } from "@shared/components/KnowledgeHowItWorksDialog";
 import { ModelSelect } from "@shared/components/ModelSelect";
 import { Button, Switch } from "@vetta-org/ui";
+import { ButtonGroup, ButtonGroupItem } from "@vetta-org/ui/button-group";
 import { cn } from "@shared/lib/utils";
 import { useMemo, useState } from "react";
-import { SettingsAiAssist } from "../ai-assist";
 import { SETTINGS_SECTION } from "../registry";
+import { useSettingsPageHeader } from "./useSettingsPageHeader";
 import { MotionSelect, SettingRow, SettingSection } from "@vetta-org/theme-ui/settings";
 import type { KnowledgeBaseSettingsModel } from "./useKnowledgeBaseSettingsModel";
 
@@ -29,23 +30,21 @@ export function KnowledgeBaseSettingsView({ model }: { model: KnowledgeBaseSetti
 		[model.agentConcurrencyOptions, model.labels],
 	);
 
+	useSettingsPageHeader({
+		title: model.labels.title,
+		action: (
+			<ButtonGroup blur={false}>
+				<ButtonGroupItem
+					label={model.labels.howItWorks}
+					icon={<span className="icon-[mdi--lightbulb-on-outline] size-3.5" aria-hidden="true" />}
+					onClick={() => setHowItWorksOpen(true)}
+				/>
+			</ButtonGroup>
+		),
+	});
+
 	return (
 		<div className="mx-auto w-full max-w-[680px] px-8 pt-2 pb-4">
-			<div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-				<h1 className="text-[20px] font-bold text-foreground">{model.labels.title}</h1>
-				<div className="flex flex-wrap items-center gap-2">
-					<SettingsAiAssist tabId="knowledge" />
-					<button
-						type="button"
-						onClick={() => setHowItWorksOpen(true)}
-						className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-[12px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-					>
-						<span className="icon-[mdi--lightbulb-on-outline] h-4 w-4" />
-						<span>{model.labels.howItWorks}</span>
-					</button>
-				</div>
-			</div>
-
 			<SettingSection
 				title={model.labels.sections.processing}
 				section={SETTINGS_SECTION["knowledge-processing"]}
@@ -70,7 +69,7 @@ export function KnowledgeBaseSettingsView({ model }: { model: KnowledgeBaseSetti
 						disabled={!model.enabled}
 					/>
 				</SettingRow>
-				<SettingRow title={model.labels.model} description={model.labels.modelDescription} border={false}>
+				<SettingRow title={model.labels.model} border={false}>
 					{/* 不用 flex-wrap + basis-full：会把右侧撑满整行，左侧标题被压成单字竖列 */}
 					<div className="flex flex-col items-end gap-1.5">
 						<div className="flex items-center gap-2">
@@ -132,12 +131,12 @@ export function KnowledgeBaseSettingsView({ model }: { model: KnowledgeBaseSetti
 						{model.busy === "retry" && <span className="icon-[mdi--loading] h-3.5 w-3.5 animate-spin" />}
 					</Button>
 				</SettingRow>
-				<SettingRow title={model.labels.records} description={model.labels.recordsDescription}>
+				<SettingRow title={model.labels.records}>
 					<Button variant="field" onClick={() => void model.actions.openRecords()}>
 						<span>{model.labels.viewRecords}</span>
 					</Button>
 				</SettingRow>
-				<SettingRow title={model.labels.clearWiki} description={model.labels.clearWikiDescription} border={false}>
+				<SettingRow title={model.labels.clearWiki} border={false}>
 					<Button variant="destructive" onClick={model.actions.clearWiki} disabled={model.busy !== null}>
 						<span className="icon-[mdi--trash-can-outline] h-3.5 w-3.5" />
 						<span>{model.labels.clearWikiButton}</span>

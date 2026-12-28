@@ -1,9 +1,9 @@
 import { useBatchTasks } from "@domains/batch-tasks/hooks/useBatchTasks";
-import { notifyTeamSessionsChanged } from "@shared/agent-teams/team-session-events";
 import { pathBasename } from "@shared/lib/utils";
 import type { SessionInfo } from "@shared/store/atoms";
 import {
 	activeSessionAtom,
+	archivedSessionPathsAtom,
 	batchProjectsAtom,
 	confirmDialogAtom,
 	conversationFilterSource,
@@ -17,6 +17,7 @@ import {
 	pendingSessionOpenAtom,
 	sidebarSessionViewAtom,
 } from "@shared/store/atoms";
+import { forgetRemovedSessionReferences } from "@shared/store/session-reference-cleanup";
 import { MAIN_SPACE, spaceOf, spacesAtom } from "@shared/store/spaces";
 import { useMatches, useNavigate } from "@tanstack/react-router";
 import { useAtom, useAtomValue, useSetAtom, useStore } from "jotai";
@@ -28,13 +29,12 @@ import { resolveSessionOpenTarget } from "../../../../hooks/session-open-target"
 import { useFlatSidebarConversations } from "../../../../hooks/useFlatSidebarConversations";
 import { useProjects } from "../../../../hooks/useProjects";
 import { rememberSpaceLocation } from "../../../../hooks/useSpaceNavigation";
-import { useTeamSidebarConversations } from "../../../../hooks/useTeamSidebarConversations";
 import {
 	projectSidebarConversations,
 	type SidebarConversationInfo,
 } from "../../../../services/sidebar-conversation-projection";
 import { resolveSidebarSelectionState } from "./sidebar-selection-state";
-import type { BatchProjectEntry, ProjectsPanelModel, ProjectsPanelProps } from "./types";
+import type { ArchivedSidebarSessionEntry, BatchProjectEntry, ProjectsPanelModel, ProjectsPanelProps } from "./types";
 import { useSidebarSelectionIntent } from "./useSidebarSelectionIntent";
 
 const EMPTY_SESSIONS: SessionInfo[] = [];
@@ -65,9 +65,10 @@ export function useProjectsPanelModel({
 		archiveProject,
 		removeProject,
 		loadSessions,
+		removeArchivedSessions,
 		removePinnedSessions,
 	} = useProjects();
-	const teamSidebar = useTeamSidebarConversations(projects.map((project) => project.cwd));
+	const archivedSessionPaths = useAtomValue(archivedSessionPathsAtom);
 	const activeSessionPathValue = useAtomValue(activeSessionPathAtom);
 	const pendingSessionPath = useAtomValue(pendingSessionPathAtom);
 	const activeSessionCwd = useAtomValue(activeSessionCwdAtom);
@@ -82,27 +83,19 @@ export function useProjectsPanelModel({
 	const navigate = useNavigate();
 	const matches = useMatches();
 	const currentPath = matches[matches.length - 1]?.pathname ?? "/";
-	const routeParams = matches[matches.length - 1]?.params as
-		| { path?: string; cwd?: string; sessionId?: string }
-		| undefined;
+	const routeParams = matches[matches.length - 1]?.params as { path?: string; cwd?: string } | undefined;
 	const viewerSessionPath = routeParams?.path ? decodeURIComponent(routeParams.path) : "";
 	/** `/project/$cwd` 与 `/new-session/$cwd` 的参数值本身是编码过的（见导航处的 encodeURIComponent）。 */
 	const routeCwd = routeParams?.cwd ? decodeURIComponent(routeParams.cwd) : "";
-	const routeActiveTeamSessionId =
-		currentPath.startsWith("/agent-teams/") && routeParams?.sessionId
-			? decodeURIComponent(routeParams.sessionId)
-			: "";
 	const { fallbackSelection, settledSelection } = resolveSidebarSelectionState({
 		currentPath,
 		activeSessionPath: activeSessionPathValue,
 		pendingSessionPath,
 		viewerSessionPath,
-		routeTeamSessionId: routeActiveTeamSessionId,
 	});
 	const { selectionIntent: sidebarSelectionIntent, selectAfterPaint } = useSidebarSelectionIntent(settledSelection);
 	const selectedSession = sidebarSelectionIntent ?? fallbackSelection;
-	const activeSessionPath = selectedSession?.kind === "conversation" ? selectedSession.path : "";
-	const activeTeamSessionId = selectedSession?.kind === "agent-team" ? selectedSession.sessionId : "";
+	const activeSessionPath = selectedSession?.path ?? "";
 	const batchProjects = useAtomValue(batchProjectsAtom);
 	const [expandedBatchProjects, setExpandedBatchProjects] = useAtom(expandedBatchProjectsAtom);
 	const { deleteTask: deleteBatchTask, deleteProject: deleteBatchProject } = useBatchTasks();
@@ -254,19 +247,8 @@ export function useProjectsPanelModel({
 	);
 
 	const selectSidebarSession = useCallback(
-		(cwd: string, session: SidebarConversationInfo) => {
-			if (session.kind === "agent-team") {
-				selectAfterPaint({ kind: "agent-team", sessionId: session.teamSessionId }, () =>
-					navigate({
-						to: "/agent-teams/$teamId/sessions/$sessionId",
-						params: { teamId: session.teamId, sessionId: session.teamSessionId },
-					}),
-				);
-				return;
-			}
-			openSessionByTarget(cwd, session.path);
-		},
-		[navigate, openSessionByTarget, selectAfterPaint],
+		(cwd: string, session: SidebarConversationInfo) => openSessionByTarget(cwd, session.path),
+		[openSessionByTarget],
 	);
 
 	const selectBatchSession = useCallback(
@@ -288,16 +270,6 @@ export function useProjectsPanelModel({
 
 	const deletePanelSession = useCallback(
 		(session: SidebarConversationInfo) => {
-			if (session.kind === "agent-team") {
-				const wasActive = activeTeamSessionId === session.teamSessionId;
-				void window.vetta.agentTeams
-					.deleteSession({ id: session.teamSessionId, coordinationSessionPath: session.path })
-					.then(() => {
-						notifyTeamSessionsChanged(session.teamId);
-						if (wasActive) void navigate({ to: "/" });
-					});
-				return;
-			}
 			const wasActive = activeSessionPathValue === session.path;
 			const goToProjectDetail = (projectCwd: string): void => {
 				if (!wasActive) return;
@@ -320,16 +292,7 @@ export function useProjectsPanelModel({
 			void deleteSession(session.cwd, session.path);
 			goToProjectDetail(session.cwd);
 		},
-		[
-			activeSessionPathValue,
-			activeTeamSessionId,
-			batchProjects,
-			deleteBatchTask,
-			deleteSession,
-			setActiveSession,
-			currentPath,
-			navigate,
-		],
+		[activeSessionPathValue, batchProjects, deleteBatchTask, deleteSession, setActiveSession, currentPath, navigate],
 	);
 
 	const renamePanelSession = useCallback(
@@ -442,7 +405,9 @@ export function useProjectsPanelModel({
 						for (const session of paths) await window.vetta.session.delete(session.path);
 					}
 					const removedPaths = new Set(paths.map((session) => session.path));
+					forgetRemovedSessionReferences(store, removedPaths);
 					removePinnedSessions(removedPaths);
+					removeArchivedSessions?.(removedPaths);
 					if (
 						removedPaths.has(activeSessionPathValue) ||
 						(spaceId === MAIN_SPACE && activeSessionCwd === cwd && !removedPaths.size)
@@ -465,6 +430,7 @@ export function useProjectsPanelModel({
 			setActiveSession,
 			navigate,
 			loadSessions,
+			removeArchivedSessions,
 			removePinnedSessions,
 			store,
 			t,
@@ -482,7 +448,9 @@ export function useProjectsPanelModel({
 				onConfirm: async () => {
 					await window.vetta.session.clearDefaultConversation("claw");
 					const removedPaths = new Set(imSessions.map((session) => session.path));
+					forgetRemovedSessionReferences(store, removedPaths);
 					removePinnedSessions(removedPaths);
+					removeArchivedSessions?.(removedPaths);
 					if (removedPaths.has(activeSessionPathValue)) {
 						setActiveSession(null);
 						void navigate({
@@ -502,7 +470,9 @@ export function useProjectsPanelModel({
 			setActiveSession,
 			navigate,
 			loadSessions,
+			removeArchivedSessions,
 			removePinnedSessions,
+			store,
 			t,
 		],
 	);
@@ -546,34 +516,105 @@ export function useProjectsPanelModel({
 	const ordinaryDefaultSessions = defaultSessionsCwd
 		? (sessionsMap.get(defaultSessionsCwd) ?? EMPTY_SESSIONS)
 		: EMPTY_SESSIONS;
+	const allDefaultSessions = useMemo(
+		() =>
+			projectSidebarConversations(ordinaryDefaultSessions).filter(
+				(session) => spaceOf(spaces, { kind: "conversation", key: session.path }) === spaces.selected,
+			),
+		[ordinaryDefaultSessions, spaces],
+	);
 	const defaultSessions = useMemo(
 		() =>
-			projectSidebarConversations(
-				ordinaryDefaultSessions,
-				defaultConversationSource === "conversation" ? teamSidebar.conversations : [],
-				{ kind: "default" },
-			).filter(
-				(session) =>
-					spaceOf(spaces, {
-						kind: "conversation",
-						key: session.kind === "agent-team" ? session.teamSessionId : session.path,
-					}) === spaces.selected,
-			),
-		[defaultConversationSource, ordinaryDefaultSessions, spaces, teamSidebar.conversations],
+			archivedSessionPaths.size === 0
+				? allDefaultSessions
+				: allDefaultSessions.filter((session) => !archivedSessionPaths.has(session.path)),
+		[allDefaultSessions, archivedSessionPaths],
 	);
-	const projectSidebarSessions = useMemo(() => {
+	const allProjectSidebarSessions = useMemo(() => {
 		const result = new Map<string, SidebarConversationInfo[]>();
 		for (const project of userProjects) {
+			result.set(project.cwd, projectSidebarConversations(sessionsMap.get(project.cwd) ?? EMPTY_SESSIONS));
+		}
+		return result;
+	}, [userProjects, sessionsMap]);
+	const projectSidebarSessions = useMemo(() => {
+		if (archivedSessionPaths.size === 0) return allProjectSidebarSessions;
+		const result = new Map<string, SidebarConversationInfo[]>();
+		for (const [cwd, sessions] of allProjectSidebarSessions) {
 			result.set(
-				project.cwd,
-				projectSidebarConversations(sessionsMap.get(project.cwd) ?? EMPTY_SESSIONS, teamSidebar.conversations, {
-					kind: "project",
-					projectPath: project.cwd,
-				}),
+				cwd,
+				sessions.filter((session) => !archivedSessionPaths.has(session.path)),
 			);
 		}
 		return result;
-	}, [userProjects, sessionsMap, teamSidebar.conversations]);
+	}, [allProjectSidebarSessions, archivedSessionPaths]);
+	const archivedSessions = useMemo<ArchivedSidebarSessionEntry[]>(() => {
+		if (archivedSessionPaths.size === 0) return [];
+		const entries: ArchivedSidebarSessionEntry[] = [];
+		const seen = new Set<string>();
+		const defaultCwdValue = defaultSessionsCwd ?? "";
+		const allowDefaultMutations = defaultConversationSource !== "claw";
+		for (const session of allDefaultSessions) {
+			const archivedAt = archivedSessionPaths.get(session.path);
+			if (archivedAt === undefined || seen.has(session.path)) continue;
+			seen.add(session.path);
+			entries.push({
+				archivedAt,
+				allowMutations: allowDefaultMutations,
+				cwd: defaultCwdValue,
+				session,
+			});
+		}
+		for (const project of visibleUserProjects) {
+			const projectLabel = project.name ?? pathBasename(project.cwd);
+			for (const session of allProjectSidebarSessions.get(project.cwd) ?? []) {
+				const archivedAt = archivedSessionPaths.get(session.path);
+				if (archivedAt === undefined || seen.has(session.path)) continue;
+				seen.add(session.path);
+				entries.push({
+					archivedAt,
+					allowMutations: true,
+					cwd: project.cwd,
+					projectLabel,
+					session,
+				});
+			}
+		}
+		entries.sort((a, b) => b.archivedAt - a.archivedAt);
+		return entries;
+	}, [
+		allDefaultSessions,
+		allProjectSidebarSessions,
+		archivedSessionPaths,
+		defaultConversationSource,
+		defaultSessionsCwd,
+		visibleUserProjects,
+	]);
+	// 存在已归档会话但尚未在已加载列表中找到时，首帧绘制后补读未展开的项目，避免重启后丢失已归档入口。
+	const requestedArchivedCwdsRef = useRef(new Set<string>());
+	useEffect(() => {
+		if (archivedSessionPaths.size === 0) {
+			requestedArchivedCwdsRef.current.clear();
+			return;
+		}
+		const loadedPaths = new Set<string>();
+		for (const sessions of sessionsMap.values()) {
+			for (const session of sessions) loadedPaths.add(session.path);
+		}
+		let hasUnresolved = false;
+		for (const path of archivedSessionPaths.keys()) {
+			if (!loadedPaths.has(path)) {
+				hasUnresolved = true;
+				break;
+			}
+		}
+		if (!hasUnresolved) return;
+		for (const { cwd } of visibleUserProjects) {
+			if (sessionsMap.has(cwd) || requestedArchivedCwdsRef.current.has(cwd)) continue;
+			requestedArchivedCwdsRef.current.add(cwd);
+			void loadSessions(cwd, true);
+		}
+	}, [archivedSessionPaths, loadSessions, sessionsMap, visibleUserProjects]);
 	const flatConversations = useFlatSidebarConversations({
 		enabled: sessionGrouping === "flat" && defaultConversationSource === "conversation",
 		defaultSessions,
@@ -582,39 +623,26 @@ export function useProjectsPanelModel({
 		sessionsMap,
 		loadSessions,
 	});
-	useEffect(() => {
-		if (!activeTeamSessionId) return;
-		for (const [cwd, sessions] of projectSidebarSessions) {
-			if (
-				!expandedProjects.has(cwd) &&
-				sessions.some((session) => session.kind === "agent-team" && session.teamSessionId === activeTeamSessionId)
-			) {
-				expandProject(cwd);
-				return;
-			}
-		}
-	}, [activeTeamSessionId, expandProject, expandedProjects, projectSidebarSessions]);
+	const defaultSessionsLoaded = Boolean(defaultSessionsCwd && sessionsMap.has(defaultSessionsCwd));
 
 	return {
 		activeSessionPath,
-		activeTeamSessionId,
+		archivedSessions,
 		batchProjects: visibleSpaceBatchProjects,
 		defaultConversationFilter,
 		defaultProject,
 		defaultProjectOrigins: flatConversations?.projectOrigins,
 		defaultSessions: flatConversations?.sessions ?? defaultSessions,
 		defaultSessionsCwd: defaultSessionsCwd ?? "",
-		defaultSessionsLoading:
-			Boolean(
-				defaultSessionsCwd && sessionLoadingCwds.has(defaultSessionsCwd) && !sessionsMap.has(defaultSessionsCwd),
-			) ||
-			(defaultConversationSource === "conversation" && teamSidebar.loading),
+		defaultSessionsLoading: Boolean(
+			defaultSessionsCwd && sessionLoadingCwds.has(defaultSessionsCwd) && !defaultSessionsLoaded,
+		),
 		expandedBatchProjects,
 		expandedProjects,
 		userProjects: visibleUserProjects,
 		imCwd,
 		projectSessions: (cwd) => projectSidebarSessions.get(cwd) ?? [],
-		projectSessionsLoading: (cwd) => (sessionLoadingCwds.has(cwd) && !sessionsMap.has(cwd)) || teamSidebar.loading,
+		projectSessionsLoading: (cwd) => !sessionsMap.has(cwd) && sessionLoadingCwds.has(cwd),
 		projectsLoading: !projectsInitialized,
 		sessionGrouping,
 		actions: {

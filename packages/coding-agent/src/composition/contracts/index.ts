@@ -39,6 +39,7 @@ export type {
 } from "./runtime-host.js";
 export {
 	type CodingAgentInitialTodoLockSource,
+	type CodingAgentInitialToolActivations,
 	type CodingAgentRuntimeSessionConfiguration,
 	type CodingAgentRuntimeSessionOptions,
 	parseCodingAgentRuntimeSessionConfiguration,
@@ -48,6 +49,7 @@ export type {
 	CodingAgentSandboxEnvironment,
 	CodingAgentSandboxHostOptions,
 	CodingAgentSandboxHostServices,
+	CodingAgentSandboxScope,
 	CodingAgentSandboxToolSet,
 	CodingAgentSandboxWorkspacePathAccess,
 	CodingAgentSessionExecutionEnvironment,
@@ -60,6 +62,7 @@ export type {
 	CodingAgentSubagentChildRequest,
 	CodingAgentSubagentContextPolicy,
 	CodingAgentSubagentMcpPolicy,
+	CodingAgentSubagentParentExecution,
 	CodingAgentSubagentProfile,
 	CodingAgentSubagentSkillPolicy,
 	CodingAgentSubagentTodoItemsListener,
@@ -70,7 +73,20 @@ export type {
 	CodingAgentSubagentWorkspacePort,
 } from "./subagent.js";
 export type {
-	CodingAgentSpecializedToolRegistrationContext,
+	CodingAgentSwarmActivity,
+	CodingAgentSwarmBrowserProfileLeaseRequest,
+	CodingAgentSwarmBrowserProfileWait,
+	CodingAgentSwarmHostPort,
+	CodingAgentSwarmLandResult,
+	CodingAgentSwarmLease,
+	CodingAgentSwarmSyncConflict,
+	CodingAgentSwarmSyncResult,
+	CodingAgentSwarmUndoResult,
+	CodingAgentSwarmWorkerSession,
+	CodingAgentSwarmWorkingCopyPort,
+	CodingAgentSwarmWorkspace,
+} from "./swarm-host.js";
+export type {
 	CodingAgentToolEnvironment,
 	CodingAgentToolEnvironmentContext,
 	CodingAgentToolEnvironmentFactory,

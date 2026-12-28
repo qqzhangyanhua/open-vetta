@@ -1,4 +1,5 @@
-import { MotionSelect, SettingRow, SettingSection } from "@vetta-org/theme-ui/settings";
+import type { CodemodeLevel } from "@vetta/coding-agent/settings";
+import { CodemodeSettingRowView, MotionSelect, SettingRow, SettingSection } from "@vetta-org/theme-ui/settings";
 import {
 	Button,
 	cn,
@@ -13,21 +14,32 @@ import {
 	TEXTAREA_FILL_CLASS,
 } from "@vetta-org/ui";
 import { useMemo, useState } from "react";
-import { SettingsAiAssist } from "../ai-assist";
 import { SETTINGS_SECTION } from "../registry";
 import { ExternalSessionImportSettingsSection } from "./ExternalSessionImportSettingsSection";
 import { ImageGenerationSettingsSection } from "./ImageGenerationSettingsSection";
 import { RuntimeConfigurationSections } from "./RuntimeConfigurationSections";
-import type { AgentSettingsModel } from "./useAgentSettingsModel";
+import { SessionAssistanceModelRow } from "./SessionAssistanceModelRow";
+import { type AgentSettingsModel, CODEMODE_LEVELS } from "./useAgentSettingsModel";
 import type { ExternalSessionImportSettingsModel } from "./useExternalSessionImportSettingsModel";
 import type { ImageGenerationSettingsModel } from "./useImageGenerationSettingsModel";
 import type { RuntimeConfigurationModel } from "./useRuntimeConfigurationModel";
+import type { SessionAssistanceSettingsModel } from "./useSessionAssistanceSettingsModel";
+
+const CODEMODE_CONFIGURATION_ID = "coding.experimental";
+const CODEMODE_PATH = ["codemode"] as const;
+const TOOLS_CONFIGURATION_ID = "coding.tools";
+const TOOL_LOAD_ON_DEMAND_PATH = ["loadOnDemand"] as const;
+
+function isCodemodeLevel(value: unknown): value is CodemodeLevel {
+	return (CODEMODE_LEVELS as readonly unknown[]).includes(value);
+}
 
 export interface AgentSettingsViewProps {
 	model: AgentSettingsModel;
 	imageGeneration: ImageGenerationSettingsModel;
 	sessionImport: ExternalSessionImportSettingsModel;
 	runtimeConfiguration: RuntimeConfigurationModel;
+	sessionAssistance: SessionAssistanceSettingsModel;
 }
 
 /** 自定义指令：设置项右侧只放一个入口按钮，点开 Dialog 编辑，点「应用」才写入；关闭未应用则放弃草稿。 */
@@ -81,18 +93,106 @@ export function AgentSettingsView({
 	imageGeneration,
 	sessionImport,
 	runtimeConfiguration,
+	sessionAssistance,
 }: AgentSettingsViewProps): JSX.Element {
 	const personaOptions = useMemo(
 		() => model.personas.map((persona) => ({ value: persona.id, label: persona.label })),
 		[model.personas],
 	);
 
+	const codemodeField = runtimeConfiguration.sections
+		.find((section) => section.configurationId === CODEMODE_CONFIGURATION_ID)
+		?.fields.find((field) => field.path.join(".") === CODEMODE_PATH.join("."));
+	const codemodeLevel: CodemodeLevel = isCodemodeLevel(codemodeField?.value) ? codemodeField.value : "prefer";
+
+	const loadOnDemandField = runtimeConfiguration.sections
+		.find((section) => section.configurationId === TOOLS_CONFIGURATION_ID)
+		?.fields.find((field) => field.path.join(".") === TOOL_LOAD_ON_DEMAND_PATH.join("."));
+
+	// Codemode 与工具加载已归入顶部「功能增强」分组，避免下方通用运行时分区重复渲染。
+	const remainingRuntimeConfiguration = useMemo<RuntimeConfigurationModel>(
+		() => ({
+			...runtimeConfiguration,
+			sections: runtimeConfiguration.sections
+				.map((section) => {
+					const filteredFields = section.fields.filter((field) => {
+						const pathKey = field.path.join(".");
+						if (section.configurationId === CODEMODE_CONFIGURATION_ID && pathKey === CODEMODE_PATH.join(".")) {
+							return false;
+						}
+						if (section.configurationId === TOOLS_CONFIGURATION_ID && pathKey === TOOL_LOAD_ON_DEMAND_PATH.join(".")) {
+							return false;
+						}
+						return true;
+					});
+					return {
+						...section,
+						fields: filteredFields.map((field, index) => ({ ...field, border: index < filteredFields.length - 1 })),
+					};
+				})
+				.filter((section) => section.fields.length > 0),
+		}),
+		[runtimeConfiguration],
+	);
+
 	return (
 		<div className="mx-auto w-full max-w-[680px] px-8 pt-2 pb-4">
-			<div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-				<h1 className="text-[20px] font-bold text-foreground">{model.labels.title}</h1>
-				<SettingsAiAssist tabId="agent" />
-			</div>
+			<SettingSection title={model.labels.sections.enhancements} section={SETTINGS_SECTION["agent-enhancements"]}>
+				{codemodeField ? (
+					<CodemodeSettingRowView
+						title={model.labels.codemode.title}
+						intro={model.labels.codemode.intro}
+						benefitsTitle={model.labels.codemode.benefitsTitle}
+						benefits={model.labels.codemode.benefits}
+						costTitle={model.labels.codemode.costTitle}
+						costs={model.labels.codemode.costs}
+						levelsLabel={model.labels.codemode.levelsLabel}
+						options={model.labels.codemode.options}
+						value={codemodeLevel}
+						onChange={(next) => runtimeConfiguration.actions.update(CODEMODE_CONFIGURATION_ID, CODEMODE_PATH, next)}
+						footnote={model.labels.codemode.footnote}
+						closeLabel={model.labels.codemode.close}
+					/>
+				) : null}
+				{loadOnDemandField ? (
+					<SettingRow title={loadOnDemandField.title} description={loadOnDemandField.description}>
+						<Switch
+							checked={loadOnDemandField.value === true}
+							onCheckedChange={(checked) =>
+								runtimeConfiguration.actions.update(TOOLS_CONFIGURATION_ID, TOOL_LOAD_ON_DEMAND_PATH, checked)
+							}
+							aria-label={loadOnDemandField.title}
+						/>
+					</SettingRow>
+				) : null}
+				<SettingRow title={model.labels.inputPrediction} description={model.labels.inputPredictionDescription}>
+					<Switch
+						checked={model.promptPredictionEnabled}
+						onCheckedChange={model.actions.togglePromptPrediction}
+						aria-label={model.labels.inputPrediction}
+					/>
+				</SettingRow>
+				{/* 不随输入预测开关禁用：关闭时也能预设模型。 */}
+				<SessionAssistanceModelRow model={sessionAssistance} task="promptPrediction" />
+				<SettingRow title={model.labels.inputMcpReferences} description={model.labels.inputMcpReferencesDescription}>
+					<Switch
+						checked={model.inputMcpReferencesEnabled}
+						onCheckedChange={model.actions.toggleInputMcpReferences}
+						aria-label={model.labels.inputMcpReferences}
+					/>
+				</SettingRow>
+				<SettingRow
+					title={model.labels.agentSkill}
+					description={model.labels.agentSkillDescription}
+					border={false}
+				>
+					<Switch
+						checked={model.agentSkillsEnabled}
+						onCheckedChange={model.actions.toggleAgentSkills}
+						aria-label={model.labels.agentSkill}
+					/>
+				</SettingRow>
+			</SettingSection>
 
 			<SettingSection
 				title={model.labels.sections.personalization}
@@ -114,41 +214,14 @@ export function AgentSettingsView({
 				>
 					<CustomInstructionsDialog model={model} />
 				</SettingRow>
-				<SettingRow
-					title={model.labels.inputPrediction}
-					description={model.labels.inputPredictionDescription}
-					border={false}
-				>
-					<Switch
-						checked={model.promptPredictionEnabled}
-						onCheckedChange={model.actions.togglePromptPrediction}
-					/>
-				</SettingRow>
+				<SessionAssistanceModelRow model={sessionAssistance} task="title" border={false} />
 			</SettingSection>
 
 			<ImageGenerationSettingsSection model={imageGeneration} />
 
 			<ExternalSessionImportSettingsSection model={sessionImport} />
 
-			<div>
-				<SettingSection title={model.labels.sections.experimental} section={SETTINGS_SECTION["agent-experimental"]}>
-					<SettingRow
-						title={model.labels.appOp}
-						description={model.labels.appOpDescription}
-					>
-						<Switch checked={model.vettaCliEnabled} onCheckedChange={model.actions.toggleVettaCli} />
-					</SettingRow>
-					<SettingRow
-						title={model.labels.agentSkill}
-						description={model.labels.agentSkillDescription}
-						border={false}
-					>
-						<Switch checked={model.agentSkillsEnabled} onCheckedChange={model.actions.toggleAgentSkills} />
-					</SettingRow>
-				</SettingSection>
-			</div>
-
-			<RuntimeConfigurationSections model={runtimeConfiguration} />
+			<RuntimeConfigurationSections model={remainingRuntimeConfiguration} />
 		</div>
 	);
 }

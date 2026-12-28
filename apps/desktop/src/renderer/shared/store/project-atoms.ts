@@ -1,8 +1,15 @@
-import { isSubPath, pathBasename } from "@shared/lib/utils";
+import { i18n } from "@shared/i18n";
+import { isSubPath, pathBasename, pathJoin } from "@shared/lib/utils";
 import type { RuntimeSessionAccess } from "@vetta/runtime-core";
 import { atom } from "jotai";
 import { atomWithStorage, createJSONStorage } from "jotai/utils";
 import { SCHEDULE_SESSION_MARKER } from "../../../shared/scheduled-session";
+import {
+	removeSessionArchives,
+	type SessionArchives,
+	sessionArchivesFromSnapshot,
+	setSessionArchived,
+} from "../../../shared/session-archives";
 import {
 	parseSessionPins,
 	removeSessionPins,
@@ -10,6 +17,7 @@ import {
 	sessionPinsFromSnapshot,
 	setSessionPinned,
 } from "../../../shared/session-pins";
+import { NESTED_WORKTREES_DIR } from "../../../shared/worktrees-ipc";
 
 export type ProjectType = "normal" | "batch";
 
@@ -22,13 +30,47 @@ export interface Project {
 	isDefault?: boolean;
 }
 
-/** 默认「对话」项目的显示名称。 */
+/**
+ * 默认「对话」项目写入列表（含 localStorage 缓存）时用的名字。它是语言无关的占位：
+ * 界面上看到的名字一律走 projectDisplayName / getProjectDisplayName，随应用语言翻译，
+ * 否则英文界面会残留这个中文名。
+ */
 export const DEFAULT_CONVERSATION_PROJECT_NAME = "对话";
+
+/** 默认「对话」项目在当前应用语言下的显示名（与侧栏标签页共用同一条译文）。 */
+function defaultConversationDisplayName(): string {
+	return i18n.t("project:filterTabs.conversation");
+}
+
+/** 项目的展示名：默认「对话」项目随语言翻译，其余项目用自己的名字，缺省退回目录名。 */
+export function projectDisplayName(project: Pick<Project, "cwd" | "name" | "isDefault">): string {
+	if (project.isDefault) return defaultConversationDisplayName();
+	return project.name ?? pathBasename(project.cwd);
+}
+export const DEFAULT_CONVERSATION_CWD_STORAGE_KEY = "vetta-default-conversation-cwd";
+
+function readCachedDefaultConversationCwd(): string {
+	try {
+		return localStorage.getItem(DEFAULT_CONVERSATION_CWD_STORAGE_KEY) ?? "";
+	} catch {
+		return "";
+	}
+}
+
+export function persistDefaultConversationCwd(cwd: string): void {
+	try {
+		if (cwd) localStorage.setItem(DEFAULT_CONVERSATION_CWD_STORAGE_KEY, cwd);
+		else localStorage.removeItem(DEFAULT_CONVERSATION_CWD_STORAGE_KEY);
+	} catch {
+		// 隐私模式或配额不足时保留当前内存态；缓存仅用于加速冷启动首帧恢复。
+	}
+}
+
 /**
  * 默认「对话」项目的 cwd（绝对路径）。
- * 启动时由主进程 ConfigGet 返回真实路径并写入此 atom；在收到之前保持空串作为「未就绪」标记。
+ * 首帧优先从 localStorage 恢复上次路径以避免阻塞路由恢复，随后由主进程 ConfigGet 校正并写回。
  */
-export const defaultConversationCwdAtom = atom<string>("");
+export const defaultConversationCwdAtom = atom<string>(readCachedDefaultConversationCwd());
 
 /**
  * im-gateway 的 cwd（绝对路径），与桌面「对话」cwd 物理分离（ADR-0005）。
@@ -48,12 +90,34 @@ export const grokSessionsDirectoryAtom = atom("");
 export const knowledgeProcessingCwdAtom = atom<string>("");
 
 /**
- * 根据 cwd 获取项目展示名：默认「对话」项目返回中文名，其它项目使用 cwd basename。
+ * 根据 cwd 获取项目展示名：默认「对话」项目返回随语言翻译的名字，其它项目使用 cwd basename。
  * 传入 defaultCwd 来识别默认项目（避免对 atom 的隐式依赖，便于在非 React 环境调用）。
  */
 export function getProjectDisplayName(cwd: string, defaultCwd: string): string {
-	if (defaultCwd && cwd === defaultCwd) return DEFAULT_CONVERSATION_PROJECT_NAME;
+	if (defaultCwd && cwd === defaultCwd) return defaultConversationDisplayName();
 	return pathBasename(cwd);
+}
+
+/** worktree 会话（ADR-0172）的运行目录 → 它列在其下的项目目录。 */
+const worktreeSessionProjects = new Map<string, string>();
+
+/**
+ * 会话运行在 worktree 里，不在项目目录本身：worktree 在项目目录之外，或在项目的
+ * `.vetta/worktrees/` 下（Vetta 把 worktree 建在仓库里）。「对话」项目的会话子目录不算。
+ */
+export function isWorktreeRunCwd(runCwd: string, projectCwd: string): boolean {
+	if (!runCwd || !projectCwd || runCwd === projectCwd) return false;
+	return !isSubPath(runCwd, projectCwd) || isSubPath(runCwd, pathJoin(projectCwd, NESTED_WORKTREES_DIR));
+}
+
+/**
+ * 记下一个会话运行在 worktree 里，侧边栏仍把它归到 `projectCwd`。
+ * 新建 worktree 会话、以及列出项目会话时看到运行目录是 worktree 的，都要记。
+ */
+export function rememberWorktreeSessionProject(runCwd: string, projectCwd: string): void {
+	if (isWorktreeRunCwd(runCwd, projectCwd)) {
+		worktreeSessionProjects.set(runCwd, projectCwd);
+	}
 }
 
 /**
@@ -61,9 +125,12 @@ export function getProjectDisplayName(cwd: string, defaultCwd: string): string {
  * 但侧边栏 sessionsMap / 默认会话列表都以项目根为 bucket key。任何要落到侧边栏 bucket 的
  * 操作（ensureLocalSession / applyLocalRename / loadSessions / 顶部新会话目标 cwd）都必须先把
  * 子目录 cwd 归一回项目根，否则会出现「乐观行进错桶、改名落空、列表要刷新才更新」等问题。
- * 非默认项目的 cwd 原样返回（它们没有 per-session 子目录）。
+ * worktree 会话（ADR-0172）同理，运行目录在 worktree 里，bucket 是它所属的项目。
+ * 其余项目的 cwd 原样返回。
  */
 export function conversationBucketCwd(cwd: string, defaultCwd: string): string {
+	const worktreeProject = worktreeSessionProjects.get(cwd);
+	if (worktreeProject) return worktreeProject;
 	if (defaultCwd && cwd !== defaultCwd && isSubPath(cwd, defaultCwd)) return defaultCwd;
 	return cwd;
 }
@@ -89,17 +156,6 @@ export interface SessionInfo {
 	parentEntryId?: string;
 }
 
-/** Team session fields retained by the shared context-menu state. */
-export interface AgentTeamSessionInfo extends SessionInfo {
-	kind: "agent-team";
-	teamId: string;
-	teamSessionId: string;
-	sessionTitle: string;
-	memberAvatarUrls: readonly string[];
-}
-
-export type SessionContextMenuSession = SessionInfo | AgentTeamSessionInfo;
-
 /** coding-agent 对「无消息」session 给出的占位 firstMessage，UI 层不直接展示。 */
 export const NO_MESSAGES_SENTINEL = "(no messages)";
 /** 既无用户命名、也无首条消息时的展示名。 */
@@ -116,8 +172,66 @@ export function sessionDisplayLabel(session: Pick<SessionInfo, "name" | "firstMe
 	return raw;
 }
 
-export const projectsAtom = atom<Project[]>([]);
-export const projectsInitializedAtom = atom<boolean>(false);
+export const PROJECTS_CACHE_STORAGE_KEY = "vetta-projects-cache-v1";
+const PROJECTS_CACHE_SCHEMA_VERSION = 1;
+
+interface StoredProjectsCache {
+	schemaVersion: typeof PROJECTS_CACHE_SCHEMA_VERSION;
+	projects: Project[];
+}
+
+export function parseCachedProjects(value: unknown): Project[] | null {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+	const input = value as { schemaVersion?: unknown; projects?: unknown };
+	if (input.schemaVersion !== PROJECTS_CACHE_SCHEMA_VERSION || !Array.isArray(input.projects)) return null;
+	const projects: Project[] = [];
+	for (const entry of input.projects) {
+		if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return null;
+		const item = entry as { cwd?: unknown; name?: unknown; type?: unknown; isDefault?: unknown };
+		if (typeof item.cwd !== "string" || item.cwd.length === 0) return null;
+		const type: ProjectType = item.type === "batch" ? "batch" : "normal";
+		projects.push({
+			cwd: item.cwd,
+			...(typeof item.name === "string" ? { name: item.name } : {}),
+			sessionCount: 0,
+			type,
+			...(item.isDefault === true ? { isDefault: true } : {}),
+		});
+	}
+	return projects;
+}
+
+export function readCachedProjects(): Project[] | null {
+	try {
+		const raw = localStorage.getItem(PROJECTS_CACHE_STORAGE_KEY);
+		if (!raw) return null;
+		return parseCachedProjects(JSON.parse(raw) as unknown);
+	} catch {
+		return null;
+	}
+}
+
+export function persistCachedProjects(projects: readonly Project[]): void {
+	const payload: StoredProjectsCache = {
+		schemaVersion: PROJECTS_CACHE_SCHEMA_VERSION,
+		projects: projects.map((project) => ({
+			cwd: project.cwd,
+			...(project.name !== undefined ? { name: project.name } : {}),
+			sessionCount: 0,
+			type: project.type,
+			...(project.isDefault ? { isDefault: true } : {}),
+		})),
+	};
+	try {
+		localStorage.setItem(PROJECTS_CACHE_STORAGE_KEY, JSON.stringify(payload));
+	} catch {
+		// 隐私模式或配额不足时保留当前内存态；缓存仅用于冷启动侧栏去闪烁。
+	}
+}
+
+const initialCachedProjects = readCachedProjects();
+export const projectsAtom = atom<Project[]>(initialCachedProjects ?? []);
+export const projectsInitializedAtom = atom<boolean>(initialCachedProjects !== null);
 export const expandedProjectsAtom = atom<Set<string>>(new Set<string>());
 export const sessionsMapAtom = atom<Map<string, SessionInfo[]>>(new Map<string, SessionInfo[]>());
 export const sessionLoadingCwdsAtom = atom<Set<string>>(new Set<string>());
@@ -152,6 +266,46 @@ export const removePinnedSessionsAtom = atom(null, (get, set, paths: Iterable<st
 			// 同上：失败时保留乐观值。
 		});
 });
+
+export type ArchivedSessionPaths = SessionArchives;
+
+/**
+ * 会话归档是主进程 `session-archives.json` 的镜像（配对的手机也读取同一份），由
+ * useSessionArchivesSync 首屏拉取并跟随广播刷新。本地改动先乐观生效，再以主进程
+ * 返回的快照为准。归档时同时乐观取消置顶，与主进程保持一致。
+ */
+export const archivedSessionPathsAtom = atom<Map<string, number>>(new Map());
+export const setSessionArchivedAtom = atom(null, (get, set, input: { path: string; archived: boolean }) => {
+	set(archivedSessionPathsAtom, setSessionArchived(get(archivedSessionPathsAtom), input));
+	if (input.archived) {
+		const currentPins = get(pinnedSessionPathsAtom);
+		if (currentPins.has(input.path)) {
+			set(pinnedSessionPathsAtom, setSessionPinned(currentPins, { path: input.path, pinned: false }));
+		}
+	}
+	void window.vetta?.sessionArchives
+		?.set(input)
+		.then((snapshot) => set(archivedSessionPathsAtom, sessionArchivesFromSnapshot(snapshot)))
+		.catch(() => {
+			// 主进程写入失败时保留乐观值；下一次广播会把它校正回来。
+		});
+});
+export const removeArchivedSessionsAtom = atom(null, (get, set, paths: Iterable<string>) => {
+	const list = [...paths];
+	const current = get(archivedSessionPathsAtom);
+	const next = removeSessionArchives(current, list);
+	if (next === current) return;
+	set(archivedSessionPathsAtom, new Map(next));
+	void window.vetta?.sessionArchives
+		?.forget(list)
+		.then((snapshot) => set(archivedSessionPathsAtom, sessionArchivesFromSnapshot(snapshot)))
+		.catch(() => {
+			// 同上：失败时保留乐观值。
+		});
+});
+
+/** 侧栏「已归档」区段展开状态：每次启动默认收起，避免占空间。 */
+export const sidebarArchivedOpenAtom = atom<boolean>(false);
 
 /** 旧版本把置顶存在 localStorage；首次同步时交给主进程，之后删掉。 */
 const LEGACY_SIDEBAR_SESSION_PINS_STORAGE_KEY = "vetta-sidebar-session-pins";
@@ -342,7 +496,7 @@ export const workspacePathAtom = atom<string>(localStorage.getItem("vetta-worksp
 export const sessionContextMenuAtom = atom<{
 	x: number;
 	y: number;
-	session: SessionContextMenuSession;
+	session: SessionInfo;
 	/** Read-only sources still allow pin/folder actions, but hide rename/delete. */
 	allowMutations: boolean;
 	independent?: boolean;

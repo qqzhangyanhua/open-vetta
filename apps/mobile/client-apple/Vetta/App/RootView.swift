@@ -3,8 +3,8 @@ import VettaKit
 
 /// What the root shows: one session at a time, New Session when there is none.
 enum Slot: Hashable {
-	/// `projectCwd` is chosen up front; `nil` starts in the desktop's conversations.
-	case newSession(projectCwd: String? = nil)
+	/// The target is chosen up front; by default the desktop's main conversations.
+	case newSession(SessionTarget)
 	case session(String)
 }
 
@@ -18,50 +18,84 @@ enum Route: Hashable {
 /// Home as a drawer over it with its own stack.
 @Observable
 final class Router {
-	var slot: Slot = .newSession()
+	var slot: Slot = .newSession(.mainConversation)
 	/// Home's pages, kept while the drawer is closed so it reopens where it was left.
 	var path: [Route] = []
 	var drawerOpen = false
+	/// Updated by `HomeDrawer` when the window is wide enough to pin Home beside the slot.
+	var homeBeside = false
+	/// Whether the pinned sidebar is currently visible on wide windows; defaults to pinned.
+	var sidebarVisible = true
 	/// The pairing screen, opened on purpose from an empty state or Settings.
 	var showPairing = false
-	/// The task board, a sheet over whatever is showing.
-	var showBoard = false
+	/// Settings as a sheet on wide iPad windows.
+	var showSettings = false
 	/// The computer's screen, full screen over everything.
 	var showRemote = false
+	/// Deferred presentation triggered from inside the Settings sheet once it finishes dismissing.
+	private var afterSettings: (() -> Void)?
 
 	/// What New Session had when its start failed, put back when it reopens.
 	var failedStart: NewSessionStart?
 
 	func openDrawer() {
+		if homeBeside {
+			withAnimation(.snappy) { sidebarVisible = true }
+			return
+		}
 		dismissKeyboard()
 		withAnimation(.snappy) { drawerOpen = true }
 	}
 
+	func toggleSidebar() {
+		guard homeBeside else { return }
+		withAnimation(.snappy) { sidebarVisible.toggle() }
+	}
+
 	func closeDrawer() {
+		guard drawerOpen else { return }
 		withAnimation(.snappy) { drawerOpen = false }
 	}
 
-	func openBoard() {
+	func openSettings() {
 		dismissKeyboard()
-		showBoard = true
+		if homeBeside {
+			showSettings = true
+		} else {
+			if path.last != .settings { path.append(.settings) }
+			openDrawer()
+		}
+	}
+
+	func openPairing() {
+		dismissKeyboard()
+		if showSettings {
+			afterSettings = { [weak self] in self?.showPairing = true }
+			showSettings = false
+		} else {
+			showPairing = true
+		}
+	}
+
+	func settingsDismissed() {
+		let next = afterSettings
+		afterSettings = nil
+		next?()
 	}
 
 	func openRemote() {
 		dismissKeyboard()
-		showBoard = false
-		showRemote = true
+		if showSettings {
+			afterSettings = { [weak self] in self?.showRemote = true }
+			showSettings = false
+		} else {
+			showRemote = true
+		}
 	}
 
-	/// From the board to Home's whole list.
-	func showAllSessions() {
-		showBoard = false
-		withoutAnimation { path.removeAll() }
-		openDrawer()
-	}
-
-	/// A blank New Session in the slot, starting in `projectCwd`.
-	func startNewSession(in projectCwd: String? = nil) {
-		fill(.newSession(projectCwd: projectCwd))
+	/// A blank New Session in the slot, starting at `target`.
+	func startNewSession(in target: SessionTarget = .mainConversation) {
+		fill(.newSession(target))
 	}
 
 	/// Puts `sessionId`'s chat in the slot.
@@ -73,24 +107,25 @@ final class Router {
 	func returnToNewSession(_ start: NewSessionStart, from sessionId: String) {
 		guard slot == .session(sessionId) else { return }
 		failedStart = start
-		withoutAnimation { slot = .newSession(projectCwd: start.projectCwd) }
+		withoutAnimation { slot = .newSession(start.target) }
 	}
 
 	/// Unpaired: nothing of the old desktop stays on screen.
 	func reset() {
 		withoutAnimation {
-			slot = .newSession()
+			slot = .newSession(.mainConversation)
 			path.removeAll()
 			drawerOpen = false
-			showBoard = false
+			showSettings = false
 			showRemote = false
+			afterSettings = nil
 		}
 	}
 
 	/// The slot changes at once, under the drawer as it slides away.
 	private func fill(_ next: Slot) {
 		withoutAnimation { slot = next }
-		showBoard = false
+		showSettings = false
 		closeDrawer()
 	}
 
@@ -110,8 +145,11 @@ struct RootView: View {
 		HomeDrawer(enabled: model.paired) {
 			NavigationStack {
 				switch router.slot {
-				case let .newSession(projectCwd):
-					NewSessionView(projectCwd: projectCwd).id(router.slot)
+				case let .newSession(target):
+					NewSessionView(target: target).id(router.slot)
+				// Its worktree was deleted on the desktop, which can no longer open it.
+				case let .session(id) where model.session(model.resolve(id))?.worktree?.removed == true:
+					RemovedWorktreeView(sessionId: model.resolve(id)).id(id)
 				case let .session(id):
 					SessionView(sessionId: id).id(id)
 				}
@@ -129,12 +167,27 @@ struct RootView: View {
 		}
 		.tint(Theme.ink)
 		.environment(router)
+		.background {
+			if model.paired {
+				Group {
+					Button("") { router.startNewSession() }
+						.keyboardShortcut("n", modifiers: .command)
+					Button("") { router.openSettings() }
+						.keyboardShortcut(",", modifiers: .command)
+					Button("") { router.toggleSidebar() }
+						.keyboardShortcut("s", modifiers: [.command, .control])
+				}
+				.opacity(0)
+				.allowsHitTesting(false)
+				.accessibilityHidden(true)
+			}
+		}
 		.sheet(isPresented: $router.showPairing, onDismiss: { model.cancelPairing() }) {
 			PairView()
 				.environment(router)
 		}
-		.sheet(isPresented: $router.showBoard) {
-			TaskBoardSheet()
+		.sheet(isPresented: $router.showSettings, onDismiss: { router.settingsDismissed() }) {
+			SettingsSheet()
 				.environment(router)
 		}
 		.fullScreenCover(isPresented: $router.showRemote) {
@@ -175,7 +228,7 @@ struct RootView: View {
 		// `-VettaOpenSession new` keeps New Session.
 		.task(id: model.sessionsLoaded) {
 			let arguments = ProcessInfo.processInfo.arguments
-			guard model.sessionsLoaded, router.slot == .newSession(),
+			guard model.sessionsLoaded, router.slot == .newSession(.mainConversation),
 			      let index = arguments.firstIndex(of: "-VettaOpenSession"), index + 1 < arguments.count
 			else { return }
 			let target = arguments[index + 1]

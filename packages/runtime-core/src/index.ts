@@ -4,6 +4,7 @@ export * from "./context-composition/index.js";
 export type {
 	AssistantSessionEvent,
 	AssistantTurnTiming,
+	ConversationContextAppendedEvent,
 	ConversationMessageAppendedEvent,
 	ConversationTurnEvent,
 	ErrorEvent,
@@ -30,6 +31,8 @@ export type {
 	SessionHistoryInfo,
 	SessionHistoryOrigin,
 	SessionLifecycleEvent,
+	SessionNoticeCode,
+	SessionNoticeEvent,
 	SessionStateSnapshot,
 	SettingsPatch,
 	ToolEndEvent,
@@ -37,7 +40,7 @@ export type {
 	ToolUpdateEvent,
 	UsageUpdateEvent,
 } from "./contracts.js";
-export { EXTERNAL_IMPORT_SOURCE_MARKER_TYPE } from "./contracts.js";
+export { DEFAULT_SESSION_EXECUTION_MODE, EXTERNAL_IMPORT_SOURCE_MARKER_TYPE } from "./contracts.js";
 export {
 	applyConversationDocumentCommand,
 	type ConversationAgentAuthorReference,
@@ -167,6 +170,7 @@ export type {
 	RuntimePromptAdapter,
 	RuntimePromptResult,
 	RuntimeQueueSidecarStore,
+	RuntimeRecalledQueuedMessage,
 	RuntimeResourceContext,
 	RuntimeResources,
 	RuntimeRetiredSessionCleanupOptions,

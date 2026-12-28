@@ -14,9 +14,7 @@ export interface GeneralSettingsViewLabels {
 	readonly workspaceTitle: string;
 	readonly workspaceDescription: string;
 	readonly sandboxTitle: string;
-	readonly sandboxDescription: string;
 	readonly linkOpenTarget: string;
-	readonly linkOpenTargetDescription: string;
 	readonly linkOpenTargetBuiltin: string;
 	readonly linkOpenTargetSystem: string;
 	readonly debugMode: string;
@@ -24,10 +22,7 @@ export interface GeneralSettingsViewLabels {
 	readonly exportDiagnostics: string;
 	readonly exportDiagnosticsDescription: string;
 	readonly startAppGuide: string;
-	readonly startAppGuideDescription: string;
 	readonly startAppGuideAction: string;
-	/** App updates row title, e.g. "当前版本". */
-	readonly appVersion: string;
 	readonly fullAccess: string;
 	readonly useSandbox: string;
 	readonly export: string;
@@ -45,10 +40,6 @@ export interface GeneralSettingsViewProps {
 	readonly workspacePath: string;
 	readonly onSelectWorkspace: () => void;
 	readonly onResetWorkspace: () => void;
-	/** 与 App 引导同构：description + 右侧 action；有更新时 detail 挂在行下。 */
-	readonly updatesDescription: string;
-	readonly updatesAction: ReactNode;
-	readonly updatesDetail?: ReactNode;
 	readonly executionMode: string;
 	readonly onExecutionModeChange: (mode: string) => void;
 	readonly sandboxUnavailableReason: string | null;
@@ -66,12 +57,11 @@ export interface GeneralSettingsViewProps {
 
 /**
  * Settings general page layout. Host chrome uses `@vetta-org/ui` primitives (not desktop components/ui).
- * UpdateChecker stays host-injected (desktop-connected).
  *
  * Grouped into 3 sections to reduce one-setting-per-card scatter:
  * - basics: workspace, sandbox, notifications
  * - network: 应用代理（宿主注入）
- * - app: updates, setup guide
+ * - app: setup guide（版本、检查更新、Star 在「关于 Vetta」页）
  * - developer: debug mode, diagnostics export
  */
 export function GeneralSettingsView({
@@ -80,9 +70,6 @@ export function GeneralSettingsView({
 	workspacePath,
 	onSelectWorkspace,
 	onResetWorkspace,
-	updatesDescription,
-	updatesAction,
-	updatesDetail,
 	executionMode,
 	onExecutionModeChange,
 	sandboxUnavailableReason,
@@ -97,8 +84,6 @@ export function GeneralSettingsView({
 }: GeneralSettingsViewProps): JSX.Element {
 	return (
 		<div className="mx-auto w-full max-w-[680px] px-8 pt-2 pb-4">
-			<h1 className="mb-6 text-[20px] font-bold text-foreground">{labels.title}</h1>
-
 			<SettingSection title={labels.sections.basics} section={sections.basics}>
 				<SettingRow title={labels.workspaceTitle} description={labels.workspaceDescription}>
 					<div className="flex items-center gap-2">
@@ -120,7 +105,7 @@ export function GeneralSettingsView({
 						</button>
 					</div>
 				</SettingRow>
-				<SettingRow title={labels.sandboxTitle} description={labels.sandboxDescription}>
+				<SettingRow title={labels.sandboxTitle}>
 					<MotionSelect
 						value={executionMode}
 						onValueChange={onExecutionModeChange}
@@ -135,7 +120,7 @@ export function GeneralSettingsView({
 						]}
 					/>
 				</SettingRow>
-				<SettingRow title={labels.linkOpenTarget} description={labels.linkOpenTargetDescription} border={false}>
+				<SettingRow title={labels.linkOpenTarget} border={false}>
 					<MotionSelect
 						value={linkOpenTarget}
 						onValueChange={(value) => onLinkOpenTargetChange(value === "system" ? "system" : "builtin")}
@@ -152,16 +137,7 @@ export function GeneralSettingsView({
 			{networkSection}
 
 			<SettingSection title={labels.sections.app} section={sections.app}>
-				{/* 与下方 App 引导同一 SettingRow：左标题+描述，右 outline sm 按钮。 */}
-				<SettingRow
-					title={labels.appVersion}
-					description={updatesDescription || undefined}
-					border={!updatesDetail}
-				>
-					{updatesAction}
-				</SettingRow>
-				{updatesDetail ? <div className="border-b border-border px-5 pb-4">{updatesDetail}</div> : null}
-				<SettingRow title={labels.startAppGuide} description={labels.startAppGuideDescription} border={false}>
+				<SettingRow title={labels.startAppGuide} border={false}>
 					<Button variant="field" onClick={onStartAppGuide}>
 						{labels.startAppGuideAction}
 					</Button>

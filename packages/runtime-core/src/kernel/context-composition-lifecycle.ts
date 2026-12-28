@@ -4,8 +4,10 @@ import {
 	type AssistantMessage,
 	AssistantMessageEventStream,
 	type Context,
+	calculatePromptCacheMetrics,
 	type Message,
 	type Model,
+	measuresPromptContext,
 	streamSimple,
 } from "@vetta/ai";
 import {
@@ -190,6 +192,7 @@ function findCurrentInputIndex(messages: readonly Message[], input: Message | un
 	return -1;
 }
 
-function providerInputTokens(message: Readonly<AssistantMessage>): number {
-	return message.usage.input + message.usage.cacheRead + message.usage.cacheWrite;
+/** Placeholder usage from a gateway means the provider did not report the prompt size. */
+function providerInputTokens(message: Readonly<AssistantMessage>): number | null {
+	return measuresPromptContext(message) ? calculatePromptCacheMetrics(message.usage).promptTokens : null;
 }

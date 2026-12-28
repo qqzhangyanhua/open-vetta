@@ -12,8 +12,8 @@ import { withSessionAttach } from "./session-attach.fixture";
 const mocks = vi.hoisted(() => ({
 	applyLocalRename: vi.fn(),
 	ensureLocalSession: vi.fn(),
-	loadSessions: vi.fn(async () => undefined),
-	navigate: vi.fn(async () => undefined),
+	loadSessions: vi.fn(async (_cwd?: string) => undefined),
+	navigate: vi.fn(async (_target?: unknown) => undefined),
 	perfSessionSwitchBegin: vi.fn(() => "00000000-0000-4000-8000-000000000001"),
 	perfSessionSwitchComplete: vi.fn(),
 	perfSessionSwitchMark: vi.fn(),
@@ -264,6 +264,63 @@ it("切回仍在执行的会话时保留尚未进入历史快照的乐观用户�
 
 	pendingPrompt?.resolve(undefined);
 	await sendPromise;
+});
+
+it("普通发送后立即进入忙碌态，整轮结束才退出", { timeout: 10_000 }, async () => {
+	const { activeSessionAtom, chatMessagesAtom, inputValueAtom, isConversationBusyAtom, isStreamingAtom } =
+		await import("@shared/store/atoms");
+	const { useSessionManager } = await import("./useSessionManager");
+	const store = getDefaultStore();
+	store.set(activeSessionAtom, { cwd, runtimeId: "runtime-first", sessionPath: firstSessionPath });
+	store.set(chatMessagesAtom, []);
+	store.set(inputValueAtom, "halo");
+	const sessionApi = {
+		autoTitle: vi.fn(),
+		create: vi.fn(),
+		getFullHistory: vi.fn(async () => []),
+		getQueueState: vi.fn(async () => ({ paused: false, entries: [] })),
+		getSessionPath: vi.fn(async () => firstSessionPath),
+		getState: vi.fn(),
+		openViewer: vi.fn(async () => ({ history: [] })),
+		prompt: mocks.prompt,
+		subscribe: vi.fn(async () => vi.fn()),
+		updateSettings: vi.fn(async () => undefined),
+	};
+	Object.defineProperty(window, "vetta", {
+		configurable: true,
+		value: {
+			batchTasks: { resumeTaskWithText: vi.fn() },
+			config: { get: vi.fn() },
+			dialog: { persistImages: vi.fn() },
+			session: withSessionAttach(sessionApi),
+		},
+	});
+
+	function Probe() {
+		manager = useSessionManager();
+		return null;
+	}
+
+	await act(async () => {
+		root = createRoot(container as HTMLDivElement);
+		root.render(createElement(Probe));
+	});
+
+	let sendPromise: Promise<unknown> | undefined;
+	await act(async () => {
+		sendPromise = manager?.sendMessage();
+		await Promise.resolve();
+	});
+
+	// prompt IPC 尚未返回（admission/整轮仍在进行），界面已经显示正在回复与停止按钮。
+	expect(store.get(isStreamingAtom)).toBe(true);
+	expect(store.get(isConversationBusyAtom)).toBe(true);
+
+	pendingPrompt?.resolve(undefined);
+	await act(async () => {
+		await sendPromise;
+	});
+	expect(store.get(isStreamingAtom)).toBe(false);
 });
 
 it("新会话先导航并完成一帧绘制，再创建 runtime，同时保留暂存消息", { timeout: 10_000 }, async () => {
@@ -696,6 +753,76 @@ it("已有会话创建失败时退出加载态并保留可诊断错误", { timeo
 	expect(mocks.perfSessionSwitchComplete).toHaveBeenCalledWith("failed", "open-failed");
 });
 
+it(
+	"worktree 已删除的会话：跳到项目新会话页落地前一直算「正在打开」，落地后才弹说明舞台",
+	{ timeout: 10_000 },
+	async () => {
+		const { activeSessionAtom, chatMessagesAtom, pendingSessionOpenAtom } = await import("@shared/store/atoms");
+		const { removedWorktreeSessionAtom } = await import("../components/RemovedWorktreeSessionStage");
+		const { useSessionManager } = await import("./useSessionManager");
+		const store = getDefaultStore();
+		const worktree = "C:\\vetta\\worktrees\\widgets-1\\vetta-gone";
+		const failure = new Error(
+			`Error invoking remote method 'vetta:session:create': Error: The worktree this conversation ran in has been removed: ${worktree}`,
+		);
+		Object.defineProperty(window, "vetta", {
+			configurable: true,
+			value: {
+				batchTasks: { resumeTaskWithText: vi.fn() },
+				config: { get: vi.fn() },
+				dialog: { persistImages: vi.fn() },
+				session: {
+					autoTitle: vi.fn(),
+					create: vi.fn(async () => Promise.reject(failure)),
+					openViewer: vi.fn(async () => ({ history: [] })),
+					prompt: vi.fn(),
+				},
+			},
+		});
+		store.set(activeSessionAtom, { cwd, runtimeId: "runtime-current", sessionPath: firstSessionPath });
+		store.set(chatMessagesAtom, []);
+		store.set(removedWorktreeSessionAtom, null);
+		const landing = deferred<undefined>();
+		const targets: unknown[] = [];
+		mocks.navigate.mockImplementation(async (target: unknown) => {
+			targets.push(target);
+			if ((target as { to?: string }).to === "/new-session/$cwd") await landing.promise;
+			return undefined;
+		});
+
+		function Probe() {
+			manager = useSessionManager();
+			return null;
+		}
+
+		await act(async () => {
+			root = createRoot(container as HTMLDivElement);
+			root.render(createElement(Probe));
+		});
+		await act(async () => {
+			await manager?.openSession(cwd, secondSessionPath, undefined, { interactionId: "open-removed-worktree" });
+		});
+
+		expect(targets.at(-1)).toEqual({ to: "/new-session/$cwd", params: { cwd: encodeURIComponent(cwd) } });
+		// 根路由守卫只在没有「正在打开」时才把「/」带去「对话」；跳转落地前必须还挂着。
+		expect(store.get(pendingSessionOpenAtom)?.sessionPath).toBe(secondSessionPath);
+		expect(store.get(removedWorktreeSessionAtom)).toBeNull();
+
+		await act(async () => {
+			landing.resolve(undefined);
+			await landing.promise;
+		});
+
+		expect(store.get(pendingSessionOpenAtom)).toBeNull();
+		expect(store.get(removedWorktreeSessionAtom)).toEqual({
+			sessionPath: secondSessionPath,
+			worktreeCwd: worktree,
+			projectCwd: cwd,
+		});
+		mocks.navigate.mockImplementation(async () => undefined);
+	},
+);
+
 it("只读历史预览失败时回退到 Runtime 历史水合", { timeout: 10_000 }, async () => {
 	const { activeSessionAtom, chatMessagesAtom, pendingSessionOpenAtom } = await import("@shared/store/atoms");
 	const { useSessionManager } = await import("./useSessionManager");
@@ -947,4 +1074,192 @@ it("新会话首发在建会话途中被切走时不留下全局忙碌态", { ti
 	// 首条消息不会派发到被取代的 Runtime，也不会写进切到的会话的输入框。
 	expect(dispatchedPrompts).toEqual([]);
 	expect(store.get(inputValueAtom)).toBe("");
+});
+
+it(
+	"打开尚未出现在列表里的远端分叉会话时，在 session.create 阻塞期间就会先刷新侧边栏列表",
+	{ timeout: 10_000 },
+	async () => {
+		const { activeSessionAtom, pendingSessionOpenAtom, sessionsMapAtom } = await import("@shared/store/atoms");
+		const { useSessionManager } = await import("./useSessionManager");
+		const store = getDefaultStore();
+		const remoteCwd = "ssh://host-1/srv/app";
+		const sourcePath = "C:\\sessions\\--ssh---host-1-srv-app--\\source.conversation.jsonl";
+		const forkedPath = "C:\\sessions\\--ssh---host-1-srv-app--\\forked.conversation.jsonl";
+		const frames: FrameRequestCallback[] = [];
+		vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+			frames.push(callback);
+			return frames.length;
+		});
+		const createDeferred = deferred<{ cwd: string; sessionId: string; sessionPath: string }>();
+		const createdRequests: Array<{ cwd?: string; sessionPath?: string }> = [];
+		const reloadedCwds: string[] = [];
+		mocks.loadSessions.mockImplementationOnce(async (targetCwd?: string) => {
+			if (!targetCwd) return;
+			reloadedCwds.push(targetCwd);
+			if (targetCwd === remoteCwd) {
+				store.set(sessionsMapAtom, (prev) => {
+					const next = new Map(prev);
+					next.set(remoteCwd, [
+						{
+							id: "forked",
+							path: forkedPath,
+							cwd: remoteCwd,
+							firstMessage: "forked message",
+							modifiedAt: 2,
+							parentSessionPath: sourcePath,
+							parentEntryId: "entry-1",
+						},
+						...(prev.get(remoteCwd) ?? []),
+					]);
+					return next;
+				});
+			}
+		});
+		const sessionApi = {
+			autoTitle: vi.fn(),
+			create: vi.fn((config: { cwd?: string; sessionPath?: string }) => {
+				createdRequests.push(config);
+				return createDeferred.promise;
+			}),
+			getFullHistory: vi.fn(async () => userHistory("forked message", "entry-1")),
+			getQueueState: vi.fn(async () => ({ paused: false, entries: [] })),
+			getSessionPath: vi.fn(async () => forkedPath),
+			openViewer: vi.fn(async () => ({ history: userHistory("forked message", "entry-1") })),
+			getState: vi.fn(async () => ({
+				activeToolNames: [],
+				contextPercent: null,
+				contextWindow: 128_000,
+				executionMode: "full-access" as const,
+				isStreaming: false,
+				messageCount: 1,
+				model: null,
+				scenario: "project" as const,
+				parentSessionPath: sourcePath,
+				parentEntryId: "entry-1",
+			})),
+			prompt: vi.fn(),
+			subscribe: vi.fn(async () => vi.fn()),
+			updateSettings: vi.fn(async () => undefined),
+		};
+		Object.defineProperty(window, "vetta", {
+			configurable: true,
+			value: {
+				batchTasks: { resumeTaskWithText: vi.fn() },
+				config: { get: vi.fn() },
+				dialog: { persistImages: vi.fn() },
+				session: withSessionAttach(sessionApi),
+			},
+		});
+		store.set(activeSessionAtom, { cwd: remoteCwd, runtimeId: "runtime-source", sessionPath: sourcePath });
+		store.set(
+			sessionsMapAtom,
+			new Map([
+				[
+					remoteCwd,
+					[
+						{
+							id: "source",
+							path: sourcePath,
+							cwd: remoteCwd,
+							firstMessage: "source",
+							modifiedAt: 1,
+						},
+					],
+				],
+			]),
+		);
+
+		function Probe() {
+			manager = useSessionManager();
+			return null;
+		}
+
+		await act(async () => {
+			root = createRoot(container as HTMLDivElement);
+			root.render(createElement(Probe));
+		});
+
+		let opening: Promise<void> | undefined;
+		await act(async () => {
+			opening = manager?.openSession(remoteCwd, forkedPath, undefined, { interactionId: "open-remote-fork" });
+			await Promise.resolve();
+			await Promise.resolve();
+		});
+		await act(async () => {
+			frames.shift()?.(0);
+			frames.shift()?.(16);
+			await Promise.resolve();
+		});
+
+		// 远端 session.create 仍在途，但侧边栏已先刷出新分叉条目且 pending 选择态已指向它。
+		expect(createdRequests).toHaveLength(1);
+		expect(store.get(activeSessionAtom)).toBeNull();
+		expect(store.get(pendingSessionOpenAtom)?.sessionPath).toBe(forkedPath);
+		expect(reloadedCwds).toEqual([remoteCwd]);
+		expect(
+			store
+				.get(sessionsMapAtom)
+				.get(remoteCwd)
+				?.map((item) => item.path),
+		).toEqual([forkedPath, sourcePath]);
+
+		await act(async () => {
+			createDeferred.resolve({ cwd: remoteCwd, sessionId: "runtime-forked", sessionPath: forkedPath });
+			await opening;
+		});
+		expect(store.get(activeSessionAtom)?.sessionPath).toBe(forkedPath);
+	},
+);
+
+it("启动恢复指向已删除的会话时清掉旧位置并静默退回", { timeout: 10_000 }, async () => {
+	const { activeSessionAtom, lastActiveSessionAtom } = await import("@shared/store/atoms");
+	const { INITIAL_SPACES, spacesAtom } = await import("@shared/store/spaces");
+	const { toastsAtom } = await import("@shared/store/toast-atoms");
+	const { useSessionManager } = await import("./useSessionManager");
+	const store = getDefaultStore();
+	const missingPath = "C:\\sessions\\deleted.conversation.jsonl";
+	const savedLocation = { kind: "conversation" as const, cwd, path: missingPath };
+	const failure = new Error(
+		`Error invoking remote method 'vetta:session:create': Error: No RuntimeHost session backend owns ${missingPath}`,
+	);
+	store.set(spacesAtom, { ...INITIAL_SPACES, locations: { main: savedLocation } });
+	store.set(lastActiveSessionAtom, { cwd, sessionPath: missingPath });
+	store.set(activeSessionAtom, null);
+	store.set(toastsAtom, []);
+	Object.defineProperty(window, "vetta", {
+		configurable: true,
+		value: {
+			batchTasks: { resumeTaskWithText: vi.fn() },
+			config: { get: vi.fn() },
+			dialog: { persistImages: vi.fn() },
+			session: {
+				autoTitle: vi.fn(),
+				create: vi.fn(async () => Promise.reject(failure)),
+				openViewer: vi.fn(async () => ({ history: [] })),
+				prompt: vi.fn(),
+			},
+		},
+	});
+
+	function Probe() {
+		manager = useSessionManager();
+		return null;
+	}
+
+	await act(async () => {
+		root = createRoot(container as HTMLDivElement);
+		root.render(createElement(Probe));
+	});
+	await act(async () => {
+		await manager?.openSession(cwd, missingPath, undefined, {
+			interactionId: "restore-missing",
+			quietMissingSession: true,
+		});
+	});
+
+	expect(store.get(activeSessionAtom)).toBeNull();
+	expect(store.get(lastActiveSessionAtom)).toBeNull();
+	expect(store.get(spacesAtom).locations).toEqual({});
+	expect(store.get(toastsAtom)).toEqual([]);
 });

@@ -16,18 +16,13 @@ export interface PetSettingsViewLabels {
 	readonly decorationAvailable: string;
 	readonly decorationMissing: string;
 	readonly showPet: string;
-	readonly showPetDescription: string;
 	readonly alwaysOnTop: string;
-	readonly alwaysOnTopDescription: string;
 	readonly decorationSectionDescription: string;
 	readonly developerDescription: string;
 	readonly debugFrame: string;
 	readonly debugFrameDescription: string;
 	readonly size: string;
-	readonly sizeDescription: string;
 	readonly autoMode: string;
-	readonly autoModeDescription: string;
-	readonly actionsSectionDescription: string;
 	readonly sections: {
 		readonly display: string;
 		readonly behavior: string;
@@ -65,7 +60,6 @@ export interface PetSettingsViewProps {
 	readonly decorations: readonly PetDecorationView[];
 	/** 是否展示「桌宠装饰」分区；组件与数据链路保留，默认 true。 */
 	readonly showDecorationSection?: boolean;
-	readonly aiAssistSlot: ReactNode;
 	readonly onChangeEnabled: (value: boolean) => void;
 	readonly onChangeAlwaysOnTop: (value: boolean) => void;
 	readonly onChangeAutoMode: (value: boolean) => void;
@@ -122,7 +116,6 @@ export function PetSettingsView({
 	debugFrame,
 	decorations,
 	showDecorationSection = true,
-	aiAssistSlot,
 	onChangeEnabled,
 	onChangeAlwaysOnTop,
 	onChangeAutoMode,
@@ -130,29 +123,24 @@ export function PetSettingsView({
 }: PetSettingsViewProps): JSX.Element {
 	return (
 		<div className="mx-auto w-full max-w-[680px] px-8 pt-2 pb-4">
-			<div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-				<h1 className="text-[20px] font-bold text-foreground">{labels.pageTitle}</h1>
-				{aiAssistSlot}
-			</div>
-
 			<SettingSection title={labels.sections.display} section={sections.display}>
-				<SettingRow title={labels.showPet} description={labels.showPetDescription}>
+				<SettingRow title={labels.showPet}>
 					<Switch checked={enabled} onCheckedChange={onChangeEnabled} />
 				</SettingRow>
-				<SettingRow title={labels.alwaysOnTop} description={labels.alwaysOnTopDescription}>
+				<SettingRow title={labels.alwaysOnTop}>
 					<Switch
 						checked={alwaysOnTop}
 						onCheckedChange={onChangeAlwaysOnTop}
 						disabled={!enabled}
 					/>
 				</SettingRow>
-				<SettingRow title={labels.size} description={labels.sizeDescription} border={false}>
+				<SettingRow title={labels.size} border={false}>
 					<PetSizeSlider size={size} label={labels.size} disabled={!enabled} />
 				</SettingRow>
 			</SettingSection>
 
 			<SettingSection title={labels.sections.behavior} section={sections.behavior}>
-				<SettingRow title={labels.autoMode} description={labels.autoModeDescription} border={false}>
+				<SettingRow title={labels.autoMode} border={false}>
 					<Switch checked={autoMode} onCheckedChange={onChangeAutoMode} disabled={!enabled} />
 				</SettingRow>
 			</SettingSection>
@@ -160,7 +148,6 @@ export function PetSettingsView({
 			<SettingSection
 				title={labels.sections.actions}
 				section={sections.actions}
-				description={labels.actionsSectionDescription}
 			>
 				{actionGallery}
 			</SettingSection>

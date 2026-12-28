@@ -155,7 +155,7 @@ memory-mode 下取代 [[Layer2 压缩]] 的会话滚动：上下文逼近压缩�
 
 ### Layer1 microcompact
 
-coding-agent 现有压缩的第一层：纯函数、零成本，每次 LLM 调用前裁掉旧的工具结果 / bash 输出、删旧 thinking block（留 signature）。memory-mode 下保留。
+coding-agent 现有压缩的第一层：纯函数、零成本，每次 LLM 调用前按上下文压力截短或清空旧的工具结果 / bash 输出。旧 thinking block 原样保留：逐条清理会在回合中途改写已发出的前缀，让 prompt 缓存反复失效。memory-mode 下保留。
 
 ### Layer2 压缩
 
@@ -175,7 +175,7 @@ memory-mode 下的**按需渐进披露记忆层**，与常驻的 [[MEMORY.md]] �
 
 ### 记忆（memory）
 
-desktop 中跨会话保留的、关于用户与项目的持久事实集合，由一条条[[记忆条目]]组成，按[[记忆范围]]分为[[全局记忆]]与[[项目记忆]]。是独立的产品能力，**不依赖** [[memory-mode]]：rollover、[[日期工作史]]与 [[JOURNAL.md]] 仍只属于 IM（Claw）。见 ADR-0151。
+desktop 中跨会话保留的、关于用户与项目的持久事实集合，由一条条[[记忆条目]]组成，按[[记忆范围]]分为[[全局记忆]]与[[项目记忆]]。是独立的产品能力，**不依赖** [[memory-mode]]：rollover、[[日期工作史]]与 [[JOURNAL.md]] 仍只属于 IM（Claw）。见 ADR-0194。
 _Avoid_: 把它与 Claw 的 [[MEMORY.md]] 混称——后者是 memory-mode 下单一、不分范围的记忆文件。
 
 ### 记忆条目（memory entry）

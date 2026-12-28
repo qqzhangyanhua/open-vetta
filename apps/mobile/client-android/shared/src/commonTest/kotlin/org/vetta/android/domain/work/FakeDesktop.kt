@@ -28,6 +28,7 @@ import org.vetta.android.domain.remote.protocol.RemoteFrame
 import org.vetta.android.domain.remote.protocol.RemoteHello
 import org.vetta.android.domain.remote.protocol.RemoteHelloAck
 import org.vetta.android.domain.remote.protocol.RemotePairingPending
+import org.vetta.android.domain.remote.protocol.RemotePeerStatus
 import org.vetta.android.domain.remote.protocol.RemoteRequest
 import org.vetta.android.domain.remote.protocol.RemoteResponse
 import org.vetta.android.domain.remote.protocol.RemoteResume
@@ -88,7 +89,7 @@ class FakeDesktop(private val scope: CoroutineScope) {
         val lan = url.startsWith("ws://")
         when {
             lan && forgotPairing -> ForgottenTransport()
-            reachable && (!lan || lanReachable) -> Socket(manual = url.endsWith(PairingFlow.MANUAL_PAIRING_PATH)).also { sockets += it }
+            reachable && (!lan || lanReachable) -> Socket(url, manual = url.endsWith(PairingFlow.MANUAL_PAIRING_PATH)).also { sockets += it }
             else -> DeadTransport()
         }
     }
@@ -137,6 +138,9 @@ class FakeDesktop(private val scope: CoroutineScope) {
         socket.drop()
     }
 
+    /** Which of the [opened] sockets a request that is not answered yet came in on. */
+    fun channelOf(requestId: String): String? = requestSockets[requestId]?.url
+
     suspend fun respond(requestId: String, payload: JsonElement?) {
         requestSockets.remove(requestId)?.sendSession(RemoteResponse(requestId, success = true, payload = payload))
     }
@@ -175,13 +179,27 @@ class FakeDesktop(private val scope: CoroutineScope) {
         sockets.clear()
     }
 
-    inner class Socket(private val manual: Boolean = false) : RemoteTransport {
+    /**
+     * The path to the phone dies without closing: every open socket stays open but nothing the
+     * phone sends arrives, as after it left the Wi-Fi or a NAT forgot it.
+     */
+    fun silenceConnections() {
+        sockets.forEach { it.silent = true }
+    }
+
+    /** The relay tells every phone that the desktop has gone away, as when it sleeps. */
+    suspend fun reportAway() {
+        sockets.filter { it.online }.forEach { it.sendPeerStatus(online = false) }
+    }
+
+    inner class Socket(val url: String, private val manual: Boolean = false) : RemoteTransport {
         private val channel = Channel<RemoteFrame>(Channel.UNLIMITED)
         private val ephemeral = RemoteCrypto.generateIdentityKeyPair()
         private var keys: RemoteSessionKeys? = null
         private var hello: RemoteHello? = null
         var online = false
             private set
+        var silent = false
 
         override var closeReason: String? = null
 
@@ -190,6 +208,7 @@ class FakeDesktop(private val scope: CoroutineScope) {
         override suspend fun connect() = Unit
 
         override suspend fun send(frame: RemoteFrame) {
+            if (silent) return
             when (frame) {
                 is RemoteHello -> handshake(frame)
                 is RemoteSealed -> {
@@ -248,6 +267,10 @@ class FakeDesktop(private val scope: CoroutineScope) {
             val sessionKeys = keys ?: return
             if (!online) return
             channel.send(RemoteCrypto.sealFrame(sessionKeys.sendKey, frame))
+        }
+
+        suspend fun sendPeerStatus(online: Boolean) {
+            channel.send(RemotePeerStatus(online))
         }
 
         fun drop() {

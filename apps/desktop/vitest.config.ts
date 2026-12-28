@@ -9,7 +9,7 @@ export default defineConfig({
 	root: __dirname,
 	resolve: {
 		alias: [
-			{ find: /^@vetta\/agent-team$/, replacement: resolve(__dirname, "../../packages/agent-team/src/index.ts") },
+			{ find: /^@vetta\/runtime-swarm$/, replacement: resolve(__dirname, "../../packages/runtime-swarm/src/index.ts") },
 			{ find: "@vetta/runtime-telemetry/langfuse", replacement: resolve(__dirname, "../../packages/runtime-telemetry/src/langfuse.ts") },
 			{ find: "@vetta/runtime-telemetry", replacement: resolve(__dirname, "../../packages/runtime-telemetry/src/index.ts") },
 			{
@@ -44,6 +44,10 @@ export default defineConfig({
 			{
 				find: "@vetta/coding-agent/host",
 				replacement: resolve(__dirname, "../../packages/coding-agent/src/host/tool-environment/node/index.ts"),
+			},
+			{
+				find: "@vetta/coding-agent/codemode",
+				replacement: resolve(__dirname, "../../packages/coding-agent/src/public-api/codemode.ts"),
 			},
 			{
 				find: "@vetta/coding-agent/composition",
@@ -169,6 +173,10 @@ export default defineConfig({
 			{
 				find: "@vetta/runtime-node/sandbox",
 				replacement: resolve(__dirname, "../../packages/runtime-node/src/sandbox/index.ts"),
+			},
+			{
+				find: "@vetta/runtime-node/working-copy",
+				replacement: resolve(__dirname, "../../packages/runtime-node/src/working-copy/index.ts"),
 			},
 			{
 				find: "@vetta/runtime-node/coding",

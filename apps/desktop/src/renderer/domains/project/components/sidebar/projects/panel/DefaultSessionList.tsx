@@ -61,7 +61,6 @@ const DefaultSessionRow = memo(function DefaultSessionRow({
 			waiting={item.waiting}
 			scheduled={item.scheduled}
 			tagColors={item.tagColors}
-			trailingAvatarUrls={item.trailingAvatarUrls}
 			titleExtra={item.titleExtra}
 			caption={item.caption}
 			secondaryLabel={item.projectLabel}
@@ -75,7 +74,6 @@ const DefaultSessionRow = memo(function DefaultSessionRow({
 
 interface DefaultSessionListProps {
 	activeSessionPath: string;
-	activeTeamSessionId: string;
 	className?: string;
 	cwd: string;
 	filter: DefaultConversationFilter;

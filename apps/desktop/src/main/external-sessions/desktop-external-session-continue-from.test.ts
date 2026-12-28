@@ -8,7 +8,12 @@ import {
 } from "@vetta/coding-agent/external-sessions";
 import { createDesktopExternalSessionFormat } from "@vetta/runtime-desktop";
 import { createNodeResultArtifactStorage, resolveNodeSessionArtifactDirectory } from "@vetta/runtime-node/host";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("electron", () => ({
+	app: { getPath: () => tmpdir(), getAppPath: () => process.cwd(), isPackaged: false },
+}));
+
 import { ApplicationCacheService } from "../cache/application-cache-service.js";
 import { onConversationListChanged } from "../conversations/conversation-list-events.js";
 import {

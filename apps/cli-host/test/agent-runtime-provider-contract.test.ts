@@ -136,33 +136,52 @@ describe("Agent Runtime Provider contract", { timeout: 30_000 }, () => {
 				await process.request("prompt-extension-tool", "prompt", { message: "Run extension_echo with hello" });
 				await process.waitFor((frame) => frame.type === "agent_end", mark);
 
-				expect(server.requests).toHaveLength(2);
-				const firstRequest = server.requests[0];
-				const secondRequest = server.requests[1];
-				if (!firstRequest || !secondRequest) throw new Error("Expected two Provider requests");
+				expect(server.requests).toHaveLength(3);
+				const [firstRequest, loadedRequest, resultRequest] = server.requests;
+				if (!firstRequest || !loadedRequest || !resultRequest) throw new Error("Expected three Provider requests");
 				const frames = process.framesSince(mark);
 				return {
 					firstProviderRequest: observableProviderRequest(firstRequest.body, fixture),
-					secondProviderInput: normalizeProviderValue(secondRequest.body.input, fixture),
+					loadedProviderRequest: observableProviderRequest(loadedRequest.body, fixture),
+					resultProviderInput: normalizeProviderValue(resultRequest.body.input, fixture),
 					frames: observeFrames(frames),
 					progressEventCount: frames.filter(({ type }) => type === "tool_execution_update").length,
 				};
 			},
 			(_request, index) =>
 				index === 0
-					? { kind: "events", events: toolCallResponseEvents("extension_echo", { value: "hello" }) }
-					: { kind: "events", events: textResponseEvents("Extension Tool completed.") },
+					? { kind: "events", events: toolCallResponseEvents("tool_search", { query: "select:extension_echo" }) }
+					: index === 1
+						? {
+								kind: "events",
+								events: toolCallResponseEvents("call_tool", {
+									name: "extension_echo",
+									arguments: { value: "hello" },
+								}),
+							}
+						: { kind: "events", events: textResponseEvents("Extension Tool completed.") },
 			async (fixture) => ({
 				extraArgs: ["--extension", await writeToolContractExtension(fixture)],
 			}),
 		);
 
-		expect(providerToolNames(observation.firstProviderRequest)).toContain("extension_echo");
-		expect(JSON.stringify(observation.secondProviderInput)).toContain("extension-result:hello");
+		// Extension tools load on demand: listed in the deferred index first. Loading one leaves the
+		// provider's tool list alone; the model reads its definition from the result and calls it through call_tool.
+		expect(providerToolNames(observation.firstProviderRequest)).not.toContain("extension_echo");
+		expect(providerToolNames(observation.firstProviderRequest).at(-1)).toBe("call_tool");
+		expect(JSON.stringify(observation.firstProviderRequest)).toContain("- extension_echo");
+		expect(observation.loadedProviderRequest.tools).toEqual(observation.firstProviderRequest.tools);
+		expect(JSON.stringify(observation.resultProviderInput)).toContain("extension-result:hello");
+		// The wire history keeps what the model said; the runtime's frames below carry the real tool name.
+		expect(JSON.stringify(observation.resultProviderInput)).toContain('"name":"call_tool"');
+		expect(JSON.stringify(observation.resultProviderInput)).not.toContain('"name":"extension_echo"');
 		expect(observation).toMatchObject({
 			frames: {
 				finalText: "Extension Tool completed.",
-				tools: [{ name: "extension_echo", isError: false }],
+				tools: [
+					{ name: "tool_search", isError: false },
+					{ name: "extension_echo", isError: false },
+				],
 			},
 			progressEventCount: 1,
 		});
@@ -846,9 +865,10 @@ function sessionContinuityResponse(
 			return { kind: "events", events: textResponseEvents("Continuation resumed after rollover.") };
 		}
 		rolloverTriggeredFixtures.add(fixture.root);
+		// Past the rollover hard limit (6,800 of 8,000), so the same Turn waits for the summary.
 		return {
 			kind: "events",
-			events: textResponseEvents("Continuation rollover response.", { inputTokens: 5_999, outputTokens: 1 }),
+			events: textResponseEvents("Continuation rollover response.", { inputTokens: 6_999, outputTokens: 1 }),
 		};
 	}
 	if (currentUserText.includes(`seed-${semantic}-resources`)) {

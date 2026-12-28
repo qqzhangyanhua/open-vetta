@@ -1,6 +1,9 @@
 import {
 	CODING_AGENT_COMPACTION_CONFIGURATION,
 	CODING_AGENT_COMPACTION_CONFIGURATION_ID,
+	CODING_AGENT_EXPERIMENTAL_CONFIGURATION_ID,
+	CODING_AGENT_RETRY_CONFIGURATION_ID,
+	CODING_AGENT_TOOLS_CONFIGURATION_ID,
 } from "@vetta/coding-agent/settings";
 import { CODING_IMAGE_CONFIGURATION_ID, VETTA_OCR_CONFIGURATION_ID } from "@vetta/runtime-tools";
 import { describe, expect, it, vi } from "vitest";
@@ -35,7 +38,10 @@ describe("DesktopRuntimeConfigurationService", () => {
 
 		expect(catalog.entries.map(({ configurationId }) => configurationId)).toEqual([
 			CODING_AGENT_COMPACTION_CONFIGURATION_ID,
+			CODING_AGENT_EXPERIMENTAL_CONFIGURATION_ID,
 			CODING_IMAGE_CONFIGURATION_ID,
+			CODING_AGENT_RETRY_CONFIGURATION_ID,
+			CODING_AGENT_TOOLS_CONFIGURATION_ID,
 			VETTA_OCR_CONFIGURATION_ID,
 		]);
 		expect(
@@ -96,6 +102,92 @@ describe("DesktopRuntimeConfigurationService", () => {
 			harness.service.set(CODING_AGENT_COMPACTION_CONFIGURATION_ID, { contextThresholdPercent: 101 }),
 		).rejects.toThrow("contextThresholdPercent");
 		await harness.service.close();
+	});
+
+	it("loads tools on demand by default and persists the switch to settings.tools", async () => {
+		const harness = createHarness();
+		expect(harness.service.readToolDisclosureMode()).toBe("progressive");
+
+		await harness.service.set(CODING_AGENT_TOOLS_CONFIGURATION_ID, { loadOnDemand: false });
+		expect(harness.readAgentSettings().tools).toEqual({ loadOnDemand: false });
+		expect(harness.service.readToolDisclosureMode()).toBe("full");
+
+		await harness.service.set(CODING_AGENT_TOOLS_CONFIGURATION_ID, { loadOnDemand: true });
+		expect(harness.readAgentSettings().tools).toEqual({ loadOnDemand: true });
+		expect(harness.service.readToolDisclosureMode()).toBe("progressive");
+		await expect(harness.service.set(CODING_AGENT_TOOLS_CONFIGURATION_ID, { loadOnDemand: "no" })).rejects.toThrow(
+			"loadOnDemand",
+		);
+		await harness.service.close();
+	});
+
+	it("exposes the default retry count and persists adjustments without dropping other retry fields", async () => {
+		const fresh = createHarness();
+		expect(
+			(await fresh.service.list()).entries.find(
+				({ configurationId }) => configurationId === CODING_AGENT_RETRY_CONFIGURATION_ID,
+			)?.value,
+		).toEqual({ maxRetries: 3 });
+		await fresh.service.close();
+
+		const harness = createHarness({
+			retry: { enabled: false, maxRetries: 2, baseDelayMs: 500, maxDelayMs: 10_000 },
+		});
+		await harness.service.set(CODING_AGENT_RETRY_CONFIGURATION_ID, { maxRetries: -1 });
+		expect(harness.readAgentSettings().retry).toEqual({
+			enabled: false,
+			maxRetries: -1,
+			baseDelayMs: 500,
+			maxDelayMs: 10_000,
+		});
+		expect(
+			(await harness.service.list()).entries.find(
+				({ configurationId }) => configurationId === CODING_AGENT_RETRY_CONFIGURATION_ID,
+			)?.value,
+		).toEqual({ maxRetries: -1 });
+
+		await harness.service.set(CODING_AGENT_RETRY_CONFIGURATION_ID, { maxRetries: 0 });
+		expect(harness.readAgentSettings().retry).toEqual({
+			enabled: false,
+			maxRetries: 0,
+			baseDelayMs: 500,
+			maxDelayMs: 10_000,
+		});
+		await expect(harness.service.set(CODING_AGENT_RETRY_CONFIGURATION_ID, { maxRetries: -2 })).rejects.toThrow(
+			"maxRetries",
+		);
+		await harness.service.close();
+	});
+
+	it("reads a previously saved switch from agent settings", async () => {
+		const harness = createHarness({ tools: { loadOnDemand: false } });
+		expect(harness.service.readToolDisclosureMode()).toBe("full");
+		await harness.service.close();
+	});
+
+	it("defaults codemode to prefer and persists the level to settings.experimental", async () => {
+		const harness = createHarness();
+		expect(harness.service.readCodemodeLevel()).toBe("prefer");
+
+		await harness.service.set(CODING_AGENT_EXPERIMENTAL_CONFIGURATION_ID, { codemode: "auto" });
+		expect(harness.readAgentSettings().experimental).toEqual({ codemode: "auto" });
+		expect(harness.service.readCodemodeLevel()).toBe("auto");
+
+		await harness.service.set(CODING_AGENT_EXPERIMENTAL_CONFIGURATION_ID, { codemode: "off" });
+		expect(harness.service.readCodemodeLevel()).toBe("off");
+		await expect(
+			harness.service.set(CODING_AGENT_EXPERIMENTAL_CONFIGURATION_ID, { codemode: "always" }),
+		).rejects.toThrow("codemode");
+		await harness.service.close();
+	});
+
+	it("reads a codemode switch saved before the levels existed", async () => {
+		const on = createHarness({ experimental: { codemode: true } });
+		expect(on.service.readCodemodeLevel()).toBe("auto");
+		await on.service.close();
+		const off = createHarness({ experimental: { codemode: false } });
+		expect(off.service.readCodemodeLevel()).toBe("off");
+		await off.service.close();
 	});
 
 	it("persists OCR configuration independently and preserves its local default", async () => {

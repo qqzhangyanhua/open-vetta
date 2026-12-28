@@ -28,7 +28,10 @@ import {
 	type ExternalInvocationClientEvent,
 } from "./SessionExternalInvocationPage";
 
-vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
+vi.mock("@tanstack/react-router", () => ({
+	useLocation: () => ({ pathname: "/" }),
+	useNavigate: () => vi.fn(),
+}));
 
 vi.mock("@vetta-org/ui", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("@vetta-org/ui")>();
@@ -139,6 +142,9 @@ beforeEach(async () => {
 						? []
 						: [{ externalSessionId: "sess-9", sessionId: "vetta-1", invocationId: "inv-1" }],
 			},
+			im: { onSessionChanged: () => () => undefined },
+			session: { onSessionsChanged: () => () => undefined },
+			config: { onProjectsChanged: () => () => undefined },
 			shell: { showInFolder: () => undefined },
 		},
 	});
@@ -165,7 +171,6 @@ describe("penguin-initiated external history", () => {
 				<>
 					<DefaultSessionList
 						activeSessionPath=""
-						activeTeamSessionId=""
 						cwd="/tmp/grok"
 						filter="external"
 						loading={false}
@@ -254,6 +259,9 @@ describe("penguin-initiated external history", () => {
 					origins: async () => [],
 					start,
 				},
+				im: { onSessionChanged: () => () => undefined },
+				session: { onSessionsChanged: () => () => undefined },
+				config: { onProjectsChanged: () => () => undefined },
 				shell: { showInFolder: () => undefined },
 			},
 		});
@@ -261,7 +269,6 @@ describe("penguin-initiated external history", () => {
 			<>
 				<DefaultSessionList
 					activeSessionPath=""
-					activeTeamSessionId=""
 					cwd="/tmp/grok"
 					filter="external"
 					loading={false}
@@ -329,6 +336,9 @@ describe("penguin-initiated external history", () => {
 					origins: async () =>
 						located ? [{ externalSessionId: "sess-9", sessionId: "vetta-1", invocationId: "inv-1" }] : [],
 				},
+				im: { onSessionChanged: () => () => undefined },
+				session: { onSessionsChanged: () => () => undefined },
+				config: { onProjectsChanged: () => () => undefined },
 			},
 		});
 		const subscriber: { emit: ((event: ExternalInvocationClientEvent) => void) | null } = { emit: null };
@@ -348,7 +358,6 @@ describe("penguin-initiated external history", () => {
 				<>
 					<DefaultSessionList
 						activeSessionPath=""
-						activeTeamSessionId=""
 						cwd="/tmp/grok"
 						filter="external"
 						loading={false}

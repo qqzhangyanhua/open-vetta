@@ -1,7 +1,9 @@
+import { useSessionHandoff } from "@domains/conversation/components/worktree-handoff";
 import { useExternalHistoryResumeOffer } from "@shared/hooks/useExternalHistoryResumeOffer";
 import { useExternalInvocationOrigins } from "@shared/hooks/useExternalInvocationOrigins";
-import type { SessionContextMenuSession, SessionInfo } from "@shared/store/atoms";
+import type { SessionInfo } from "@shared/store/atoms";
 import {
+	archivedSessionPathsAtom,
 	automationCreateRequestAtom,
 	conversationBucketCwd,
 	conversationTagEditorAtom,
@@ -9,9 +11,11 @@ import {
 	defaultConversationCwdAtom,
 	openSessionFnRef,
 	pinnedSessionPathsAtom,
+	projectsAtom,
 	renamingSessionPathAtom,
 	sessionDisplayLabel,
 	sessionsMapAtom,
+	setSessionArchivedAtom,
 	setSessionPinnedAtom,
 } from "@shared/store/atoms";
 import { vettaSessionIdFromDraftKey } from "@shared/store/external-invocation-origins";
@@ -27,16 +31,18 @@ import { conversationTagIds } from "../../../../shared/conversation-tags";
 const isMac = navigator.platform.toUpperCase().includes("MAC");
 
 export function useSessionContextMenuModel(
-	session: SessionContextMenuSession,
+	session: SessionInfo,
 	allowMutations: boolean,
 	canTag: boolean,
 	onClose: () => void,
-	onDelete: (session: SessionContextMenuSession) => void,
+	onDelete: (session: SessionInfo) => void,
 ): Omit<SessionContextMenuViewProps, "x" | "y"> {
 	const { t } = useTranslation(["project", "chat"]);
 	const invocationOrigins = useExternalInvocationOrigins();
 	const sessionsMap = useAtomValue(sessionsMapAtom);
 	const setRenamingSessionPath = useSetAtom(renamingSessionPathAtom);
+	const archivedSessionPaths = useAtomValue(archivedSessionPathsAtom);
+	const setSessionArchived = useSetAtom(setSessionArchivedAtom);
 	const pinnedSessionPaths = useAtomValue(pinnedSessionPathsAtom);
 	const setSessionPinned = useSetAtom(setSessionPinnedAtom);
 	const tags = useAtomValue(conversationTagsAtom);
@@ -44,9 +50,10 @@ export function useSessionContextMenuModel(
 	const requestAutomation = useSetAtom(automationCreateRequestAtom);
 	const defaultCwd = useAtomValue(defaultConversationCwdAtom);
 	const navigate = useNavigate();
-	const historyResume = useExternalHistoryResumeOffer(
-		"kind" in session && session.kind === "agent-team" ? null : session,
-	);
+	const historyResume = useExternalHistoryResumeOffer(session);
+	const projects = useAtomValue(projectsAtom);
+	const handoff = useSessionHandoff();
+	const archived = archivedSessionPaths.has(session.path);
 	const pinned = pinnedSessionPaths.has(session.path);
 	// 只有能续写的普通会话才能作为自动化的绑定会话；团队会话由团队编排，不接受外部投递。
 	const canCreateAutomation = allowMutations && session.access?.resume !== false;
@@ -68,9 +75,13 @@ export function useSessionContextMenuModel(
 		setSessionPinned({ path: session.path, pinned: !pinned });
 		onClose();
 	}, [onClose, pinned, session.path, setSessionPinned]);
+	const handleToggleArchive = useCallback(() => {
+		setSessionArchived({ path: session.path, archived: !archived });
+		onClose();
+	}, [archived, onClose, session.path, setSessionArchived]);
 
 	const automationItem = useMemo<ContextMenuNode | undefined>(() => {
-		if (!canCreateAutomation || ("kind" in session && session.kind === "agent-team")) return undefined;
+		if (!canCreateAutomation) return undefined;
 		return {
 			kind: "item",
 			id: "create-automation",
@@ -148,6 +159,39 @@ export function useSessionContextMenuModel(
 		];
 	}, [canTag, onClose, openTagEditor, session.path, t, tags]);
 
+	// 本机项目下的普通会话可以在项目目录与 worktree 之间搬（#165）：运行目录就是项目目录的，搬到新 worktree；
+	// 列在项目下、却在别处运行的（worktree 里），搬回项目目录。
+	const handoffItem = useMemo<ContextMenuNode | undefined>(() => {
+		if (!allowMutations) return undefined;
+		const projectCwd = [...sessionsMap].find(([, sessions]) =>
+			sessions.some((item) => item.path === session.path),
+		)?.[0];
+		const project = projects.find((item) => item.cwd === projectCwd);
+		if (!projectCwd || !project || project.isDefault || isSshProjectUri(projectCwd)) return undefined;
+		const target = { path: session.path, cwd: session.cwd };
+		return session.cwd === projectCwd
+			? {
+					kind: "item",
+					id: "handoff-worktree",
+					label: t("contextMenu.moveToWorktree"),
+					iconClassName: "icon-[mdi--source-branch-plus]",
+					onSelect: () => {
+						onClose();
+						void handoff.toNewWorktree(target, projectCwd);
+					},
+				}
+			: {
+					kind: "item",
+					id: "handoff-project",
+					label: t("contextMenu.moveToProject"),
+					iconClassName: "icon-[solar--folder-with-files-linear]",
+					onSelect: () => {
+						onClose();
+						void handoff.toProject(target, projectCwd);
+					},
+				};
+	}, [allowMutations, handoff, onClose, projects, session, sessionsMap, t]);
+
 	const extraItems = useMemo<readonly ContextMenuNode[] | undefined>(() => {
 		const origin =
 			"origin" in session && session.origin
@@ -184,10 +228,12 @@ export function useSessionContextMenuModel(
 			...(openInitiating ? [openInitiating] : []),
 			...(tagItems ?? []),
 			...(automationItem ? [automationItem] : []),
+			...(handoffItem ? [handoffItem] : []),
 		];
 		return items.length > 0 ? items : undefined;
 	}, [
 		automationItem,
+		handoffItem,
 		historyResume.disabled,
 		historyResume.label,
 		historyResume.onSelect,
@@ -201,6 +247,7 @@ export function useSessionContextMenuModel(
 	]);
 
 	return {
+		archived,
 		canDelete: allowMutations && session.access?.delete !== false,
 		// 远程项目下的会话，工作目录在远端，系统文件管理器无从显示。
 		canOpenInFolder: !isSshProjectUri(session.cwd),
@@ -210,12 +257,14 @@ export function useSessionContextMenuModel(
 			pin: pinned ? t("contextMenu.unpin") : t("contextMenu.pin"),
 			rename: t("contextMenu.rename"),
 			openInFolder: isMac ? t("contextMenu.openInFinder") : t("contextMenu.openInExplorer"),
+			archive: archived ? t("contextMenu.unarchive") : t("contextMenu.archive"),
 			delete: t("contextMenu.delete"),
 		},
 		onClose,
 		onDelete: handleDelete,
 		onOpenInFolder: handleOpenInFolder,
 		onRename: handleRename,
+		onToggleArchive: handleToggleArchive,
 		onTogglePin: handleTogglePin,
 	};
 }

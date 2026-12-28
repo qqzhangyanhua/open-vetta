@@ -56,8 +56,6 @@
 		"turnError": "本轮回答出错",
 		"questionPending": "有问题待确认，点击查看",
 		"sessionFallback": "新会话",
-		"remoteDeviceConnectedTitle": "手机已连接",
-		"remoteDeviceConnected": "{{device}} 已连接到这台电脑。不是你操作的？到「远程连接」里解除配对。",
 		"remotePairingRequestTitle": "有手机请求配对",
 		"remotePairingRequest": "{{device}} 想连接这台电脑，验证码 {{code}}。点击核对并放行。",
 		"remoteScreenPermissionTitle": "手机想看这台电脑的屏幕",
@@ -66,10 +64,18 @@
 		"remoteScreenPermissionBoth": "{{device}} 打开了远程桌面，但 Vetta 还没有「屏幕录制」和「辅助功能」权限。点击前往授权，授权后重启 Vetta。"
 	},
 	"remote": {
-		"conversationProject": "对话"
+		"conversationProject": "对话",
+		"lanPortUnavailable": "局域网端口无法监听：{{detail}}"
 	},
 	"pet": {
-		"openDevTools": "打开桌宠开发者工具"
+		"openDevTools": "打开桌宠开发者工具",
+		"menuActions": "动作",
+		"menuRandomAction": "随机动作",
+		"menuAutoSwitch": "自动切换",
+		"menuHide": "隐藏桌宠",
+		"menuAlwaysOnTop": "保持置顶",
+		"menuCancelAlwaysOnTop": "取消置顶",
+		"menuClose": "关闭桌宠"
 	},
 	"pluginPackage": {
 		"confirmTitle": "安装 penguin 插件",
@@ -83,6 +89,13 @@
 		"installedMessage": "{{name}} {{version}} 已安装并启用。",
 		"failedTitle": "无法安装插件",
 		"failedMessage": "{{file}} 不是有效的 penguin 插件包，或与当前版本不兼容。"
+	},
+	"providerGateway": {
+		"confirmTitle": "转接模型请求",
+		"confirmMessage": "让「{{pluginName}}」接管「{{providerName}}」的模型请求？",
+		"confirmDetail": "发往「{{providerName}}」的对话内容和它的 API Key，会先经过「{{pluginName}}」在这台电脑上运行的服务，再到达服务商。\n\n随时可以在插件里关掉这个开关，关掉后恢复直连。",
+		"allow": "允许",
+		"cancel": "取消"
 	},
 	"mcpOAuth": {
 		"authorizationSuccessful": "授权成功",
@@ -118,5 +131,153 @@
 	},
 	"runtime": {
 		"noAvailableModel": "当前没有可用模型，这个对话暂时无法继续。请在设置里添加模型服务商，或在 Magpie 里接入 Vetta 后再试。"
+	},
+	"dialog": {
+		"selectFiles": "选择文件",
+		"selectFile": "选择文件",
+		"selectImages": "选择图片",
+		"selectFolders": "选择文件夹",
+		"selectProjectFolder": "选择项目文件夹",
+		"saveFile": "保存文件",
+		"exportHtml": "导出会话 HTML"
+	},
+	"previewConsent": {
+		"folderMessage": "允许预览这个文件夹里的文件？",
+		"fileMessage": "允许预览这个文件？",
+		"detail": "{{path}}\n\n它不在任何项目里。允许后只能在 Vetta 里查看，不能修改或删除；退出 Vetta 后失效。",
+		"allow": "允许",
+		"cancel": "取消"
+	},
+	"imBridge": {
+		"pairingConfirmReply": "配对成功，现在可以和 Claw 对话了。",
+		"switchFailedWechat": "切换到微信失败",
+		"switchFailedWhatsapp": "切换到 WhatsApp 失败",
+		"switchFailedFeishu": "切换到飞书失败",
+		"switchFailedSignal": "切换到 Signal 失败",
+		"signalCliMissing": "未检测到 signal-cli，请先安装：{{hint}}",
+		"chooseModelFirst": "请先在「对话模型」里选择 IM 桥接使用的模型",
+		"modelProbeFailed": "模型连通性检查失败：{{detail}}",
+		"unknownError": "未知错误",
+		"legacyCredentialsMissing": "旧配置中未找到 App ID / App Secret",
+		"testConnectionPassed": "字段格式校验通过；保存后将由桥接进程进行真实连接验证。",
+		"validation": {
+			"appIdRequired": "App ID 不能为空",
+			"appSecretRequired": "App Secret 不能为空",
+			"appIdFormat": "App ID 格式不正确（应以 cli_ 开头）",
+			"botTokenRequired": "Bot Token 不能为空",
+			"telegramTokenFormat": "Bot Token 格式不正确（应为 <数字>:<密钥> 形式）",
+			"slackBotTokenFormat": "Bot Token 格式不正确（应以 xoxb- 开头）",
+			"appTokenRequired": "App Token 不能为空",
+			"slackAppTokenFormat": "App Token 格式不正确（应以 xapp- 开头）",
+			"signalEndpointFormat": "signal-cli 服务地址格式不正确（应以 http:// 或 https:// 开头）",
+			"signalAccountRequired": "填写了服务地址时，账号不能为空",
+			"signalAccountFormat": "账号格式不正确（应为 E.164 格式，如 +8613800000000）"
+		}
+	},
+	"modelProvider": {
+		"notInModelsJson": "provider \"{{provider}}\" 不在本地 models.json",
+		"missingBaseUrl": "provider \"{{provider}}\" 缺 baseUrl",
+		"invalidProviderBaseUrl": "provider \"{{provider}}\" 的 baseUrl 解析失败：{{baseUrl}}",
+		"invalidBaseUrl": "baseUrl 解析失败：{{baseUrl}}",
+		"reachable": "provider 可达（本地）",
+		"unreachable": "provider 不可达：{{detail}}",
+		"redactedTarget": "目标地址",
+		"httpError": "接口返回 {{status}} {{statusText}}",
+		"noModels": "接口未返回可识别的模型列表",
+		"fetchFailed": "拉取失败：{{detail}}",
+		"subscriptionTokenUnsupported": "服务商「{{provider}}」填的是 Anthropic 订阅令牌（sk-ant-oat…）。Vetta 不能使用订阅令牌，请在 Anthropic Console 创建 API Key 后替换。"
+	},
+	"skillImport": {
+		"emptyArchive": "压缩包内容为空或格式无效",
+		"unsupportedFormat": "仅支持 .zip 或 .tar.gz / .tgz 格式",
+		"skillMdNotFound": "压缩包中未找到 SKILL.md",
+		"missingName": "SKILL.md frontmatter 缺少 name 字段",
+		"missingDescription": "SKILL.md frontmatter 缺少 description 字段",
+		"invalidName": "name 仅允许小写字母、数字、连字符（1–64 字符）",
+		"alreadyExists": "已存在同名技能：{{name}}"
+	},
+	"projectTransfer": {
+		"exportTitle": "导出项目",
+		"importTitle": "导入项目",
+		"invalidPath": "项目路径不合法",
+		"projectDirMissing": "项目目录不存在：{{path}}",
+		"exportUnsupportedType": "当前仅支持普通项目和批量项目的导出",
+		"unsupportedProject": "不支持的项目",
+		"unsafeEntry": "检测到非法路径条目：{{entry}}",
+		"incompatibleVersion": "不支持的导出版本：{{version}}",
+		"unsupportedProjectType": "不支持的项目类型：{{type}}",
+		"extractFailed": "解压失败：{{message}}"
+	},
+	"gitClone": {
+		"exitCode": "git 退出码 {{code}}"
+	},
+	"knowledgeBase": {
+		"invalidName": "非法名称: {{name}}",
+		"invalidPath": "非法路径: {{path}}",
+		"entryExists": "已存在同名: {{name}}",
+		"baseExists": "知识库已存在: {{name}}",
+		"defaultNotDeletable": "默认知识库不可删除",
+		"defaultNotRenamable": "默认知识库不可重命名",
+		"busy": "知识库正在整理中，请稍后再试"
+	},
+	"batchTask": {
+		"unknownError": "未知错误",
+		"taskTimeout": "任务超时（{{minutes}} 分钟未完成）",
+		"artifactMissing": "产物缺失: {{files}}",
+		"abnormalExit": "应用异常退出",
+		"resumeMissingSession": "恢复失败：任务 {{taskId}} 缺少 sessionId",
+		"duration": {
+			"sec": "{{sec}} 秒",
+			"min": "{{min}} 分",
+			"minSec": "{{min}} 分 {{sec}} 秒",
+			"hour": "{{hour}} 小时",
+			"hourMin": "{{hour}} 小时 {{min}} 分"
+		},
+		"status": {
+			"completed": "✅ 成功",
+			"failed": "❌ 失败",
+			"running": "🔄 运行中",
+			"pending": "⏳ 待执行"
+		},
+		"statusLine": "- {{label}}：**{{count}}**",
+		"task": {
+			"titleCompleted": "[{{project}}] ✅ 子任务已完成",
+			"titleFailed": "[{{project}}] ❌ 子任务失败",
+			"resultCompleted": "✅ 成功",
+			"resultFailed": "❌ 失败",
+			"resultTimeout": "⏰ 超时",
+			"resultArtifactMissing": "❌ 产物缺失",
+			"errorFailed": "**错误**：{{message}}",
+			"errorTimeout": "**错误**：任务超时（{{minutes}} 分钟未完成）",
+			"errorArtifactMissing": "**错误**：产物缺失：{{files}}",
+			"listSeparator": "、",
+			"subtask": "**子任务**：`****`",
+			"result": "**结果**：{{result}}",
+			"duration": "**耗时**：{{value}}",
+			"model": "**模型**：`{{value}}`",
+			"progress": "**总进度** `{{bar}}` {{done}} / {{total}} ({{pct}}%)",
+			"running": "**正在运行**：**{{count}}** 个",
+			"queue": "**等待队列**：{{count}} 个"
+		},
+		"footer": {
+			"project": "📁 项目：{{name}}",
+			"finishedAt": "🕒 完成于：{{time}}"
+		},
+		"summary": {
+			"title": "{{emoji}} {{name}} 全部完成（{{completed}} 成功 / {{failed}} 失败）",
+			"heading": "{{emoji}} **批量项目执行完毕**",
+			"succeeded": "- ✅ 成功：**{{count}}**",
+			"failed": "- ❌ 失败：**{{count}}**",
+			"total": "- 合计：**{{count}}**",
+			"totalTime": "**总耗时**：{{value}}（首任务开始 → 末任务完成）",
+			"avgTime": "**平均耗时**：{{value}} / 任务",
+			"concurrency": "**并发度**：{{value}}",
+			"failureList": "**失败列表**：",
+			"failureItem": "- `****`：{{error}}",
+			"more": "- ... 还有 {{count}} 条"
+		}
+	},
+	"webhook": {
+		"defaultTitle": "消息推送"
 	}
 }

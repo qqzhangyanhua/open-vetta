@@ -10,6 +10,8 @@ export {
 } from "./FilePreviewDialogView";
 export type { FilePreviewViewLabels, FilePreviewViewProps } from "./FilePreviewView";
 export { FilePreviewView } from "./FilePreviewView";
+export type { FilePreviewProps, HostFilePreviewRenderer } from "./host-file-preview";
+export { HostFilePreviewProvider } from "./host-file-preview";
 export { isEditableKeyboardTarget } from "./keyboard-target";
 export type { LightboxImageViewProps } from "./LightboxImageView";
 export { LightboxImageView } from "./LightboxImageView";
@@ -21,6 +23,8 @@ export type {
 	PreviewBodyViewState,
 } from "./PreviewBodyView";
 export { PreviewBodyView } from "./PreviewBodyView";
+export type { PreviewConsentViewLabels, PreviewConsentViewProps } from "./PreviewConsentView";
+export { PreviewConsentView } from "./PreviewConsentView";
 export type { PreviewErrorBoundaryProps } from "./PreviewErrorBoundary";
 export { PreviewErrorBoundary } from "./PreviewErrorBoundary";
 export type { SyntaxTokenId } from "./syntax-tokens";

@@ -23,6 +23,11 @@ export interface PluginAgentToolRegistration<TInput = unknown> {
 	parameters: PluginJsonSchema;
 	timeoutMs?: number;
 	/**
+	 * 该工具会向用户展示界面（例如结果里带 `cards` 由插件注册的 card renderer 渲染）。
+	 * 带 tool-call slot 的工具由宿主自动识别，无需声明；声明后宿主不会把它放进 codemode 脚本的可调用集合。
+	 */
+	presentsUi?: boolean;
+	/**
 	 * 允许该工具出现的对话场景 slug 列表。**fail-closed**：未声明/空数组 = 所有场景都不激活。
 	 * 插件须显式声明。
 	 */
@@ -177,6 +182,14 @@ export interface PluginSystemPromptProviderRegistration {
 	id: string;
 	timeoutMs?: number;
 	/**
+	 * When to evaluate the handler again. `"turn"` (default): once per Agent Turn.
+	 * `"user-input"`: also after the user adds input while the Turn is running; the new
+	 * result replaces the old one, and a failed evaluation leaves neither. Changed output
+	 * costs one prompt cache miss over the whole conversation, so return the same text
+	 * when nothing changed. Needs Plugin API `^2.18.0`.
+	 */
+	refresh?: "turn" | "user-input";
+	/**
 	 * Large context is opt-in. Omitted fields are not serialized across the
 	 * host/renderer boundary.
 	 */
@@ -217,6 +230,7 @@ export const PLUGIN_CODING_AGENT_HOOK_EVENT_NAMES = [
 	"SubagentStart",
 	"SubagentStop",
 	"Stop",
+	"AssistantMessagePreCommit",
 ] as const;
 
 export type PluginCodingAgentHookEventName = (typeof PLUGIN_CODING_AGENT_HOOK_EVENT_NAMES)[number];
@@ -307,6 +321,20 @@ export type PluginCodingAgentHookEvent =
 			turnId: string;
 			stopHookActive: boolean;
 			lastAssistantMessage: string | null;
+		})
+	| (PluginCodingAgentHookEventBase & {
+			/**
+			 * A model reply is complete but not yet shown or saved. Fires for every model reply of the
+			 * Turn, including those that call tools. Needs Plugin API `^2.21.0`.
+			 */
+			eventName: "AssistantMessagePreCommit";
+			turnId: string;
+			/** The reply's text, without thinking. Empty when the reply only calls tools. */
+			assistantMessage: string;
+			/** Tools this reply wants to call. None of them has run. Empty for a final answer. */
+			toolCalls: readonly { toolUseId: string; toolName: string; toolInput: unknown }[];
+			/** How many earlier attempts at this same reply were rejected. */
+			rejectionCount: number;
 		});
 
 export type PluginCodingAgentHookEventOf<E extends PluginCodingAgentHookEventName> = Extract<
@@ -324,7 +352,25 @@ type PluginCodingAgentHookTerminalResult =
 	| { action: "block"; reason: string }
 	| { action: "stop"; reason?: string };
 
+export interface PluginReplyRejection {
+	action: "reject";
+	/** Why the reply was rejected and what to change. Only the model sees it. */
+	feedback: string;
+	/** Retries allowed for this reply, 0 to 10. Defaults to 3. */
+	maxRetries?: number;
+	/**
+	 * What the user gets when the retries are used up: the last reply (`"deliver"`, default), or an
+	 * error in its place (`"fail"`).
+	 */
+	onExhausted?: "deliver" | "fail";
+}
+
 export type PluginCodingAgentHookResult<E extends PluginCodingAgentHookEventName> =
+	E extends "AssistantMessagePreCommit"
+		? { action: "continue" } | PluginReplyRejection
+		: PluginCodingAgentLifecycleHookResult<E>;
+
+type PluginCodingAgentLifecycleHookResult<E extends PluginCodingAgentHookEventName> =
 	| PluginCodingAgentHookTerminalResult
 	| (PluginCodingAgentHookContinueResult &
 			(E extends "PreToolUse" ? { updatedToolInput?: Record<string, unknown> } : object) &
@@ -361,6 +407,12 @@ export interface PluginCodingAgentHookRegistration<
 	agent_mode?: readonly string[];
 	/** 工具事件只匹配列出的宿主工具名；缺省/空数组表示所有工具。 */
 	toolNames?: readonly string[];
+	/**
+	 * `PreToolUse` only. When true, a check that throws, times out, returns an invalid
+	 * result or cannot be reached blocks the tool instead of letting it run. Needs Plugin
+	 * API `^2.18.0`; older hosts ignore it and keep letting the tool run.
+	 */
+	required?: E extends "PreToolUse" ? boolean : never;
 	timeoutMs?: number;
 	handler: PluginCodingAgentHookHandler<E>;
 }
@@ -370,7 +422,8 @@ export interface PluginAgentApi {
 	/**
 	 * Register a provider evaluated once at the beginning of each Agent Turn.
 	 * Its effects are replayed across later model calls in that Turn; changing plugin
-	 * state does not re-run the provider before the next Turn.
+	 * state does not re-run the provider before the next Turn. Set `refresh: "user-input"`
+	 * to evaluate it again when the user adds input mid-Turn.
 	 */
 	registerSystemPromptProvider(registration: PluginSystemPromptProviderRegistration): Disposable;
 	/**

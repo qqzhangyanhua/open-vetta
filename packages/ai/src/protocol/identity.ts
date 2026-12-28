@@ -37,7 +37,6 @@ export type KnownProvider =
 	| "anthropic"
 	| "google"
 	| "google-gemini-cli"
-	| "google-antigravity"
 	| "google-vertex"
 	| "openai"
 	| "azure-openai-responses"
@@ -55,6 +54,7 @@ export type KnownProvider =
 	| "minimax-cn"
 	| "huggingface"
 	| "opencode"
+	| "opencode-go"
 	| "kimi-coding"
 	| "qwen"
 	| "deepseek";

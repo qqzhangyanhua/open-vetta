@@ -9,7 +9,7 @@ import type {
 	RuntimeToolDefinition,
 } from "@vetta/runtime-core/kernel";
 import type { SessionExtensionContinuationSource } from "@vetta/runtime-core/session-extensions";
-import type { McpDeferredToolController } from "@vetta/runtime-mcp";
+import type { McpRuntimeToolDescriptor } from "@vetta/runtime-mcp";
 import { guardCodingToolRegistration } from "@vetta/runtime-tools";
 import { createEcosystemToolInterceptor } from "../../adapters/ecosystem/tool-interceptor-adapter.js";
 import { CodingAgentPromptRequestAdapter } from "../../adapters/runtime-core/prompt-request-adapter.js";
@@ -27,11 +27,13 @@ import type { AgentSessionConfiguration } from "../../agent-configuration/sessio
 import type { CodingAgentSessionExecutionRuntime } from "../../execution/session/runtime.js";
 import type { CodingAgentExtensionRunBridge } from "../../extensions/runtime/extension-run-bridge.js";
 import type { CodingAgentExtensionToolRuntime } from "../../extensions/runtime/extension-tool-runtime.js";
+import { CodingAgentReplyReviewHookReviewer } from "../../extensions/runtime/reply-review-hook-reviewer.js";
 import { CodingAgentStopHookContinuationSource } from "../../extensions/runtime/stop-hook-continuation-source.js";
+import type { CodemodeLevel, CodemodeSandboxAssets } from "../../features/codemode/index.js";
 import {
 	type CodingAgentPlanModeExtensionRuntime,
 	composePlanModeToolSelection,
-	createPlanModeToolInterceptor,
+	createReadOnlyToolInterceptor,
 } from "../../features/plan-mode/index.js";
 import type { CodingAgentTodoRuntime } from "../../features/todo/contracts.js";
 import { DynamicContributionCatalog } from "../../interception/contribution-catalog.js";
@@ -43,7 +45,10 @@ import { wrapRuntimeToolsWithInterceptionPipeline } from "../../interception/too
 import type { CodingAgentMemoryRolloverRuntime } from "../../memory/index.js";
 import type { ModelInputImageProcessor } from "../../model-context/image-normalization.js";
 import { CodingAgentModelCallFrameComposer } from "../../model-context/model-call-frame-composer.js";
-import { CodingAgentModelCallMessageFinalizer } from "../../model-context/model-call-message-finalizer.js";
+import {
+	type CodingAgentImageTextProjection,
+	CodingAgentModelCallMessageFinalizer,
+} from "../../model-context/model-call-message-finalizer.js";
 import type { AgentPluginRuntimeConfig } from "../../model-context/plugin-runtime.js";
 import { CodingAgentPromptRuntime } from "../../model-context/prompt-runtime.js";
 import type { CodingAgentModePromptResolver } from "../../model-context/system-prompt-sources.js";
@@ -65,9 +70,12 @@ import type {
 	CodingAgentRuntimeToolRegistration,
 	CodingAgentSystemPromptOptionsResolver,
 	CodingAgentToolActivation,
+	CodingAgentToolDisclosurePort,
 } from "../../runtime-contracts/index.js";
+import type { ToolDefinitionSummary } from "../../tool-policy/disclosure/contracts.js";
 import type { CodingAgentSessionInitializationTimeline } from "../session-initialization/initialization-timeline.js";
 import type { CodingAgentSubagentRuntime } from "../subagent/runtime.js";
+import type { CodingAgentSwarmRuntime } from "../swarm/runtime.js";
 import type { CodingToolsRuntimeComposition } from "../tool-surface/runtime-tools-composition.js";
 import { AdmittedPromptResources } from "./admitted-prompt-resources.js";
 import { CodingAgentContinuationOrchestrator } from "./continuation-orchestrator.js";
@@ -86,6 +94,10 @@ export interface CodingAgentTurnCapabilitySessionIdentity {
 	readonly systemPromptCachePrefixAddon?: string;
 	readonly systemPromptVolatileAddon?: string;
 	readonly promptCacheKey?: string;
+	/** Never offered to the model, whatever the activation and agent configuration allow. */
+	readonly deniedToolNames?: readonly string[];
+	/** The session opener's own check on every tool call, run with the permission gates. */
+	readonly toolInterceptor?: CodingAgentToolInterceptor;
 }
 
 export interface CodingAgentTurnCapabilityActivationPort {
@@ -105,6 +117,7 @@ export interface CodingAgentTurnCapabilityPromptOptions {
 	readonly runtimeSourceFactory?: (context: { readonly runtimeSkillPaths: readonly string[] }) => Promise<{
 		readonly resourceSource: CodingAgentPromptResourceSource;
 		readonly settingsSource: CodingAgentPromptSettingsSource;
+		readonly deferredResourceRefresh?: boolean;
 	}>;
 	readonly systemPromptOptionsResolver?: CodingAgentSystemPromptOptionsResolver;
 	readonly promptResourceResolver?: CodingAgentPromptResourceResolver;
@@ -122,6 +135,10 @@ export interface CodingAgentTurnCapabilitySessionAssemblyOptions {
 	readonly session: CodingAgentTurnCapabilitySessionIdentity;
 	readonly activation: CodingAgentTurnCapabilityActivationPort;
 	readonly prompt: CodingAgentTurnCapabilityPromptOptions;
+	readonly codemode?: {
+		readonly readLevel?: () => CodemodeLevel;
+		readonly sandboxAssets?: CodemodeSandboxAssets;
+	};
 	readonly baseCapabilities: RuntimeCapabilityDefinition;
 	readonly codingTools: CodingToolsRuntimeComposition;
 	readonly executionRuntime: CodingAgentSessionExecutionRuntime;
@@ -133,14 +150,19 @@ export interface CodingAgentTurnCapabilitySessionAssemblyOptions {
 	readonly todoToolRegistration?: CodingAgentRuntimeToolRegistration;
 	readonly memoryRuntime?: CodingAgentMemoryRolloverRuntime;
 	readonly subagentRuntime?: CodingAgentSubagentRuntime;
+	readonly swarmRuntime?: CodingAgentSwarmRuntime;
 	readonly contextRuntime: CodingAgentContextRuntime;
 	readonly conversationContextProjector: NonNullable<RuntimeCapabilityDefinition["conversationContextProjector"]>;
 	readonly modelRuntime: RuntimeModel;
 	readonly modelInputImageProcessor?: ModelInputImageProcessor;
+	/** 与上下文运行时（拒图恢复）共享的图片转文字状态。 */
+	readonly imageTextProjection: CodingAgentImageTextProjection;
 	readonly hookRuntime: EcosystemHookRuntime;
 	readonly pluginRuntime?: CodingAgentPluginRuntimeSource;
 	readonly pluginMcpRuntime?: CodingAgentPluginMcpRuntime;
-	readonly mcpController?: McpDeferredToolController;
+	/** Shared and Session plugin MCP tools as currently registered. */
+	readonly mcpCatalog: () => readonly McpRuntimeToolDescriptor[];
+	readonly toolDisclosure: CodingAgentToolDisclosurePort;
 	readonly extensionEvents: CodingAgentExtensionRunBridge;
 	readonly extensionToolRuntime?: CodingAgentExtensionToolRuntime;
 	readonly initializationTimeline?: CodingAgentSessionInitializationTimeline;
@@ -153,7 +175,10 @@ export interface CodingAgentTurnCapabilitySessionAssembly {
 	readonly capabilityDefinition: RuntimeCapabilityDefinition;
 	readonly promptAdapter: CodingAgentPromptRequestAdapter;
 	readAvailableTools(): ReadonlyMap<string, RuntimeToolDefinition>;
-	refreshConfigurationResources(signal?: AbortSignal): Promise<void>;
+	refreshConfigurationResources(
+		signal?: AbortSignal,
+		options?: { readonly skipPromptResourceRefresh?: boolean },
+	): Promise<void>;
 	readPluginActiveToolNames(): readonly string[] | undefined;
 	reconfigureAgentPluginSkills(agentPlugins: AgentPluginRuntimeConfig | undefined): Promise<void>;
 	rebindSession(sessionId: string): void;
@@ -165,7 +190,6 @@ export interface CodingAgentTurnCapabilitySessionAssembly {
 export async function createCodingAgentTurnCapabilitySessionAssembly(
 	options: CodingAgentTurnCapabilitySessionAssemblyOptions,
 ): Promise<CodingAgentTurnCapabilitySessionAssembly> {
-	const mcpController = options.mcpController;
 	const pluginSession = {
 		id: options.session.initialSessionId,
 		cwd: options.session.cwd,
@@ -185,7 +209,7 @@ export async function createCodingAgentTurnCapabilitySessionAssembly(
 					invokeTool: options.pluginRuntime.invokeTool,
 					runOrchestrator: pluginRunOrchestrator,
 					shouldPreserveBaseTool: (toolName) =>
-						options.mcpController?.isManagedTool(toolName) === true ||
+						options.mcpCatalog().some(({ name }) => name === toolName) ||
 						options.extensionToolRuntime?.hasTool(toolName, options.session.readSessionId()) === true,
 					resolveActivation: (context) => toPluginToolActivation(options.activation.resolve(context)),
 					bindActivation: () => {
@@ -255,6 +279,9 @@ export async function createCodingAgentTurnCapabilitySessionAssembly(
 		undefined,
 		options.modelInputImageProcessor,
 		options.imageSettingsSnapshots,
+		undefined,
+		undefined,
+		options.imageTextProjection,
 	);
 	const enhanceSystemPromptOptions = async (
 		resolver: CodingAgentSystemPromptOptionsResolver,
@@ -288,6 +315,7 @@ export async function createCodingAgentTurnCapabilitySessionAssembly(
 		? createCodingAgentInvokeSkillFeature({
 				resourceSource: promptResourceSource,
 				hookRuntime: options.hookRuntime,
+				toolDisclosure: options.toolDisclosure,
 			})
 		: undefined;
 	const toolInterceptionCatalog = new DynamicContributionCatalog<CodingAgentToolInterceptor>();
@@ -304,10 +332,45 @@ export async function createCodingAgentTurnCapabilitySessionAssembly(
 		revision: "session",
 		order: CODING_AGENT_TOOL_INTERCEPTION_ORDER.planMode,
 		// 未经 Turn 绑定的路径没有准入捕获，直接读取实时权限模式。
-		value: createPlanModeToolInterceptor({
-			isPlanActive: () => options.planModeRuntime.readPermissionMode() === "plan",
-		}),
+		value: createReadOnlyToolInterceptor("plan", () => options.planModeRuntime.readPermissionMode() === "plan"),
 	});
+	const swarmRuntime = options.swarmRuntime;
+	// A coordinator with live workers is read-only from the very next tool call: the gate reads live state.
+	const isSwarmCoordinatorActive = () => swarmRuntime?.isCoordinatorActive() === true;
+	// Gates that read live state, so the session catalog and each turn's catalog share them.
+	const liveGates: {
+		readonly localId: string;
+		readonly sourceId: string;
+		readonly value: CodingAgentToolInterceptor;
+	}[] = [
+		...(options.session.toolInterceptor
+			? [{ sourceId: "session", localId: "opener-gate", value: options.session.toolInterceptor }]
+			: []),
+		...(swarmRuntime
+			? [
+					{
+						sourceId: "swarm",
+						localId: "dangerous-command-flags",
+						value: swarmRuntime.createCoordinatorCommandGate(() => options.executionRuntime.readMode()),
+					},
+				]
+			: []),
+	];
+	const registerLiveGates = (catalog: DynamicContributionCatalog<CodingAgentToolInterceptor>, revision: string) => {
+		for (const gate of liveGates) {
+			catalog.register({ ...gate, revision, order: CODING_AGENT_TOOL_INTERCEPTION_ORDER.planMode });
+		}
+	};
+	registerLiveGates(toolInterceptionCatalog, "session");
+	if (swarmRuntime) {
+		toolInterceptionCatalog.register({
+			sourceId: "swarm",
+			localId: "coordinator-gate",
+			revision: "session",
+			order: CODING_AGENT_TOOL_INTERCEPTION_ORDER.planMode,
+			value: createReadOnlyToolInterceptor("swarm-coordinator", isSwarmCoordinatorActive),
+		});
+	}
 	if (options.extensionEvents) {
 		toolInterceptionCatalog.register({
 			sourceId: "coding-extension",
@@ -337,6 +400,7 @@ export async function createCodingAgentTurnCapabilitySessionAssembly(
 			...(options.memoryRuntime
 				? [[options.memoryRuntime.toolRegistration.tool.name, options.memoryRuntime.toolRegistration.tool] as const]
 				: []),
+			...(swarmRuntime ? swarmRuntime.readTools().map((tool) => [tool.name, tool] as const) : []),
 			...(options.subagentRuntime
 				? options.subagentRuntime.readTools().map((tool) => [tool.name, tool] as const)
 				: []),
@@ -348,14 +412,12 @@ export async function createCodingAgentTurnCapabilitySessionAssembly(
 		tools: [
 			...new Set([
 				...readAvailableTools().keys(),
-				...(options.mcpController?.readCatalog().map(({ name }) => name) ?? []),
+				...options.mcpCatalog().map(({ name }) => name),
 				...(options.readAllAgentPlugins()?.toolContributions?.map(({ name }) => name) ?? []),
 			]),
 		].sort(),
 		mcpServers: [
-			...new Set(
-				(options.mcpController?.readCatalog() ?? []).flatMap(({ serverName }) => (serverName ? [serverName] : [])),
-			),
+			...new Set(options.mcpCatalog().flatMap(({ serverName }) => (serverName ? [serverName] : []))),
 		].sort(),
 		plugins: [
 			...new Set([
@@ -367,19 +429,20 @@ export async function createCodingAgentTurnCapabilitySessionAssembly(
 			.readAvailableModels()
 			.map((model) => ({ key: `${model.provider}/${model.id}`, name: model.name })),
 	}));
-	const bindToolSelection = () =>
-		composePlanModeToolSelection(
+	const deniedToolNames = new Set(options.session.deniedToolNames ?? []);
+	const bindToolSelection = () => {
+		const configured = createAgentToolSelection(options.agentConfiguration.readAdmitted(), options.mcpCatalog());
+		const offered = (toolName: string) =>
+			!deniedToolNames.has(toolName) && (swarmRuntime?.isToolVisible(toolName) ?? true) && configured(toolName);
+		return composePlanModeToolSelection(
 			options.planModeRuntime.bindForTurn().isPlanActive,
-			createAgentToolSelection(
-				options.agentConfiguration.readAdmitted(),
-				options.mcpController?.readCatalog() ?? [],
-			),
+			composePlanModeToolSelection(isSwarmCoordinatorActive, offered, "swarm-coordinator"),
 		);
+	};
 	const modelCallFrameComposer = new CodingAgentModelCallFrameComposer({
 		promptCacheKey: options.session.promptCacheKey,
 		allowsTool: (name) => bindToolSelection()(name),
 		bindToolSelection,
-		readMcpPromptState: mcpController ? () => mcpController.readPromptState() : undefined,
 		readAvailableTools,
 		readActiveToolNamesOverride: options.activation.readActiveToolNamesOverride,
 		pluginRunOrchestrator,
@@ -388,8 +451,9 @@ export async function createCodingAgentTurnCapabilitySessionAssembly(
 		readAgentPlugins: options.activation.readAgentPlugins,
 		pluginHandlerLeaseProvider: options.pluginRuntime?.handlerLeaseProvider,
 		readAgentMode: options.activation.readAgentMode,
-		isMcpToolVisible: (toolName) => options.mcpController?.isToolVisible(toolName) ?? true,
-		bindMcpToolVisibility: () => options.mcpController?.bindToolVisibility() ?? (() => true),
+		toolDisclosure: options.toolDisclosure,
+		readCodemodeLevel: options.codemode?.readLevel,
+		codemodeSandboxAssets: options.codemode?.sandboxAssets,
 		systemPromptAdvertisedToolNames: options.prompt.systemPromptAdvertisedToolNames,
 		wrapTools: (tools, context) => {
 			const hookedTools = wrapRuntimeToolsWithInterceptionPipeline(tools, toolInterceptionCatalog, context);
@@ -403,8 +467,18 @@ export async function createCodingAgentTurnCapabilitySessionAssembly(
 				localId: "permission-gate",
 				revision: "turn",
 				order: CODING_AGENT_TOOL_INTERCEPTION_ORDER.planMode,
-				value: createPlanModeToolInterceptor(options.planModeRuntime.bindForTurn()),
+				value: createReadOnlyToolInterceptor("plan", options.planModeRuntime.bindForTurn().isPlanActive),
 			});
+			if (swarmRuntime) {
+				catalog.register({
+					sourceId: "swarm",
+					localId: "coordinator-gate",
+					revision: "turn",
+					order: CODING_AGENT_TOOL_INTERCEPTION_ORDER.planMode,
+					value: createReadOnlyToolInterceptor("swarm-coordinator", isSwarmCoordinatorActive),
+				});
+			}
+			registerLiveGates(catalog, "turn");
 			catalog.register({
 				sourceId: "ecosystem",
 				localId: "tool-hooks",
@@ -458,6 +532,21 @@ export async function createCodingAgentTurnCapabilitySessionAssembly(
 		),
 		hookRuntime: options.hookRuntime,
 		extensionEvents: options.extensionEvents,
+		toolDisclosure: options.toolDisclosure,
+		// Before the first model call, plugin tools exist as definitions nowhere yet; their contributions carry the same text.
+		readAnnouncementSources: () => {
+			const plugins = options.activation.readAgentPlugins();
+			const denied = new Set((plugins?.toolPolicyContributions ?? []).flatMap((policy) => policy.deny ?? []));
+			return new Map<string, ToolDefinitionSummary>([
+				...(plugins?.toolContributions ?? [])
+					.filter(({ name }) => !denied.has(name))
+					.map(
+						({ name, description, parameters }) =>
+							[name, { name, description, inputSchema: parameters }] as const,
+					),
+				...readAvailableTools(),
+			]);
+		},
 		onPrepared: () => options.todoRuntime.flush(),
 	});
 	const capabilityDefinition: RuntimeCapabilityDefinition = {
@@ -482,13 +571,16 @@ export async function createCodingAgentTurnCapabilitySessionAssembly(
 		conversationContextProjector: options.conversationContextProjector,
 		agentRunPreparer: options.extensionEvents,
 		continuationPolicy: continuationOrchestrator,
+		replyReviewer: new CodingAgentReplyReviewHookReviewer(options.hookRuntime),
 		modelCallFrameComposer,
 		inputRequestPreparer: promptAdapter,
 	};
 	return {
 		capabilityDefinition,
-		async refreshConfigurationResources(signal) {
-			await promptSources.admittedResources?.refresh(signal);
+		async refreshConfigurationResources(signal, refreshOptions) {
+			if (!refreshOptions?.skipPromptResourceRefresh) {
+				await promptSources.admittedResources?.refresh(signal);
+			}
 			options.modelRuntime.refreshAvailableModels();
 		},
 		promptAdapter,
@@ -545,7 +637,11 @@ async function createPromptRuntime(options: CodingAgentTurnCapabilitySessionAsse
 					runtimeSkillPaths: readPluginSkillPaths(options.activation.readAgentPlugins()),
 				});
 	const rawResourceSource = options.prompt.resourceSource ?? factorySources?.resourceSource;
-	const admittedResources = rawResourceSource ? new AdmittedPromptResources(rawResourceSource) : undefined;
+	const admittedResources = rawResourceSource
+		? new AdmittedPromptResources(rawResourceSource, {
+				deferredRefresh: factorySources?.deferredResourceRefresh === true,
+			})
+		: undefined;
 	const resourceSource = admittedResources
 		? selectAgentSkillSource(admittedResources.source, () => options.agentConfiguration.readAdmitted())
 		: undefined;

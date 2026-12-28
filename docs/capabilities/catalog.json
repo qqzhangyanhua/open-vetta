@@ -2814,7 +2814,8 @@
         "required": [
           "vettaCli",
           "promptPrediction",
-          "agentSkills"
+          "agentSkills",
+          "swarm"
         ],
         "properties": {
           "vettaCli": {
@@ -2824,6 +2825,9 @@
             "type": "boolean"
           },
           "agentSkills": {
+            "type": "boolean"
+          },
+          "swarm": {
             "type": "boolean"
           }
         }
@@ -2845,6 +2849,9 @@
           },
           "agentSkills": {
             "type": "boolean"
+          },
+          "swarm": {
+            "type": "boolean"
           }
         }
       },
@@ -2856,7 +2863,8 @@
         "required": [
           "vettaCli",
           "promptPrediction",
-          "agentSkills"
+          "agentSkills",
+          "swarm"
         ],
         "properties": {
           "vettaCli": {
@@ -2866,6 +2874,9 @@
             "type": "boolean"
           },
           "agentSkills": {
+            "type": "boolean"
+          },
+          "swarm": {
             "type": "boolean"
           }
         }
@@ -2895,6 +2906,9 @@
             "maxLength": 256,
             "type": "string"
           },
+          "textToImageModelChoice": {
+            "type": "boolean"
+          },
           "imageToImageProviderId": {
             "minLength": 1,
             "maxLength": 129,
@@ -2904,6 +2918,9 @@
             "minLength": 1,
             "maxLength": 256,
             "type": "string"
+          },
+          "imageToImageModelChoice": {
+            "type": "boolean"
           }
         }
       },
@@ -2940,6 +2957,16 @@
               }
             ]
           },
+          "textToImageModelChoice": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "imageToImageProviderId": {
             "anyOf": [
               {
@@ -2958,6 +2985,16 @@
                 "minLength": 1,
                 "maxLength": 256,
                 "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "imageToImageModelChoice": {
+            "anyOf": [
+              {
+                "type": "boolean"
               },
               {
                 "type": "null"
@@ -2982,6 +3019,9 @@
             "maxLength": 256,
             "type": "string"
           },
+          "textToImageModelChoice": {
+            "type": "boolean"
+          },
           "imageToImageProviderId": {
             "minLength": 1,
             "maxLength": 129,
@@ -2991,6 +3031,9 @@
             "minLength": 1,
             "maxLength": 256,
             "type": "string"
+          },
+          "imageToImageModelChoice": {
+            "type": "boolean"
           }
         }
       },
@@ -8902,6 +8945,10 @@
                   "authHeader": {
                     "type": "boolean"
                   },
+                  "contextManagement": {
+                    "const": "external",
+                    "type": "string"
+                  },
                   "useProxy": {
                     "type": "boolean"
                   },
@@ -9034,6 +9081,10 @@
           },
           "authHeader": {
             "type": "boolean"
+          },
+          "contextManagement": {
+            "const": "external",
+            "type": "string"
           },
           "useProxy": {
             "type": "boolean"
@@ -9251,6 +9302,10 @@
               "authHeader": {
                 "type": "boolean"
               },
+              "contextManagement": {
+                "const": "external",
+                "type": "string"
+              },
               "useProxy": {
                 "type": "boolean"
               },
@@ -9343,6 +9398,10 @@
           },
           "authHeader": {
             "type": "boolean"
+          },
+          "contextManagement": {
+            "const": "external",
+            "type": "string"
           },
           "useProxy": {
             "type": "boolean"
@@ -9487,6 +9546,10 @@
                   "authHeader": {
                     "type": "boolean"
                   },
+                  "contextManagement": {
+                    "const": "external",
+                    "type": "string"
+                  },
                   "useProxy": {
                     "type": "boolean"
                   },
@@ -9612,6 +9675,10 @@
                   "authHeader": {
                     "type": "boolean"
                   },
+                  "contextManagement": {
+                    "const": "external",
+                    "type": "string"
+                  },
                   "useProxy": {
                     "type": "boolean"
                   },
@@ -9698,6 +9765,178 @@
                 }
               }
             }
+          }
+        }
+      },
+      "version": 1
+    },
+    {
+      "id": "cap.domain.vetta.model.gateway-providers.list",
+      "inputSchema": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "owner"
+        ],
+        "properties": {
+          "owner": {
+            "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+            "type": "string"
+          }
+        }
+      },
+      "kind": "query",
+      "layer": "domain",
+      "outputSchema": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "providers"
+        ],
+        "properties": {
+          "providers": {
+            "type": "array",
+            "items": {
+              "additionalProperties": false,
+              "type": "object",
+              "required": [
+                "id",
+                "displayName",
+                "models"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "displayName": {
+                  "type": "string"
+                },
+                "models": {
+                  "type": "array",
+                  "items": {
+                    "additionalProperties": false,
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "name",
+                      "api",
+                      "baseUrl",
+                      "contextWindow"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "api": {
+                        "type": "string"
+                      },
+                      "baseUrl": {
+                        "type": "string"
+                      },
+                      "contextWindow": {
+                        "type": "number"
+                      },
+                      "maxTokens": {
+                        "type": "number"
+                      }
+                    }
+                  }
+                },
+                "gateway": {
+                  "additionalProperties": false,
+                  "type": "object",
+                  "required": [
+                    "service",
+                    "path"
+                  ],
+                  "properties": {
+                    "service": {
+                      "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+                      "type": "string"
+                    },
+                    "path": {
+                      "pattern": "^/(?![/\\\\])\\S*$",
+                      "maxLength": 2048,
+                      "type": "string"
+                    },
+                    "contextManagement": {
+                      "const": "external",
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "version": 1
+    },
+    {
+      "id": "cap.domain.vetta.model.provider-gateway.set",
+      "inputSchema": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "owner",
+          "providerId",
+          "gateway"
+        ],
+        "properties": {
+          "owner": {
+            "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+            "type": "string"
+          },
+          "providerId": {
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "gateway": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "type": "object",
+                "required": [
+                  "service",
+                  "path"
+                ],
+                "properties": {
+                  "service": {
+                    "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+                    "type": "string"
+                  },
+                  "path": {
+                    "pattern": "^/(?![/\\\\])\\S*$",
+                    "maxLength": 2048,
+                    "type": "string"
+                  },
+                  "contextManagement": {
+                    "const": "external",
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "kind": "command",
+      "layer": "domain",
+      "outputSchema": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
           }
         }
       },
@@ -10258,6 +10497,24 @@
                 }
               }
             },
+            "precheck": {
+              "additionalProperties": false,
+              "type": "object",
+              "required": [
+                "command"
+              ],
+              "properties": {
+                "command": {
+                  "pattern": "\\S",
+                  "type": "string"
+                },
+                "timeoutSeconds": {
+                  "minimum": 1,
+                  "maximum": 3600,
+                  "type": "integer"
+                }
+              }
+            },
             "notification": {
               "additionalProperties": false,
               "type": "object",
@@ -10647,6 +10904,24 @@
               }
             }
           },
+          "precheck": {
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "command"
+            ],
+            "properties": {
+              "command": {
+                "pattern": "\\S",
+                "type": "string"
+              },
+              "timeoutSeconds": {
+                "minimum": 1,
+                "maximum": 3600,
+                "type": "integer"
+              }
+            }
+          },
           "notification": {
             "additionalProperties": false,
             "type": "object",
@@ -10859,6 +11134,10 @@
                   "type": "string"
                 },
                 {
+                  "const": "precheck-failed",
+                  "type": "string"
+                },
+                {
                   "const": "app-not-running",
                   "type": "string"
                 },
@@ -10867,6 +11146,9 @@
                   "type": "string"
                 }
               ]
+            },
+            "precheckOutput": {
+              "type": "string"
             },
             "missedCount": {
               "type": "number"
@@ -11158,6 +11440,24 @@
                   "reasoning": {
                     "pattern": "\\S",
                     "type": "string"
+                  }
+                }
+              },
+              "precheck": {
+                "additionalProperties": false,
+                "type": "object",
+                "required": [
+                  "command"
+                ],
+                "properties": {
+                  "command": {
+                    "pattern": "\\S",
+                    "type": "string"
+                  },
+                  "timeoutSeconds": {
+                    "minimum": 1,
+                    "maximum": 3600,
+                    "type": "integer"
                   }
                 }
               },
@@ -11484,6 +11784,24 @@
               "reasoning": {
                 "pattern": "\\S",
                 "type": "string"
+              }
+            }
+          },
+          "precheck": {
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "command"
+            ],
+            "properties": {
+              "command": {
+                "pattern": "\\S",
+                "type": "string"
+              },
+              "timeoutSeconds": {
+                "minimum": 1,
+                "maximum": 3600,
+                "type": "integer"
               }
             }
           },
@@ -11865,6 +12183,31 @@
                   }
                 ]
               },
+              "precheck": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "type": "object",
+                    "required": [
+                      "command"
+                    ],
+                    "properties": {
+                      "command": {
+                        "pattern": "\\S",
+                        "type": "string"
+                      },
+                      "timeoutSeconds": {
+                        "minimum": 1,
+                        "maximum": 3600,
+                        "type": "integer"
+                      }
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "notification": {
                 "anyOf": [
                   {
@@ -12195,6 +12538,24 @@
               "reasoning": {
                 "pattern": "\\S",
                 "type": "string"
+              }
+            }
+          },
+          "precheck": {
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "command"
+            ],
+            "properties": {
+              "command": {
+                "pattern": "\\S",
+                "type": "string"
+              },
+              "timeoutSeconds": {
+                "minimum": 1,
+                "maximum": 3600,
+                "type": "integer"
               }
             }
           },
@@ -12631,6 +12992,24 @@
               "reasoning": {
                 "pattern": "\\S",
                 "type": "string"
+              }
+            }
+          },
+          "precheck": {
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "command"
+            ],
+            "properties": {
+              "command": {
+                "pattern": "\\S",
+                "type": "string"
+              },
+              "timeoutSeconds": {
+                "minimum": 1,
+                "maximum": 3600,
+                "type": "integer"
               }
             }
           },
@@ -13327,8 +13706,25 @@
             "sourcePluginId": {
               "type": "string"
             },
+            "sourcePluginName": {
+              "type": "string"
+            },
             "icon": {
               "type": "string"
+            },
+            "swarm": {
+              "additionalProperties": false,
+              "type": "object",
+              "required": [
+                "color"
+              ],
+              "properties": {
+                "color": {
+                  "minimum": 0,
+                  "maximum": 15,
+                  "type": "integer"
+                }
+              }
             }
           }
         }
@@ -13462,6 +13858,244 @@
       "kind": "command",
       "layer": "domain",
       "outputSchema": false,
+      "version": 1
+    },
+    {
+      "id": "cap.domain.vetta.skill.swarm.read",
+      "inputSchema": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "pattern": "\\S",
+            "type": "string"
+          }
+        }
+      },
+      "kind": "query",
+      "layer": "domain",
+      "outputSchema": {
+        "anyOf": [
+          {
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "name",
+              "description",
+              "color",
+              "body",
+              "content",
+              "builtin"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "displayName": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "color": {
+                "minimum": 0,
+                "maximum": 15,
+                "type": "integer"
+              },
+              "body": {
+                "type": "string"
+              },
+              "content": {
+                "type": "string"
+              },
+              "builtin": {
+                "type": "boolean"
+              }
+            }
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "version": 1
+    },
+    {
+      "id": "cap.domain.vetta.skill.swarm.create",
+      "inputSchema": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "description",
+          "body"
+        ],
+        "properties": {
+          "name": {
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "description": {
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "color": {
+            "minimum": 0,
+            "maximum": 15,
+            "type": "integer"
+          },
+          "body": {
+            "pattern": "\\S",
+            "type": "string"
+          }
+        }
+      },
+      "kind": "command",
+      "layer": "domain",
+      "outputSchema": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "description",
+          "color",
+          "body",
+          "content",
+          "builtin"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "color": {
+            "minimum": 0,
+            "maximum": 15,
+            "type": "integer"
+          },
+          "body": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "builtin": {
+            "type": "boolean"
+          }
+        }
+      },
+      "version": 1
+    },
+    {
+      "id": "cap.domain.vetta.skill.swarm.update",
+      "inputSchema": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "description": {
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "color": {
+            "minimum": 0,
+            "maximum": 15,
+            "type": "integer"
+          },
+          "body": {
+            "pattern": "\\S",
+            "type": "string"
+          }
+        }
+      },
+      "kind": "command",
+      "layer": "domain",
+      "outputSchema": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "description",
+          "color",
+          "body",
+          "content",
+          "builtin"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "color": {
+            "minimum": 0,
+            "maximum": 15,
+            "type": "integer"
+          },
+          "body": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "builtin": {
+            "type": "boolean"
+          }
+        }
+      },
+      "version": 1
+    },
+    {
+      "id": "cap.domain.vetta.skill.swarm.delete",
+      "inputSchema": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "pattern": "\\S",
+            "type": "string"
+          }
+        }
+      },
+      "kind": "command",
+      "layer": "domain",
+      "outputSchema": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "description"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        }
+      },
       "version": 1
     },
     {

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { getVettaHomePath } from "@vetta/action-rpc";
+import { getAgentDir } from "@vetta/coding-agent/config";
 import { atomicWriteJSON } from "@vetta/toolkit/atomic-write";
 import type {
 	ModelConfigSnapshot,
@@ -27,6 +27,8 @@ export interface ProviderConfig {
 	api?: string;
 	headers?: Record<string, string>;
 	authHeader?: boolean;
+	/** "external"：请求链路上的网关自行控制上下文长度，宿主不做自动压缩。 */
+	contextManagement?: "external";
 	displayName?: string;
 	/**
 	 * "template" = 由预设服务商采纳而来;"magpie" = 由 Magpie 在其 Agents 页写入并负责还原,
@@ -73,7 +75,12 @@ export interface ModelSettingsServiceOptions {
 	readonly onConfigChanged?: (providerIds: readonly string[]) => void;
 }
 
-export const MODELS_CONFIG_PATH = join(getVettaHomePath(), "agent", "models.json");
+/** 与运行时模型注册表共用同一路径解析（尊重 VETTA_CODING_AGENT_DIR / VETTA_HOME）。 */
+export function getModelsConfigPath(): string {
+	return join(getAgentDir(), "models.json");
+}
+
+export const MODELS_CONFIG_PATH = getModelsConfigPath();
 const DEFAULT_MODELS_CONFIG: ModelsConfig = { providers: {} };
 export const MASKED_MODEL_API_KEY = "***";
 
@@ -95,7 +102,7 @@ export function readModelsConfigSync(): ModelsConfig {
 export function readModelsConfigFileSync(): ModelsConfig | null {
 	let raw: string;
 	try {
-		raw = readFileSync(MODELS_CONFIG_PATH, "utf8");
+		raw = readFileSync(getModelsConfigPath(), "utf8");
 	} catch {
 		return { providers: {} };
 	}
@@ -119,7 +126,7 @@ export async function readModelsConfig(): Promise<ModelsConfig> {
 }
 
 export async function writeModelsConfig(config: ModelsConfig): Promise<void> {
-	atomicWriteJSON(MODELS_CONFIG_PATH, stripLegacyPeripheralFields(config));
+	atomicWriteJSON(getModelsConfigPath(), stripLegacyPeripheralFields(config));
 }
 
 function maskSecret(value: string | undefined): string | undefined {
@@ -166,6 +173,7 @@ function redactProvider(provider: ProviderConfig): ModelProviderConfigSnapshot {
 		...(provider.api === undefined ? {} : { api: provider.api }),
 		...(provider.displayName === undefined ? {} : { displayName: provider.displayName }),
 		...(provider.authHeader === undefined ? {} : { authHeader: provider.authHeader }),
+		...(provider.contextManagement === undefined ? {} : { contextManagement: provider.contextManagement }),
 		...(provider.useProxy === undefined ? {} : { useProxy: provider.useProxy }),
 		...(headers === undefined ? {} : { headers }),
 		...(provider.models === undefined ? {} : { models: provider.models.map(copyModel) }),
@@ -360,14 +368,27 @@ export class ModelSettingsService {
 			if (data.api !== undefined) next.api = data.api;
 			if (data.displayName !== undefined) next.displayName = data.displayName;
 			if (data.authHeader !== undefined) next.authHeader = data.authHeader;
+			if (data.contextManagement !== undefined) next.contextManagement = data.contextManagement;
 			if (data.useProxy !== undefined) next.useProxy = data.useProxy;
 			if (data.headers !== undefined) next.headers = { ...data.headers };
-			if (data.models !== undefined) next.models = data.models.map((model) => ({ ...model }));
-			const persisted = await this.persist(
-				{ ...config, providers: { ...config.providers, [providerId]: next } },
-				config,
-				"resolved",
-			);
+			const updated = { ...config, providers: { ...config.providers, [providerId]: next } };
+			if (data.models !== undefined) {
+				next.models = data.models.map((model) => ({ ...model }));
+				const defaultKey = updated.defaultModel;
+				const slash = defaultKey?.indexOf("/") ?? -1;
+				// 与服务商/模型解析一致：在第一个 `/` 处拆分，避免 `a` 与 `a/b` 前缀重叠误删。
+				if (defaultKey && slash > 0 && defaultKey.slice(0, slash) === providerId) {
+					const defaultId = defaultKey.slice(slash + 1);
+					// 空列表也可能表示不枚举模型。只有确实从旧目录移除的默认模型才清除。
+					if (
+						existing.models?.some((model) => model.id === defaultId) &&
+						!next.models.some((model) => model.id === defaultId)
+					) {
+						delete updated.defaultModel;
+					}
+				}
+			}
+			const persisted = await this.persist(updated, config, "resolved");
 			return redactProvider(this.resolveProvider(persisted.providers[providerId] ?? {}));
 		});
 	}
@@ -380,7 +401,9 @@ export class ModelSettingsService {
 			const providers = { ...config.providers };
 			delete providers[providerId];
 			const next = { ...config, providers };
-			if (next.defaultModel?.startsWith(`${providerId}/`)) delete next.defaultModel;
+			const slash = next.defaultModel?.indexOf("/") ?? -1;
+			if (next.defaultModel && slash > 0 && next.defaultModel.slice(0, slash) === providerId)
+				delete next.defaultModel;
 			await this.persist(next, config, "resolved");
 		});
 	}
@@ -403,6 +426,7 @@ export class ModelSettingsService {
 					...(data.api === undefined ? {} : { api: data.api }),
 					...(data.displayName === undefined ? {} : { displayName: data.displayName }),
 					...(data.authHeader === undefined ? {} : { authHeader: data.authHeader }),
+					...(data.contextManagement === undefined ? {} : { contextManagement: data.contextManagement }),
 					...(data.headers === undefined ? {} : { headers: { ...data.headers } }),
 					...(data.models === undefined ? {} : { models: data.models.map((model) => ({ ...model })) }),
 				};

@@ -1,6 +1,10 @@
 export type {
 	BranchSummarySettings,
+	CodemodeLevel,
 	CodingAgentCompactionConfiguration,
+	CodingAgentExperimentalConfiguration,
+	CodingAgentRetryConfiguration,
+	CodingAgentToolsConfiguration,
 	CompactionSettings,
 	HostSettingsPort,
 	ImageSettings,
@@ -17,12 +21,22 @@ export type {
 	SettingsLifecyclePort,
 	SettingsScope,
 	SettingsStoragePort,
+	ToolDisclosureMode,
 } from "../settings/index.js";
 export {
+	CODEMODE_LEVELS,
 	CODING_AGENT_COMPACTION_CONFIGURATION,
 	CODING_AGENT_COMPACTION_CONFIGURATION_ID,
+	CODING_AGENT_EXPERIMENTAL_CONFIGURATION,
+	CODING_AGENT_EXPERIMENTAL_CONFIGURATION_ID,
+	CODING_AGENT_RETRY_CONFIGURATION,
+	CODING_AGENT_RETRY_CONFIGURATION_ID,
+	CODING_AGENT_TOOLS_CONFIGURATION,
+	CODING_AGENT_TOOLS_CONFIGURATION_ID,
 	createInMemorySettingsRuntime,
 	createSettingsRuntimeFromStorage,
+	DEFAULT_CODING_AGENT_MAX_RETRIES,
 	MemorySettingsStorage,
 	SettingsRuntime,
+	toToolDisclosureMode,
 } from "../settings/index.js";

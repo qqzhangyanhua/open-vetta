@@ -1,4 +1,5 @@
 import type { ContentBlock, TextBlock, ThinkingBlock, ToolCallBlock } from "@shared/store/atoms";
+import { isApprovedPlanBlock } from "../../services/plan-review";
 
 /** Work 模式的阶段声明工具（display-only，见 docs/adr/0047）。 */
 export const PROGRESS_TOOL_NAME = "progress";
@@ -25,7 +26,7 @@ export interface AssistantFoldData {
 
 /**
  * 正在追加的 thinking：只有消息末尾那个 thinking block 还会收到 delta。
- * 它在原位改用实时滚动卡片渲染，其余 thinking 仍是折叠条。
+ * 它显示为进行中的一行，其余 thinking 是已完成的一行。
  */
 export function selectLiveThinkingId(blocks: readonly ContentBlock[], isStreaming: boolean): string | null {
 	if (!isStreaming) return null;
@@ -52,6 +53,20 @@ export function segmentKey(segment: BlockSegment): string {
 	if (segment.type === "single") return blockKey(segment.block);
 	if (segment.type === "progress_divider") return `pd-${segment.block.toolCallId}`;
 	return `group-${blockKey(segment.blocks[0])}`;
+}
+
+/**
+ * 在列表里自成一张卡片、不并入工具组的调用：已批准的计划。
+ * 计划只是分组上独立，不影响答案区的分界。
+ */
+export function standaloneToolCallIdsOf(blocks: readonly ContentBlock[]): Set<string> {
+	const ids = new Set<string>();
+	for (const block of blocks) {
+		if (block.type === "tool_call" && isApprovedPlanBlock(block)) {
+			ids.add(block.toolCallId);
+		}
+	}
+	return ids;
 }
 
 function isStandaloneToolUiBlock(

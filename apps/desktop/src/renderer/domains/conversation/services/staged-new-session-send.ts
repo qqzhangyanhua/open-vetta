@@ -14,6 +14,7 @@ import {
 	modelSupportsImagesAtom,
 	persistCurrentSessionInputDraft,
 	persistSessionInputDraft,
+	promptAttachmentAtom,
 	type StagedSendInput,
 	selectedModelAtom,
 } from "@shared/store/atoms";
@@ -59,6 +60,8 @@ function stageSessionSend(
 	const mentionedFiles = store.get(mentionedFilesAtom).slice();
 	const appshot = store.get(appshotAttachmentAtom);
 	const browserCaptures = store.get(browserCapturesAtom).slice();
+	const rawPromptAttachment = store.get(promptAttachmentAtom);
+	const promptAttachment = rawPromptAttachment ? structuredClone(rawPromptAttachment) : null;
 	const selectedModel = store.get(selectedModelAtom);
 	const modelSupportsImages = store.get(modelSupportsImagesAtom);
 	const override = typeof overrideText === "string" ? overrideText.trim() : "";
@@ -125,6 +128,9 @@ function stageSessionSend(
 		clearCurrentSessionInputDraft();
 		store.set(attachedImagesAtom, []);
 		store.set(mentionedFilesAtom, []);
+		if (promptAttachment && promptAttachment.lifecycle !== "sticky") {
+			store.set(promptAttachmentAtom, null);
+		}
 	}
 	if (messagePlacement === "replace") resetConversationFeed(store);
 	dispatchConversationFeed({ type: "user.sent", message: optimisticMessage }, store);
@@ -139,6 +145,7 @@ function stageSessionSend(
 		mentionedFiles,
 		appshot,
 		browserCaptures,
+		promptAttachment,
 		selectedModel,
 		modelSupportsImages,
 		optimisticMessage,
@@ -171,12 +178,27 @@ export function cancelStagedPendingSessionSend(messageId: string): StagedSendInp
 	return takeStagedPendingSessionSend(messageId);
 }
 
-/** Restores a staged draft when runtime creation fails before dispatch. */
+/** Restores a staged draft when runtime creation fails or is cancelled before dispatch. */
 export function restoreStagedNewSessionSend(staged: StagedSendInput, draftKey = staged.draftKey): void {
 	const store = getDefaultStore();
-	// The user has moved on to another draft, or typed something newer: the unsent message is dropped.
-	if (draftKey !== store.get(activeInputDraftKeyAtom)) return;
+	if (draftKey !== store.get(activeInputDraftKeyAtom)) {
+		// 用户已切到别的草稿：把未发出的消息存回原草稿，回到原项目时仍可找回，不覆盖当前输入。
+		dispatchConversationFeed({ type: "user.discarded", id: staged.optimisticMessage.id }, store);
+		if (!draftKey || staged.hasOverride) return;
+		const targetDraft = loadSessionInputDraft(draftKey);
+		if (targetDraft.text || targetDraft.captures?.length || targetDraft.attachedImages?.length || targetDraft.appshot)
+			return;
+		persistSessionInputDraft(draftKey, {
+			text: staged.rawText,
+			segments: staged.inputSegments.slice(),
+			appshot: staged.appshot,
+			captures: staged.browserCaptures,
+			attachedImages: staged.attachedImages.slice(),
+		});
+		return;
+	}
 	resetConversationFeed(store);
+	// Typed something newer: the unsent message is dropped.
 	if (staged.hasOverride || !store.get(composerEmptyAtom)) return;
 	applyStagedDraft(staged);
 }
@@ -189,6 +211,13 @@ function applyStagedDraft(staged: StagedSendInput): void {
 	store.set(mentionedFilesAtom, staged.mentionedFiles.slice());
 	store.set(appshotAttachmentAtom, staged.appshot);
 	store.set(browserCapturesAtom, staged.browserCaptures ?? []);
+	if (
+		staged.promptAttachment &&
+		staged.promptAttachment.lifecycle !== "sticky" &&
+		store.get(promptAttachmentAtom) === null
+	) {
+		store.set(promptAttachmentAtom, structuredClone(staged.promptAttachment));
+	}
 	persistCurrentSessionInputDraft();
 }
 

@@ -298,6 +298,33 @@
 				}
 			}
 		},
+		"swarmSkills": {
+			"loading": "Reading the skill file…",
+			"previewFailed": "Can't preview this write: {{message}}",
+			"notFound": "No swarm skill named /{{name}}.",
+			"netChange": "Net {{net}} lines",
+			"ops": {
+				"create": {
+					"title": "New swarm skill",
+					"summary": "Approving writes the SKILL.md below to your skills folder. Only you can run a swarm skill, with /.",
+					"confirm": "Create",
+					"badge": "Swarm skill"
+				},
+				"update": {
+					"title": "Change swarm skill",
+					"summary": "Approving rewrites the skill with the changes below.",
+					"confirm": "Save changes",
+					"badge": "Swarm skill"
+				},
+				"delete": {
+					"title": "Delete swarm skill",
+					"summary": "Approving removes this swarm skill from your skills folder.",
+					"confirm": "Delete",
+					"badge": "Delete",
+					"warning": "The skill file is removed and can't be restored."
+				}
+			}
+		},
 		"projects": {
 			"ops": {
 				"create": {
@@ -537,6 +564,63 @@
 					"badge": "Reload",
 					"impact": "The plugin will be reloaded."
 				}
+			},
+			"stage": {
+				"eyebrows": {
+					"install": "Plugin install request",
+					"manage": "Plugin request"
+				},
+				"tags": {
+					"reload": "Reload",
+					"uninstall": "Uninstall",
+					"enable": "Turn on",
+					"disable": "Turn off",
+					"devWatch": "Hot reload",
+					"devWatchStop": "Stop hot reload"
+				},
+				"summaries": {
+					"reload": "Load the plugin again so it picks up its latest files.",
+					"uninstall": "The plugin is removed from Vetta, along with the screens and abilities it provides.",
+					"devWatch": "The plugin loads from its project folder and picks up source changes on its own; stopping hot reload switches it back to the installed copy.",
+					"devWatchStop": "Stop watching the project folder; the plugin loads from its installed copy again."
+				},
+				"confirms": {
+					"devWatch": "Turn on hot reload",
+					"devWatchStop": "Stop hot reload"
+				},
+				"states": {
+					"enabled": "On",
+					"disabled": "Off"
+				},
+				"sources": {
+					"url": "URL",
+					"archive": "Local package",
+					"npm": "npm",
+					"system": "Built-in"
+				},
+				"titles": {
+					"url": "Install a plugin from a URL",
+					"archive": "Install a local plugin package",
+					"npm": "Install a plugin from npm",
+					"reload": "Reload plugin",
+					"uninstall": "Uninstall plugin",
+					"devWatch": "Turn on plugin hot reload",
+					"devWatchStop": "Stop plugin hot reload"
+				},
+				"facts": {
+					"protocol": "Protocol",
+					"state": "Current state",
+					"source": "Source",
+					"author": "Author",
+					"projectDir": "Project folder",
+					"requested": "Requested version",
+					"afterInstall": "After install",
+					"permissions": "Permissions granted",
+					"digest": "SHA-256"
+				},
+				"enable": "Enable right away",
+				"keepDisabled": "Keep disabled",
+				"edit": "Edit"
 			}
 		},
 		"im": {
@@ -652,7 +736,10 @@
 				"dependencies": "Project dependencies",
 				"npx-package": "Tool installed by npx",
 				"python-venv": "Python virtual environment",
-				"build-output": "Build output"
+				"build-output": "Build output",
+				"turn-snapshot": "Turn review snapshots",
+				"worktree": "Worktree",
+				"worktree-leftover": "Leftover worktree folder"
 			},
 			"restore": {
 				"command": "To restore: {{command}}",
@@ -962,6 +1049,7 @@
 		},
 		"placeholder": "Select model",
 		"searchPlaceholder": "Search models or providers",
+		"openSettings": "Open model settings",
 		"refresh": "Refresh models",
 		"refreshFailed": "Failed to refresh models",
 		"clearSearch": "Clear search",
@@ -999,6 +1087,15 @@
 			"computerUseTitle": "penguin Computer Use",
 			"computerUseDesc": "A separate helper captures the frontmost window and needs its own Accessibility and Screen Recording grants",
 			"optionalHint": "All permissions are optional. Adjust anytime in Settings → Permissions"
+		},
+		"executionMode": {
+			"title": "Tool access",
+			"subtitle": "New sessions run commands in a sandbox and ask before leaving the project",
+			"sandbox": "Sandboxed (recommended)",
+			"sandboxDesc": "Read and write only this project; sensitive folders are blocked",
+			"fullAccess": "Full access",
+			"fullAccessDesc": "Commands can reach every file on this computer; use only for trusted tasks",
+			"unavailable": "Sandbox is not available on this computer: {{reason}}"
 		},
 		"languageAppearance": {
 			"title": "Language & appearance",
@@ -1125,6 +1222,7 @@
 		"contentsLogs": "Recent app log files",
 		"contentsRecentLogs": "Recent in-memory logs from this run",
 		"contentsSystem": "System info: Vetta version, operating system, CPU architecture and UI language",
+		"contentsSystemWindows": "System information: Vetta version, OS, CPU architecture and interface language, plus the sandbox component's setup log (without command records)",
 		"privacyNote": "Note: the package may contain project paths, file names and error details. Use your judgment before sending it.",
 		"stepsTitle": "How to report",
 		"stepExport": "Click the button below and choose where to save the package",
@@ -1140,5 +1238,21 @@
 		"openIssue": "Report on GitHub",
 		"close": "Close",
 		"saveDialogTitle": "Save diagnostics package"
+	},
+	"githubStar": {
+		"label": "Star on GitHub",
+		"title": "Star Vetta on GitHub"
+	},
+	"launchTips": {
+		"ariaLabel": "What's new in this update",
+		"skip": "Skip",
+		"next": "Next",
+		"back": "Back",
+		"done": "Done",
+		"skipConfirmTitle": "Skip this introduction?",
+		"skipConfirmMessage": "This update has a few changes worth knowing first. You can replay it later in Settings → About Vetta.",
+		"skipConfirmAction": "Skip anyway",
+		"skipConfirmCancel": "Keep reading",
+		"description": "This version brings a few changes. Step through them, or skip anytime."
 	}
 }

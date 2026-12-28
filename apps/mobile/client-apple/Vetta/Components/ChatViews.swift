@@ -46,14 +46,29 @@ struct UserBubble: View {
 		}
 	}
 
-	private static func attributed(_ text: String) -> NSAttributedString {
+	private static let attributedCache: NSCache<NSString, NSAttributedString> = {
+		let cache = NSCache<NSString, NSAttributedString>()
+		cache.countLimit = 512
+		return cache
+	}()
+
+	private static let bubbleFont: UIFont = .systemFont(ofSize: 16)
+	private static let bubbleParagraph: NSParagraphStyle = {
 		let paragraph = NSMutableParagraphStyle()
 		paragraph.lineSpacing = 2
-		return NSAttributedString(string: text, attributes: [
-			.font: UIFont.systemFont(ofSize: 16),
+		return paragraph
+	}()
+
+	private static func attributed(_ text: String) -> NSAttributedString {
+		let key = text as NSString
+		if let cached = attributedCache.object(forKey: key) { return cached }
+		let built = NSAttributedString(string: text, attributes: [
+			.font: bubbleFont,
 			.foregroundColor: UIColor.white,
-			.paragraphStyle: paragraph,
+			.paragraphStyle: bubbleParagraph,
 		])
+		attributedCache.setObject(built, forKey: key)
+		return built
 	}
 }
 
@@ -106,27 +121,37 @@ func toolSymbol(_ toolName: String) -> String {
 	return "wrench.and.screwdriver"
 }
 
+private let argsSummaryCache: NSCache<NSString, NSString> = {
+	let cache = NSCache<NSString, NSString>()
+	cache.countLimit = 512
+	return cache
+}()
+
 /// First scalar argument, as the Expo card showed it next to the tool name.
 func summarizeArgs(_ args: String?) -> String {
 	guard let args, !args.isEmpty else { return "" }
-	if let value = try? JSONValue.parse(args), let fields = value.objectValue {
-		let ordered = orderedKeys(args).compactMap { fields[$0] }
-		for field in ordered {
-			if let text = field.stringValue { return String(text.prefix(60)) }
-			if let number = field.numberValue { return String(JSONValue.number(number).serialized().prefix(60)) }
+	let key = args as NSString
+	if let cached = argsSummaryCache.object(forKey: key) { return cached as String }
+	let summary = computeArgsSummary(args)
+	argsSummaryCache.setObject(summary as NSString, forKey: key)
+	return summary
+}
+
+private func computeArgsSummary(_ args: String) -> String {
+	if let data = args.data(using: .utf8),
+	   let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+	{
+		let keys = object.keys.sorted { lhs, rhs in
+			(args.range(of: "\"\(lhs)\"")?.lowerBound ?? args.endIndex) < (args.range(of: "\"\(rhs)\"")?.lowerBound ?? args.endIndex)
+		}
+		for key in keys {
+			if let text = object[key] as? String { return String(text.prefix(60)) }
+			if let number = object[key] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() {
+				return String(number.stringValue.prefix(60))
+			}
 		}
 	}
 	return String(args.prefix(60))
-}
-
-/// Top-level keys in source order (JSON objects lose order once parsed).
-private func orderedKeys(_ json: String) -> [String] {
-	guard let data = json.data(using: .utf8),
-	      let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-	else { return [] }
-	return object.keys.sorted { lhs, rhs in
-		(json.range(of: "\"\(lhs)\"")?.lowerBound ?? json.endIndex) < (json.range(of: "\"\(rhs)\"")?.lowerBound ?? json.endIndex)
-	}
 }
 
 struct ToolCardView: View {
@@ -266,11 +291,15 @@ struct TurnPieceView: View {
 	var segment: TurnSegment
 	var live: Bool
 	var activity: WorkStep?
+	/// The desktop's id of the chat, which a plugin's view sends its messages to.
+	var sessionId: String
 
 	var body: some View {
 		switch segment {
-		case let .work(_, steps):
-			WorkGroupView(steps: steps, live: live, activity: activity)
+		case let .work(_, steps, stage):
+			WorkGroupView(steps: steps, stage: stage, live: live, activity: activity)
+		case let .view(card):
+			PluginViewCard(tool: card, sessionId: sessionId)
 		case let .text(_, text):
 			StreamingMarkdown(text: text, live: live)
 		case let .error(_, message, count):
@@ -355,25 +384,51 @@ private struct TurnActionIcon: ViewModifier {
 	}
 }
 
+/// Stands for a finished turn's work; tapping it shows or hides the steps that led to the answer.
+struct TurnFoldBar: View {
+	var open: Bool
+	var toggle: () -> Void
+
+	var body: some View {
+		Button(action: toggle) {
+			HStack(spacing: 6) {
+				Text(L10n.Chat.processDone)
+				Image(systemName: "chevron.right")
+					.font(.caption.weight(.semibold))
+					.rotationEffect(.degrees(open ? 90 : 0))
+					.foregroundStyle(.tertiary)
+			}
+			.font(.subheadline.weight(.medium))
+			.foregroundStyle(.secondary)
+			.padding(.vertical, 6)
+			.contentShape(Rectangle())
+		}
+		.buttonStyle(.plain)
+		.accessibilityIdentifier("turn.fold")
+	}
+}
+
 /// Consecutive thinking and tool calls folded into one row: while live it names
-/// the current step, afterwards it counts them; expanding lists every step.
+/// the current step, afterwards the stage they belong to, or how many there were
+/// when the agent named none; expanding lists every step.
 struct WorkGroupView: View {
 	var steps: [WorkStep]
+	var stage: WorkStage?
 	var live: Bool
 	var activity: WorkStep?
 	@State private var open = false
 
 	private var title: String {
-		guard live else { return L10n.Chat.stepsDone(steps.count) }
+		guard live else { return stage?.title ?? L10n.Chat.stepsDone(steps.count) }
 		switch activity {
 		case let .thinking(_, text)?:
 			let tail = text.split(whereSeparator: \.isNewline).last.map(String.init) ?? text
 			return L10n.Chat.thinkingActivity(String(tail.suffix(40)))
 		case let .tool(card)?:
 			let summary = summarizeArgs(card.args)
-			return card.label ?? (summary.isEmpty ? card.toolName : "\(card.toolName) · \(summary)")
+			return card.label ?? ToolArguments.text(card.args, "description") ?? (summary.isEmpty ? card.toolName : "\(card.toolName) · \(summary)")
 		case nil:
-			return L10n.Chat.working
+			return stage?.title ?? L10n.Chat.working
 		}
 	}
 
@@ -393,10 +448,12 @@ struct WorkGroupView: View {
 						.lineLimit(1)
 						.shimmer(live)
 						.frame(maxWidth: .infinity, alignment: .leading)
-					Image(systemName: "chevron.right")
-						.font(.caption.weight(.semibold))
-						.rotationEffect(.degrees(open ? 90 : 0))
-						.foregroundStyle(.tertiary)
+					if !steps.isEmpty {
+						Image(systemName: "chevron.right")
+							.font(.caption.weight(.semibold))
+							.rotationEffect(.degrees(open ? 90 : 0))
+							.foregroundStyle(.tertiary)
+					}
 				}
 				.font(.subheadline)
 				.foregroundStyle(.secondary)
@@ -405,6 +462,8 @@ struct WorkGroupView: View {
 				.contentShape(Rectangle())
 			}
 			.buttonStyle(.plain)
+			// A stage only just named has nothing to list yet.
+			.allowsHitTesting(!steps.isEmpty)
 			.accessibilityIdentifier("turn.work")
 			if open {
 				VStack(alignment: .leading, spacing: 0) {
@@ -435,21 +494,23 @@ struct StreamingMarkdown: View {
 	var live: Bool
 	@State private var clock = RevealClock()
 	@Environment(\.accessibilityReduceMotion) private var reduceMotion
-	@Environment(\.chatScrolling) private var scrolling
+	@Environment(\.scrollActivity) private var scrollActivity
 
 	var body: some View {
 		let target = text.count
 		if reduceMotion || !clock.started && !live {
 			MarkdownView(text: text)
 		} else {
+			let scrolling = scrollActivity?.scrolling == true
 			// Holds still while the chat scrolls: laying the reply out again every frame took
 			// the main thread from the scroll, which stuttered. It catches up once it stops.
 			TimelineView(.animation(minimumInterval: 1.0 / 60, paused: scrolling || clock.idle && !clock.behind(target))) { context in
 				let reveal = clock.advance(to: context.date.timeIntervalSinceReferenceDate, target: target)
 				// Once the reply is over and every character has faded in, it becomes selectable.
 				let settled = !live && !reveal.animating(toward: target)
+				let shown = reveal.shown == target ? text : String(text.prefix(reveal.shown))
 				MarkdownView(
-					text: reveal.shown == target ? text : String(text.prefix(reveal.shown)),
+					text: live || reveal.shown != target ? StreamingTail.steady(shown) : shown,
 					// A fade lasts `fade` seconds and the head moves at most `backlog / catchUp` per second.
 					fade: settled ? nil : FadeTail(span: 160) { reveal.opacity(at: reveal.shown - 1 - $0) }
 				)
@@ -458,9 +519,15 @@ struct StreamingMarkdown: View {
 	}
 }
 
+/// Observable scroll activity read only by live streaming text so starting/stopping a scroll
+/// never invalidates settled chat rows.
+@Observable
+final class ScrollActivity {
+	var scrolling = false
+}
+
 extension EnvironmentValues {
-	/// The chat is being dragged or still gliding.
-	@Entry var chatScrolling = false
+	@Entry var scrollActivity: ScrollActivity? = nil
 }
 
 /// Holds a `StreamReveal` across frames. Advancing is not observed, so frames

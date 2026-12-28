@@ -18,12 +18,14 @@ describe("agent settings domain capabilities", () => {
 				vettaCli: true,
 				promptPrediction: false,
 				agentSkills: true,
+				swarm: false,
 				ignored: true,
 			}),
-		).toEqual({ vettaCli: true, promptPrediction: false, agentSkills: true });
+		).toEqual({ vettaCli: true, promptPrediction: false, agentSkills: true, swarm: false });
 		expect(DOMAIN_AGENT_SETTINGS_CAPABILITIES.SET_EXPERIMENTAL.parseInput({ promptPrediction: true })).toEqual({
 			promptPrediction: true,
 		});
+		expect(DOMAIN_AGENT_SETTINGS_CAPABILITIES.SET_EXPERIMENTAL.parseInput({ swarm: true })).toEqual({ swarm: true });
 		expect(() => DOMAIN_AGENT_SETTINGS_CAPABILITIES.SET_EXPERIMENTAL.parseInput({})).toThrowError(
 			expect.objectContaining({ code: CAPABILITY_ERROR_CODES.INVALID_INPUT }),
 		);
@@ -45,6 +47,27 @@ describe("agent settings domain capabilities", () => {
 				textToImageProviderId: null,
 			}),
 		).toEqual({ textToImageProviderId: null });
+		expect(
+			DOMAIN_AGENT_SETTINGS_CAPABILITIES.GET_IMAGE_GENERATION.parseOutput({
+				textToImageModelChoice: true,
+				imageToImageModelChoice: false,
+			}),
+		).toEqual({ textToImageModelChoice: true, imageToImageModelChoice: false });
+		expect(
+			DOMAIN_AGENT_SETTINGS_CAPABILITIES.SET_IMAGE_GENERATION.parseInput({
+				textToImageModelChoice: true,
+				textToImageProviderId: null,
+				textToImageModelId: null,
+			}),
+		).toEqual({ textToImageModelChoice: true, textToImageProviderId: null, textToImageModelId: null });
+		expect(
+			DOMAIN_AGENT_SETTINGS_CAPABILITIES.SET_IMAGE_GENERATION.parseInput({
+				imageToImageModelChoice: null,
+			}),
+		).toEqual({ imageToImageModelChoice: null });
+		expect(() =>
+			DOMAIN_AGENT_SETTINGS_CAPABILITIES.SET_IMAGE_GENERATION.parseInput({ textToImageModelChoice: "yes" }),
+		).toThrowError(expect.objectContaining({ code: CAPABILITY_ERROR_CODES.INVALID_INPUT }));
 		expect(() => DOMAIN_AGENT_SETTINGS_CAPABILITIES.SET_IMAGE_GENERATION.parseInput({})).toThrowError(
 			expect.objectContaining({ code: CAPABILITY_ERROR_CODES.INVALID_INPUT }),
 		);
@@ -66,7 +89,7 @@ describe("agent settings domain capabilities", () => {
 		expect(DOMAIN_AGENT_SETTINGS_CAPABILITY_CATALOG[0]?.outputSchema).toMatchObject({
 			type: "object",
 			additionalProperties: false,
-			required: ["vettaCli", "promptPrediction", "agentSkills"],
+			required: ["vettaCli", "promptPrediction", "agentSkills", "swarm"],
 		});
 		expect(DOMAIN_AGENT_SETTINGS_CAPABILITY_CATALOG[1]?.inputSchema).toMatchObject({
 			type: "object",
@@ -76,6 +99,10 @@ describe("agent settings domain capabilities", () => {
 		expect(DOMAIN_AGENT_SETTINGS_CAPABILITY_CATALOG[2]?.outputSchema).toMatchObject({
 			type: "object",
 			additionalProperties: false,
+			properties: {
+				textToImageModelChoice: { type: "boolean" },
+				imageToImageModelChoice: { type: "boolean" },
+			},
 		});
 		expect(() => JSON.stringify(DOMAIN_AGENT_SETTINGS_CAPABILITY_CATALOG)).not.toThrow();
 	});

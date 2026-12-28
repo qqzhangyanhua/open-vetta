@@ -3,6 +3,7 @@ import type { AssistantMessageEvent, CacheUsageReporting, Message, Model, StopRe
 import type { ContextCompositionReport } from "./context-composition/contracts.js";
 import type { RuntimeFailure, RuntimeFailureDetails, RuntimeFailureOrigin } from "./failure-contract.js";
 import type { SessionContextRecord } from "./kernel/contracts.js";
+import type { SandboxPermissionCapability } from "./sandbox/contracts.js";
 import type { SessionContextState, SessionContextStateEvent } from "./session-context-state.js";
 import type { SessionExtensionEndpointToken, SessionExtensionObservation } from "./session-extensions/contracts.js";
 
@@ -77,7 +78,21 @@ export interface ConversationMessageAppendedEvent extends SessionEventBase {
 	readonly type: "conversation.message.appended";
 	readonly turnId: string;
 	readonly messageId: string;
+	/** Durable ConversationDocument entry ID when the message has been persisted. */
+	readonly entryId?: string;
 	readonly message: Message;
+}
+
+/**
+ * A context record shown to the user, committed to a Turn. A record committed before
+ * the Turn's reply begins is what started a Turn that has no user message, such as a
+ * finished background task waking the agent.
+ */
+export interface ConversationContextAppendedEvent extends SessionEventBase {
+	readonly type: "conversation.context.appended";
+	readonly turnId: string;
+	readonly contextType: string;
+	readonly text: string;
 }
 
 export interface SessionPathChangedEvent extends SessionEventBase {
@@ -201,6 +216,20 @@ export interface ActiveToolsUpdateEvent extends SessionEventBase {
 	activeToolNames: string[];
 }
 
+/** 非致命会话提示的稳定代码；UI 按代码显示本地化文案。 */
+export type SessionNoticeCode = "model-image-input-unsupported";
+
+/**
+ * 不中断回合、需要告知用户的提示。
+ * `model-image-input-unsupported`：模型配置声称支持图片，但服务端拒绝，本会话已改用文字识别。
+ */
+export interface SessionNoticeEvent extends SessionEventBase {
+	type: "session.notice";
+	code: SessionNoticeCode;
+	provider: string;
+	modelId: string;
+}
+
 export interface CompactionStartEvent extends SessionEventBase {
 	type: "compaction.start";
 	reason: "threshold" | "overflow" | "manual";
@@ -227,7 +256,7 @@ export interface RuntimeSandboxGrantInfo {
 	id: string;
 	sessionId: string;
 	toolName: string;
-	capability: "file.read" | "file.write" | "network";
+	capability: SandboxPermissionCapability;
 	grantRoot: string;
 	firstTarget: string;
 	createdAt: number;
@@ -243,6 +272,7 @@ export type SessionEvent =
 	| SessionLifecycleEvent
 	| ConversationTurnEvent
 	| ConversationMessageAppendedEvent
+	| ConversationContextAppendedEvent
 	| SessionPathChangedEvent
 	| AssistantSessionEvent
 	| ToolStartEvent
@@ -253,6 +283,7 @@ export type SessionEvent =
 	| ErrorEvent
 	| SessionExtensionEvent
 	| ActiveToolsUpdateEvent
+	| SessionNoticeEvent
 	| CompactionStartEvent
 	| CompactionEndEvent
 	| RetryStartEvent
@@ -383,6 +414,9 @@ export interface SessionHistoryInfo {
 }
 
 export type SessionExecutionMode = "sandbox" | "full-access";
+
+/** 宿主未显式选择时新会话使用的执行模式。放宽到 full-access 必须由用户或宿主显式给出。 */
+export const DEFAULT_SESSION_EXECUTION_MODE: SessionExecutionMode = "sandbox";
 
 /** RuntimeHost 创建 Conversation Session 时选择的平级主 Agent 与配置作用域。 */
 export interface RuntimeSessionAgentSelection {
@@ -531,8 +565,11 @@ export type HistoryEntry =
 			message: string;
 			timestamp: string;
 	  }
-	/** Opaque marker projected from a custom conversation record for host-side interpretation. */
-	| { type: "custom_marker"; customType: string; details?: unknown; timestamp: string }
+	/**
+	 * Opaque marker projected from a custom conversation record for host-side interpretation.
+	 * `displayText` is the record's text when it is shown to the user.
+	 */
+	| { type: "custom_marker"; customType: string; details?: unknown; displayText?: string; timestamp: string }
 	/** Marker that the next user message carried a structured extension resource reference. */
 	| { type: "prompt_ref_marker"; promptRef: PromptResourceRef; timestamp: string }
 	/** Marker that the next user message was sent with structured filesystem attachments. */
@@ -590,7 +627,7 @@ export interface SessionFacade {
 	 * desktop sidebar's read-only viewer for sessions written by another
 	 * process or storage owner.
 	 */
-	readSessionHistoryFromFile(path: string): { history: HistoryEntry[] };
+	readSessionHistoryFromFile(path: string): Promise<{ history: HistoryEntry[] }>;
 	/**
 	 * Prepare re-edit of a user message: set leaf to its parent and return text.
 	 * Caller should then prompt with (possibly edited) text to grow a new branch.

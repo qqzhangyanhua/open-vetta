@@ -22,15 +22,21 @@ export interface PluginOfficialExperimentalSettings {
 export interface PluginOfficialImageGenerationSettings {
 	textToImageProviderId?: string;
 	textToImageModelId?: string;
+	/** 文生图由模型每次调用时自选可用模型；为 true 时 Provider/Model 固定偏好不生效。 */
+	textToImageModelChoice?: boolean;
 	imageToImageProviderId?: string;
 	imageToImageModelId?: string;
+	/** 图生图由模型每次调用时自选可用模型；为 true 时 Provider/Model 固定偏好不生效。 */
+	imageToImageModelChoice?: boolean;
 }
 
 export type PluginOfficialImageGenerationSettingsUpdate = {
 	textToImageProviderId?: string | null;
 	textToImageModelId?: string | null;
+	textToImageModelChoice?: boolean | null;
 	imageToImageProviderId?: string | null;
 	imageToImageModelId?: string | null;
+	imageToImageModelChoice?: boolean | null;
 };
 
 export interface PluginOfficialDownloadItem {
@@ -142,6 +148,38 @@ export interface PluginOfficialSkillInfo {
 	description: string;
 	source: string;
 	type: "skill";
+	/** 蜂巢技能标记：只能由用户用 `/` 显式调用；color 是工蜂色板序号 0～15。 */
+	swarm?: { color: number };
+}
+
+/** 蜂巢技能的完整内容（docs/swarm/swarm-skills.md）。 */
+export interface PluginOfficialSwarmSkill {
+	name: string;
+	displayName?: string;
+	description: string;
+	/** 工蜂色板序号 0～15。 */
+	color: number;
+	/** SKILL.md 正文（不含 frontmatter）。 */
+	body: string;
+	/** 完整 SKILL.md。 */
+	content: string;
+	/** 内置技能只读。 */
+	builtin: boolean;
+}
+
+export interface PluginOfficialSwarmSkillDraft {
+	name: string;
+	description: string;
+	/** 缺省按技能名稳定取色。 */
+	color?: number;
+	body: string;
+}
+
+export interface PluginOfficialSwarmSkillPatch {
+	name: string;
+	description?: string;
+	color?: number;
+	body?: string;
 }
 
 export type PluginOfficialInstalledSkill = {
@@ -300,6 +338,12 @@ export interface PluginOfficialSchedulerModel {
 	reasoning?: string;
 }
 
+/** 运行条件：命令在 runTarget.projectCwd 执行，退出码 0 才继续；timeoutSeconds 缺省 30。 */
+export interface PluginOfficialSchedulerPrecheck {
+	command: string;
+	timeoutSeconds?: number;
+}
+
 export interface PluginOfficialSchedulerNotification {
 	webhookIds: string[];
 	when: "always" | "success" | "failure";
@@ -313,6 +357,7 @@ export interface PluginOfficialSchedulerTaskCreateData {
 	schedule: PluginOfficialSchedulerSchedule;
 	runTarget: PluginOfficialSchedulerRunTarget;
 	model?: PluginOfficialSchedulerModel;
+	precheck?: PluginOfficialSchedulerPrecheck;
 	notification?: PluginOfficialSchedulerNotification;
 	enabled?: boolean;
 }
@@ -323,6 +368,7 @@ export interface PluginOfficialSchedulerTaskUpdateData {
 	schedule?: PluginOfficialSchedulerSchedule;
 	runTarget?: PluginOfficialSchedulerRunTarget;
 	model?: PluginOfficialSchedulerModel | null;
+	precheck?: PluginOfficialSchedulerPrecheck | null;
 	notification?: PluginOfficialSchedulerNotification | null;
 	enabled?: boolean;
 }
@@ -466,6 +512,13 @@ export interface PluginOfficialSessionRunningEvent {
 	sessionPath: string;
 	running: boolean;
 	sessionId?: string;
+	/**
+	 * 会话的工作目录，与这个会话成为当前会话时 `ConversationState.cwd` 相同。只有用户在桌面端
+	 * 打开过的交互会话才有；旧宿主不提供。
+	 */
+	cwd?: string;
+	/** `running: false` 时这一轮怎么结束的：正常结束、被用户中断或出错。旧宿主不提供。 */
+	reason?: "agent_end" | "aborted" | "error";
 }
 
 /**
@@ -601,6 +654,17 @@ export interface PluginOfficialApi {
 			type: "skill",
 			slug: string,
 		): Promise<{ name: string; type: "skill"; version: string; updated: boolean }>;
+		/** 读取蜂巢技能（用户目录或内置）；不存在或不是蜂巢技能时为 null。 */
+		readSwarm(name: string): Promise<PluginOfficialSwarmSkill | null>;
+		/**
+		 * 在用户技能目录新建蜂巢技能。宿主强制写入 `disable-model-invocation: true` 与合法颜色；
+		 * 同名技能已存在时失败，不覆盖。
+		 */
+		createSwarm(input: PluginOfficialSwarmSkillDraft): Promise<PluginOfficialSwarmSkill>;
+		/** 修改用户的蜂巢技能，只改给出的字段；内置技能只读。 */
+		updateSwarm(input: PluginOfficialSwarmSkillPatch): Promise<PluginOfficialSwarmSkill>;
+		/** 删除用户的蜂巢技能；内置技能只读。 */
+		deleteSwarm(name: string): Promise<{ name: string; description: string }>;
 	};
 	shortcuts: {
 		listAvailableActions(): Array<{ id: string; defaultShortcut: string }>;
@@ -676,6 +740,8 @@ export interface PluginOfficialApi {
 		remove(path: string): Promise<void>;
 	};
 	plugins: {
+		/** 正在运行的 Vetta 宿主支持的 Plugin API 版本（semver，如 `2.16.0`）。 */
+		hostApiVersion(): Promise<string>;
 		list(): Promise<PluginOfficialPluginSummary[]>;
 		get(id: string): Promise<PluginOfficialPluginSummary>;
 		setEnabled(id: string, enabled: boolean): Promise<PluginOfficialPluginSummary>;
@@ -686,7 +752,7 @@ export interface PluginOfficialApi {
 		installFromPath(
 			path: string,
 			options?: {
-				initiator?: "plugin-cli" | "plugin-workbench";
+				initiator?: "plugin-cli";
 				grantedPermissions?: string[];
 				enable?: boolean;
 				source?: "archive" | "npm";

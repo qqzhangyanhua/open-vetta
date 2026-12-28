@@ -110,6 +110,8 @@
 | `cap.domain.vetta.model.provider.remove` | domain | command | 1 |
 | `cap.domain.vetta.model.owned-providers.replace` | domain | command | 1 |
 | `cap.domain.vetta.model.owned-providers.list` | domain | query | 1 |
+| `cap.domain.vetta.model.gateway-providers.list` | domain | query | 1 |
+| `cap.domain.vetta.model.provider-gateway.set` | domain | command | 1 |
 | `cap.domain.vetta.navigation.open-hosted-route` | domain | command | 1 |
 | `cap.domain.vetta.project.list` | domain | query | 1 |
 | `cap.domain.vetta.project.create` | domain | command | 1 |
@@ -137,6 +139,10 @@
 | `cap.domain.vetta.skill.installed.list` | domain | query | 1 |
 | `cap.domain.vetta.skill.installed.set-enabled` | domain | command | 1 |
 | `cap.domain.vetta.skill.installed.uninstall` | domain | command | 1 |
+| `cap.domain.vetta.skill.swarm.read` | domain | query | 1 |
+| `cap.domain.vetta.skill.swarm.create` | domain | command | 1 |
+| `cap.domain.vetta.skill.swarm.update` | domain | command | 1 |
+| `cap.domain.vetta.skill.swarm.delete` | domain | command | 1 |
 | `cap.domain.vetta.storage-usage.scan` | domain | query | 1 |
 | `cap.domain.vetta.storage-usage.last-scan.get` | domain | query | 1 |
 | `cap.domain.vetta.storage-usage.clean` | domain | command | 1 |

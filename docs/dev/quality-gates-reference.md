@@ -40,7 +40,7 @@ Usage:
 
 ### `scripts/quality/check-conversation-message-architecture.mjs`
 
-Keep Chat and Agent Team on the shared ordinary Conversation message contract.
+Keep conversation feeds on the shared ordinary Conversation message contract.
 
 ### `scripts/quality/check-fast.mjs`
 
@@ -194,6 +194,15 @@ Keep the test suite from decaying into a green illusion.
 ### `scripts/quality/check-turbo-config.mjs`
 
 Validate the repository's Turborepo cache-safety and entry-point contracts.
+
+### `scripts/quality/check-vendor-identity.mjs`
+
+Fail if committed/staged sources impersonate third-party AI vendor clients (Claude Code, VS Code Copilot, Codex CLI, Gemini CLI / Antigravity).
+
+Usage:
+  bun run scripts/quality/check-vendor-identity.mjs
+  bun run scripts/quality/check-vendor-identity.mjs --staged
+  bun run scripts/quality/check-vendor-identity.mjs <file...>
 
 ### `scripts/quality/check-vitest-runner.mjs`
 
@@ -1237,6 +1246,14 @@ import { fixture } from "../test/fixture";
 - retired Coding Agent core Compaction import ({specifier})
 
 #### `compaction-policy-dependencies`
+
+修复建议：Keep compaction policy off session implementations.
+
+检查：
+
+- Compaction policy must not depend on Session implementations; only compaction/runtime may consume Runtime Core contracts ({specifier})
+
+#### `compaction-policy-dependencies-kernel-type`
 
 修复建议：Keep compaction policy off session implementations.
 

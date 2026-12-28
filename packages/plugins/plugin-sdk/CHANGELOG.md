@@ -6,8 +6,66 @@ All notable changes to `@vetta-org/plugin-sdk` are documented in this file.
 
 - **`official.sessions.list()` 默认不返回外部工具会话**。外部会话在访问位上是只读，但续作能力真实存在；存量插件若靠「可续聊」过滤，仍可能把任务派进一个陌生会话。因此来源必须显式声明（`origin: "external"` 或 `["vetta", "external"]`），条目才携带 `origin.tool` / `origin.path`。缺字段或不完整一律读作 Vetta 原生，与 `access` 缺字段读 `false` 同一条 fail-safe。清单未变，不推 Plugin API 版本；`list(cwd)` 的既有调用行为不变。
 - `ctx.conversation.openSession({ cwd, sessionPath })`：打开插件自己 `createSession` 记下的已有会话并跳到对话页。外置插件不能用 `official.sessions.open`（官方来源门控）。权限同 `createSession`（`agent.session.write`）。纯运行期 API，不涉及清单字段，`pluginApiVersion` 不变。
-
 - **`official.dialog.openDirectory()`**：打开原生目录选择框，用户取消返回 `null`。与 `openFiles` 相反——选中的目录会加入宿主项目授权根（与侧边栏「打开项目」相同），之后官方插件可以对该路径执行已声明的 `ctx.command.run`（例如 `git remote -v`）。不会把目录写入工作台项目列表。仅官方来源插件可用。纯运行期 API，不涉及清单字段，`pluginApiVersion` 不变。
+
+## [0.3.28] — 2026-12-25
+
+- 清单 `themes[]` 新增可选的 `pairing`，需要 Plugin API `^2.22.0`：主题可以指定和自己一起用的新会话页背景、聊天背景与装饰件，用户选中主题时一起换上。此前三者必须由用户分别挑选，成套设计的主题装好后只换了颜色。用户之后仍可单独改，也可以一键恢复；换到别的主题时，没改过的项回到原来的选择。只能引用本插件声明的 id，写错会在校验时报错。旧宿主会拒绝未知字段，用到它的插件必须写 `^2.22.0`。
+- `registerHook` 新增事件 `AssistantMessagePreCommit`，需要 Plugin API `^2.21.0`：模型写完一条回复、还没显示和保存时先交给插件检查，返回 `reject` 与 `feedback` 就在后台让模型重写。此前只能用 `Stop` 的 `continue-agent`，不合格的回复和打回原因都会显示给用户并留在历史里。`maxRetries`（缺省 3，最多 10）限制重写次数，`onExhausted` 决定用完后交出最后一次回复还是显示错误。注册后该会话场景内的回复不再逐字显示，要等检查通过。`Stop` 的行为不变。
+- `ctx.ai` 的 `complete` / `stream` / `chat` 省略 `modelKey` 时，不再要求用户设置过默认模型：没有默认或默认已失效时，依次使用当前会话、最近用过的和第一个可用的模型，与新会话一致。此前用户把默认模型设为「跟随会话」，这些调用会直接失败，即使会话本身能正常对话。`listModels().defaultModel` 同步返回实际会用到的模型。显式传入的 `modelKey` 仍然原样使用，失效时报错。这是宿主行为，类型与 `pluginApiVersion` 不变。
+- 新增 `PluginAiError`，需要 Plugin API `^2.21.0`：没有可用模型、模型失效或缺少凭据时，`ctx.ai` 抛出带 `code` 的错误和按界面语言写好的 `message`。此前只有一串带 IPC 前缀的英文，插件无法判断原因，用户也不知道该怎么办。`ctx.ui.notify({ error })` 收到它时，宿主会说明原因并给出去设置模型的按钮，已有插件不用改代码。`notify` 新增可选的 `modelSettingsAction`，用来指定插件自己选的模型失效后去哪里换。导入 `PluginAiError` 的插件装到旧宿主上会加载失败，必须写 `^2.21.0`；只用 `modelSettingsAction` 时旧宿主会忽略它。
+
+## [0.3.27] — 2026-12-22
+
+- 文档：`@vetta-org/theme-ui/plugin-ui` 的 `MotionSelect` 选项可写 `group`，同组选项排在同一标题下，选项多时面板内滚动。此前来自多个来源的选项只能把来源拼进每一行文案。组件随宿主发布，旧宿主忽略 `group`、照常平铺；SDK 自身接口没有变化。
+- 官方插件 `ctx.official.skills` 新增蜂巢技能的 `readSwarm` / `createSwarm` / `updateSwarm` / `deleteSwarm`，`list` 的结果新增 `swarm: { color }` 标记（docs/swarm/swarm-skills.md）。蜂巢技能只能由用户用 `/` 显式调用，宿主写入时强制 `disable-model-invocation: true` 与合法颜色，同名已存在时新建失败，内置技能只读。仅官方插件可用，旧宿主没有这几个方法，`pluginApiVersion` 不变。
+- `PluginAgentToolRegistration` 新增可选的 `presentsUi`：工具会向用户展示界面（例如结果里带 `cards`）时声明，宿主不会把它放进 codemode 脚本的可调用集合。带 tool-call slot 的工具由宿主自动识别，无需声明；旧宿主忽略该字段。
+- 移除清单 `agent.teams` 与 `PluginAgentTeamManifest` / `PluginAgentTeamMemberManifest`、`BUILTIN_PLUGIN_AGENT_ROLES` 等导出：Agent Team 已由蜂群取代（ADR-0184），宿主不再铺插件团队。存量清单照常通过校验，`teams` 被整体丢弃，团队任务书与成员任务书不再登记为打包资源；原先的团队流水线请改写成技能随插件发布（`agent.skillPaths`）。智能体的 `roles` 仍能写，但宿主不再读它。`PluginNewSessionContextActivation.teams` 与 `PluginNewSessionTarget.kind: "team"` 同时移除，只写了 `teams` 的上下文区会被宿主跳过。
+- 移除清单 `agent.agents` 与 `PluginAgentProfileManifest`、`PluginAgentProfileManifestSchema`、`PluginAgentRoleSchema` 导出：智能体档案已从 Vetta 删除（ADR-0186），角色由技能和蜂群的协调者现场决定，宿主不再铺插件智能体。存量清单照常通过校验，`agents` 被整体丢弃，其中的头像与人设文件不再登记为打包资源；人设请改写成技能随插件发布（`agent.skillPaths`）。`PluginNewSessionContextActivation.agents`、`PluginNewSessionContext.target` 与 `PluginNewSessionTarget` 同时移除，只按 `agents` 激活的上下文区会被宿主跳过。
+
+## [0.3.26] — 2026-12-16
+
+- 官方插件 `ctx.official.scheduler` 的任务新增可选运行条件 `precheck`（`command` 与可选的 `timeoutSeconds`，缺省 30 秒）：到点后在项目目录先执行命令，退出码 0 才调用模型，其他退出码跳过本次且不创建会话；`updateTask` 传 `null` 清除，历史记录新增 `precheckOutput`。这是增量字段，旧宿主会忽略；依赖它的官方插件应要求支持该字段的桌面端版本，`pluginApiVersion` 不变。
+
+## [0.3.25] — 2026-12-16
+
+- 官方插件 `official.sessions.onRunningChanged` 的事件新增 `cwd` 与 `reason`：会话的工作目录，以及这一轮是正常结束、被中断还是出错。此前事件只有会话路径和 id，插件要处理后台会话的回合（例如给每个会话各自留一份本轮改动审阅），还得另外反查这个会话在哪个目录，而路径反推不出目录。只对用户在桌面端打开过的交互会话提供 `cwd`；旧宿主两者都不提供，仅官方插件可用，`pluginApiVersion` 不变。
+- `PluginAppActionRegistration` 的 `title` 与 `summary` 可以写成 `%key%`，宿主按当前界面语言查插件的语言包，切换语言不用重新注册。这两项会出现在授权弹窗和搜索结果里，此前只能写死一种语言。需要宿主 0.6.53 及以上，更早的宿主原样显示 `%key%`；字面量写法不受影响。
+
+## [0.3.24] — 2026-12-14
+
+- 清单新增 `themes`，需要 Plugin API `^2.20.0`：一个插件可以携带多个配色主题，用户在外观设置里挑选。此前插件只能切换宿主内置的主题，带不进新的颜色。主题是 JSON 数据，宿主不运行插件代码就能读取，所以只带主题的插件可以省略 `entry` 与 `moduleFederation`（两者必须同时写或同时省略）。`@vetta-org/plugin-sdk/manifest` 同时导出 `parsePluginThemeFile`、`PluginThemeFileSchema` 与可用字段清单。类型上 `PluginManifest` 的 `entry`、`moduleFederation` 变为可选，直接读取它们的构建脚本需要先判断。
+- 清单新增 `backgrounds` 与 `ornaments`，同样需要 Plugin API `^2.20.0`：插件可以随包携带背景图、平铺纹理和新会话页的装饰件，用户在外观设置里为新会话页、对话页分别挑选。都是包内静态图片，可按明暗各给一张，不需要代码和权限；只带外观的插件同样可以省略 `entry`。
+- `PluginModelProviderConfig` 新增 `contextManagement: "external"`，需要 Plugin API `^2.19.0`：声明请求链路上的网关（例如本地压缩代理）自己把对话控制在上下文窗口内，宿主对这个 Provider 的模型不再自动压缩，也不再临时截短旧的工具结果。模型报告上下文溢出时仍会压缩，手动压缩不受影响。此前只能靠 `PreCompact` Hook 拦截，而那时宿主已经付出了一次摘要请求。缺省仍由宿主管理上下文。旧宿主会清除这个字段，依赖它的插件必须把 `pluginApiVersion` 写成 `^2.19.0`。
+- 新增 `ctx.models.listGatewayProviders()` 与 `ctx.models.setProviderGateway()`，需要 Plugin API `^2.19.0` 与新权限 `models.gateway`：插件可以把自己声明的本地服务（`providers.services`）挂到用户已在 Vetta 配好的服务商前面，例如本地压缩代理。此前插件只能另建自己名下的服务商，用户得换模型才能用上，而且拿不到原服务商的密钥。密钥仍由宿主注入请求，插件读不到；首次开启时宿主弹窗请用户确认。只有服务就绪时请求才经过网关，服务没起来就直连，`contextManagement` 也只在经过网关时生效。只支持用 API Key 的服务商，OAuth 与登录 Vetta 账号得到的模型不在其列。
+
+- `registerHook` 新增 `required`（仅 `PreToolUse`），需要 Plugin API `^2.18.0`：设为 true 后，检查抛错、超时、返回非法结果或联系不上时，宿主阻止这次工具调用，并在工具结果里写明是哪个检查、为什么没完成。此前 Hook 一律 fail-open，拿它做合规或安全检查的插件一旦自己出故障，工具反而照常执行。缺省仍是 fail-open。旧宿主会忽略这个字段、照常放行，依赖它的插件必须把 `pluginApiVersion` 写成 `^2.18.0`。
+- `registerSystemPromptProvider` 新增 `refresh: "user-input"`，需要 Plugin API `^2.18.0`：用户在任务运行中追加的要求被处理后，宿主重新求值并用新结果替换旧的。此前 Provider 每个 Turn 只求值一次，提示词跟着用户要求走的插件会让模型同时看到新要求和过期的提示。缺省仍是每个 Turn 一次，因为提示词一变，整段对话的提示缓存就要重建一次；没有变化时请返回完全相同的文本。
+
+## [0.3.23] — 2026-12-10
+
+- 离屏截图新增 `exactPixelRatio`：为 true 时按 `pixelRatio` 原样出图，低于显示器缩放也照办。此前 `pixelRatio` 只升不降，只要缩略图的画布也得拿到显示器分辨率的整张位图，宿主在浏览器 UI 线程上同步编码它（2880×1800 的 JPEG 约 27ms），截图一多就拖慢所有窗口的输入。页面缩放最低 0.25（Chromium 的下限），实际倍率看结果的 `scaleFactor`。旧宿主忽略这个字段、照常按显示器缩放出图，不需要为它提高 `pluginApiVersion` 下限。
+- 0.3.22 的类型声明构建不完整：manifest 结构里的 `defaultVisibility` 与 `surfaces` 退化成了 `any`，插件清单这两项失去类型检查；运行时代码不受影响。0.3.22 已标记为废弃，请直接升级到 0.3.23。
+
+## [0.3.22] — 2026-12-09 [DEPRECATED]
+
+- `command.run` 的选项新增 `stdoutEncoding: "base64"`，需要 Plugin API `^2.17.0`：`stdout` 按原始字节的 base64 返回。此前输出一律按 UTF-8 解码，`git cat-file blob` 取出的 docx、图片这类二进制内容会被损坏，插件拿不到文件某个版本的原样字节。缺省仍是 UTF-8，旧宿主忽略这个选项。
+- `tailwind-theme.css` 登记 `--color-panel`，插件可用 `bg-panel` 取活动面板的底色。
+
+## [0.3.21] — 2026-12-07
+
+- 依赖改为 `@vetta-org/capability-sdk` `^0.2.0`，与宿主同一份能力目录。插件 SDK 用到的类型没有变化。
+
+- 官方插件新增 `ctx.official.plugins.hostApiVersion()`：返回正在运行的 Vetta 支持的 Plugin API 版本，`vetta-plugin-cli docs` 借此告诉 Agent 哪些手册里标了 `Plugin API ^x.y.z` 的接口在用户这台机器上还不能用。此前手册总是随 npm 最新版，而用户的 Vetta 可能更旧，Agent 无从知道。仅官方插件可用，不涉及清单字段，`pluginApiVersion` 不变。
+
+- 输入框按钮提示卡里不带 `icon` 的 `tooltipLinks` 入口改为文字链接，接在说明末尾（没有说明时在标题下一行），不再挤在标题右边当文字按钮。带图标的入口不变。
+
+- 输入框按钮的声明新增 `tooltipDescription`，需要 Plugin API `^2.16.0`：提示卡里标题下面的一句说明（最长 80 字）。只有图标的按钮光看标题往往猜不出点了会怎样，此前提示卡只能放一行标题。旧宿主忽略这个字段，不需要为它提高 `pluginApiVersion` 下限。
+
+- 新增输入框按钮 `ctx.ui.registerComposerAction()`，需要 Plugin API `^2.15.0` 与新权限 `ui.slot.composer-action`：在输入框模型选择器左侧放图标按钮，声明方式与顶栏动作相同（`useAction` hook，`onClick` / `menuItems` / `popover` 三选一），另有 `busy` 让宿主显示转圈并拦下点击。此前插件只能在输入框下方放开关型的 input action，做不了「对正在写的这段话做点什么」这种一次性动作。按钮放不下时宿主会从右往左收进这一行最右边的收纳，插件不要假定自己一定露在输入框上。
+- 输入框按钮的声明新增 `tooltipLinks`：鼠标停在按钮上时宿主弹出写着 `title` 的提示卡，这些入口（最多 3 个，`{ id, label, icon?, onSelect }`）和标题排在同一行、在它右边，有图标时只显示图标，用来放「设置」这类与按钮相关、又不值得单占一格的去处。按钮收进收纳时不显示。
+- 新增 `ctx.conversation.getMessages({ limit })`，需要 Plugin API `^2.16.0` 与 `agent.session.read`：一次性读出当前活动会话最近的消息，与 `useConversationMessages()` 同源。此前在点击回调这类拿不到 hook 的地方，只能从订阅之后的 `message-added` 事件自己攒，订阅之前的历史拿不到；为此在常驻组件里挂 hook 又会让它随流式输出不停重渲。旧宿主上方法不存在，用前判断。
+- 新权限 `conversation.draft.write`：输入框按钮通过 `context.draft.replace(text)` 整体替换草稿，用户按撤销能回到替换前。读草稿沿用 `conversation.draft.read`（`context.draft.read()`），未授予时读到空串、写入被忽略。上下文只给 `hasDraft` 而不推送逐键变化，要全文时在点击回调里读。
 
 ## [0.3.20] — 2026-12-03
 

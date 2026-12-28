@@ -1,13 +1,18 @@
 import { ActivityPanel } from "@domains/activity-panel/components/ActivityPanel";
-import { ProjectDetailPageView } from "@vetta-org/theme-ui/project";
+import { ProjectDetailHeaderActions, ProjectDetailPageView } from "@vetta-org/theme-ui/project";
+import { useSetAtom } from "jotai";
 import { motion } from "motion/react";
+import { useEffect } from "react";
+import { pageHeaderImmersiveAtom, pageHeaderRightSlotAtom } from "@shared/store/atoms";
 import { BatchQueueStatus } from "./BatchQueueStatus";
 import { useProjectDetailPageModel } from "../hooks/useProjectDetailPageModel";
 import { useActiveSessionRuntimeIds } from "@shared/workspace/active-session-runtime";
 import { createActivityWorkspace } from "@shared/workspace/activity-workspace";
 import { useParams } from "@tanstack/react-router";
 import { useOpenProjectSession } from "@shared/app-shell/session-open-context";
+import { isSshProjectUri } from "@vetta/ssh-transport/project-uri";
 import { OrphanRemoteProjectGuard } from "./orphan-remote/OrphanRemoteProjectGuard";
+import { ProjectWorktreesSection } from "./ProjectWorktreesSection";
 
 const easeOut = [0.22, 1, 0.36, 1] as const;
 
@@ -24,6 +29,21 @@ function ProjectDetailPageContent(): JSX.Element {
 	const onOpenSession = useOpenProjectSession();
 	const model = useProjectDetailPageModel(onOpenSession);
 	const activeRuntimeIds = useActiveSessionRuntimeIds();
+	const setHeaderRightSlot = useSetAtom(pageHeaderRightSlotAtom);
+	const setHeaderImmersive = useSetAtom(pageHeaderImmersiveAtom);
+	const { headerActions } = model;
+
+	// 按钮组放进全局页头而不是主栏：活动面板打开时它留在面板上方，不会被挤走。
+	useEffect(() => {
+		setHeaderRightSlot(<ProjectDetailHeaderActions {...headerActions} />);
+		return () => setHeaderRightSlot(null);
+	}, [headerActions, setHeaderRightSlot]);
+
+	// 沉浸式顶栏：内容滚到顶栏下面渐隐，活动面板从顶栏下方开始，与会话页一致。
+	useEffect(() => {
+		setHeaderImmersive(true);
+		return () => setHeaderImmersive(false);
+	}, [setHeaderImmersive]);
 
 	const batchSection =
 		model.isBatch && model.batchProject ? (
@@ -39,7 +59,6 @@ function ProjectDetailPageContent(): JSX.Element {
 
 	return (
 		<ProjectDetailPageView
-			activityOpen={model.activityOpen}
 			activityPanel={
 				<ActivityPanel
 					pluginScenario={model.activityPanelScenario}
@@ -47,24 +66,25 @@ function ProjectDetailPageContent(): JSX.Element {
 				/>
 			}
 			batchSection={batchSection}
+			worktreeSection={
+				model.isBatch || isSshProjectUri(model.decodedCwd) ? null : (
+					<ProjectWorktreesSection key={model.decodedCwd} projectCwd={model.decodedCwd} />
+				)
+			}
 			content={model.content}
 			createdAtLabel={model.createdAtLabel}
 			cwd={model.cwd}
 			displayName={model.displayName}
 			editorFocused={model.editorFocused}
-			exportable={model.exportable}
 			isDirty={model.isDirty}
 			labels={model.labels}
 			loading={model.loading}
 			onContentChange={model.onContentChange}
 			onEditorBlur={model.onEditorBlur}
 			onEditorFocus={model.onEditorFocus}
-			onExport={model.onExport}
-			onNewSession={model.onNewSession}
 			onSave={model.onSave}
 			onShowInFolder={model.onShowInFolder}
 			onOpenMemory={model.onOpenMemory}
-			onToggleActivity={model.onToggleActivity}
 			projectTypeLabel={model.projectTypeLabel}
 			saveStatus={model.saveStatus}
 			sessionCountLabel={model.sessionCountLabel}

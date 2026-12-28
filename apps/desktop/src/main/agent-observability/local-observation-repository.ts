@@ -1,6 +1,6 @@
 import { readFile, stat } from "node:fs/promises";
 import { parseRuntimeTraceRecord, type RuntimeTraceRecord, traceObject } from "@vetta/runtime-telemetry";
-import { atomicWriteJSONAsync } from "@vetta/toolkit/atomic-write";
+import { atomicWriteFileAsync } from "@vetta/toolkit/atomic-write";
 import type { AgentObservationHealth, AgentObservationPage } from "./contracts.js";
 import { parseAgentObservationQuery } from "./observation-query.js";
 import { correlateAgentTraces } from "./trace-correlation.js";
@@ -14,6 +14,8 @@ export interface LocalAgentObservationRepositoryOptions {
 	readonly write?: (path: string, value: unknown) => Promise<void>;
 	readonly onIssue?: (code: NonNullable<AgentObservationHealth["issue"]>) => void;
 }
+
+const DEFAULT_CHECKPOINT_DEBOUNCE_MS = 3_000;
 
 /** Single owner of a bounded, atomically checkpointed diagnostic file. No execution awaits disk writes. */
 export class LocalAgentObservationRepository {
@@ -30,9 +32,9 @@ export class LocalAgentObservationRepository {
 	private tail: Promise<void> = Promise.resolve();
 	constructor(private readonly options: LocalAgentObservationRepositoryOptions) {
 		this.now = options.now ?? Date.now;
-		this.maxRecords = options.maxRecords ?? 5000;
+		this.maxRecords = options.maxRecords ?? 1000;
 		this.retentionMs = options.retentionMs ?? 7 * 24 * 60 * 60 * 1000;
-		this.maxBytes = options.maxBytes ?? 16 * 1024 * 1024;
+		this.maxBytes = options.maxBytes ?? 4 * 1024 * 1024;
 	}
 	append(record: RuntimeTraceRecord): void {
 		const safe = parseRuntimeTraceRecord(record);
@@ -47,7 +49,7 @@ export class LocalAgentObservationRepository {
 			this.timer = setTimeout(() => {
 				this.timer = undefined;
 				void this.flush();
-			}, 500);
+			}, DEFAULT_CHECKPOINT_DEBOUNCE_MS);
 			this.timer.unref();
 		}
 	}
@@ -98,7 +100,8 @@ export class LocalAgentObservationRepository {
 		this.prune();
 		if (!this.dirty) return;
 		let document = this.document();
-		while (Buffer.byteLength(JSON.stringify(document, null, 2), "utf8") > this.maxBytes && this.records.size > 0) {
+		let serialized = JSON.stringify(document);
+		while (Buffer.byteLength(serialized, "utf8") > this.maxBytes && this.records.size > 0) {
 			const oldest = [...this.records.values()]
 				.sort(newestFirst)
 				.slice(Math.max(0, Math.floor(this.records.size * 0.8)));
@@ -107,10 +110,15 @@ export class LocalAgentObservationRepository {
 				this.dropped++;
 			}
 			document = this.document();
+			serialized = JSON.stringify(document);
 		}
 		this.dirty = false;
 		try {
-			await (this.options.write ?? atomicWriteJSONAsync)(this.options.path, document);
+			if (this.options.write) {
+				await this.options.write(this.options.path, document);
+			} else {
+				await atomicWriteFileAsync(this.options.path, serialized);
+			}
 			if (this.issue === "TRACE_STORAGE_FAILED") this.issue = null;
 		} catch {
 			this.dirty = true;

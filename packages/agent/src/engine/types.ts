@@ -88,6 +88,8 @@ export interface RuntimeToolExecutionContext<TDetails = unknown> {
 	readonly signal: AbortSignal;
 	readonly onUpdate: (update: RuntimeToolResult<TDetails>) => void;
 	readonly reportPhase: (label: string) => void;
+	/** 工具在异步检查或审批之后、产生副作用之前调用；用户已插话时抛出 `ToolCallSupersededError`。 */
+	readonly throwIfSuperseded: () => void;
 }
 
 export interface RuntimeToolResult<TDetails = unknown> {
@@ -114,7 +116,7 @@ export interface AgentToolPhase {
 	readonly atMs: number;
 }
 
-export type AgentPendingInputKind = "steering" | "continuation";
+export type AgentPendingInputKind = "steering" | "continuation" | "context";
 
 export interface AgentInputCollectionContext {
 	readonly modelCallIndex: number;
@@ -167,7 +169,14 @@ export interface AgentTurnRequest {
 	readonly toolPolicy: AgentToolPolicy;
 	readonly checkpoint?: AgentCheckpointHandler;
 	readonly takeSteeringMessages?: AgentInputCollector;
+	/** 只探测不消费：是否已有等待并入的 steering。缺省时只在工具之间检查插话。 */
+	readonly hasPendingSteering?: () => boolean;
 	readonly takeContinuationMessages?: AgentInputCollector;
+	/**
+	 * 工具批次全部完成、下一次模型调用之前收集的补充上下文（如后台任务通知）。
+	 * 与 steering 不同，它不会让同批剩余工具被跳过；回合末尾不再收集，留给宿主自行续跑。
+	 */
+	readonly takeContextMessages?: AgentInputCollector;
 	readonly limits: AgentRunLimits;
 	readonly signal: AbortSignal;
 	readonly observer?: (event: AgentExecutionEvent) => void;

@@ -41,6 +41,12 @@ const PACKAGE_CONFIG_PATTERN =
 const RUNTIME_CONTRACT_PATTERN = /(?:^|\/)plugin\.json$/i;
 const QUALITY_GATES_TEST = "scripts/quality/quality-gates.test.mjs";
 const PLUGIN_MANIFESTS_TEST = "scripts/quality/plugin-manifests.test.mjs";
+/**
+ * 会在构建产物就绪前加载工作区源码的质量测试，需要先构建它们按包导出解析到的依赖包。
+ * `plugin-manifests.test.mjs` 导入 plugin-sdk 源码，再解析 `@vetta-org/capability-sdk` 的 dist 入口，
+ * 与 `test:quality` 开头构建 capability-sdk 是同一个原因。
+ */
+const QUALITY_TEST_BUILD_DEPENDENCIES = new Map([[PLUGIN_MANIFESTS_TEST, ["@vetta-org/capability-sdk"]]]);
 const WORKFLOW_CONTRACT_TESTS = new Map([
 	[".github/workflows/desktop-packaged.yml", "scripts/quality/desktop-packaging-scope.test.mjs"],
 	[".github/workflows/desktop-release.yml", "scripts/quality/desktop-release-workflow.test.mjs"],
@@ -53,7 +59,6 @@ const WORKFLOW_CONTRACT_TESTS = new Map([
  * host path. Unmapped sources and public exports retain dependency-based selection.
  */
 const MODEL_SELECTOR_VIEW_TEST = "src/renderer/domains/conversation/components/ModelSelectorView.test.tsx";
-const TEAM_MODEL_SELECTOR_TEST = "src/renderer/domains/conversation/connectors/team/TeamModelSelector.test.tsx";
 const desktopTests = (...tests) => ({ workspaceKey: "desktop", tests });
 const goalTests = {
 	workspaceKey: "coding-agent",
@@ -99,6 +104,8 @@ const EXPLICIT_SOURCE_TESTS = new Map([
 		"apps/desktop/src/main/plugins/plugin-protocol.ts",
 		desktopTests("src/main/plugins/plugin-protocol-contract.test.ts"),
 	],
+	// official.ts 只导出官方插件 API 的类型，Vitest 依赖图看不到类型断言；由公共 API 测试覆盖。
+	["packages/plugins/plugin-sdk/src/official.ts", { workspaceKey: "plugin-sdk", tests: ["test/public-api.test.ts"] }],
 	// `edit` 的锚点模式由内容定位取代（ADR-0157）：这两个源文件与其测试已删除，行为由新测试覆盖。
 	...[
 		"packages/runtime-node/src/coding/shared/anchors.ts",
@@ -124,20 +131,15 @@ const EXPLICIT_SOURCE_TESTS = new Map([
 	["packages/coding-agent/src/features/goal/goal-feature.ts", goalTests],
 	["packages/coding-agent/src/features/goal/goal-runtime.ts", goalTests],
 	["packages/coding-agent/src/features/goal/goal-session-extension.ts", goalTests],
-	[
-		"apps/desktop/src/renderer/domains/conversation/connectors/team/TeamModelSelector.tsx",
-		desktopTests(TEAM_MODEL_SELECTOR_TEST),
-	],
-	[
-		"packages/theme-ui/src/chat/ModelSelectorTrigger.tsx",
-		desktopTests(MODEL_SELECTOR_VIEW_TEST, TEAM_MODEL_SELECTOR_TEST),
-	],
+	["packages/theme-ui/src/chat/ModelSelectorTrigger.tsx", desktopTests(MODEL_SELECTOR_VIEW_TEST)],
 	["packages/ui/src/dropdown-menu.tsx", desktopTests(MODEL_SELECTOR_VIEW_TEST)],
 	["packages/theme-ui/src/chat/ModelSelectorView.tsx", desktopTests(MODEL_SELECTOR_VIEW_TEST)],
 	["packages/theme-ui/src/chat/index.ts", desktopTests(MODEL_SELECTOR_VIEW_TEST)],
-	["packages/theme-ui/src/chat/ModelConfiguration.tsx", desktopTests(TEAM_MODEL_SELECTOR_TEST)],
-	["packages/theme-ui/src/chat/InlineModelPicker.tsx", desktopTests(TEAM_MODEL_SELECTOR_TEST)],
-	["packages/theme-ui/src/chat/ReasoningStepSlider.tsx", desktopTests(TEAM_MODEL_SELECTOR_TEST)],
+	// 相对时间标签由桌面包装层传入界面语言；测试既断言 theme-ui 的公共函数，也渲染包装组件。
+	[
+		"packages/theme-ui/src/chat/MessageActions.tsx",
+		desktopTests("src/renderer/domains/conversation/components/message-list/RelativeTimeLabel.i18n.test.tsx"),
+	],
 	[
 		"packages/theme-ui/src/overlays/UpdateCheckerView.tsx",
 		desktopTests("src/renderer/shared/components/UpdateChecker.test.tsx"),
@@ -146,11 +148,23 @@ const EXPLICIT_SOURCE_TESTS = new Map([
 		"packages/theme-ui/src/settings/ModelsFetchedModelsDrawerView.tsx",
 		desktopTests("src/renderer/domains/settings/components/ModelsFetchedModelsDrawer.test.tsx"),
 	],
+	// 设置侧栏分组/图标由桌面测试以真实组件渲染与交互。
+	[
+		"packages/theme-ui/src/settings/SettingsSidebarView.tsx",
+		desktopTests("src/renderer/domains/settings/components/SettingsSidebar.test.tsx"),
+	],
+	// 页头模型字段是类型合同，行为落在设置子页写页头的测试里。
+	[
+		"packages/theme-sdk/src/app-shell/types.ts",
+		desktopTests("src/renderer/domains/settings/components/useSettingsPageHeader.test.tsx"),
+	],
 	// 设置包 barrel 新增的导出由这个桌面测试从 `@vetta-org/theme-ui/settings` 消费。
 	[
 		"packages/theme-ui/src/settings/index.ts",
 		desktopTests("src/renderer/domains/settings/components/ModelsFetchedModelsDrawer.test.tsx"),
 	],
+	// 技能导入处理器此前没有任何测试；该测试用真实压缩包走完整的导入处理器，由它兜底。
+	["apps/desktop/src/main/ipc/skills.ts", desktopTests("src/main/ipc/skills-import-i18n.test.ts")],
 ]);
 
 function workspaceForFile(file) {
@@ -459,18 +473,18 @@ function printPlan(plan, selection) {
 	}
 }
 
+/** 计划中需要先构建的工作区依赖：包测试依赖 + 质量测试显式要求的包。 */
+export function impactBuildDependencies(plan) {
+	const dependencies = new Set(buildableTestDependencies(plan.targets.map((target) => target.key)));
+	for (const test of plan.qualityTests) {
+		for (const packageName of QUALITY_TEST_BUILD_DEPENDENCIES.get(test) ?? []) dependencies.add(packageName);
+	}
+	return [...dependencies];
+}
+
 export function runImpactTestPlan(plan) {
 	if (plan.selectionErrors.length > 0) return 1;
-	if (plan.runQuality) {
-		const qualityCode = runBun([join(repoRoot, "scripts/quality/run-vitest.mjs"), "--run", ...plan.qualityTests]);
-		if (qualityCode !== 0) return qualityCode;
-	}
-	if (plan.targets.length === 0) {
-		ok("[test:impact] no affected testable code; skip");
-		return 0;
-	}
-
-	const buildDependencies = buildableTestDependencies(plan.targets.map((target) => target.key));
+	const buildDependencies = impactBuildDependencies(plan);
 	if (buildDependencies.length > 0) {
 		ok(`[test:impact] building workspace dependencies: ${buildDependencies.join(", ")}`);
 		const buildCode = runBun([
@@ -482,6 +496,14 @@ export function runImpactTestPlan(plan) {
 			...buildDependencies.map((packageName) => `--filter=${packageName}`),
 		]);
 		if (buildCode !== 0) return buildCode;
+	}
+	if (plan.runQuality) {
+		const qualityCode = runBun([join(repoRoot, "scripts/quality/run-vitest.mjs"), "--run", ...plan.qualityTests]);
+		if (qualityCode !== 0) return qualityCode;
+	}
+	if (plan.targets.length === 0) {
+		ok("[test:impact] no affected testable code; skip");
+		return 0;
 	}
 
 	for (const target of plan.targets) {

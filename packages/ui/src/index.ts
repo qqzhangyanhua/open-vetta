@@ -1,3 +1,4 @@
+export type { BubbleLookProps, BubbleShape, BubbleVariant } from "./bubble";
 export { Button, buttonVariants } from "./button";
 export type { ButtonGroupItemProps, ButtonGroupProps, ButtonGroupShape, ButtonGroupVariant } from "./button-group";
 export { ButtonGroup, ButtonGroupItem, useInButtonGroup } from "./button-group";
@@ -41,6 +42,7 @@ export {
 } from "./drawer";
 export {
 	DropdownMenu,
+	DropdownMenuCheckboxItem,
 	DropdownMenuContent,
 	DropdownMenuItem,
 	DropdownMenuLabel,
@@ -51,12 +53,15 @@ export {
 	DropdownMenuSubContent,
 	DropdownMenuSubTrigger,
 	DropdownMenuTrigger,
+	type DropdownMenuVariant,
 } from "./dropdown-menu";
 export { INPUT_FILL_CLASS, Input, TEXTAREA_FILL_CLASS } from "./input";
 export {
 	Popover,
 	PopoverAnchor,
 	PopoverArrow,
+	PopoverBubbleContent,
+	type PopoverBubbleContentProps,
 	PopoverContent,
 	PopoverDescription,
 	PopoverHeader,
@@ -89,4 +94,6 @@ export { StepSlider, type StepSliderProps } from "./step-slider";
 export type { StepperLabels, StepperProps, StepperSize } from "./stepper";
 export { Stepper } from "./stepper";
 export { Switch } from "./switch";
+export type { TooltipApi, TooltipProps, TooltipShape, TooltipVariant } from "./tooltip";
+export { Tooltip } from "./tooltip";
 export { type ClassValue, cn } from "./utils";

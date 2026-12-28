@@ -1,10 +1,10 @@
-import { readFile } from "node:fs/promises";
+import { open } from "node:fs/promises";
 import { Notification, shell, type WebContents } from "electron";
 import type { NotificationEventType } from "../../shared/notification-preferences.js";
 import { mainT } from "../i18n/index.js";
 import { readConfigSync } from "../ipc/fs.js";
 import { PANE_URLS } from "../ipc/permission-panes.js";
-import { getMainWindow, iconPath, showMainWindow } from "../window-manager.js";
+import { getMainWindow, iconPath, showMainWindow, waitForMainWindowRendererReady } from "../window-manager.js";
 import { createElectronDockBadgeHost, type DockAttentionKind, DockAttentionTracker } from "./dock-attention-badge.js";
 import { decideNotificationDelivery } from "./notification-policy.js";
 
@@ -39,11 +39,6 @@ export type AppNotification =
 			type: "agent-question-pending";
 			sessionPath: string;
 			cwd: string;
-	  }
-	| {
-			/** 一部已配对手机刚连上本机；即使二维码被偷拍，用户也能立刻察觉。 */
-			type: "remote-device-connected";
-			deviceName: string;
 	  }
 	| {
 			/** 手机手动输入 IP 发起配对，等用户在设置里比对验证码后放行。 */
@@ -148,9 +143,8 @@ function shouldSuppress(n: AppNotification): boolean {
 			const focused = win?.isFocused() ?? false;
 			return focused && foregroundSessionPath === n.sessionPath;
 		}
-		case "remote-device-connected":
 		case "remote-pairing-request":
-			// 安全提示永远弹：它的意义就是让用户知道有设备接入。
+			// 安全提示永远弹：它的意义就是让用户知道有设备请求配对。
 			return false;
 		case "remote-screen-permission":
 			// 手机那头正等着画面，不弹就没人知道该去授权。
@@ -183,13 +177,6 @@ async function buildDescriptor(n: AppNotification): Promise<NotificationDescript
 				navigate: { type: "agent-question-pending", sessionPath: n.sessionPath, cwd: n.cwd },
 			};
 		}
-		case "remote-device-connected":
-			return {
-				title: mainT("notification.remoteDeviceConnectedTitle"),
-				body: mainT("notification.remoteDeviceConnected", { device: n.deviceName }),
-				coalesceKey: `remote-device:${n.deviceName}`,
-				navigate: { type: "remote-settings" },
-			};
 		case "remote-pairing-request":
 			return {
 				title: mainT("notification.remotePairingRequestTitle"),
@@ -260,9 +247,11 @@ export async function notify(n: AppNotification): Promise<void> {
 			return;
 		}
 		showMainWindow();
-		if (webContents && !webContents.isDestroyed()) {
-			webContents.send(NOTIFICATION_NAVIGATE_CHANNEL, desc.navigate);
-		}
+		void waitForMainWindowRendererReady().then(() => {
+			if (webContents && !webContents.isDestroyed()) {
+				webContents.send(NOTIFICATION_NAVIGATE_CHANNEL, desc.navigate);
+			}
+		});
 	});
 	notification.on("close", () => {
 		if (activeNotifications.get(desc.coalesceKey) === notification) {
@@ -297,15 +286,33 @@ function stripPrefixLines(text: string): string {
 		.trim();
 }
 
+/** 通知标题只读会话文件头部的上限字节数，避免为解析标题把几十 MB 的历史全量读进主进程。 */
+const SESSION_TITLE_HEAD_BYTES = 64 * 1024;
+
+async function readSessionHead(sessionPath: string): Promise<string> {
+	const handle = await open(sessionPath, "r");
+	try {
+		const buffer = Buffer.allocUnsafe(SESSION_TITLE_HEAD_BYTES);
+		const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+		if (bytesRead === 0) return "";
+		const chunk = buffer.subarray(0, bytesRead).toString("utf8");
+		if (bytesRead < buffer.length) return chunk;
+		const lastNewline = chunk.lastIndexOf("\n");
+		return lastNewline >= 0 ? chunk.slice(0, lastNewline) : "";
+	} finally {
+		await handle.close();
+	}
+}
+
 /**
- * 解析通知标题=session 名：优先 jsonl header 的 name（重命名/auto-title 后写入），
- * 否则回退首条用户消息截断；都没有则「新会话」。
+ * 解析通知标题=session 名：优先 v2 `session.name.set` 或旧版 jsonl header 的 name，
+ * 否则回退首条用户消息截断；都没有则「新会话」。只读取文件头部，避免大文件阻塞主进程。
  */
 async function resolveSessionTitle(sessionPath: string): Promise<string> {
 	const fallback = mainT("notification.sessionFallback");
 	if (!sessionPath) return fallback;
 	try {
-		const text = await readFile(sessionPath, "utf8");
+		const text = await readSessionHead(sessionPath);
 		let firstUser: string | undefined;
 		for (const line of text.split("\n")) {
 			if (!line.trim()) continue;
@@ -315,6 +322,26 @@ async function resolveSessionTitle(sessionPath: string): Promise<string> {
 			} catch {
 				continue;
 			}
+			// v2 session.name.set
+			if (entry.recordType === "conversation.document.operation") {
+				const command = entry.command as { type?: unknown; name?: unknown } | undefined;
+				if (command?.type === "session.name.set" && typeof command.name === "string" && command.name.trim()) {
+					return command.name.trim();
+				}
+				continue;
+			}
+			// v2 message.appended
+			if (entry.recordType === "conversation.event") {
+				if (firstUser !== undefined) continue;
+				const event = entry.event as
+					| { type?: unknown; message?: { role?: unknown; content?: unknown } }
+					| undefined;
+				if (event?.type === "message.appended" && event.message?.role === "user") {
+					firstUser = stripPrefixLines(extractUserText(event.message.content));
+				}
+				continue;
+			}
+			// v1 legacy
 			if (entry.type === "session" && typeof entry.name === "string" && entry.name.trim()) {
 				return entry.name.trim();
 			}

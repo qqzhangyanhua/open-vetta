@@ -10,6 +10,7 @@ const FULL_STEPS = Object.freeze([
 	["themes", "packages/coding-agent/scripts/generate-themes.mjs", "--check"],
 	["agent-modes", "apps/desktop/scripts/build-agent-modes.mjs", "--check"],
 	["private-keys", "scripts/quality/check-private-keys.mjs"],
+	["vendor-identity", "scripts/quality/check-vendor-identity.mjs"],
 	["conflict-markers", "scripts/quality/check-conflict-markers.mjs"],
 	["package-boundaries", "scripts/quality/check-package-boundaries.mjs"],
 	["coding-agent-architecture", "scripts/quality/check-coding-agent-architecture.mjs"],
@@ -79,6 +80,7 @@ export function createQuickGuardPlan(inputFiles) {
 	const sourceFiles = files.filter((file) => /^(?:apps|packages)\/.+\.(?:[cm]?[jt]sx?|swift|kt)$/u.test(file));
 	if (sourceFiles.length > 0) {
 		steps.push(
+			...selectedSteps("vendor-identity", "scripts/quality/check-vendor-identity.mjs", sourceFiles),
 			...selectedSteps(
 				"session-event-tombstones",
 				"scripts/quality/check-session-event-tombstones.mjs",
@@ -114,13 +116,7 @@ export function createQuickGuardPlan(inputFiles) {
 	) {
 		add("runtime-boundaries");
 	}
-	if (
-		matchesAny(files, [
-			/^apps\/desktop\/src\/main\/agent-teams\//u,
-			/^apps\/desktop\/src\/renderer\//u,
-			/^packages\/agent-team\//u,
-		])
-	) {
+	if (matchesAny(files, [/^apps\/desktop\/src\/renderer\//u])) {
 		add("conversation-architecture");
 	}
 	if (matchesAny(files, [/^packages\/(?:agent|ai)\//u])) add("agent-ai-maintainability");
@@ -147,7 +143,6 @@ export function createQuickGuardPlan(inputFiles) {
 		matchesAny(files, [
 			/^(?:package\.json|turbo\.json|vercel\.json)$/u,
 			/^apps\/docs-site\/(?:package\.json|vercel\.json)$/u,
-			/^packages\/plugins\/presets\/plugin-workbench\/package\.json$/u,
 		])
 	) {
 		add("turbo-config");

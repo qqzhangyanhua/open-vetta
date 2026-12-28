@@ -1,4 +1,4 @@
-import { Popover, PopoverContent, PopoverTrigger } from "@shared/components/ui/popover";
+import { Popover, PopoverBubbleContent, PopoverTrigger } from "@shared/components/ui/popover";
 import { useShortcutBindings } from "@shared/hooks/useShortcutBinding";
 import { getEffectiveShortcut } from "@shared/lib/shortcuts";
 import { cn } from "@shared/lib/utils";
@@ -14,8 +14,9 @@ import type { SpaceIcon } from "@shared/store/spaces";
 import { Button } from "@vetta-org/ui/button";
 import { ButtonGroup, ButtonGroupItem } from "@vetta-org/ui/button-group";
 import { useNavigate } from "@tanstack/react-router";
-import { RunningPulseDot, WaitingPulseBadge } from "@vetta-org/theme-ui/sidebar";
-import { chromeButtonGroupVariant, VettaKbd } from "@vetta-org/theme-ui/shared";
+import { RunningPulseDot } from "@vetta-org/theme-ui/sidebar/RunningPulseDot";
+import { WaitingPulseBadge } from "@vetta-org/theme-ui/sidebar/WaitingPulseBadge";
+import { VettaKbd } from "@vetta-org/theme-ui/shared/VettaKbd";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -82,7 +83,7 @@ export function SpaceSwitcher(): JSX.Element {
 	}
 	return (
 		<div ref={row} className="flex min-w-0 flex-1 items-center">
-			<ButtonGroup blur={false} variant={chromeButtonGroupVariant} aria-label={t("spaces.settingsTitle")}>
+			<ButtonGroup blur={false} data-chrome-group aria-label={t("spaces.settingsTitle")}>
 				<ButtonGroupItem
 					active={state.selected === MAIN_SPACE}
 					aria-pressed={state.selected === MAIN_SPACE}
@@ -121,17 +122,26 @@ export function SpaceSwitcher(): JSX.Element {
 								icon={<MoreDots hiddenStatus={hiddenStatus} />}
 							/>
 						</PopoverTrigger>
-						<PopoverContent side="top" align="start" className="w-56 gap-1 p-1">
-							<div className="flex flex-col">
+							{/* 点击弹出的同款气泡：尖角指着「更多」，上方放不下时翻到下方。底色不透明，侧栏内容不透上来。 */}
+							<PopoverBubbleContent
+								side="top"
+								align="start"
+								sideOffset={8}
+								surfaceOpacity={1}
+								className="flex w-56 flex-col gap-2 p-1.5"
+							>
+							<div className="flex flex-col gap-0.5">
 								{items.map((space, index) => {
 									// Ctrl+1..9 对应完整顺序里的前 9 个工作空间，更多的没有快捷键可用。
 									const shortcut = index < 9 ? getEffectiveShortcut(`switch-space-${index + 1}`, bindings) : "";
 									return (
-										<Button
+										<button
 											key={space.id}
 											type="button"
-											variant={state.selected === space.id ? "secondary" : "ghost"}
-											className="w-full justify-start"
+											className={cn(
+												"flex h-8 w-full items-center gap-2 rounded-[10px] px-2 text-left text-[12.5px] text-foreground transition-colors",
+												state.selected === space.id ? "bg-foreground/[0.08] font-medium" : "hover:bg-foreground/[0.06]",
+											)}
 											aria-label={titledSpaceName(space.name, space.id)}
 											aria-keyshortcuts={shortcut || undefined}
 											onClick={() => {
@@ -142,7 +152,7 @@ export function SpaceSwitcher(): JSX.Element {
 											<SpaceGlyphWithStatus spaceId={space.id} icon={space.icon} />
 											<span className="truncate">{space.name}</span>
 											{shortcut && <VettaKbd keys={shortcut} size="xs" className="ml-auto" />}
-										</Button>
+										</button>
 									);
 								})}
 							</div>
@@ -162,7 +172,7 @@ export function SpaceSwitcher(): JSX.Element {
 									}}
 								/>
 							</div>
-						</PopoverContent>
+						</PopoverBubbleContent>
 					</Popover>
 				) : (
 					<ButtonGroupItem
@@ -228,11 +238,11 @@ function SpaceGlyphWithStatus({ spaceId, icon }: { spaceId: string; icon: SpaceI
 /** 「更多」按钮：被收纳的空间里有人在等 / 在跑时同样点灯。 */
 function MoreDots({ hiddenStatus }: { hiddenStatus: SpaceStatus }): JSX.Element {
 	if (hiddenStatus === "idle") {
-		return <span aria-hidden="true" className="icon-[solar--menu-dots-linear] size-4" />;
+		return <span aria-hidden="true" className="icon-[solar--menu-dots-bold] size-4" />;
 	}
 	return (
 		<span className="relative flex items-center justify-center">
-			<span aria-hidden="true" className="icon-[solar--menu-dots-linear] size-4" />
+			<span aria-hidden="true" className="icon-[solar--menu-dots-bold] size-4" />
 			{hiddenStatus === "waiting" ? <WaitingPulseBadge /> : <RunningPulseDot />}
 		</span>
 	);

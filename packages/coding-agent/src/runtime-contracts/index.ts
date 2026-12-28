@@ -13,6 +13,7 @@ export type {
 	CodingAgentModelCallFailureRecovery,
 	CodingAgentModelCallFailureRecoveryInput,
 	CodingAgentModelCallFailureRecoveryResult,
+	CodingAgentModelCallRecoveryNotice,
 	CodingAgentPinnedConversationProjection,
 	CodingAgentPinnedModelContext,
 	CodingAgentPinnedModelContextBinder,
@@ -44,9 +45,8 @@ export type {
 export type {
 	CodingAgentSubagentSnapshot,
 	CodingAgentSubagentTodoProgress,
-	CodingAgentWorkflowDispatcherPort,
-	CodingAgentWorkflowDispatchRequest,
 } from "./subagent-runtime.js";
+export type { CodingAgentToolDisclosurePort } from "./tool-disclosure.js";
 export {
 	type CodingAgentRuntimeToolRegistration,
 	type CodingAgentToolActivation,

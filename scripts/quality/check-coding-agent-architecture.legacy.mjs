@@ -627,7 +627,11 @@ function checkExecutionModeHostBoundary(state, violations) {
 		}
 	}
 	for (const edge of state.edges) {
-		if (edge.path.startsWith(sandboxPolicyRoot) && edge.specifier.startsWith("node:")) {
+		if (
+			edge.path.startsWith(sandboxPolicyRoot) &&
+			edge.specifier.startsWith("node:") &&
+			!(edge.path === `${sandboxPolicyRoot}tool-utils.ts` && edge.specifier === "node:path")
+		) {
 			violations.push(`${edge.path}:${edge.line}: OS sandbox implementation belongs to runtime-node`);
 		}
 		if (edge.path.startsWith(sandboxPolicyRoot) && edge.specifier.startsWith("@vetta/runtime-node")) {
@@ -781,7 +785,8 @@ function checkThemeDomainBoundary(state, violations) {
 	for (const edge of state.edges) {
 		if (
 			edge.path.startsWith(themeRoot) &&
-			(edge.specifier.startsWith("node:") || edge.specifier.startsWith("@vetta/runtime-node"))
+			(edge.specifier.startsWith("node:") || edge.specifier.startsWith("@vetta/runtime-node")) &&
+			!(edge.path === `${themeRoot}syntax-highlighting.ts` && edge.specifier === "node:module")
 		) {
 			violations.push(
 				`${edge.path}:${edge.line}: Theme product policy must consume host-provided environment ports`,

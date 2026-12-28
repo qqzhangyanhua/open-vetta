@@ -29,6 +29,7 @@ import {
 	type RuntimeHostSessionBackendRouteDecision,
 	RuntimeObservationHub,
 	type RuntimeObservationPublisher,
+	type SessionConfig,
 } from "@vetta/runtime-core";
 import {
 	createDesktopHistoricalSessionFormat,
@@ -45,22 +46,29 @@ import {
 	PathFilteredRuntimeSessionCatalog,
 	setDesktopSshConnectionResolver,
 } from "@vetta/runtime-desktop";
-import { FileConversationRuntimeSessionFileHistoryReader } from "@vetta/runtime-node/conversation";
+import {
+	FileConversationOwnershipManager,
+	FileConversationRuntimeSessionFileHistoryReader,
+} from "@vetta/runtime-node/conversation";
 import {
 	createLoopbackSessionAffinityStream,
 	createNodeKnowledgeRuntime,
 	NodeTextFileStorage,
 } from "@vetta/runtime-node/host";
 import { loadVettaCredentials } from "@vetta/runtime-node/mcp";
-import { setSandboxSessionReadRootResolver } from "@vetta/runtime-node/sandbox";
+import { setSandboxSessionReadRootResolver, setSandboxUserDirectoriesResolver } from "@vetta/runtime-node/sandbox";
+import { normalizeSandboxDirectories } from "../../shared/sandbox-directories.js";
 import { getModePrompt } from "../agent-modes/index.js";
 import { createDesktopAgentObservability } from "../agent-observability/composition.js";
+import { monitorSwarmWorkerSession } from "../app-monitor/app-monitor-service.js";
+import { getBrowserAutomationService } from "../browser-automation/index.js";
 import {
 	DEFAULT_CONVERSATION_CWD,
 	DEFAULT_IM_CONVERSATION_SESSION_DIR,
 	readDesktopConfig,
 } from "../config/desktop-config-store.js";
 import { resolveDesktopRuntimeSessionRoots } from "../conversations/session-catalog-roots.js";
+import { resolveSessionDefaultExecutionMode } from "../conversations/session-default-execution-mode.js";
 import { resolveSessionListCwd } from "../conversations/session-paths.js";
 import { getDesktopExternalSessionFormat } from "../external-sessions/desktop-external-session-format.js";
 import { mainT } from "../i18n/index.js";
@@ -69,12 +77,18 @@ import { getAppLogger } from "../logger.js";
 import { getDesktopMcpAppRegistry } from "../mcp/mcp-app-runtime.js";
 import { getDesktopMcpTaskCoordinator } from "../mcp/mcp-task-runtime.js";
 import { createCuratedRecallSessionExtensions } from "../memory/recall-tool.js";
+import { getProviderGatewayService } from "../models/provider-gateway-host.js";
 import { createDesktopPluginHookAdapterFactory } from "../plugins/coding-agent-hook-adapter.js";
 import { pluginAgentContributionService } from "../plugins/plugin-catalog.js";
 import { getDesktopCodingAgentPluginRuntimeSource } from "../plugins/plugin-runtime-service.js";
 import { getDesktopRuntimeConfigurationService } from "../runtime-configuration/runtime-configuration-composition.js";
 import { getSiblingProjectsService } from "../spaces/sibling-projects-instance.js";
 import { getSshConnection } from "../ssh/ssh-runtime.js";
+import { createDesktopSwarmHostPort } from "../swarm/desktop-swarm-host-port.js";
+import { getDesktopSwarmActivity } from "../swarm/swarm-activity.js";
+import { getDesktopWorkingCopies } from "../working-copies/desktop-working-copies.js";
+import { createSubagentWorkspacePort } from "../working-copies/subagent-workspace-port.js";
+import { resolveCodemodeSandboxAssets } from "./codemode-assets.js";
 import { createCodingAgentObservationLogPort } from "./coding-agent-observation-log-port.js";
 import { createDesktopRuntimeHost } from "./desktop-runtime-host.js";
 import { createDesktopCodingAgentFunctionSource } from "./function-extension-source.js";
@@ -89,6 +103,21 @@ import { createRuntimeRetryLogPort } from "./runtime-retry-log-port.js";
 import { createSessionInitializationLogPort } from "./session-initialization-log-port.js";
 
 const log = getAppLogger("runtime");
+
+let activeMcpResources: DesktopMcpResourceManager | undefined;
+let applicationMcpPrewarmRequested = false;
+
+/**
+ * 在首屏内容绘制完成后触发应用级 MCP 预热，避免在冷启动关键路径上同步执行 DPAPI 解密或拉起 MCP 进程。
+ * 若在调用前尚未创建共享 runtime，则仅登记意图，待 runtime 首次建立时再启动预热。
+ */
+export function prewarmDesktopApplicationMcp(): Promise<void> {
+	applicationMcpPrewarmRequested = true;
+	if (!activeMcpResources) return Promise.resolve();
+	return activeMcpResources.prewarmApplication(getAgentDir()).catch((error: unknown) => {
+		log.warn("[agent-runtime] application MCP prewarm failed", error);
+	});
+}
 
 export function createDesktopRuntimeComposition(): DesktopRuntimeComposition {
 	// 远程项目的工具环境要按 hostId 取 SSH 连接，而主机配置属于应用层，
@@ -132,14 +161,19 @@ export function createDesktopRuntimeComposition(): DesktopRuntimeComposition {
 	const providerObservationRuntime = getDesktopProviderObservationRuntime();
 	const runtimeConfiguration = getDesktopRuntimeConfigurationService();
 	const modelStream = createLoopbackSessionAffinityStream(providerObservationRuntime?.streamFn);
-	const getDefaultExecutionMode = async () => (await readDesktopConfig()).defaultExecutionMode;
+	const getDefaultExecutionMode = async (config: SessionConfig) =>
+		resolveSessionDefaultExecutionMode(await readDesktopConfig(), config.sessionPath);
 	const sessionExtensionFunctions = createDesktopCodingAgentFunctionSource();
 	const historicalFormat = createDesktopHistoricalSessionFormat();
 	const externalFormat = getDesktopExternalSessionFormat();
 	const defaultResultArtifacts = createDesktopResultArtifactRuntime(getAgentDir());
+	// 正式版与 dev:home 等多个实例可能共用 ~/.vetta：会话打开期间持有进程级所有权，
+	// 另一实例恢复同一会话会被拒绝，而不是把这边正在跑的回合判为中断。
+	const conversationOwnershipManager = new FileConversationOwnershipManager();
 	const conversationCatalog = new DesktopRuntimeSessionCatalog({
 		resolveRoots: resolveDesktopRuntimeSessionRoots,
 		artifactCleaner: defaultResultArtifacts.sessionArtifactCleaner,
+		ownershipManager: conversationOwnershipManager,
 	});
 	const imConversationCatalog = new PathFilteredRuntimeSessionCatalog(conversationCatalog, (sessionPath) =>
 		isSessionPathInDirectory(sessionPath, DEFAULT_IM_CONVERSATION_SESSION_DIR),
@@ -191,10 +225,29 @@ export function createDesktopRuntimeComposition(): DesktopRuntimeComposition {
 				tracer: observability.tracer,
 				tracing: { captureContent: false, detail: "standard" },
 				agentRuntime: { runtime: agentRuntime },
+				conversationOwnershipManager,
 				modelRegistry: modelRuntime,
 				resolveCompactionSettings: () => runtimeConfiguration.readCompactionSettings(),
+				resolveToolDisclosure: () => runtimeConfiguration.readToolDisclosureMode(),
+				resolveCodemodeLevel: () => runtimeConfiguration.readCodemodeLevel(),
+				codemodeSandboxAssets: resolveCodemodeSandboxAssets(),
+				readSessionAssistancePreference: async (operation) => {
+					const { sessionAssistance } = await readDesktopConfig();
+					// 分支命名和标题一样是一次性的短输出，跟随标题的模型设置。
+					return operation === "next-prompts.generate"
+						? sessionAssistance?.promptPrediction
+						: sessionAssistance?.title;
+				},
 				createPromptRuntimeSources: createDesktopPromptRuntimeSources,
 				createSessionExtensionDefinitions: (sessionOptions) => createCuratedRecallSessionExtensions(sessionOptions),
+				// Subagent types that declare isolation get a working copy (ADR-0181).
+				subagentWorkspacePort: createSubagentWorkspacePort(getDesktopWorkingCopies()),
+				swarmHost: createDesktopSwarmHostPort({
+					workingCopies: getDesktopWorkingCopies(),
+					reportWorkerSession: monitorSwarmWorkerSession,
+					reportActivity: (activity) => getDesktopSwarmActivity().report(activity),
+					browserProfileLeases: () => getBrowserAutomationService().profileLeases,
+				}),
 				createPluginRuntime: () => getDesktopCodingAgentPluginRuntimeSource(),
 				// 工作模式注册表归 desktop 所有（ADR-0071 修订）：coding-agent 只保留 core.mode
 				// 槽位，正文由这里按会话固化的 agentMode 解析注入。
@@ -218,6 +271,8 @@ export function createDesktopRuntimeComposition(): DesktopRuntimeComposition {
 					onIssue: (issue) => log.warn("[runtime-observation] coding agent hub issue", issue),
 				},
 				streamFn: modelStream,
+				// Read per call: a plugin's gateway service can stop while sessions stay open.
+				resolveModelForCall: (model) => getProviderGatewayService().resolveModelForCall(model),
 				createPluginMcpRuntime: ({ cwd, agentDir }) => {
 					const resolvedAgentDir = agentDir ?? getAgentDir();
 					const resultArtifacts = createDesktopResultArtifactRuntime(resolvedAgentDir);
@@ -269,9 +324,12 @@ export function createDesktopRuntimeComposition(): DesktopRuntimeComposition {
 		createSessionBackend: ({ agents, observationPublisher }) => {
 			publishCodingAgentExecutionRuntimeDefinition(agents);
 			const { mcpResources, runtimeBackendPool } = createRuntimeBackendPool(agents, observationPublisher);
-			void mcpResources.prewarmApplication(getAgentDir()).catch((error: unknown) => {
-				log.warn("[agent-runtime] application MCP prewarm failed", error);
-			});
+			activeMcpResources = mcpResources;
+			if (applicationMcpPrewarmRequested) {
+				void mcpResources.prewarmApplication(getAgentDir()).catch((error: unknown) => {
+					log.warn("[agent-runtime] application MCP prewarm failed", error);
+				});
+			}
 			const historicalSessionImportBackend = new DesktopHistoricalSessionImportBackend(runtimeBackendPool);
 			return new CatalogRoutedRuntimeHostSessionBackend({
 				defaultBackend: runtimeBackendPool,
@@ -286,6 +344,7 @@ export function createDesktopRuntimeComposition(): DesktopRuntimeComposition {
 				],
 				onRoute: logSessionRoute,
 				dispose: async () => {
+					if (activeMcpResources === mcpResources) activeMcpResources = undefined;
 					try {
 						await runtimeBackendPool.dispose();
 					} finally {
@@ -345,6 +404,10 @@ export function createDesktopRuntimeComposition(): DesktopRuntimeComposition {
 	// 同空间兄弟项目（ADR-0159）：prompt 前按变化告知，read 越界时实时放行。
 	siblingProjects.attachRuntime(runtime);
 	setSandboxSessionReadRootResolver((sessionId) => siblingProjects.readRoots(sessionId));
+	// 用户在设置里长期放行的目录（ADR-0190）：每次工具调用实时读取，改完对已打开的会话也生效。
+	setSandboxUserDirectoriesResolver(async () =>
+		normalizeSandboxDirectories((await readDesktopConfig()).sandboxDirectories),
+	);
 	return { runtime };
 }
 

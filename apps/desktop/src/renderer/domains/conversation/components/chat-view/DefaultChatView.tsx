@@ -1,15 +1,17 @@
 import { ActivityPanel, CurrentScenarioActivityPanel } from "@domains/activity-panel/components/ActivityPanel";
 import { BottomPanelHost } from "@domains/bottom-panel/components/BottomPanelHost";
+import { PluginBackgroundLayer } from "@shared/components/plugin-decor/PluginBackgroundLayer";
 import { useChatBackground } from "@shared/hooks/useChatBackground";
 import { cn } from "@shared/lib/utils";
 import { PerfSendProfiler } from "@shared/lib/perf-send";
-import type { ChatConversationItem } from "@shared/store/atoms";
+import { chatMessagesAtom, type ChatConversationItem } from "@shared/store/atoms";
 import { CHAT_BACKGROUND_COMPONENTS } from "@shared/theme/chat-background";
 import type { ActivityWorkspace } from "@shared/workspace/activity-workspace";
 import type { WorkSurfaceScope } from "@shared/workspace/work-surface";
 import type { ConversationParticipantViewModel } from "@shared/conversation";
 import type { ActivityTabId } from "@domains/activity-panel/registry/types";
 import type { ConversationScenario } from "@vetta-org/plugin-sdk";
+import { useAtomValue } from "jotai";
 import { memo, type ReactNode } from "react";
 import { ChatExportHost } from "../ChatExportHost";
 
@@ -22,7 +24,7 @@ export interface DefaultChatViewProps {
 	readonly surface?: "conversation" | "external-terminal";
 	/** 消息流上方的常驻条（Team 的成员胶囊条就住在这里）。 */
 	readonly subHeader?: ReactNode;
-	readonly messages: readonly ChatConversationItem[];
+	readonly messages?: readonly ChatConversationItem[];
 	readonly workspace: ActivityWorkspace;
 	readonly workSurface: WorkSurfaceScope | null;
 	readonly rootClassName?: string;
@@ -79,6 +81,19 @@ const ActivityColumn = memo(
 		sameActivity(previous.activity, next.activity),
 );
 
+function StoreChatExportHost({
+	title,
+	participants,
+	onFinished,
+}: {
+	readonly title: string;
+	readonly participants?: readonly ConversationParticipantViewModel[];
+	readonly onFinished: () => void;
+}) {
+	const messages = useAtomValue(chatMessagesAtom);
+	return <ChatExportHost messages={messages} title={title} participants={participants} onFinished={onFinished} />;
+}
+
 export function DefaultChatView({
 	children,
 	subHeader,
@@ -90,22 +105,31 @@ export function DefaultChatView({
 	activity,
 	surface = "conversation",
 }: DefaultChatViewProps): JSX.Element {
-	const { backgroundId } = useChatBackground();
-	const Backdrop = CHAT_BACKGROUND_COMPONENTS[backgroundId];
+	const { background } = useChatBackground();
+	const Backdrop = background.kind === "builtin" ? CHAT_BACKGROUND_COMPONENTS[background.id] : null;
 
 	return (
 		<PerfSendProfiler id="ChatView(total)">
 			<div className={cn("relative flex h-full min-w-0 flex-1 flex-col bg-background", rootClassName)}>
 				{exportState ? (
-					<ChatExportHost
-						messages={messages}
-						title={exportState.title}
-						participants={exportState.participants}
-						onFinished={exportState.onFinished}
-					/>
+					messages ? (
+						<ChatExportHost
+							messages={messages}
+							title={exportState.title}
+							participants={exportState.participants}
+							onFinished={exportState.onFinished}
+						/>
+					) : (
+						<StoreChatExportHost
+							title={exportState.title}
+							participants={exportState.participants}
+							onFinished={exportState.onFinished}
+						/>
+					)
 				) : null}
 				{/* 墙纸在最底层，内容整行 `relative` 盖在它上面——纹路只是背景，不参与命中与布局。 */}
 				{Backdrop ? <Backdrop /> : null}
+				{background.kind === "plugin" ? <PluginBackgroundLayer background={background.item} fade="chat" /> : null}
 				{/*
 				 * 沉浸式顶栏（main[data-header-overlay]）浮在整个内容区上：整行先让出顶栏高度，
 				 * 活动面板才不会被顶栏压住；消息列再用负 margin 抵回去，让消息流的渐隐能铺到顶栏下面。
@@ -125,6 +149,7 @@ export function DefaultChatView({
 						 */}
 						<div
 							aria-hidden
+							data-chat-column-scrim=""
 							className="pointer-events-none absolute inset-0 -z-10 bg-background/60"
 							style={{
 								maskImage:

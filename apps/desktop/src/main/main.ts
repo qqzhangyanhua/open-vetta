@@ -2,9 +2,12 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getVettaHomePath, VETTA_HOME_ENV } from "@vetta/action-rpc";
-import { app, type BrowserWindow, dialog, ipcMain, nativeTheme, protocol, session, shell } from "electron";
+import { setClientVersion } from "@vetta/ai";
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, powerMonitor, protocol, session, shell } from "electron";
 import { APP_RUNTIME_NAME } from "../shared/app-identity.js";
 import { stopAllOpenMarketplaceMcpRuntimes } from "./abilities/open-marketplace/open-marketplace-mcp-runtime-host.js";
+import { prewarmDesktopApplicationMcp } from "./agent-runtime/composition.js";
+import { whenLegacyAgentDataRetired } from "./agent-team-retirement/agent-team-retirement-startup.js";
 import { ActionApprovalBroker } from "./app-actions/approval-broker.js";
 import { createAppActionSystem } from "./app-actions/index.js";
 import { createActionRpcRuntime } from "./app-actions/rpc.js";
@@ -24,6 +27,7 @@ import { parseAgentRpcCommand, runAgentRpcCommand } from "./cli/agent-rpc-comman
 import { parseHelpCliCommand, runHelpCliCommand } from "./cli/help-command.js";
 import { parseOcrCliCommand, runOcrCliCommand } from "./cli/ocr-command.js";
 import { parsePdfCliCommand, runPdfCliCommand } from "./cli/pdf-command.js";
+import { startLocalCrashReporter } from "./crash-dumps.js";
 import { ensureDevCliShim, ensureDevVettaCliShim, ensureVettaCommandShim } from "./dev-cli-shim.js";
 import {
 	getDiagnosticsLogPath,
@@ -32,13 +36,14 @@ import {
 	registerLocalNetworkAccess,
 } from "./diagnostics.js";
 import { FILE_PROTOCOL_PRIVILEGE, registerFileProtocolHandler } from "./file-protocol.js";
-import { fixPath } from "./fix-path.js";
+import { fixPathAsync } from "./fix-path.js";
 import { initAppLanguage } from "./i18n/index.js";
 import { getImHost } from "./im-host/index.js";
+import { cleanupOldImageCaches } from "./image-cache/image-cache-service.js";
 import { registerAppIconIpc } from "./ipc/app-icon.js";
 import { syncAppshotGesture } from "./ipc/appshot.js";
 import { externalInvocationService } from "./ipc/external-invocation.js";
-import { persistVettaCliPaths } from "./ipc/fs.js";
+import { disposeAllRemoteDirectoryWatchers, persistVettaCliPaths } from "./ipc/fs.js";
 import { registerI18nIpc } from "./ipc/i18n.js";
 import {
 	type IpcTeardown,
@@ -47,7 +52,7 @@ import {
 	registerSchedulerIpc,
 	teardownAllIpc,
 } from "./ipc/index.js";
-import { disposeAllTerminals } from "./ipc/terminal.js";
+import { disposeAllTerminals, hasActiveTerminals } from "./ipc/terminal.js";
 import { registerUiZoomIpc } from "./ipc/ui-zoom.js";
 import { registerKnowledgeIpc } from "./knowledge/ipc.js";
 import { reloadKnowledgePoller, shutdownKnowledgePoller } from "./knowledge/poller.js";
@@ -55,19 +60,25 @@ import { getLocalRpcServerEndpointFilePath } from "./local-rpc/endpoint-file.js"
 import { type DesktopLocalRpcServerHandle, startDesktopLocalRpcServer } from "./local-rpc/server.js";
 import { getAppLogger } from "./logger.js";
 import { MEDIA_PROTOCOL_PRIVILEGE, registerMediaProtocolHandler } from "./media-protocol.js";
+import { startPresetModelsAutoSync } from "./models/presets/sync.js";
 import { openExternalUrl } from "./open-external.js";
 import { startPetIdleGuard } from "./pet/pet-idle-guard.js";
 import { initializePetWindow } from "./pet-window.js";
 import { stopAllPluginSpawns } from "./plugins/command-spawner.js";
 import { PluginActionService } from "./plugins/plugin-action-service.js";
-import { discoverSystemPlugins } from "./plugins/plugin-catalog.js";
+import {
+	discoverSystemPlugins,
+	listPlugins,
+	onPluginsChanged,
+	pluginDevLinkService,
+} from "./plugins/plugin-catalog.js";
 import { startConfiguredPluginDevWatches } from "./plugins/plugin-dev-bootstrap.js";
 import { stopAllPluginDevWatches } from "./plugins/plugin-dev-watch.js";
 import { migrateLegacyPluginSettings } from "./plugins/plugin-legacy-settings-migration.js";
 import { createDesktopPluginPackageOpenService } from "./plugins/plugin-package-open.js";
 import { PLUGIN_PROTOCOL_PRIVILEGES, registerPluginProtocols } from "./plugins/plugin-protocol.js";
 import { refreshDesktopProxy } from "./proxy/proxy-host.js";
-import { isQuitCleanupStarted, runQuitCleanup, setQuitCleanup } from "./quit-cleanup.js";
+import { executeBeforeQuit, setQuitCleanup } from "./quit-cleanup.js";
 import {
 	getDesktopRemoteAccessManager,
 	shutdownDesktopRemoteAccess,
@@ -76,14 +87,25 @@ import {
 	startDesktopRemoteDesktopHost,
 	stopDesktopRemoteDesktopHost,
 } from "./remote-control/desktop-remote-desktop-host.js";
+import { RemotePluginCallBridge } from "./remote-control/remote-plugin-call.js";
+import { RemotePluginViewsHost } from "./remote-control/remote-plugin-views.js";
 import { configureRemoteVideoEncoding } from "./remote-control/remote-video-encoding.js";
 import { startRendererAfterSessionPreparation } from "./renderer-startup.js";
-import { beginSharedRuntimeShutdown, disposeSharedRuntime, getSharedRuntime } from "./runtime.js";
+import {
+	beginSharedRuntimeShutdown,
+	disposeSharedRuntime,
+	getSharedRuntime,
+	onSharedRuntimeCreated,
+	peekSharedRuntime,
+} from "./runtime.js";
 import { getRuntimeManager } from "./runtimes/manager.js";
 import { initializeSandboxCapability } from "./sandbox/capability.js";
 import { createDesktopSchedulerDependencies } from "./scheduler/desktop-scheduler-wiring.js";
 import { initScheduler, shutdownScheduler } from "./scheduler/scheduler.js";
 import { initializeDesktopSchedulerService } from "./scheduler/scheduler-service.js";
+import { disposeSshPortForwardService } from "./ssh/port-forward-service.js";
+import { disposeSshRuntime } from "./ssh/ssh-runtime.js";
+import { getDesktopSwarmActivity } from "./swarm/swarm-activity.js";
 import { registerThemeProtocol, THEME_PROTOCOL_PRIVILEGE } from "./themes/theme-protocol.js";
 import {
 	createTray,
@@ -99,17 +121,25 @@ import {
 	createWindow,
 	getMainWindow,
 	loadMainWindow,
+	markMainWindowBootPainted,
+	markMainWindowRendererReady,
 	revealMainWindow,
 	setMainWindow,
+	setRendererSuspensionBlocked,
+	setRendererSuspensionBlocker,
 	showMainWindow,
+	wakeSuspendedMainWindowRenderer,
 } from "./window-manager.js";
 import { initWindowsTaskbarIdentity } from "./windows-taskbar-identity.js";
+import { getDesktopWorkingCopies } from "./working-copies/desktop-working-copies.js";
+import { startWorkingCopyCleanup } from "./working-copies/working-copy-cleanup.js";
+import { startDesktopWorktreeAutoCleanup } from "./worktrees/worktree-auto-cleanup-host.js";
 
 configureRemoteVideoEncoding(app.commandLine, process.platform, process.versions.chrome ?? "");
 
-// 启动早期修复 GUI 进程的 PATH(补回 homebrew 等登录 shell 路径),必须先于
-// RuntimeManager.applyEnv() 与 coding-agent 的 bash 执行。详见 fix-path.ts。
-fixPath();
+// 启动早期异步修复 GUI 进程的 PATH(补回 homebrew 等登录 shell 路径),不阻塞
+// app.whenReady() 和首屏窗口创建。详见 fix-path.ts。
+void fixPathAsync();
 
 const PROTOCOL = "vetta";
 // registerSchemesAsPrivileged 整个进程只能调用一次且须在 ready 前：
@@ -157,6 +187,20 @@ const isCliMode =
 // 再上调；CLI 模式跑短任务，沿用默认值即可。
 if (!isCliMode) {
 	app.commandLine.appendSwitch("js-flags", "--max-old-space-size=4096");
+	if (isMac) {
+		// Electron 37 (Chromium 138) 在 macOS 上默认启用 SkiaGraphite，在毛玻璃窗口 +
+		// 全屏 backdrop-filter 浮层（SplashPanel）上会触发严重 GPU 合成卡顿；回退到 Ganesh Metal。
+		const disabled = app.commandLine
+			.getSwitchValue("disable-features")
+			.split(",")
+			.map((value) => value.trim())
+			.filter(Boolean);
+		if (!disabled.some((value) => value.split(/[<:]/)[0] === "SkiaGraphite")) {
+			app.commandLine.appendSwitch("disable-features", [...disabled, "SkiaGraphite"].join(","));
+		}
+	}
+	// 尽早启动，覆盖 ready 之前就可能发生的原生崩溃（例如拉起 GPU / 渲染进程时 Chromium 自己 CHECK 失败）。
+	startLocalCrashReporter();
 }
 
 // agent-rpc mode talks to its parent over stdout via the coding-agent
@@ -194,8 +238,10 @@ if (agentRpcArgs) {
 	installMainDiagnostics();
 }
 const mainLog = getAppLogger("main");
-/** 项目自建的 Cloudflare 中继；用户可在配置里改成自己的部署。 */
-const DEFAULT_REMOTE_RELAY_BASE_URL = "wss://relay.flowerwine.dpdns.org";
+/** 项目自建的 Cloudflare 中继；用户可在配置里改成自己的部署。换托管时改这个域名的指向，不改地址。 */
+const DEFAULT_REMOTE_RELAY_BASE_URL = "wss://relay.openvetta.com";
+/** 以前的默认中继：之前配对的手机还记着它，电脑在那里也等着，直到告诉过手机新地址。 */
+const LEGACY_REMOTE_RELAY_BASE_URLS = ["wss://relay.flowerwine.dpdns.org"];
 const rendererCdp = configureRendererCdp({
 	isCliMode,
 	isPackaged: app.isPackaged,
@@ -247,6 +293,9 @@ app.name = APP_RUNTIME_NAME;
 let ipcTeardown: IpcTeardown | undefined;
 let teardownSchedulerIpc: (() => void) | undefined;
 let teardownBatchTasksIpc: (() => void) | undefined;
+let stopPresetAutoSync: (() => void) | undefined;
+let stopWorktreeAutoCleanup: (() => void) | undefined;
+let stopWorkingCopyCleanup: (() => void) | undefined;
 let localRpcServer: DesktopLocalRpcServerHandle | undefined;
 let appMonitorInitializationPromise: Promise<void> | undefined;
 
@@ -296,21 +345,40 @@ function attachMainWindowLifecycle(mainWindow: BrowserWindow): void {
 			teardownBatchTasksIpc();
 			teardownBatchTasksIpc = undefined;
 		}
+		stopWorktreeAutoCleanup?.();
+		stopWorktreeAutoCleanup = undefined;
+		stopWorkingCopyCleanup?.();
+		stopWorkingCopyCleanup = undefined;
+		if (stopPresetAutoSync) {
+			stopPresetAutoSync();
+			stopPresetAutoSync = undefined;
+		}
 	});
 }
 
-// Register the vetta:// protocol for pairing invites and other deep links
-// Windows dev mode: must pass electron.exe path and app entry as args,
-// otherwise the URL gets interpreted as a module path.
-if (!isCliMode) {
+// Register the vetta:// protocol for pairing invites and other deep links.
+// Deferred until after renderer content paint (with isDefaultProtocolClient guard)
+// so Windows cold start avoids synchronous HKCU registry writes before app.whenReady().
+function registerProtocolClient(): void {
+	if (isCliMode) return;
 	if (!app.isPackaged && process.platform === "win32") {
-		app.setAsDefaultProtocolClient(PROTOCOL, process.execPath, [devMainEntryPath]);
-	} else {
+		if (!app.isDefaultProtocolClient(PROTOCOL, process.execPath, [devMainEntryPath])) {
+			app.setAsDefaultProtocolClient(PROTOCOL, process.execPath, [devMainEntryPath]);
+		}
+		return;
+	}
+	if (!app.isDefaultProtocolClient(PROTOCOL)) {
 		app.setAsDefaultProtocolClient(PROTOCOL);
 	}
 }
 
 const windowsTaskbarIdentity = isCliMode ? undefined : initWindowsTaskbarIdentity();
+
+function syncWindowsTaskbarIdentity(): void {
+	windowsTaskbarIdentity?.sync().catch((err) => {
+		mainLog.warn("failed to sync Windows shortcuts", err);
+	});
+}
 
 /**
  * 深链入口（`vetta://pair/...` 等）：不解析具体路由，只负责把应用窗口叫回前台。
@@ -326,6 +394,9 @@ function receiveProtocolUrl(rawUrl: string): void {
 		mainWindow.focus();
 	}
 }
+
+// 模型请求自报版本（OpenCode 的 User-Agent），版本号随发版自动跟上。
+setClientVersion(getAppVersion());
 
 // macOS: app may already be running when protocol URL is opened
 app.on("open-url", (event, url) => {
@@ -420,8 +491,12 @@ if (!gotSingleLock) {
 		// i18n IPC 与具体窗口无关（广播给全部窗口），故脱离 registerAllIpc 独立早注册、app 级常驻。
 		registerI18nIpc();
 		registerUiZoomIpc();
-		registerAppIconIpc();
-		const appLifecycle = registerAppLifecycleIpc();
+		registerAppIconIpc(syncWindowsTaskbarIdentity);
+		const appLifecycle = registerAppLifecycleIpc({
+			onRendererSuspensionBlocked: (blocked) => setRendererSuspensionBlocked(blocked),
+			onRendererBootPainted: () => markMainWindowBootPainted(),
+			onRendererIpcReady: () => markMainWindowRendererReady(),
+		});
 
 		// 必须放在 whenReady 之后：早于 ready 调用时主进程 bundle identity
 		// 尚未在 launchd/TCC 子系统注册，syscall 关联不到 com.vetta.desktop，
@@ -493,6 +568,9 @@ if (!gotSingleLock) {
 
 		// 旧 contributes.settings 值搬进插件私有存储（ADR-0105）；只在首次启动做一次。
 		void migrateLegacyPluginSettings(mainLog);
+
+		// 升级时把 Agent Team 数据迁移为普通会话与技能（ADR-0184）；会话列表与打开会话等它完成。
+		void whenLegacyAgentDataRetired();
 
 		const initializeSandbox = async (): Promise<void> => {
 			const sandboxProbeStartedAt = Date.now();
@@ -626,10 +704,6 @@ if (!gotSingleLock) {
 			getTray()?.setToolTip(tooltip);
 		});
 
-		windowsTaskbarIdentity?.repairShortcuts().catch((err) => {
-			mainLog.warn("failed to repair Windows shortcuts", err);
-		});
-
 		// Dock 图标按用户在「设置 → 外观 → 应用图标」里的选择套用（开发态默认图标用 icon-dock.png）。
 		if (process.platform === "darwin") applyAppIcon();
 
@@ -702,6 +776,18 @@ if (!gotSingleLock) {
 
 		if (mainWindow.isDestroyed()) return;
 		const actionApprovalBroker = new ActionApprovalBroker(mainWindow.webContents);
+		setRendererSuspensionBlocker(
+			() =>
+				(peekSharedRuntime()?.getRunningSessionPaths().length ?? 0) > 0 ||
+				getDesktopSwarmActivity().hasWorking() ||
+				hasActiveTerminals() ||
+				actionApprovalBroker.hasPendingRequests(),
+		);
+		onSharedRuntimeCreated((runtime) => {
+			runtime.onRunningChanged((_sessionPath, running) => {
+				if (running) wakeSuspendedMainWindowRenderer();
+			});
+		});
 		const batchTaskService = initializeDesktopBatchTaskService(getSharedRuntime);
 		// 批量项目元数据参与恢复会话的 scenario 判定，需要尽早加载；初始化 Promise
 		// 本身不作为 appLifecycle ready 的门闩。
@@ -709,6 +795,18 @@ if (!gotSingleLock) {
 		const schedulerService = initializeDesktopSchedulerService(createDesktopSchedulerDependencies(getSharedRuntime));
 		const actionSystem = createAppActionSystem(actionApprovalBroker);
 		const pluginActionService = new PluginActionService(mainWindow.webContents, actionSystem.catalog);
+		// 手机渲染插件的工具调用视图（ADR-0173）：槽位清单由渲染进程推来，这里只缓存；
+		// 没有手机在线时不订阅任何东西。
+		const remotePluginCalls = new RemotePluginCallBridge({
+			send: (channel, request) => mainWindow.webContents.send(channel, request),
+		});
+		const remotePluginViews = new RemotePluginViewsHost({
+			listPlugins,
+			devReloadToken: (pluginId) => pluginDevLinkService.getReloadToken(pluginId),
+			hostRoot: join(appRoot, app.isPackaged ? "" : "dist", "plugin-view-host"),
+			onPluginsChanged,
+			calls: remotePluginCalls,
+		});
 		// 手机接入：这里只构造，不开端口、不连中继。restore() 读到已配对设备才会
 		// 真正启动，没有手机时桌面端零负担。
 		const remoteAccessManager = getDesktopRemoteAccessManager(
@@ -731,6 +829,8 @@ if (!gotSingleLock) {
 				get: (actionId) => actionSystem.catalog.get(actionId),
 				run: (actionId, input, context) => actionSystem.runtime.run(actionId, input, context),
 			},
+			process.env.VETTA_REMOTE_RELAY_BASE_URL ? [] : LEGACY_REMOTE_RELAY_BASE_URLS,
+			remotePluginViews,
 		);
 
 		// Register IPC handlers
@@ -738,6 +838,7 @@ if (!gotSingleLock) {
 			actionApprovalBroker,
 			pluginActionService,
 			remoteAccessManager,
+			remotePluginViews: { views: remotePluginViews, calls: remotePluginCalls },
 		});
 		teardownBatchTasksIpc = registerBatchTasksIpc(mainWindow.webContents, batchTaskService, batchTaskReadyPromise);
 		// 知识库手动操作 IPC 只做桥接，先注册以保证 renderer 不会遇到缺失 handler；
@@ -748,6 +849,8 @@ if (!gotSingleLock) {
 		void remoteAccessManager.restore().catch((error: unknown) => {
 			mainLog.error("remote access restore failed", error);
 		});
+		// 睡眠醒来时，之前的中继连接多半已经断了却不自知；立即重连，不等静默超时。
+		powerMonitor.on("resume", () => remoteAccessManager.reconnectRelays());
 		if (!app.isPackaged) {
 			void startConfiguredPluginDevWatches(appRoot)
 				.then(({ ready, failures }) => {
@@ -811,9 +914,6 @@ if (!gotSingleLock) {
 			}
 		});
 
-		// 托盘属于桌面应用生命周期入口，需要及时可用，但创建不再位于 ready 之前。
-		createTray();
-
 		void rendererContentPaintPromise
 			.then((contentPaintResult) => {
 				if (mainWindow.isDestroyed()) return;
@@ -821,6 +921,35 @@ if (!gotSingleLock) {
 					durationMs: Date.now() - rendererBootStartedAt,
 					result: contentPaintResult,
 				});
+
+				// 协议注册、任务栏快捷方式同步、系统托盘与图片缓存清理均放到首屏内容绘制后，
+				// 避免在 cold start 关键路径上产生注册表/文件系统 I/O 与原生 UI 创建开销。
+				registerProtocolClient();
+				syncWindowsTaskbarIdentity();
+				createTray();
+				void cleanupOldImageCaches();
+
+				// 共享 runtime 懒初始化 + 应用级 MCP 预热放在首屏内容绘制后，避免阻塞 markReady()。
+				ipcTeardown?.warmSessionRuntime();
+				void prewarmDesktopApplicationMcp();
+
+				// 预设服务商模型列表每 12 小时自动同步一次，延后到首屏内容绘制后启动。
+				if (!stopPresetAutoSync) {
+					stopPresetAutoSync = startPresetModelsAutoSync();
+				}
+
+				// 按「设置 → 存储」里的规则自动清理 Vetta 建的 worktree（#165）；首次在启动两分钟后。
+				stopWorktreeAutoCleanup ??= startDesktopWorktreeAutoCleanup();
+				// 蜂群工蜂的工作副本同样只增不减：删掉长期没用、又没有未落地改动的。
+				stopWorkingCopyCleanup ??= startWorkingCopyCleanup(getDesktopWorkingCopies());
+
+				// 语音识别宿主（Windows 上加载 sherpa-onnx DLL + Zipformer 权重）延迟到冷启动安静期再预热；
+				// 若用户在此之前主动点击语音输入，start() 会按需立即初始化。
+				const speechPreloadTimer = setTimeout(() => {
+					if (mainWindow.isDestroyed()) return;
+					void ipcTeardown?.preloadSpeechInput();
+				}, 8_000);
+				speechPreloadTimer.unref?.();
 
 				// App Monitor 是纯旁路能力：迁移和历史统计读取不得阻塞 renderer 或业务 IPC。
 				void ensureAppMonitorInitialized().catch((error: unknown) => {
@@ -880,6 +1009,11 @@ app.on("window-all-closed", () => {
 // 之前先调用它——原因见该模块的注释。
 setQuitCleanup(async () => {
 	mainLog.info("quit cleanup started");
+	// 远程 SSH 监听、端口转发巡检与连接最先同步中止：既不让本地 ssh / helper / 转发子进程
+	// 残留，也立刻解除可能卡在 SSH I/O 或口令等待上的远程访问、会话创建与 disposeSharedRuntime。
+	disposeAllRemoteDirectoryWatchers();
+	disposeSshPortForwardService();
+	disposeSshRuntime();
 	await shutdownDesktopRemoteAccess();
 	await stopDesktopRemoteDesktopHost();
 	beginSharedRuntimeShutdown();
@@ -891,6 +1025,14 @@ setQuitCleanup(async () => {
 	if (teardownBatchTasksIpc) {
 		teardownBatchTasksIpc();
 		teardownBatchTasksIpc = undefined;
+	}
+	stopWorktreeAutoCleanup?.();
+	stopWorktreeAutoCleanup = undefined;
+	stopWorkingCopyCleanup?.();
+	stopWorkingCopyCleanup = undefined;
+	if (stopPresetAutoSync) {
+		stopPresetAutoSync();
+		stopPresetAutoSync = undefined;
 	}
 
 	// 退出前注销全部全局键盘监听消费者（appshot 双键同按）。
@@ -961,9 +1103,19 @@ setQuitCleanup(async () => {
 // 硬 exit 会抢在 Squirrel.Mac 拉起 ShipIt 之前打死进程（见 quit-cleanup.ts）。
 app.on("before-quit", async (event) => {
 	if (isCliMode) return;
-	if (isQuitCleanupStarted()) return;
-	(app as typeof app & { isQuitting?: boolean }).isQuitting = true;
-	event.preventDefault();
-	await runQuitCleanup();
-	app.exit(0);
+	await executeBeforeQuit({
+		preventDefault: () => event.preventDefault(),
+		markQuitting: () => {
+			(app as typeof app & { isQuitting?: boolean }).isQuitting = true;
+		},
+		hideWindows: () => {
+			for (const win of BrowserWindow.getAllWindows()) {
+				if (!win.isDestroyed()) win.hide();
+			}
+		},
+		onTimeout: (timeoutMs) => {
+			mainLog.warn("quit cleanup timed out; forcing exit", { timeoutMs });
+		},
+		exit: (code) => app.exit(code),
+	});
 });

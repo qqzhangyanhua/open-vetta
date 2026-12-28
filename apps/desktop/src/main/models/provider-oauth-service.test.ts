@@ -17,6 +17,9 @@ function createAuth(): CodingAgentAuthRuntime {
 	const auth = {
 		setRuntimeApiKey() {},
 		removeRuntimeApiKey() {},
+		getRuntimeApiKey() {
+			return undefined;
+		},
 		setFallbackResolver() {},
 		reload() {},
 		get(provider: string) {

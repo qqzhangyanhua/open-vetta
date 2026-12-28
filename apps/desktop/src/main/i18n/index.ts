@@ -1,5 +1,5 @@
-// 主进程 i18next 实例：用于原生菜单（tray / pet 右键）与系统通知文案。
-// 与 renderer 共享同一套 catalog（src/shared/i18n），但这里不接 react，defaultNS=main。
+// 主进程 i18next 实例：用于原生菜单（tray / pet 右键）、系统通知、自动化通知与 webhook 文案。
+// 只打包主进程实际使用的 namespace/子键，避免把全部渲染进程翻译表（~628 KB）打进主进程冷启动 bundle。
 // 语言偏好真相源是 ~/.vetta/desktop-config.json 的 language 字段（见 ADR-0031），
 // 取值 system | zh | en；initAppLanguage() 在 app.whenReady 内、建任何菜单之前同步调用。
 
@@ -13,11 +13,73 @@ import {
 	isLanguagePreference,
 	type LanguagePreference,
 	type LanguageState,
-	NAMESPACES,
 	resolveAppLanguage,
-	resources,
-} from "../../shared/i18n/resources.js";
+} from "../../shared/i18n/config.js";
+import {
+	notify as enAutomationNotify,
+	precheck as enAutomationPrecheck,
+	suspended as enAutomationSuspended,
+} from "../../shared/i18n/locales/en/automation.json";
+import { manageApproval as enCommonManageApproval } from "../../shared/i18n/locales/en/common.json";
+import enMain from "../../shared/i18n/locales/en/main.json";
+import { settings as enPetSettings } from "../../shared/i18n/locales/en/pet.json";
+import { whTestText as enWhTestText, whTestTitle as enWhTestTitle } from "../../shared/i18n/locales/en/settings.json";
+import enSkills from "../../shared/i18n/locales/en/skills.json";
+import {
+	notify as zhAutomationNotify,
+	precheck as zhAutomationPrecheck,
+	suspended as zhAutomationSuspended,
+} from "../../shared/i18n/locales/zh/automation.json";
+import { manageApproval as zhCommonManageApproval } from "../../shared/i18n/locales/zh/common.json";
+import zhMain from "../../shared/i18n/locales/zh/main.json";
+import { settings as zhPetSettings } from "../../shared/i18n/locales/zh/pet.json";
+import { whTestText as zhWhTestText, whTestTitle as zhWhTestTitle } from "../../shared/i18n/locales/zh/settings.json";
+import zhSkills from "../../shared/i18n/locales/zh/skills.json";
 import { readConfigSync } from "../config/desktop-config-store.js";
+
+const MAIN_NAMESPACES = ["main", "automation", "skills", "common", "settings", "pet"] as const;
+
+const mainResources = {
+	zh: {
+		main: zhMain,
+		automation: {
+			notify: zhAutomationNotify,
+			precheck: zhAutomationPrecheck,
+			suspended: zhAutomationSuspended,
+		},
+		skills: zhSkills,
+		common: {
+			manageApproval: {
+				webhook: zhCommonManageApproval.webhook,
+			},
+		},
+		settings: {
+			whTestTitle: zhWhTestTitle,
+			whTestText: zhWhTestText,
+		},
+		// 桌宠右键菜单是原生菜单，在主进程里渲染；动作名与设置页共用同一份 pet.json，不另存一份译文。
+		pet: { settings: { actions: { items: zhPetSettings.actions.items } } },
+	},
+	en: {
+		main: enMain,
+		automation: {
+			notify: enAutomationNotify,
+			precheck: enAutomationPrecheck,
+			suspended: enAutomationSuspended,
+		},
+		skills: enSkills,
+		common: {
+			manageApproval: {
+				webhook: enCommonManageApproval.webhook,
+			},
+		},
+		settings: {
+			whTestTitle: enWhTestTitle,
+			whTestText: enWhTestText,
+		},
+		pet: { settings: { actions: { items: enPetSettings.actions.items } } },
+	},
+} as const;
 
 const mainI18n = i18next.createInstance();
 let currentPreference: LanguagePreference = DEFAULT_LANGUAGE_PREFERENCE;
@@ -55,10 +117,10 @@ export function initAppLanguage(): void {
 	// 那样 init 返回后 isInitialized 仍为 false、t() 暂吐 key）。资源已静态内联，
 	// 同步装载无 IO 成本，保证 init 返回即可用——后续 mainT() 立刻拿到译文。
 	void mainI18n.init({
-		resources,
+		resources: mainResources,
 		lng: currentLanguage,
 		fallbackLng: FALLBACK_LANGUAGE,
-		ns: NAMESPACES,
+		ns: MAIN_NAMESPACES,
 		defaultNS: "main",
 		initAsync: false,
 		interpolation: { escapeValue: false },
@@ -82,10 +144,30 @@ export function getLanguageState(): LanguageState {
  * 持久化与广播由 ipc/i18n.ts 负责。
  */
 export function applyLanguagePreference(preference: LanguagePreference): LanguageState {
+	const previousLanguage = currentLanguage;
 	currentPreference = preference;
 	currentLanguage = resolveAppLanguage(preference, readSystemLocale());
 	void mainI18n.changeLanguage(currentLanguage);
+	if (currentLanguage !== previousLanguage) notifyAppLanguageChanged(currentLanguage);
 	return getLanguageState();
+}
+
+const languageListeners = new Set<(language: AppLanguage) => void>();
+
+/** 界面语言（解析后的 AppLanguage）变化时回调。主进程里按语言落盘的派生数据据此重算。 */
+export function onAppLanguageChanged(listener: (language: AppLanguage) => void): () => void {
+	languageListeners.add(listener);
+	return () => languageListeners.delete(listener);
+}
+
+function notifyAppLanguageChanged(language: AppLanguage): void {
+	for (const listener of [...languageListeners]) {
+		try {
+			listener(language);
+		} catch {
+			// 一个订阅者出错不该拦住切语言本身和其余订阅者。
+		}
+	}
 }
 
 /**

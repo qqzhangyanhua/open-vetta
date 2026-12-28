@@ -7,7 +7,7 @@ import { CommandMenuRow } from "../overlays/CommandMenuRow";
 import { COMMAND_MENU_FLOATING_GROUP_CLASS } from "../overlays/CommandMenuView";
 import { SplashInputHeader } from "../overlays/SplashParts";
 import { VettaKbd } from "../shared/VettaKbd";
-import { SettingHeading, SettingRow, SettingSection, type SettingSectionMeta } from "./SettingChrome";
+import { SettingHeading, SettingRow, SettingSection, settingRowDividerClass, type SettingSectionMeta } from "./SettingChrome";
 import { ShortcutRecorderView } from "./ShortcutRecorderView";
 
 export type LauncherPreviewStatusView = "waiting" | "running" | "unread";
@@ -89,9 +89,6 @@ export function LauncherSettingsView({
 }: LauncherSettingsViewProps): JSX.Element {
 	return (
 		<div className="mx-auto w-full max-w-[680px] px-8 pt-2 pb-8">
-			<h1 className="mb-1.5 text-[20px] font-bold text-foreground">{labels.title}</h1>
-			<p className="mb-6 text-[13px] leading-relaxed text-muted-foreground">{labels.subtitle}</p>
-
 			<section className="mb-8 overflow-hidden rounded-2xl border border-border bg-card">
 				<div className="relative px-6 pt-10 pb-8">
 					<LiquidBackdrop />
@@ -116,11 +113,11 @@ export function LauncherSettingsView({
 			 */}
 			<div className="mb-6" data-setting-section-highlight-target={featuresSection.id}>
 				<SettingHeading section={featuresSection} title={labels.featuresTitle} className="mb-3" />
-				<ul className="overflow-hidden rounded-xl border border-border bg-card">
+				<ul className="overflow-hidden rounded-xl bg-card">
 					{features.map((feature) => (
 						<li
 							key={feature.title}
-							className="flex items-center gap-3 border-b border-border px-4 py-3 last:border-b-0"
+							className={cn("relative flex items-center gap-3 px-4 py-3", settingRowDividerClass)}
 						>
 							<span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
 								<span aria-hidden="true" className={cn(feature.icon, "h-4 w-4")} />
@@ -176,7 +173,15 @@ function LauncherPreview({
 	return (
 		<div aria-hidden="true" inert className="relative flex w-full select-none justify-center [&_*]:animate-none!">
 			<LayoutGroup id="launcher-settings-preview">
-				<div className={cn("relative w-full max-w-[460px] overflow-hidden rounded-2xl", GLASS_PANEL_CLASS)}>
+				<div
+					data-slot="splash-panel"
+					style={{ backdropFilter: "none", WebkitBackdropFilter: "none" }}
+					className={cn(
+						"relative w-full max-w-[460px] overflow-hidden rounded-2xl",
+						GLASS_PANEL_CLASS,
+						"bg-popover/90 dark:bg-popover/90",
+					)}
+				>
 					<SplashInputHeader
 						icon="icon-[solar--magnifer-linear]"
 						label={labels.title}
@@ -214,14 +219,14 @@ function LauncherPreview({
 							</div>
 						))}
 						<div className="absolute inset-x-2.5 bottom-2.5 flex items-center justify-between gap-2">
-							<ButtonGroup className={COMMAND_MENU_FLOATING_GROUP_CLASS}>
+							<ButtonGroup blur={false} className={COMMAND_MENU_FLOATING_GROUP_CLASS}>
 								<ButtonGroupItem
 									tabIndex={-1}
 									aria-label={labels.previewNewSession}
 									icon={<span aria-hidden="true" className="icon-[solar--pen-new-square-linear] size-4" />}
 								/>
 							</ButtonGroup>
-							<ButtonGroup className={COMMAND_MENU_FLOATING_GROUP_CLASS}>
+							<ButtonGroup blur={false} className={COMMAND_MENU_FLOATING_GROUP_CLASS}>
 								<ButtonGroupItem
 									tabIndex={-1}
 									label={
@@ -249,18 +254,39 @@ function LauncherPreview({
 	);
 }
 
+/** 色斑柔边用径向渐变绘制，不用 filter: blur——大半径模糊在 Windows 上会强制整块离屏光栅化并拖慢设置页滚动。 */
+const LIQUID_BLOB_GRADIENT =
+	"radial-gradient(closest-side, color-mix(in srgb, currentColor 55%, transparent) 0%, transparent 100%)";
+const LIQUID_SOFT_BLOB_GRADIENT =
+	"radial-gradient(closest-side, color-mix(in srgb, currentColor 38%, transparent) 0%, transparent 100%)";
+
 /**
- * 液态渐变底：几团互相交叠的模糊色斑，给玻璃面板一个有颜色起伏的背景，模糊与饱和度增强才看得出来。
+ * 液态渐变底：几团互相交叠的柔和色斑，给玻璃面板一个有颜色起伏的背景。
  * 只用主题色与语义白名单里的 emerald / amber；静止不动。深色下整体压一档，避免色斑透过玻璃发刺。
  */
 function LiquidBackdrop(): JSX.Element {
 	return (
 		<div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden bg-muted/40 dark:opacity-80">
-			<span className="absolute -top-20 -left-12 h-64 w-64 rounded-full bg-primary/60 blur-3xl" />
-			<span className="absolute top-10 -right-16 h-56 w-72 rounded-full bg-emerald-500/40 blur-3xl" />
-			<span className="absolute -bottom-24 left-1/4 h-60 w-80 rounded-full bg-amber-500/40 blur-3xl" />
-			<span className="absolute right-1/4 bottom-6 h-36 w-36 rounded-full bg-primary/40 blur-2xl" />
-			<span className="absolute top-1/3 left-1/3 h-28 w-40 rounded-full bg-emerald-500/30 blur-2xl" />
+			<span
+				className="absolute -top-32 -left-24 h-96 w-96 text-primary"
+				style={{ backgroundImage: LIQUID_BLOB_GRADIENT }}
+			/>
+			<span
+				className="absolute -top-4 -right-28 h-80 w-[26rem] text-emerald-500"
+				style={{ backgroundImage: LIQUID_SOFT_BLOB_GRADIENT }}
+			/>
+			<span
+				className="absolute -bottom-36 left-[18%] h-96 w-[28rem] text-amber-500"
+				style={{ backgroundImage: LIQUID_SOFT_BLOB_GRADIENT }}
+			/>
+			<span
+				className="absolute right-[18%] -bottom-8 h-64 w-64 text-primary"
+				style={{ backgroundImage: LIQUID_SOFT_BLOB_GRADIENT }}
+			/>
+			<span
+				className="absolute top-1/4 left-1/4 h-56 w-72 text-emerald-500"
+				style={{ backgroundImage: LIQUID_SOFT_BLOB_GRADIENT }}
+			/>
 		</div>
 	);
 }

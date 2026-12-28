@@ -30,14 +30,20 @@ import {
 } from "@vetta/coding-agent/runtime";
 import { buildDefaultHookConfigLayers } from "@vetta/ecosystem-adapter";
 import {
+	DEFAULT_SESSION_EXECUTION_MODE,
 	InitializationRollbackScope,
 	RuntimeActiveSessionHost,
 	RuntimeHost,
 	type RuntimeHostSession,
 	type RuntimeSessionCatalog,
+	type SessionExecutionMode,
 } from "@vetta/runtime-core";
 import { createMcpToolResultPolicy } from "@vetta/runtime-mcp";
-import { nodeModelInputImageProcessor, nodeWorkspaceFactsFileSource } from "@vetta/runtime-node/coding";
+import {
+	getNodeImageTextRecognizer,
+	nodeModelInputImageProcessor,
+	nodeWorkspaceFactsFileSource,
+} from "@vetta/runtime-node/coding";
 import {
 	createConversationSeedDraft,
 	createFileConversationPersistence,
@@ -51,6 +57,7 @@ import {
 	createNodeKnowledgeRuntime,
 	createNodeResultArtifactStorage,
 	NodeTextFileStorage,
+	nodeResultArtifactRoots,
 } from "@vetta/runtime-node/host";
 import {
 	createCliCodingAgentSessionExecutionEnvironmentFactory,
@@ -60,6 +67,12 @@ import { CliCodingAgentProcessSessionHost } from "./coding-agent-process-session
 import { createCliMcpSupervisor } from "./mcp-supervisor.js";
 
 export const CLI_RUNTIME_HOST_STARTUP_FAILURE = "CLI Runtime startup and cleanup failed";
+
+export function resolveCliExecutionMode(parsed: {
+	readonly executionMode?: SessionExecutionMode;
+}): SessionExecutionMode {
+	return parsed.executionMode ?? DEFAULT_SESSION_EXECUTION_MODE;
+}
 
 export interface CliSessionAssemblyOptions {
 	readonly bootstrap: CodingAgentBootstrap;
@@ -107,10 +120,7 @@ export async function createCliSessionAssembly(options: CliSessionAssemblyOption
 		agentDir: bootstrap.agentDir,
 		settings: bootstrap.settingsManager,
 	});
-	const resultArtifacts = createNodeResultArtifactStorage({
-		codingRoot: join(bootstrap.agentDir, "tool-results"),
-		mcpRoot: join(bootstrap.agentDir, "mcp-results"),
-	});
+	const resultArtifacts = createNodeResultArtifactStorage(nodeResultArtifactRoots(bootstrap.agentDir));
 	const codingToolResultPolicy = createCodingAgentCodingToolResultPolicy({ artifactStore: resultArtifacts.coding });
 	const mcpToolResultPolicy = createMcpToolResultPolicy({ artifactStore: resultArtifacts.mcp });
 	const managedMcpSource = await createCodingAgentMcpRuntimeToolSource({
@@ -143,6 +153,7 @@ export async function createCliSessionAssembly(options: CliSessionAssemblyOption
 			codingToolResultPolicy,
 			modelRegistry: bootstrap.modelRegistry,
 			modelInputImageProcessor: nodeModelInputImageProcessor,
+			imageTextRecognizer: getNodeImageTextRecognizer(),
 			initialModel: options.initialModel,
 			initialThinkingLevel: options.initialThinkingLevel,
 			streamFn: createLoopbackSessionAffinityStream(),
@@ -168,6 +179,7 @@ export async function createCliSessionAssembly(options: CliSessionAssemblyOption
 							mode: "scope",
 							scope: options.backend === "im" ? "im-claw" : (parsed.scenario ?? "cli"),
 						},
+			toolDisclosure: parsed.allTools ? "full" : undefined,
 			enableSubagents: options.backend !== "im" && options.intent === "rpc",
 			createSubagentId: randomUUID,
 			subagentPathPort: { dirname, join },
@@ -214,8 +226,7 @@ export async function createCliSessionAssembly(options: CliSessionAssemblyOption
 			sessionBackend: runtime.runtimeHostBackend,
 			sessionCatalog: options.sessionCatalog,
 			observationPublisher: runtime.observations.publisher(),
-			// CLI 的历史默认是直接工具执行；Desktop 才从用户设置解析默认 execution mode。
-			getDefaultExecutionMode: () => "full-access",
+			getDefaultExecutionMode: () => resolveCliExecutionMode(parsed),
 		});
 		dismissRuntimeHostRollback = rollback.defer({
 			id: "runtime-host",

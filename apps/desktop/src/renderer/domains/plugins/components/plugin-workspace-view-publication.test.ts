@@ -21,6 +21,7 @@ function loadedPlugin(): LoadedPlugin {
 		inputActions: [],
 		newSessionContexts: [],
 		headerActions: [],
+		composerActions: [],
 		cardRenderers: [],
 		toolCallSlots: [],
 		turnCards: [],
@@ -33,6 +34,7 @@ function loadedPlugin(): LoadedPlugin {
 				component: () => null,
 			},
 		],
+		authority: { grantedPermissions: [], trustLevel: "community" },
 		dispose: async () => {},
 	};
 }

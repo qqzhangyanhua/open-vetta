@@ -66,7 +66,13 @@ import {
 } from "./lib.mjs";
 import { changedLockfileWorkspaceImpacts, changedLockfileWorkspaceKeys } from "./lockfile-impact.mjs";
 import { createChangedTestPlan, parseArgs } from "./test-changed.mjs";
-import { createImpactTestPlan, parseImpactArgs, relatedResultAction, runCapturedBun } from "./test-impact.mjs";
+import {
+	createImpactTestPlan,
+	impactBuildDependencies,
+	parseImpactArgs,
+	relatedResultAction,
+	runCapturedBun,
+} from "./test-impact.mjs";
 
 function canCreateSymlink() {
 	const directory = mkdtempSync(join(tmpdir(), "vetta-symlink-probe-"));
@@ -382,6 +388,7 @@ describe("quick check selection", () => {
 			"private-keys",
 			"conflict-markers",
 			"package-boundaries",
+			"vendor-identity",
 			"session-event-tombstones",
 			"conversation-architecture",
 		]);
@@ -585,8 +592,8 @@ describe("affected package selection", () => {
 		expect(createImpactTestPlan(["packages/ai/src/provider.ts"], () => false).selectionErrors).toEqual([
 			"packages/ai/src/provider.ts was deleted; add an explicit regression test or mapping",
 		]);
-		expect(createImpactTestPlan(["packages/action-rpc/src/server.ts"]).selectionErrors).toEqual([
-			"action-rpc has no targeted test entry point for packages/action-rpc/src/server.ts",
+		expect(createImpactTestPlan(["packages/markdown/src/index.ts"]).selectionErrors).toEqual([
+			"markdown has no targeted test entry point for packages/markdown/src/index.ts",
 		]);
 	});
 
@@ -601,8 +608,6 @@ describe("affected package selection", () => {
 
 	it("uses explicit host component tests for shared model selector UI", () => {
 		const plan = createImpactTestPlan([
-			"apps/desktop/src/renderer/domains/conversation/connectors/team/TeamModelSelector.tsx",
-			"packages/theme-ui/src/chat/ModelConfiguration.tsx",
 			"packages/theme-ui/src/chat/ModelSelectorTrigger.tsx",
 			"packages/theme-ui/src/chat/ModelSelectorView.tsx",
 		]);
@@ -610,10 +615,7 @@ describe("affected package selection", () => {
 		expect(plan.targets).toMatchObject([
 			{
 				key: "desktop",
-				directTests: [
-					"src/renderer/domains/conversation/components/ModelSelectorView.test.tsx",
-					"src/renderer/domains/conversation/connectors/team/TeamModelSelector.test.tsx",
-				],
+				directTests: ["src/renderer/domains/conversation/components/ModelSelectorView.test.tsx"],
 				relatedSources: [],
 			},
 		]);
@@ -776,6 +778,14 @@ describe("affected package selection", () => {
 		});
 	});
 
+	it("builds workspace packages that affected quality tests resolve through dist exports", () => {
+		const pluginManifestPlan = createImpactTestPlan(["packages/plugins/externals/chinese-chess/plugin.json"]);
+		expect(impactBuildDependencies(pluginManifestPlan)).toContain("@vetta-org/capability-sdk");
+		expect(impactBuildDependencies(createImpactTestPlan(["docs/dev/quality-gates.md"]))).not.toContain(
+			"@vetta-org/capability-sdk",
+		);
+	});
+
 	it("builds generated workspace exports required by tests without building leaf applications", () => {
 		const dependencies = buildableTestDependencies(Object.keys(TESTABLE_PACKAGES));
 		expect(dependencies).toEqual(
@@ -902,11 +912,11 @@ describe("CI unit test coverage", () => {
 		expect(workflow).toContain("bun run test:changed --base");
 	});
 
-	it("cancels stale runs, fails the platform matrix fast, and installs Bun packages without Actions caches", () => {
+	it("cancels stale runs, runs each OS matrix leg to completion, and installs Bun packages without Actions caches", () => {
 		expect(workflow).toContain("cancel-in-progress: true");
-		expect(workflow).toContain("fail-fast: true");
-		expect(workflow.match(/uses: actions\/checkout@v7/g)).toHaveLength(2);
-		expect(workflow.match(/uses: \.\/\.github\/actions\/install-bun-dependencies/g)).toHaveLength(2);
+		expect(workflow).toContain("fail-fast: false");
+		expect(workflow.match(/uses: actions\/checkout@v7/g)).toHaveLength(3);
+		expect(workflow.match(/uses: \.\/\.github\/actions\/install-bun-dependencies/g)).toHaveLength(3);
 		const installAction = readFileSync(join(repoRoot, ".github/actions/install-bun-dependencies/action.yml"), "utf8");
 		expect(installAction).not.toContain("node_modules");
 		expect(installAction).not.toContain("actions/cache");
@@ -1092,11 +1102,18 @@ describe("Turborepo build orchestration", () => {
 		expect(docsBuild.env).toEqual(["DOCS_SITE_URL", "NODE_ENV"]);
 		expect(docsBuild.dependsOn).toContain("^build");
 		expect(docsBuild.outputs).toContain(".next/**");
-		const pluginWorkbenchBuild = turboConfig.tasks["@vetta/plugin-plugin-workbench#build"];
-		expect(pluginWorkbenchBuild.inputs).toContain("$TURBO_ROOT$/docs/plugin/**");
-		expect(pluginWorkbenchBuild.dependsOn).toContain("^build");
-		expect(pluginWorkbenchBuild.outputs).toContain("release/**");
-		expect(pluginWorkbenchBuild.env).toEqual(expect.arrayContaining(turboConfig.tasks.build.env));
+	});
+
+	it("rebuilds the plugin SDK when the bundled manual under docs/plugin changes", () => {
+		expect(turboConfig.tasks["@vetta-org/plugin-sdk#build"].inputs).toContain("$TURBO_ROOT$/docs/plugin/**");
+		const configuration = readTurboConfiguration();
+		configuration.turboConfig = {
+			...configuration.turboConfig,
+			tasks: { ...configuration.turboConfig.tasks, "@vetta-org/plugin-sdk#build": { inputs: ["$TURBO_DEFAULT$"] } },
+		};
+		expect(findTurboConfigurationProblems(configuration)).toContain(
+			"turbo plugin-sdk build.inputs 缺少 $TURBO_ROOT$/docs/plugin/**（SDK 构建会打包根 docs/plugin）",
+		);
 	});
 
 	it("keeps Desktop build and remote cache outside the initial cache boundary", () => {

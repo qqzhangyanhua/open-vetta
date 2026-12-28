@@ -6,7 +6,11 @@ import {
 	type SessionExtensionFunctionSource,
 } from "@vetta/runtime-core/session-extensions";
 import { createMcpToolResultPolicy, EMPTY_MCP_CONFIG_SOURCE, type McpServerSupervisor } from "@vetta/runtime-mcp";
-import { nodeModelInputImageProcessor, nodeWorkspaceFactsFileSource } from "@vetta/runtime-node/coding";
+import {
+	getNodeImageTextRecognizer,
+	nodeModelInputImageProcessor,
+	nodeWorkspaceFactsFileSource,
+} from "@vetta/runtime-node/coding";
 import {
 	createLoopbackSessionAffinityStream,
 	createNodeHtmlExportFileAdapters,
@@ -15,6 +19,7 @@ import {
 	NodeTextFileStorage,
 	NodeTransactionalTextStorage,
 	nodeConfigurationValueResolver,
+	nodeResultArtifactRoots,
 	nodeSyncTextFileSource,
 } from "@vetta/runtime-node/host";
 import { createNodeMcpSupervisor } from "@vetta/runtime-node/mcp";
@@ -125,10 +130,7 @@ async function createCodingAgentSdkSessionComposition(
 			configurationValueResolver: nodeConfigurationValueResolver,
 		});
 	const settingsManager = hostContext.settingsManager ?? createCodingAgentNodeSettingsRuntime(cwd, agentDir);
-	const resultArtifacts = createNodeResultArtifactStorage({
-		codingRoot: join(agentDir, "tool-results"),
-		mcpRoot: join(agentDir, "mcp-results"),
-	});
+	const resultArtifacts = createNodeResultArtifactStorage(nodeResultArtifactRoots(agentDir));
 	const mcpToolResultPolicy = createMcpToolResultPolicy({ artifactStore: resultArtifacts.mcp });
 
 	if (!hostContext.modelRegistry) {
@@ -261,6 +263,7 @@ async function createCodingAgentSdkSessionComposition(
 			},
 			modelRegistry,
 			modelInputImageProcessor: nodeModelInputImageProcessor,
+			imageTextRecognizer: getNodeImageTextRecognizer(),
 			initialModel: initial.model,
 			initialThinkingLevel: initial.thinkingLevel,
 			streamFn: createLoopbackSessionAffinityStream(),

@@ -30,8 +30,8 @@ describe("Desktop external session format", () => {
 		]);
 		expect(await format.sessionCatalog.listProjects()).toEqual([]);
 		await expect(format.sessionCatalog.renameSession(sidecarPath, "nope")).rejects.toThrow(/read-only/i);
-		expect(format.sessionFileHistoryReader.canRead(sidecarPath)).toBe(true);
-		expect(format.sessionFileHistoryReader.read(sidecarPath).history).toEqual(
+		expect(await format.sessionFileHistoryReader.canRead(sidecarPath)).toBe(true);
+		expect((await format.sessionFileHistoryReader.read(sidecarPath)).history).toEqual(
 			expect.arrayContaining([
 				expect.objectContaining({
 					type: "message",

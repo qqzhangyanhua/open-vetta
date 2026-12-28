@@ -1,5 +1,6 @@
 import { waitForCommittedPaint } from "@shared/lib/committed-paint";
 import {
+	conversationBucketCwd,
 	DEFAULT_CONVERSATION_PROJECT_NAME,
 	defaultConversationCwdAtom,
 	defaultImConversationCwdAtom,
@@ -7,8 +8,11 @@ import {
 	NO_MESSAGES_SENTINEL,
 	type Project,
 	type ProjectType,
+	persistCachedProjects,
 	projectsAtom,
 	projectsInitializedAtom,
+	rememberWorktreeSessionProject,
+	removeArchivedSessionsAtom,
 	removePinnedSessionsAtom,
 	type SessionInfo,
 	scheduledRecordsVersionAtom,
@@ -16,6 +20,7 @@ import {
 	sessionLoadingCwdsAtom,
 	sessionsMapAtom,
 } from "@shared/store/atoms";
+import { forgetRemovedSessionReferences } from "@shared/store/session-reference-cleanup";
 import { assignSpace, selectSpace, spaceOf, spacesAtom } from "@shared/store/spaces";
 import { useAtomValue, useSetAtom, useStore } from "jotai";
 import { useCallback, useEffect, useRef } from "react";
@@ -85,6 +90,24 @@ function sessionListsEqual(a: readonly SessionInfo[], b: readonly SessionInfo[])
 	return true;
 }
 
+/** 两份项目列表在展示层面是否等价——冷启动缓存命中时避免主进程对账触发多余重渲染。 */
+function projectsEqual(a: readonly Project[], b: readonly Project[]): boolean {
+	if (a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i += 1) {
+		const left = a[i];
+		const right = b[i];
+		if (
+			left.cwd !== right.cwd ||
+			left.name !== right.name ||
+			left.type !== right.type ||
+			Boolean(left.isDefault) !== Boolean(right.isDefault)
+		) {
+			return false;
+		}
+	}
+	return true;
+}
+
 /**
  * 项目 / 会话的**动作**集合，不订阅任何 state atom。
  *
@@ -101,6 +124,7 @@ export function useProjectActions() {
 	const setSessionLoadingCwds = useSetAtom(sessionLoadingCwdsAtom);
 	const setScheduledRecordsVersion = useSetAtom(scheduledRecordsVersionAtom);
 	const setExpandedProjects = useSetAtom(expandedProjectsAtom);
+	const removeArchivedSessions = useSetAtom(removeArchivedSessionsAtom);
 	const removePinnedSessions = useSetAtom(removePinnedSessionsAtom);
 
 	const loadSessions = useCallback(
@@ -111,8 +135,10 @@ export function useProjectActions() {
 			const readSessions = () => window.vetta.session.listSessions(cwd);
 			const read = afterPaint ? waitForCommittedPaint().then(readSessions) : readSessions();
 			const loadPromise = read
-				.then((sessions: SessionInfo[]) =>
-					setSessionsMap((prev) => {
+				.then((sessions: SessionInfo[]) => {
+					// 项目下的 worktree 会话运行在项目之外；记下来，之后按运行目录找 bucket 才找得回这里。
+					for (const session of sessions) if (session.cwd) rememberWorktreeSessionProject(session.cwd, cwd);
+					return setSessionsMap((prev) => {
 						// 定时 / 新建 session 的 name、以及发送瞬间写入的乐观 firstMessage，在 assistant
 						// 首条落盘前磁盘可能仍是空 name + "(no messages)"。若直接覆盖会让侧栏/标题
 						// 闪回「未命名会话」。用上一次已知的非空 name / 可用 firstMessage 兜底。
@@ -133,8 +159,8 @@ export function useProjectActions() {
 						// 换引用会白白唤醒所有 useProjects() 消费者（含 RootLayout 整棵树）。
 						if (sessionListsEqual(prev.get(cwd) ?? [], merged)) return prev;
 						return new Map([...prev, [cwd, merged]]);
-					}),
-				)
+					});
+				})
 				.finally(() => {
 					sessionLoadPromises.delete(cwd);
 					setSessionLoadingCwds((prev) => {
@@ -168,9 +194,10 @@ export function useProjectActions() {
 		if (!sessionListSubscribed) {
 			sessionListSubscribed = true;
 			window.vetta.session.onSessionsChanged(({ cwd, sessionPath, session }) => {
+				const bucketCwd = conversationBucketCwd(cwd, store.get(defaultConversationCwdAtom));
 				if (session && isUsableFirstMessage(session.firstMessage)) {
 					setSessionsMap((prev) => {
-						const sessions = prev.get(cwd) ?? [];
+						const sessions = prev.get(bucketCwd) ?? [];
 						const existingIndex = sessions.findIndex((item) => item.path === sessionPath);
 						const nextSessions = sessions.slice();
 						if (existingIndex === -1) {
@@ -191,11 +218,11 @@ export function useProjectActions() {
 								modifiedAt: Math.max(existing.modifiedAt, session.modifiedAt),
 							};
 						}
-						return new Map([...prev, [cwd, nextSessions]]);
+						return new Map([...prev, [bucketCwd, nextSessions]]);
 					});
 				}
 				// 上面已经就地补过了；全量重拉合并到一次，别每个事件都拉一趟。
-				scheduleSessionReload(cwd, (target) => void loadSessionsRef.current(target));
+				scheduleSessionReload(bucketCwd, (target) => void loadSessionsRef.current(target));
 			});
 		}
 		// Intentionally no cleanup: the listener lives for the renderer's
@@ -234,7 +261,8 @@ export function useProjectActions() {
 						...filtered,
 					]
 				: filtered;
-			setProjects(all);
+			setProjects((prev) => (projectsEqual(prev, all) ? prev : all));
+			persistCachedProjects(all);
 
 			// 首屏只加载默认会话与已展开项目；其它项目在展开时局部加载。
 			const projectCwds = new Set(all.map((project) => project.cwd));
@@ -380,7 +408,9 @@ export function useProjectActions() {
 	const deleteSession = useCallback(
 		async (_cwd: string, sessionPath: string) => {
 			await window.vetta.session.delete(sessionPath);
+			forgetRemovedSessionReferences(store, [sessionPath]);
 			removePinnedSessions([sessionPath]);
+			removeArchivedSessions([sessionPath]);
 			// 自动化的执行记录与绑定关系由主进程在删除会话时一并处理；这里只驱动
 			// 正在展示的执行历史重新拉取。
 			if (store.get(scheduledSessionPathsAtom).has(sessionPath)) {
@@ -398,7 +428,7 @@ export function useProjectActions() {
 				return next;
 			});
 		},
-		[removePinnedSessions, setSessionsMap, store, setScheduledRecordsVersion],
+		[removeArchivedSessions, removePinnedSessions, setSessionsMap, store, setScheduledRecordsVersion],
 	);
 
 	/**
@@ -487,6 +517,7 @@ export function useProjectActions() {
 		renameSession,
 		applyLocalRename,
 		ensureLocalSession,
+		removeArchivedSessions,
 		removePinnedSessions,
 	};
 }

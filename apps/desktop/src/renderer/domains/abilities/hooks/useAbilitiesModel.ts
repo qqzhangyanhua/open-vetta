@@ -21,7 +21,7 @@ import {
 	type LocalAbilityState,
 } from "../lib/build-ability-items";
 import { decorateAbilityConflicts } from "../lib/decorate-ability-conflicts";
-import { groupAbilities } from "../lib/group-abilities";
+import { groupAbilities, groupPersonalAbilities } from "../lib/group-abilities";
 import { withLocalAbilityPresentation } from "../lib/local-ability-presentation";
 import {
 	type AbilitiesModel,
@@ -68,6 +68,7 @@ export function useAbilitiesModel(options: UseAbilitiesModelOptions = {}): Abili
 			mcpSetupStatus: data.mcpSetupStatus,
 			skillManifest: data.skillManifest,
 			localSkills: data.localSkills,
+			swarmSkillColors: data.swarmSkillColors,
 			plugins: data.plugins,
 			mcpConfig: mcp.config,
 			oauthAuthByName: mcp.oauthAuthByName,
@@ -80,6 +81,7 @@ export function useAbilitiesModel(options: UseAbilitiesModelOptions = {}): Abili
 			data.mcpSetupStatus,
 			data.plugins,
 			data.skillManifest,
+			data.swarmSkillColors,
 			mcp.config,
 			mcp.oauthAuthByName,
 		],
@@ -162,7 +164,10 @@ export function useAbilitiesModel(options: UseAbilitiesModelOptions = {}): Abili
 	);
 	const items = catalogPage.items;
 
-	const groups = useMemo<AbilityGroup[]>(() => groupAbilities(items), [items]);
+	const groups = useMemo<AbilityGroup[]>(
+		() => (scope === "mine" || scope === "personal" ? groupPersonalAbilities(items) : groupAbilities(items)),
+		[items, scope],
+	);
 
 	const bannerIcons = useMemo<AbilityBannerIcon[]>(
 		() =>
@@ -232,6 +237,7 @@ export function useAbilitiesModel(options: UseAbilitiesModelOptions = {}): Abili
 		installBundleMembers: actions.installBundleMembers,
 		uninstall: actions.uninstall,
 		toggle: actions.toggle,
+		makeSwarmSkill: actions.makeSwarmSkill,
 		setup: (item) => {
 			// 安装后步骤（扫码登录等）不在客户端完成，只能把做法讲清楚。
 			if (item.postInstallSetup) {

@@ -20,9 +20,13 @@ declare module "@vetta-org/theme-sdk" {
 
 export type { ActionButtonBarItem, ActionButtonBarViewProps } from "./ActionButtonBarView";
 export { ActionButtonBarView } from "./ActionButtonBarView";
-export type { AgentAvatarSize, AgentAvatarViewProps } from "./AgentAvatarView";
-export { AgentAvatarView } from "./AgentAvatarView";
-export { AnnotationComposer, AnnotationHistoryView, AnnotationTurnView } from "./AnnotationViews";
+export {
+	AnnotationAnswerPlaceholder,
+	AnnotationComposer,
+	AnnotationHistoryView,
+	AnnotationQuoteView,
+	AnnotationTurnView,
+} from "./AnnotationViews";
 export type { AppshotCardViewLabels, AppshotCardViewProps } from "./AppshotCardView";
 export { AppshotCardView } from "./AppshotCardView";
 export type {
@@ -82,7 +86,9 @@ export {
 } from "./ChatHeaderActionsView";
 export type { CompactionStepViewProps } from "./CompactionStepView";
 export { CompactionStepView } from "./CompactionStepView";
-export type { ContextRingViewProps } from "./ContextRingView";
+export type { ComposerActionItem, ComposerActionLink, ComposerActionRowViewProps } from "./ComposerActionRowView";
+export { ComposerActionRowView } from "./ComposerActionRowView";
+export type { ContextRingHint, ContextRingViewProps } from "./ContextRingView";
 export { CIRCUMFERENCE as CONTEXT_RING_CIRCUMFERENCE, ContextRingView } from "./ContextRingView";
 export type { CopyIconButtonLabels, CopyIconButtonProps } from "./CopyIconButton";
 export { CopyIconButton } from "./CopyIconButton";
@@ -106,6 +112,7 @@ export type {
 } from "./EditDiffView";
 export { AnchorEditsFallbackView, DiffPreviewView, EditTextFallbackView } from "./EditDiffView";
 export type {
+	ExecutionModeDefaultView,
 	ExecutionModeOptionView,
 	ExecutionModeSelectorViewProps,
 } from "./ExecutionModeSelectorView";
@@ -128,7 +135,6 @@ export type {
 	HeaderActionZone,
 } from "./HeaderActionBarView";
 export { HeaderActionBarView, headerActionToneBadgeClass, LABELED_TOP_ACTIONS_MAX } from "./HeaderActionBarView";
-export { InlineModelPicker } from "./InlineModelPicker";
 export type { InlineTokenChipProps } from "./InlineTokenChip";
 export { InlineTokenChip } from "./InlineTokenChip";
 export type {
@@ -161,8 +167,6 @@ export type {
 	KbWritePageViewProps,
 } from "./KnowledgeToolViews";
 export { KbFilterByTagsView, KbListTagsView, KbWritePageView } from "./KnowledgeToolViews";
-export type { LiveThinkingViewProps } from "./LiveThinkingView";
-export { LiveThinkingView } from "./LiveThinkingView";
 export type { CopyButtonLabels } from "./MessageActions";
 export {
 	CopyButton,
@@ -175,14 +179,12 @@ export type { SegmentShellProps, ToolCallGroupViewProps } from "./MessageBlockSe
 export { ErrorBlockView, SegmentShell, ToolCallGroupView } from "./MessageBlockSegmentsView";
 export type {
 	CompactionBoundaryViewProps,
-	DelegationNoticeViewProps,
 	ForkOriginBannerViewProps,
 	ModelSwitchBoundaryViewProps,
 	SessionSourceBannerViewProps,
 } from "./MessageBoundaryViews";
 export {
 	CompactionBoundaryView,
-	DelegationNoticeView,
 	ForkOriginBannerView,
 	ModelSwitchBoundaryView,
 	SessionSourceBannerView,
@@ -254,6 +256,7 @@ export type { MessageListFooterPrimitiveProps } from "./MessageListFooterView";
 export {
 	MessageListFooter,
 	MessageListFooterCompacting,
+	MessageListFooterNotice,
 	MessageListFooterPending,
 	MessageListFooterPresence,
 	MessageListFooterRetry,
@@ -261,34 +264,25 @@ export {
 	MessageListFooterWaiting,
 } from "./MessageListFooterView";
 export type {
-	MessageSelectionContextMenuViewLabels,
-	MessageSelectionContextMenuViewProps,
-} from "./MessageSelectionContextMenuView";
-export { MessageSelectionContextMenuView } from "./MessageSelectionContextMenuView";
-export type {
 	MessageTimelineButtonProps,
 	MessageTimelinePrimitiveProps,
 	MessageTimelineTickProps,
 } from "./MessageTimelineView";
 export {
 	MessageTimeline,
-	MessageTimelineBody,
-	MessageTimelineClose,
-	MessageTimelineCount,
 	MessageTimelineEmpty,
 	MessageTimelineEntry,
 	MessageTimelineEntryMatch,
+	MessageTimelineEntryNumber,
 	MessageTimelineEntryPreview,
+	MessageTimelineEntryText,
 	MessageTimelineNavigation,
-	MessageTimelinePanel,
-	MessageTimelinePanelHeader,
-	MessageTimelinePanelHeading,
-	MessageTimelinePanelPositioner,
 	MessageTimelineRail,
 	MessageTimelineRoot,
+	MessageTimelineSearch,
+	MessageTimelineSearchInput,
 	MessageTimelineTick,
 	MessageTimelineTickPreview,
-	MessageTimelineTitle,
 	MessageTimelineTrigger,
 } from "./MessageTimelineView";
 export type { MessageRootProps, MessageTextProps } from "./MessageView";
@@ -304,13 +298,13 @@ export {
 	MessageVisualEventBubble,
 	MessageVisualOutgoingBubble,
 } from "./MessageVisualView";
-export type { ModelConfigurationGroup, ModelConfigurationMember } from "./ModelConfiguration";
-export { ModelConfigurationOverview, ModelConfigurationPopover } from "./ModelConfiguration";
 export type {
 	ModelSelectorFavorites,
 	ModelSelectorLabels,
 	ModelSelectorOptionView,
 	ModelSelectorProviderGroup,
+	ModelSelectorTarget,
+	ModelSelectorTargets,
 	ModelSelectorTriggerVariant,
 	ModelSelectorViewProps,
 } from "./ModelSelectorView";
@@ -318,8 +312,6 @@ export { ModelSelectorView, ModelVisionIcon } from "./ModelSelectorView";
 export type {
 	NewSessionGuidingWordsGroup,
 	NewSessionGuidingWordsProps,
-	NewSessionHeroAvatar,
-	NewSessionHeroIdentity,
 	NewSessionHeroProps,
 	NewSessionSelection,
 	NewSessionSkillBadgeRowLabels,
@@ -431,8 +423,6 @@ export type {
 export { SkillPromptAreaView } from "./SkillPromptAreaView";
 export type { SuggestionBubblesViewProps } from "./SuggestionBubblesView";
 export { SuggestionBubblesView } from "./SuggestionBubblesView";
-export type { TeamMemberReplyCardViewProps, TeamMemberReplyState } from "./TeamMemberReplyCardView";
-export { TeamMemberReplyCardView } from "./TeamMemberReplyCardView";
 export type {
 	InlineTokenAnnotation,
 	InlineTokenPiece,
@@ -526,7 +516,5 @@ export type {
 	UseHorizontalDragScrollResult,
 } from "./useHorizontalDragScroll";
 export { useHorizontalDragScroll } from "./useHorizontalDragScroll";
-export type { WorkflowFooterItem, WorkflowFooterItemsViewProps } from "./WorkflowFooterItemsView";
-export { WorkflowFooterItemsView } from "./WorkflowFooterItemsView";
 export type { WriteContentViewProps } from "./WriteContentView";
 export { WriteContentView } from "./WriteContentView";

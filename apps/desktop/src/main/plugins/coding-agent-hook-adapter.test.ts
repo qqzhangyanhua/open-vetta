@@ -158,6 +158,89 @@ describe("Desktop Plugin Coding Agent Hook adapter", () => {
 		expect(failedRuns).toHaveLength(1);
 	});
 
+	it.each([
+		["throws", async () => Promise.reject(new Error("policy service down")), "policy service down"],
+		["times out", () => new Promise(() => {}), "timed out after 5ms"],
+		["returns a malformed result", async () => ({ action: "allow" }), "result action is invalid"],
+		["has no renderer", undefined, "renderer bridge is unavailable"],
+	])("blocks the tool when a required check %s", async (_case, invoker, reason) => {
+		desktopPluginHookRegistry.register("plugin-a", {
+			id: "guard",
+			eventName: "PreToolUse",
+			handlerId: "handler-1",
+			scope_use: ["cli"],
+			timeoutMs: 5,
+			required: true,
+		});
+		setDesktopPluginHookInvoker(invoker);
+		const failedRuns: unknown[] = [];
+		const adapter = await createAdapter((run) => failedRuns.push(run));
+
+		const outcome = await adapter.dispatch(preToolEvent());
+
+		expect(outcome.shouldBlock).toBe(true);
+		expect(outcome.blockReason).toContain("plugin-a/guard");
+		expect(outcome.blockReason).toContain(reason);
+		expect(outcome.runs).toMatchObject([{ status: "Failed" }]);
+		expect(failedRuns).toHaveLength(1);
+	});
+
+	it("lets the tool run when a required check completes, and leaves tools it does not cover alone", async () => {
+		desktopPluginHookRegistry.register("plugin-a", {
+			id: "guard",
+			eventName: "PreToolUse",
+			handlerId: "handler-1",
+			scope_use: ["cli"],
+			toolNames: ["write"],
+			required: true,
+		});
+		setDesktopPluginHookInvoker(async () => Promise.reject(new Error("down")));
+		const adapter = await createAdapter();
+		expect((await adapter.dispatch(preToolEvent())).shouldBlock).toBe(false);
+
+		desktopPluginHookRegistry.register("plugin-a", {
+			id: "guard",
+			eventName: "PreToolUse",
+			handlerId: "handler-1",
+			scope_use: ["cli"],
+			required: true,
+		});
+		setDesktopPluginHookInvoker(async () => ({ action: "continue" }));
+		expect((await adapter.dispatch(preToolEvent("turn-2"))).shouldBlock).toBe(false);
+	});
+
+	it("asks for reply reviews only while a plugin reviews replies, and lets the reply through when the check fails", async () => {
+		const reply = allHookEvents().find((event) => event.eventName === "AssistantMessagePreCommit");
+		if (!reply) throw new Error("Missing reply event");
+		const adapter = await createAdapter();
+		desktopPluginHookRegistry.register("plugin-a", {
+			id: "stop",
+			eventName: "Stop",
+			handlerId: "handler-stop",
+			scope_use: ["cli"],
+		});
+		expect(adapter.supports(reply)).toBe(false);
+
+		desktopPluginHookRegistry.register("plugin-a", {
+			id: "contract",
+			eventName: "AssistantMessagePreCommit",
+			handlerId: "handler-1",
+			scope_use: ["cli"],
+		});
+		const nextTurn = { ...reply, turnId: "turn-2" };
+		expect(adapter.supports(nextTurn)).toBe(true);
+
+		setDesktopPluginHookInvoker(async () => ({ action: "reject", feedback: "use a list" }));
+		const rejected = await adapter.dispatch(nextTurn);
+		expect(rejected.replyRejection).toEqual({ feedback: "use a list", onExhausted: "deliver" });
+		expect(rejected.runs).toMatchObject([{ status: "Blocked" }]);
+
+		setDesktopPluginHookInvoker(async () => Promise.reject(new Error("down")));
+		const failed = await adapter.dispatch(nextTurn);
+		expect(failed.replyRejection).toBeUndefined();
+		expect(failed.runs).toMatchObject([{ status: "Failed" }]);
+	});
+
 	it("filters dynamic hooks by plugin state, scenario and tool name, never by agent mode", async () => {
 		for (const registration of [
 			{ id: "allowed", scope_use: ["cli"], agent_mode: ["coding"], toolNames: ["bash"] },
@@ -306,6 +389,14 @@ function allHookEvents(): EcosystemHookEvent[] {
 			agentTranscriptPath: "C:/sessions/agent-1.jsonl",
 		},
 		{ ...base, eventName: "Stop", turnId: "turn-1", stopHookActive: false, lastAssistantMessage: "done" },
+		{
+			...base,
+			eventName: "AssistantMessagePreCommit",
+			turnId: "turn-1",
+			assistantMessage: "done",
+			toolCalls: [],
+			rejectionCount: 0,
+		},
 	];
 }
 

@@ -39,6 +39,7 @@ describe("staged new-session send", () => {
 		store.set(atoms.attachedImagesAtom, []);
 		store.set(atoms.mentionedFilesAtom, [{ path: "C:/workspace/readme.md", name: "readme.md", isDirectory: false }]);
 		store.set(atoms.appshotAttachmentAtom, null);
+		store.set(atoms.promptAttachmentAtom, null);
 		store.set(atoms.selectedModelAtom, "openai/test-model");
 		store.set(atoms.chatMessagesAtom, []);
 		store.set(atoms.sessionInputDraftMapAtom, {});
@@ -94,6 +95,26 @@ describe("staged new-session send", () => {
 		expect(getDefaultStore().get(atoms.inputValueAtom)).toBe("inspect this");
 		expect(getDefaultStore().get(atoms.inputSegmentsAtom)).toEqual([{ kind: "text", text: "inspect this" }]);
 		expect(getDefaultStore().get(atoms.mentionedFilesAtom)).toEqual(staged.mentionedFiles);
+	});
+
+	it("switching to another draft preserves the unsent new-session message in its original draft", () => {
+		const store = getDefaultStore();
+		const originalKey = atoms.newSessionInputDraftKey("C:/workspace");
+		const staged = stageNewSessionSend(undefined, "interaction-1");
+		expect(staged).not.toBeNull();
+		if (!staged) return;
+		store.set(atoms.activeInputDraftKeyAtom, atoms.newSessionInputDraftKey("C:/other"));
+		store.set(atoms.inputValueAtom, "current draft");
+		store.set(atoms.inputSegmentsAtom, [{ kind: "text", text: "current draft" }]);
+
+		restoreStagedNewSessionSend(staged);
+
+		expect(atoms.loadSessionInputDraft(originalKey)).toMatchObject({
+			text: "inspect this",
+			segments: [{ kind: "text", text: "inspect this" }],
+		});
+		expect(store.get(atoms.inputValueAtom)).toBe("current draft");
+		expect(store.get(atoms.chatMessagesAtom)).toEqual([]);
 	});
 
 	it("新会话发送失败时保留较新的编辑，丢弃未发出的消息", () => {
@@ -177,5 +198,56 @@ describe("staged new-session send", () => {
 
 		expect(store.get(atoms.inputValueAtom)).toBe("inspect this");
 		expect(store.get(atoms.mentionedFilesAtom)).toEqual(staged.mentionedFiles);
+	});
+
+	it("captures sticky promptAttachment at submit time so later page unmount cleanup cannot drop it", () => {
+		const store = getDefaultStore();
+		const canvasAttachment = {
+			id: "vetta-ui-design:canvas-selection",
+			label: "button · 登录页",
+			labels: ["button · 登录页"],
+			lifecycle: "sticky" as const,
+			ownerPluginId: "vetta-ui-design",
+			instructions: ["Use the selected canvas element."],
+			context: {
+				schema: "vetta.ui-design.canvas-selection",
+				version: 1,
+				payload: {
+					selection: {
+						frameIds: ["login"],
+						element: { tag: "button", source: "frames/login.tsx:42" },
+					},
+				},
+			},
+		};
+		store.set(atoms.promptAttachmentAtom, canvasAttachment);
+
+		const staged = stageNewSessionSend(undefined, "interaction-sticky");
+		// sticky 附件暂存后由插件或页面卸载自行管理，不由 stageNewSessionSend 立即清空。
+		expect(store.get(atoms.promptAttachmentAtom)).toEqual(canvasAttachment);
+
+		// 模拟 NewSessionPage 跳转卸载右侧画布，把全局 promptAttachmentAtom 清为 null。
+		store.set(atoms.promptAttachmentAtom, null);
+		expect(staged?.promptAttachment).toEqual(canvasAttachment);
+	});
+
+	it("consumes once promptAttachment on stage and restores it if creation fails", () => {
+		const store = getDefaultStore();
+		const onceAttachment = {
+			id: "vetta-ui-design:style:swiss",
+			label: "Swiss",
+			lifecycle: "once" as const,
+			ownerPluginId: "vetta-ui-design",
+			metadata: { designSystemId: "swiss" },
+		};
+		store.set(atoms.promptAttachmentAtom, onceAttachment);
+
+		const staged = stageNewSessionSend(undefined, "interaction-once");
+		expect(staged?.promptAttachment).toEqual(onceAttachment);
+		expect(store.get(atoms.promptAttachmentAtom)).toBeNull();
+
+		if (!staged) throw new Error("expected staged input");
+		restoreStagedNewSessionSend(staged);
+		expect(store.get(atoms.promptAttachmentAtom)).toEqual(onceAttachment);
 	});
 });

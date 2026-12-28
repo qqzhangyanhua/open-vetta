@@ -3,6 +3,7 @@ import { watch } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { resolveNodeConfigurationValue } from "@vetta/runtime-node/host";
+import { checkSandboxUserDirectory } from "@vetta/runtime-node/sandbox";
 import { isSshProjectUri } from "@vetta/ssh-transport";
 import { BrowserWindow, clipboard, ipcMain } from "electron";
 import type {
@@ -20,9 +21,16 @@ import type {
 	FsSaveEditableTextResult,
 	FsTextPreviewResult,
 } from "../../preload/fs-types.js";
-import { FS_READ_TEXT_PREVIEW_CHANNEL } from "../../preload/fs-types.js";
+import {
+	FS_NEEDS_PREVIEW_CONSENT_CHANNEL,
+	FS_READ_TEXT_PREVIEW_CHANNEL,
+	FS_REQUEST_PREVIEW_CONSENT_CHANNEL,
+} from "../../preload/fs-types.js";
 import { isRemoteMcpServer } from "../../shared/mcp-server-kind.js";
 import { normalizeNotificationPreferences } from "../../shared/notification-preferences.js";
+import { normalizeSandboxDirectories } from "../../shared/sandbox-directories.js";
+import { normalizeSwarmSettings } from "../../shared/swarm-settings.js";
+import { normalizeWorktreeCleanup } from "../../shared/worktrees-ipc.js";
 import {
 	type AppshotConfig,
 	type AppshotGesture,
@@ -52,13 +60,14 @@ import {
 	readDesktopConfig,
 	type SessionImportConfig,
 	updateDesktopConfig,
+	withUserExecutionMode,
 } from "../config/desktop-config-store.js";
+import { mergeSessionAssistancePreferences } from "../config/session-assistance-preferences.js";
 import { detectExternalSessionDirectory } from "../external-sessions/detect-external-session-directories.js";
 import {
 	detectGrokSessionsDirectory,
 	resolveDefaultExternalSessionDirectory,
 } from "../external-sessions/grok-session-locator.js";
-
 import { SESSION_IMPORT_TOOLS } from "../external-sessions/session-import-tools.js";
 import {
 	allowProjectRoot,
@@ -76,20 +85,28 @@ import {
 	statFilesystemPath,
 	writeFilesystemFile,
 } from "../filesystem/filesystem-service.js";
+import { needsPreviewConsent, requestPreviewConsent } from "../filesystem/preview-consent.js";
+import { confirmPreviewConsent } from "../filesystem/preview-consent-dialog.js";
 import { watchRemoteDirectory } from "../filesystem/remote-directory-watch.js";
 import { getDesktopMcpOAuthService } from "../mcp/mcp-oauth-service.js";
 import { getDesktopMcpSettingsService, readMcpConfig, writeMcpConfig } from "../mcp/mcp-settings-service.js";
 import { getDesktopMcpSetupLoginService } from "../mcp/mcp-setup-login-service.js";
-import { getDesktopMcpToolsService } from "../mcp/mcp-tools-service.js";
+import { getDesktopMcpToolsService, listDesktopReferenceableMcpServers } from "../mcp/mcp-tools-service.js";
 import { fetchProviderModels } from "../models/fetch-models.js";
 import { lookupModelMetadata } from "../models/lookup-model-metadata.js";
+import { getDesktopModelsDiagnostics } from "../models/model-diagnostics.js";
 import { getDesktopModelSettingsService, onDesktopModelSettingsChanged } from "../models/model-settings-host.js";
 import type { ModelsConfig } from "../models/model-settings-service.js";
 import { probeModelProvider } from "../models/probe.js";
 import { getDesktopProviderOAuthService } from "../models/provider-oauth-host.js";
 import { refreshDesktopProxy } from "../proxy/proxy-host.js";
 import { type DesktopProxyConfigSnapshot, mergeProxyConfigPatch, redactProxyConfig } from "../proxy/proxy-settings.js";
-import { getLinuxSandboxCapability, getSandboxCapability, type SandboxCapability } from "../sandbox/capability.js";
+import {
+	getLinuxSandboxCapability,
+	getSandboxCapability,
+	recheckSandboxCapability,
+	type SandboxCapability,
+} from "../sandbox/capability.js";
 import { getDesktopShortcutService } from "../shortcuts/shortcut-service.js";
 
 export interface LinuxSandboxConfigState {
@@ -168,8 +185,11 @@ const CHANNELS = {
 	DIR_CHANGED: "vetta:fs:dir-changed",
 	CONFIG_GET: "vetta:config:get",
 	CONFIG_SET: "vetta:config:set",
+	CONFIG_CHECK_SANDBOX_DIRECTORY: "vetta:config:check-sandbox-directory",
+	CONFIG_RECHECK_SANDBOX: "vetta:config:recheck-sandbox",
 	MODELS_GET: "vetta:models:get",
 	MODELS_SET: "vetta:models:set",
+	MODELS_GET_DIAGNOSTICS: "vetta:models:get-diagnostics",
 	MODELS_COPY_API_KEY: "vetta:models:copy-api-key",
 	MODELS_PROBE: "vetta:models:probe",
 	MODELS_FETCH_PROVIDER_MODELS: "vetta:models:fetch-provider-models",
@@ -179,6 +199,7 @@ const CHANNELS = {
 	MODELS_OAUTH_CANCEL: "vetta:models:oauth-cancel",
 	MODELS_LOOKUP_MODEL_METADATA: "vetta:models:lookup-model-metadata",
 	MCP_LIST_TOOLS: "vetta:mcp:list-tools",
+	MCP_LIST_REFERENCEABLE: "vetta:mcp:list-referenceable",
 	MCP_GET: "vetta:mcp:get",
 	MCP_SET: "vetta:mcp:set",
 	MCP_LOGIN: "vetta:mcp:login",
@@ -190,6 +211,11 @@ const CHANNELS = {
 	MCP_CANCEL_SETUP_LOGIN: "vetta:mcp:cancel-setup-login",
 	MCP_CLEAR_SETUP_LOGIN: "vetta:mcp:clear-setup-login",
 } as const;
+
+/** 可选的会话目录；非字符串或空白一律视为没有。 */
+function optionalCwd(value: unknown): string | undefined {
+	return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
 
 function assertNonEmptyString(value: unknown, fieldName: string): asserts value is string {
 	if (typeof value !== "string" || value.trim().length === 0) {
@@ -225,6 +251,20 @@ function collectExternalSessionDefaultDirectories(): Partial<Record<string, stri
 	return directories;
 }
 
+/**
+ * 进程级远端目录监听表。
+ *
+ * 与 `disposeAllTerminals()` 同理：`before-quit` 经 `preventDefault() → 清理 → app.exit(0)`
+ * 退出，不会触发窗口 `closed` 与 `teardownFs`，必须在退出清理里显式停掉所有远端轮询与订阅，
+ * 避免清理期间继续对已关闭的 SSH 连接发起探测。
+ */
+const activeRemoteWatchers = new Map<string, { stop: () => void; count: number }>();
+
+export function disposeAllRemoteDirectoryWatchers(): void {
+	for (const entry of activeRemoteWatchers.values()) entry.stop();
+	activeRemoteWatchers.clear();
+}
+
 export function registerFsIpc(): () => void {
 	const mcp = getDesktopMcpSettingsService();
 	const mcpOAuth = getDesktopMcpOAuthService();
@@ -258,6 +298,18 @@ export function registerFsIpc(): () => void {
 	ipcMain.handle(FS_READ_TEXT_PREVIEW_CHANNEL, async (_event, filePath: unknown): Promise<FsTextPreviewResult> => {
 		assertNonEmptyString(filePath, "filePath");
 		return readTextPreviewFile(filePath);
+	});
+
+	ipcMain.handle(FS_NEEDS_PREVIEW_CONSENT_CHANNEL, (_event, filePath: unknown): boolean => {
+		assertNonEmptyString(filePath, "filePath");
+		return needsPreviewConsent(filePath);
+	});
+
+	ipcMain.handle(FS_REQUEST_PREVIEW_CONSENT_CHANNEL, async (event, filePath: unknown): Promise<boolean> => {
+		assertNonEmptyString(filePath, "filePath");
+		return requestPreviewConsent(filePath, (scope) =>
+			confirmPreviewConsent(scope, BrowserWindow.fromWebContents(event.sender)),
+		);
 	});
 
 	ipcMain.handle(CHANNELS.READ_EDITABLE_TEXT, async (_event, filePath: unknown): Promise<FsEditableTextSnapshot> => {
@@ -379,7 +431,7 @@ export function registerFsIpc(): () => void {
 	// same directory. Only close the underlying watcher when the last releases it.
 	const watchers = new Map<string, { watcher: FSWatcher; count: number }>();
 	const debounceTimers = new Map<string, ReturnType<typeof setTimeout>>();
-	const remoteWatchers = new Map<string, { stop: () => void; count: number }>();
+	const remoteWatchers = activeRemoteWatchers;
 
 	function broadcastDirChanged(dirPath: string): void {
 		for (const win of BrowserWindow.getAllWindows()) {
@@ -485,19 +537,24 @@ export function registerFsIpc(): () => void {
 
 	ipcMain.handle(CHANNELS.CONFIG_SET, async (_event, config: unknown) => {
 		if (typeof config !== "object" || config === null) throw new Error("Invalid config");
-		// proxy 走补丁语义（口令可省略），与其余整体覆盖的字段不同，故单独放宽为 unknown。
-		const patch = config as Partial<Omit<DesktopConfig, "proxy">> & { proxy?: unknown };
-		const next = await updateDesktopConfig(
-			(current): DesktopConfig => ({
+		const patch = config as Partial<Omit<DesktopConfig, "proxy" | "sessionAssistance">> & {
+			proxy?: unknown;
+			sessionAssistance?: unknown;
+		};
+		const next = await updateDesktopConfig((current): DesktopConfig => {
+			const withExecutionMode =
+				patch.defaultExecutionMode !== undefined
+					? withUserExecutionMode(current, normalizeExecutionMode(patch.defaultExecutionMode))
+					: current;
+			return {
 				// updater 在中央队列里拿到最新快照；这张白名单只决定哪些字段允许被补丁改写。
 				...current,
 				projects: patch.projects ?? current.projects,
 				archivedProjects: patch.archivedProjects ?? current.archivedProjects,
 				workspacePath: patch.workspacePath ?? current.workspacePath,
-				defaultExecutionMode:
-					patch.defaultExecutionMode !== undefined
-						? normalizeExecutionMode(patch.defaultExecutionMode)
-						: current.defaultExecutionMode,
+				defaultExecutionMode: withExecutionMode.defaultExecutionMode,
+				executionModeDefaultSource: withExecutionMode.executionModeDefaultSource,
+				fullAccessForSessionsBefore: withExecutionMode.fullAccessForSessionsBefore,
 				defaultAgentMode:
 					patch.defaultAgentMode !== undefined
 						? normalizeAgentMode(patch.defaultAgentMode)
@@ -522,6 +579,8 @@ export function registerFsIpc(): () => void {
 						? normalizeLinkOpenTarget(patch.linkOpenTarget)
 						: current.linkOpenTarget,
 				language: patch.language ?? current.language,
+				inputMcpReferences:
+					typeof patch.inputMcpReferences === "boolean" ? patch.inputMcpReferences : current.inputMcpReferences,
 				experimental:
 					patch.experimental !== undefined
 						? normalizeExperimental({ ...current.experimental, ...patch.experimental })
@@ -534,6 +593,7 @@ export function registerFsIpc(): () => void {
 					patch.sessionImport !== undefined
 						? normalizeSessionImport({ ...current.sessionImport, ...patch.sessionImport })
 						: current.sessionImport,
+				sessionAssistance: mergeSessionAssistancePreferences(current.sessionAssistance, patch.sessionAssistance),
 				knowledgeBase:
 					patch.knowledgeBase !== undefined
 						? normalizeKnowledgeBase({ ...current.knowledgeBase, ...patch.knowledgeBase })
@@ -546,8 +606,18 @@ export function registerFsIpc(): () => void {
 						: current.appshot,
 				// 补丁省略 password 即沿用已存口令，渲染层不必回传明文。
 				proxy: patch.proxy !== undefined ? mergeProxyConfigPatch(current.proxy, patch.proxy) : current.proxy,
-			}),
-		);
+				worktreeCleanup:
+					patch.worktreeCleanup !== undefined
+						? normalizeWorktreeCleanup({ ...current.worktreeCleanup, ...patch.worktreeCleanup })
+						: current.worktreeCleanup,
+				swarm:
+					patch.swarm !== undefined ? normalizeSwarmSettings({ ...current.swarm, ...patch.swarm }) : current.swarm,
+				sandboxDirectories:
+					patch.sandboxDirectories !== undefined
+						? normalizeSandboxDirectories({ ...current.sandboxDirectories, ...patch.sandboxDirectories })
+						: current.sandboxDirectories,
+			};
+		});
 		// Allow all known roots for file operations
 		for (const p of next.projects) allowProjectRoot(p.path);
 		for (const p of next.archivedProjects) allowProjectRoot(p.path);
@@ -560,6 +630,13 @@ export function registerFsIpc(): () => void {
 		if (patch.proxy !== undefined) await refreshDesktopProxy();
 	});
 
+	ipcMain.handle(CHANNELS.CONFIG_CHECK_SANDBOX_DIRECTORY, async (_event, path: unknown) => {
+		assertNonEmptyString(path, "path");
+		return (await checkSandboxUserDirectory(path)) ?? null;
+	});
+
+	ipcMain.handle(CHANNELS.CONFIG_RECHECK_SANDBOX, () => recheckSandboxCapability());
+
 	ipcMain.handle(CHANNELS.MODELS_GET, async (): Promise<ModelsConfig> => {
 		return models.getRendererConfig();
 	});
@@ -568,6 +645,8 @@ export function registerFsIpc(): () => void {
 		if (typeof config !== "object" || config === null) throw new Error("Invalid models config");
 		await models.replaceConfig(config as ModelsConfig);
 	});
+
+	ipcMain.handle(CHANNELS.MODELS_GET_DIAGNOSTICS, () => getDesktopModelsDiagnostics());
 
 	ipcMain.handle(CHANNELS.MODELS_COPY_API_KEY, async (_event, providerId: unknown): Promise<boolean> => {
 		assertNonEmptyString(providerId, "providerId");
@@ -614,10 +693,14 @@ export function registerFsIpc(): () => void {
 		return lookupModelMetadata(modelId.trim());
 	});
 
-	ipcMain.handle(CHANNELS.MCP_LIST_TOOLS, async (_event, serverName: unknown) => {
+	ipcMain.handle(CHANNELS.MCP_LIST_TOOLS, async (_event, serverName: unknown, cwd?: unknown) => {
 		if (typeof serverName !== "string" || !serverName.trim()) throw new Error("Invalid server name");
-		return getDesktopMcpToolsService().list(serverName.trim());
+		return getDesktopMcpToolsService().list(serverName.trim(), optionalCwd(cwd));
 	});
+
+	ipcMain.handle(CHANNELS.MCP_LIST_REFERENCEABLE, async (_event, cwd?: unknown) =>
+		listDesktopReferenceableMcpServers(optionalCwd(cwd)),
+	);
 
 	ipcMain.handle(CHANNELS.MCP_GET, async (): Promise<McpConfig> => {
 		return mcp.getConfig();
@@ -730,6 +813,7 @@ export function registerFsIpc(): () => void {
 		// Close all directory watchers
 		for (const entry of watchers.values()) entry.watcher.close();
 		watchers.clear();
+		disposeAllRemoteDirectoryWatchers();
 		for (const timer of debounceTimers.values()) clearTimeout(timer);
 		debounceTimers.clear();
 		if (apiKeyClipboardClearTimer) clearTimeout(apiKeyClipboardClearTimer);
@@ -738,6 +822,8 @@ export function registerFsIpc(): () => void {
 		ipcMain.removeHandler(CHANNELS.READ_DIR);
 		ipcMain.removeHandler(CHANNELS.READ_FILE);
 		ipcMain.removeHandler(FS_READ_TEXT_PREVIEW_CHANNEL);
+		ipcMain.removeHandler(FS_NEEDS_PREVIEW_CONSENT_CHANNEL);
+		ipcMain.removeHandler(FS_REQUEST_PREVIEW_CONSENT_CHANNEL);
 		ipcMain.removeHandler(CHANNELS.READ_EDITABLE_TEXT);
 		ipcMain.removeHandler(CHANNELS.SAVE_EDITABLE_TEXT);
 		ipcMain.removeHandler(CHANNELS.WRITE_FILE);
@@ -754,17 +840,21 @@ export function registerFsIpc(): () => void {
 		ipcMain.removeHandler(CHANNELS.UNWATCH_DIR);
 		ipcMain.removeHandler(CHANNELS.CONFIG_GET);
 		ipcMain.removeHandler(CHANNELS.CONFIG_SET);
+		ipcMain.removeHandler(CHANNELS.CONFIG_CHECK_SANDBOX_DIRECTORY);
+		ipcMain.removeHandler(CHANNELS.CONFIG_RECHECK_SANDBOX);
 		ipcMain.removeHandler(CHANNELS.MODELS_GET);
 		ipcMain.removeHandler(CHANNELS.MODELS_OAUTH_LOGIN);
 		ipcMain.removeHandler(CHANNELS.MODELS_OAUTH_LOGOUT);
 		ipcMain.removeHandler(CHANNELS.MODELS_OAUTH_STATUS);
 		ipcMain.removeHandler(CHANNELS.MODELS_OAUTH_CANCEL);
 		ipcMain.removeHandler(CHANNELS.MODELS_SET);
+		ipcMain.removeHandler(CHANNELS.MODELS_GET_DIAGNOSTICS);
 		ipcMain.removeHandler(CHANNELS.MODELS_COPY_API_KEY);
 		ipcMain.removeHandler(CHANNELS.MODELS_PROBE);
 		ipcMain.removeHandler(CHANNELS.MODELS_FETCH_PROVIDER_MODELS);
 		ipcMain.removeHandler(CHANNELS.MODELS_LOOKUP_MODEL_METADATA);
 		ipcMain.removeHandler(CHANNELS.MCP_LIST_TOOLS);
+		ipcMain.removeHandler(CHANNELS.MCP_LIST_REFERENCEABLE);
 		ipcMain.removeHandler(CHANNELS.MCP_GET);
 		ipcMain.removeHandler(CHANNELS.MCP_SET);
 		ipcMain.removeHandler(CHANNELS.MCP_LOGIN);

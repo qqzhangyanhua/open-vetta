@@ -1,3 +1,4 @@
+import type { ToolProxy } from "@vetta/ai";
 import type { ContextCompositionSectionInput } from "../context-composition/contracts.js";
 import { runtimeObservationFailure } from "../observation/index.js";
 import type {
@@ -61,6 +62,7 @@ export async function resolveModelCallFrame(
 			input: context.input,
 			messages: context.messages ?? [],
 			modelBinding: context.modelBinding,
+			userInputRevision: context.userInputRevision,
 			frame: candidate,
 		});
 		context.signal.throwIfAborted();
@@ -69,6 +71,8 @@ export async function resolveModelCallFrame(
 			[...composed.tools.values()],
 			composed.contextCompositionSections,
 			composed.promptCacheKey,
+			composed.unlistedTools ? [...composed.unlistedTools.values()] : undefined,
+			composed.toolProxy,
 		);
 		const resolved = resolveComposedPromptCacheLayout(
 			composedFrame,
@@ -133,7 +137,18 @@ function withObservedTools(
 	frame: ModelCallFrame,
 	publisher: NonNullable<RuntimeSnapshot["observationPublisher"]>,
 ): ModelCallFrame {
-	const tools = [...frame.tools.values()].map((tool) => {
+	return Object.freeze({
+		...frame,
+		tools: observeTools(frame.tools, publisher),
+		...(frame.unlistedTools ? { unlistedTools: observeTools(frame.unlistedTools, publisher) } : {}),
+	});
+}
+
+function observeTools(
+	toolsByName: ReadonlyMap<string, RuntimeToolDefinition>,
+	publisher: NonNullable<RuntimeSnapshot["observationPublisher"]>,
+): ReadonlyMap<string, RuntimeToolDefinition> {
+	const tools = [...toolsByName.values()].map((tool) => {
 		const execute = tool.execute.bind(tool);
 		return freezeTool({
 			...tool,
@@ -179,10 +194,7 @@ function withObservedTools(
 			},
 		});
 	});
-	return Object.freeze({
-		...frame,
-		tools: new ImmutableReadonlyMap(tools.map((tool) => [tool.name, tool])),
-	});
+	return new ImmutableReadonlyMap(tools.map((tool) => [tool.name, tool]));
 }
 
 function createModelCallFrame(
@@ -190,15 +202,30 @@ function createModelCallFrame(
 	toolValues: readonly RuntimeToolDefinition[],
 	contextCompositionSections?: readonly ContextCompositionSectionInput[],
 	promptCacheKey?: string,
+	unlistedToolValues?: readonly RuntimeToolDefinition[],
+	toolProxy?: ToolProxy,
 ): ModelCallFrame {
+	if (toolProxy && toolValues.some(({ name }) => name === toolProxy.name)) {
+		throw featureConflictError(`Tool proxy name is also a tool id: ${toolProxy.name}`);
+	}
 	const instructions = uniqueValues("instruction", instructionValues, ({ id }) => id)
 		.sort(compareInstruction)
 		.map(freezeInstruction);
 	const tools = orderTools(uniqueValues("tool", toolValues, ({ name }) => name)).map(freezeTool);
+	// One name space: a name is either advertised or held back, never both.
+	const unlistedTools = unlistedToolValues
+		? uniqueValues("tool", [...tools, ...unlistedToolValues], ({ name }) => name)
+				.slice(tools.length)
+				.map(freezeTool)
+		: undefined;
 
 	return Object.freeze({
 		instructions: Object.freeze(instructions),
 		tools: new ImmutableReadonlyMap(tools.map((tool) => [tool.name, tool])),
+		...(unlistedTools
+			? { unlistedTools: new ImmutableReadonlyMap(unlistedTools.map((tool) => [tool.name, tool])) }
+			: {}),
+		...(toolProxy ? { toolProxy: Object.freeze({ ...toolProxy }) } : {}),
 		...(promptCacheKey !== undefined ? { promptCacheKey } : {}),
 		contextCompositionSections: contextCompositionSections
 			? Object.freeze(

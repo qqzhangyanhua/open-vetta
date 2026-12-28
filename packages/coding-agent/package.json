@@ -33,6 +33,10 @@
 			"types": "./dist/public-api/bootstrap.d.ts",
 			"import": "./dist/public-api/bootstrap.js"
 		},
+		"./codemode": {
+			"types": "./dist/public-api/codemode.d.ts",
+			"import": "./dist/public-api/codemode.js"
+		},
 		"./config": {
 			"types": "./dist/config.d.ts",
 			"import": "./dist/config.js"
@@ -122,6 +126,7 @@
 		"prepublishOnly": "bun run clean && bun run build"
 	},
 	"dependencies": {
+		"@earendil-works/pi-codemode": "1.9.0",
 		"@modelcontextprotocol/sdk": "^1.29.0",
 		"@silvia-odwyer/photon-node": "^0.3.4",
 		"@sinclair/typebox": "^0.34.41",
@@ -135,6 +140,7 @@
 		"@vetta/runtime-knowledge": "workspace:*",
 		"@vetta/runtime-storage": "workspace:*",
 		"@vetta/runtime-subagents": "workspace:*",
+		"@vetta/runtime-swarm": "workspace:*",
 		"@vetta/runtime-telemetry": "workspace:*",
 		"@vetta/runtime-tools": "workspace:*",
 		"ajv": "^8.17.1",

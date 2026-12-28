@@ -8,11 +8,7 @@ import {
 } from "@vetta/runtime-core";
 import type { ModelCallContributionContext } from "@vetta/runtime-core/kernel";
 import type { CodingAgentRuntimeModelAdapter } from "../../adapters/runtime-core/model-runtime-adapter.js";
-import {
-	allowsAgentResource,
-	selectAgentPlugins,
-	validateAgentResourceSelection,
-} from "../../agent-configuration/resource-selection.js";
+import { selectAgentPlugins, validateAgentResourceSelection } from "../../agent-configuration/resource-selection.js";
 import { AGENT_SESSION_CONFIGURATION } from "../../agent-configuration/session-configuration-extension.js";
 import { CodingAgentExtensionRunBridge } from "../../extensions/runtime/extension-run-bridge.js";
 import type { CodingAgentExtensionToolRuntime } from "../../extensions/runtime/extension-tool-runtime.js";
@@ -152,6 +148,8 @@ async function initializeSession<TOwnershipBinding>(
 				codingTools: options.codingTools,
 				indexes: options.registry.indexes,
 				mcpCoordinator: options.mcpCoordinator,
+				isExtensionTool: (toolName, sessionId) =>
+					options.extensionToolRuntime?.hasTool(toolName, sessionId) === true,
 				resourceContext,
 				configurationSource: options.imageSettingsSnapshots,
 				observationPublisher: agentSessionObservations,
@@ -189,7 +187,6 @@ async function initializeSession<TOwnershipBinding>(
 			askUserQuestionRuntime,
 			configurationState,
 			executionRuntime,
-			mcpController,
 			memoryRuntime,
 			planModeRuntime,
 			pluginMcpRuntime,
@@ -200,8 +197,17 @@ async function initializeSession<TOwnershipBinding>(
 			todoEnabled,
 			todoRegistration,
 			todoRuntime,
+			toolDisclosure,
 		} = peripherals;
-		const { contextRuntime, hookRuntime, memoryController, modelRuntime, subagentRuntime } = context;
+		const {
+			contextRuntime,
+			hookRuntime,
+			imageTextProjection,
+			memoryController,
+			modelRuntime,
+			subagentRuntime,
+			swarmRuntime,
+		} = context;
 		const agentConfiguration = sessionExtensions.services.require(AGENT_SESSION_CONFIGURATION);
 		configurationState.setPluginSelection((plugins) =>
 			selectAgentPlugins(plugins, agentConfiguration.readAdmitted().plugins),
@@ -254,11 +260,12 @@ async function initializeSession<TOwnershipBinding>(
 			todoToolRegistration: todoRegistration,
 			todoEnabled,
 			subagentRuntime,
+			swarmRuntime,
 			executionRuntime,
 			configurationState,
 			pluginConfigurationRuntime,
 			pluginMcpRuntime,
-			mcpController,
+			toolDisclosure,
 			codingTools: options.codingTools,
 			specializedToolRegistrations,
 			activation: options.activation,
@@ -288,6 +295,8 @@ async function initializeSession<TOwnershipBinding>(
 					systemPromptCachePrefixAddon: sessionOptions.systemPromptCachePrefixAddon,
 					systemPromptVolatileAddon: sessionOptions.systemPromptVolatileAddon,
 					promptCacheKey: sessionOptions.promptCacheKey,
+					deniedToolNames: sessionOptions.deniedToolNames,
+					toolInterceptor: sessionOptions.toolInterceptor,
 				},
 				activation: {
 					resolve: (context) =>
@@ -305,6 +314,7 @@ async function initializeSession<TOwnershipBinding>(
 						};
 					},
 				},
+				codemode: { readLevel: profile.resolveCodemodeLevel, sandboxAssets: profile.codemodeSandboxAssets },
 				prompt: {
 					runtimeSourceFactory: createPromptRuntimeSources
 						? ({ runtimeSkillPaths }) =>
@@ -337,14 +347,17 @@ async function initializeSession<TOwnershipBinding>(
 				todoToolRegistration: todoEnabled ? todoRegistration : undefined,
 				memoryRuntime,
 				subagentRuntime,
+				swarmRuntime,
 				contextRuntime,
 				conversationContextProjector: options.conversationContextOverlay,
 				modelRuntime,
 				modelInputImageProcessor: profile.modelInputImageProcessor,
+				imageTextProjection,
 				hookRuntime,
 				pluginRuntime,
 				pluginMcpRuntime,
-				mcpController,
+				mcpCatalog: () => options.mcpCoordinator.readSessionCatalog(activeSessionId),
+				toolDisclosure,
 				extensionEvents,
 				extensionToolRuntime: options.extensionToolRuntime,
 				initializationTimeline: timeline,
@@ -403,13 +416,16 @@ async function initializeSession<TOwnershipBinding>(
 					if (selection !== appliedPluginSelection) pluginConfigurationRuntime.refreshSelection();
 					await pluginConfigurationRuntime.synchronize("turn-apply");
 					await options.mcpCoordinator.refreshSession(activeSessionId, context?.reason === "turn");
-					await turnCapabilityAssembly.refreshConfigurationResources(context?.signal);
-					mcpController?.setToolFilter(
-						(tool) =>
-							allowsAgentResource(configuration.tools, tool.name) &&
-							(configuration.mcpServers === null ||
-								(tool.serverName !== undefined && configuration.mcpServers.includes(tool.serverName))),
-					);
+					// `prompt-runtime` 刚刚通过 createPromptRuntimeSources 完成全量 reload，
+					// 首次 preview admission 直接复用该新鲜快照，避免在远程 SSH 上立刻把上下文与技能目录再扫一遍。
+					const skipPromptResourceRefresh =
+						context?.reason === "preview" &&
+						appliedPluginSelection === undefined &&
+						Boolean(createPromptRuntimeSources) &&
+						!profile.promptResourceSource;
+					await turnCapabilityAssembly.refreshConfigurationResources(context?.signal, {
+						skipPromptResourceRefresh,
+					});
 					validateAgentResourceSelection(configuration, agentConfiguration.readCatalog());
 					appliedPluginSelection = selection;
 				}),

@@ -1,4 +1,5 @@
 import type { InstalledPlugin } from "@preload/api";
+import { i18n } from "@shared/i18n";
 import { activeSessionAtom, languageAtom, openUrlInBrowserAtom } from "@shared/store/atoms";
 import { showToast } from "@shared/store/toast-atoms";
 import type {
@@ -63,6 +64,10 @@ export function createConversationApi(plugin: InstalledPlugin, disposers: Array<
 		abort: async () => {
 			permissions.require("agent.session.write");
 			await pluginHostBridge.conversation.abort();
+		},
+		getMessages: (options) => {
+			permissions.require("agent.session.read");
+			return pluginHostBridge.conversation.getMessages(options);
 		},
 		getGenerationMetrics: () => {
 			requireGenerationMetricsPermission(permissions);
@@ -650,10 +655,13 @@ export function createCommandApi(
 			// User disabled this command — intercept and notify (with a jump to settings).
 			showToast({
 				variant: "warning",
-				title: "命令已禁用",
-				message: `「${resolvePluginDisplayText(plugin, plugin.name)}」尝试执行 ${file}，但你已在插件设置里关闭它。`,
+				title: i18n.t("settings:pluginSettings.commandDisabledTitle"),
+				message: i18n.t("settings:pluginSettings.commandDisabledMessage", {
+					plugin: resolvePluginDisplayText(plugin, plugin.name),
+					file,
+				}),
 				action: {
-					label: "前往设置",
+					label: i18n.t("settings:pluginSettings.openSettings"),
 					onClick: () => {
 						void router.navigate({
 							to: "/settings/$tab",

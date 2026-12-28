@@ -6,7 +6,13 @@ import {
 	type Api,
 	createAssistantMessage as createProtocolAssistantMessage,
 } from "../../protocol/index.js";
-import { EmptyProviderStreamError, requireProviderCredential, validateWirePayload } from "../../provider-kit/index.js";
+import {
+	EmptyProviderStreamError,
+	MalformedToolCallTracker,
+	requireProviderCredential,
+	TruncatedProviderStreamError,
+	validateWirePayload,
+} from "../../provider-kit/index.js";
 import {
 	failLanguageModelStream,
 	type LanguageModelAdapter,
@@ -24,7 +30,7 @@ import type {
 	ThinkingContent,
 	ToolCall,
 } from "../../types.js";
-import { parseStreamingJson } from "../../utils/json-parse.js";
+import { parseStreamingJson, parseToolArgumentsStrict } from "../../utils/json-parse.js";
 import { createLinkedAbortSignal } from "../../utils/linked-abort-signal.js";
 import { normalizeOpenAISdkError } from "../sdk-connection-errors.js";
 import { buildBaseOptions } from "../simple-options.js";
@@ -57,6 +63,8 @@ export function createOpenAICompatibleAdapter<TApi extends Api>(
 			structuredOutput: false,
 			parallelToolCalls: true,
 		},
+		// Every mapped model keeps its gatewayUrl and reaches createOpenAICompletionsClient.
+		honorsGatewayUrl: true,
 		async streamSimple(request: ModelCallRequest<TApi, SimpleStreamOptions>) {
 			const { model, context, options } = request;
 			const apiKey = requireProviderCredential(model, options?.apiKey || getEnvApiKey(model.provider));
@@ -112,6 +120,7 @@ async function produceOpenAICompletions(
 			options?.headers,
 			options?.fetch,
 			options?.maxRetries,
+			options?.sessionId,
 		);
 		const params = buildOpenAICompletionsParams(model, context, options);
 		options?.onPayload?.(params);
@@ -122,6 +131,7 @@ async function produceOpenAICompletions(
 		const blocks = output.content;
 		const blockIndex = () => blocks.length - 1;
 		const toolCallByIndex = new Map<number, PartialToolCall>();
+		const malformedToolCalls = new MalformedToolCallTracker();
 		const finishCurrentBlock = (block?: typeof currentBlock) => {
 			if (!block) return;
 			const contentIndex = blocks.indexOf(block as (typeof blocks)[number]);
@@ -130,7 +140,13 @@ async function produceOpenAICompletions(
 			} else if (block.type === "thinking") {
 				stream.push({ type: "thinking_end", contentIndex, content: block.thinking, partial: output });
 			} else {
-				block.arguments = parseStreamingJson(block.partialArgs);
+				const parsed = parseToolArgumentsStrict(block.partialArgs);
+				if (parsed.ok) {
+					block.arguments = parsed.value;
+				} else {
+					block.arguments = parseStreamingJson(block.partialArgs);
+					malformedToolCalls.record(contentIndex);
+				}
 				delete block.partialArgs;
 				stream.push({ type: "toolcall_end", contentIndex, toolCall: block, partial: output });
 			}
@@ -257,6 +273,13 @@ async function produceOpenAICompletions(
 
 		for (const segment of contentSplitter.flush()) emitContentSegment(segment);
 		finishCurrentBlock(currentBlock);
+		if (rawFinishReason === undefined && malformedToolCalls.size > 0) {
+			throw new TruncatedProviderStreamError("Stream ended without finish_reason while a tool call was incomplete", {
+				provider: model.provider,
+				modelId: model.id,
+			});
+		}
+		malformedToolCalls.assertSettled(output, model);
 		if (options?.signal?.aborted) throw new AIAbortedError();
 		if (output.stopReason === "aborted" || output.stopReason === "error") {
 			throw new Error("An unknown error occurred");
@@ -274,7 +297,6 @@ async function produceOpenAICompletions(
 		);
 		stream.push({ type: "done", reason: output.stopReason, message: output });
 	} catch (error) {
-		for (const block of output.content) Reflect.deleteProperty(block, "index");
 		const normalized = options?.signal?.aborted
 			? new AIAbortedError(undefined, { cause: error })
 			: normalizeOpenAISdkError(error, model);

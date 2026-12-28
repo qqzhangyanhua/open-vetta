@@ -2,14 +2,18 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { resolveBuildResourceFilters } from "./build-resource-filters.mjs";
 import { validateDesktopBuildEnvironment } from "./desktop-build-environment.mjs";
-import { DESKTOP_BUILD_OUTPUTS, VETTA_PLUGIN_FILE_ASSOCIATION } from "./desktop-packaging-layout.mjs";
+import {
+	DESKTOP_BUILD_OUTPUTS,
+	findMissingMainOutputs,
+	VETTA_PLUGIN_FILE_ASSOCIATION,
+} from "./desktop-packaging-layout.mjs";
 import { LINUX_PACKAGE_METADATA, LINUX_RELEASE_TARGETS } from "./linux-packaging-contract.mjs";
 import { loadBuildEnv } from "./load-build-env.mjs";
 import { resolveInstalledPackageRoot } from "./installed-package-root.mjs";
-import { resolvePackagedNativeDependencies } from "./packaged-native-dependencies.mjs";
+import { isForeignPrebuild, resolvePackagedNativeDependencies } from "./packaged-native-dependencies.mjs";
 import { resolveReleaseInfo } from "./resolve-release-info.mjs";
 import { prepareSpeechModels, SPEECH_MODEL_RESOURCE_ROOT } from "./fetch-speech-models.mjs";
 import { prepareVendorRuntimes } from "./fetch-vendor-runtimes.mjs";
@@ -195,7 +199,11 @@ const optionalExternalDeps = packagedNativeDependencies.optional;
 // both the collector and runtime require() resolve them; the asarUnpack glob
 // `node_modules/<dep>/**/*` then unpacks them alongside the native module.
 function stageDepTree(dep, sourceDir, destDir, seen = new Set()) {
-	cpSync(sourceDir, destDir, { recursive: true });
+	const platformFamilies = resolvePlatformFamilies();
+	cpSync(sourceDir, destDir, {
+		recursive: true,
+		filter: (source) => !isForeignPrebuild(dep, relative(sourceDir, source), platformFamilies),
+	});
 	const pkg = JSON.parse(readFileSync(join(sourceDir, "package.json"), "utf8"));
 	for (const transDep of Object.keys(pkg.dependencies ?? {})) {
 		const key = `${dep}>${transDep}`;
@@ -262,6 +270,14 @@ function assertPackagedMainHasNoWorkspaceImports(mainOutputDir) {
 }
 
 assertPackagedMainHasNoWorkspaceImports(join(projectRoot, "dist/main"));
+
+const missingMainOutputs = findMissingMainOutputs(join(projectRoot, "dist/main"));
+if (missingMainOutputs.length > 0) {
+	throw new Error(
+		`[prepare-pack] desktop main output is missing runtime files: ${missingMainOutputs.join(", ")}. ` +
+			"Rebuild main (vite.main.config.ts emits them next to index.js) before packaging.",
+	);
+}
 
 // Clean previous build stage
 rmSync(buildStageDir, { recursive: true, force: true });
@@ -331,6 +347,16 @@ if (process.platform === "darwin") {
 	execFileSync(
 		"node",
 		[join(import.meta.dirname, "build-appshot-helper.js"), "--out", join(buildStageDir, "appshot")],
+		{ stdio: "inherit" },
+	);
+}
+
+// macOS Dock 插件：应用没运行时由它画用户选的图标，经 mac.extraFiles 进 Contents/PlugIns/。
+const macDockTileStageDir = "dock-tile";
+if (process.platform === "darwin") {
+	execFileSync(
+		"node",
+		[join(import.meta.dirname, "build-dock-tile-plugin.js"), "--out", join(buildStageDir, macDockTileStageDir)],
 		{ stdio: "inherit" },
 	);
 }
@@ -748,13 +774,13 @@ const builderConfig = {
 	appId: "com.vetta.desktop",
 	productName: "penguin",
 	executableName: "penguin",
-	afterPack: join(projectRoot, "scripts", "windows-version-layout.mjs"),
+	afterPack: join(projectRoot, "scripts", "after-pack.mjs"),
 	electronVersion,
 	electronLanguages: ["zh-CN", "en-US"],
 	npmRebuild: false,
 	...(updatePublishConfig ? { publish: [updatePublishConfig] } : {}),
 	...(releaseInfo ? { releaseInfo } : {}),
-	files: ["**/*", ...extraResources.map(({ from }) => `!${from}/**/*`)],
+	files: ["**/*", ...extraResources.map(({ from }) => `!${from}/**/*`), `!${macDockTileStageDir}/**/*`],
 	protocols: {
 		name: "penguin",
 		schemes: ["vetta"],
@@ -786,6 +812,9 @@ const builderConfig = {
 					notarize: false,
 					hardenedRuntime: false,
 				}),
+		// 这个 bundle 必须自己补签：electron-builder 的签名器整段忽略
+		// Contents/PlugIns，详见 scripts/mac-dock-tile-sign.mjs。
+		extraFiles: [{ from: macDockTileStageDir, to: "PlugIns", filter: ["**/*"] }],
 		// 用户的本地模型（Ollama / LM Studio / vLLM 等）通常监听在局域网
 		// 明文 HTTP（http://192.168.x.x:port）。macOS 14+ 的 TCC 与 ATS 默认
 		// 会静默拦截这种请求，表现为 Finder 双击启动后随机出现 "Connection
@@ -795,6 +824,8 @@ const builderConfig = {
 		//   - NSLocalNetworkUsageDescription：macOS 14+ 触发本地网络权限弹窗
 		//   - NSBonjourServices：协助 TCC 识别 app 需要本地网络访问
 		extendInfo: {
+			// 应用没运行时 Dock 加载的图标插件，见 native/dock-tile。
+			NSDockTilePlugIn: "VettaDockTile.docktileplugin",
 			NSAppTransportSecurity: {
 				NSAllowsLocalNetworking: true,
 			},

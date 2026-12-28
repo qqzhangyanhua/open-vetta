@@ -1,0 +1,12 @@
+{
+	"copy": [
+		".claude/settings.local.json",
+		"apps/desktop/.env.development",
+		"apps/desktop/.env.production",
+		"apps/desktop/.env.test"
+	],
+	"setup": [
+		"bun install",
+		"bunx turbo run build --filter='./packages/*' --filter=@vetta-org/plugin-cli --filter=@vetta-org/plugin-vite --filter=@vetta/cli-host && bun run build:preset:prebuilt"
+	]
+}

@@ -20,7 +20,6 @@ import { isSshProjectUri } from "@vetta/ssh-transport/project-uri";
 import { useActiveSessionRuntimeIds } from "@shared/workspace/active-session-runtime";
 import { createActivityWorkspace } from "@shared/workspace/activity-workspace";
 import type { WorkSurfaceScope } from "@shared/workspace/work-surface";
-import { useBoundAgentParticipants } from "../hooks/useBoundAgentParticipants";
 import { useChatViewModel } from "../hooks/useChatViewModel";
 import { useWindowPinAction } from "../hooks/useWindowPinAction";
 import { useBottomPanelToggle } from "@domains/bottom-panel/hooks/useBottomPanelToggle";
@@ -31,6 +30,7 @@ import { sessionMemoryElements } from "./memory/sessionMemoryElements";
 import { MemoryReviewStartProvider, useMemoryReviewModel } from "./memory/useMemoryReviewModel";
 import { BackgroundTasksBadge } from "./BackgroundTasksBadge";
 import { SandboxGrantsBadge } from "./SandboxGrantsBadge";
+import { SessionHeaderCrumb } from "./SessionHeaderCrumb";
 import { ChatHeaderNewSessionButton } from "./chat-view/ChatHeaderNewSessionButton";
 import { DefaultChatView, ChatComposer } from "./chat-view/DefaultChatView";
 import { SessionConversation } from "../session-conversation/SessionConversation";
@@ -64,7 +64,6 @@ export const DefaultChatComposer = memo(function DefaultChatComposer({
 export function ChatView(props: ChatViewProps): JSX.Element {
 	const { t } = useTranslation("chat");
 	const { actions, model } = useChatViewModel();
-	const participants = useBoundAgentParticipants();
 	const runtimeIds = useActiveSessionRuntimeIds();
 	const pin = useWindowPinAction();
 	const terminal = useOpenTerminal(model.workSurface);
@@ -192,11 +191,8 @@ export function ChatView(props: ChatViewProps): JSX.Element {
 		return () => setHeaderImmersive(false);
 	}, [setHeaderImmersive]);
 
-	useEffect(() => {
-		setHeaderLeftActions(<ChatHeaderNewSessionButton />);
-		return () => setHeaderLeftActions(null);
-	}, [setHeaderLeftActions]);
-
+	// 标题前挂「项目 / 分支 /」；铺满外部终端时换成外部智能体切换器。
+	const crumbCwd = model.cwd ?? null;
 	useEffect(() => {
 		setHeaderLeftSlot(
 			surface === "external-terminal" ? (
@@ -213,10 +209,17 @@ export function ChatView(props: ChatViewProps): JSX.Element {
 					draftKey={draftKey}
 					remote={Boolean(model.cwd && isSshProjectUri(model.cwd))}
 				/>
-			) : null,
+			) : (
+				<SessionHeaderCrumb cwd={crumbCwd} />
+			),
 		);
 		return () => setHeaderLeftSlot(null);
-	}, [draftKey, model.cwd, model.sessionId, setHeaderLeftSlot, surface]);
+	}, [crumbCwd, draftKey, model.cwd, model.sessionId, setHeaderLeftSlot, surface]);
+
+	useEffect(() => {
+		setHeaderLeftActions(<ChatHeaderNewSessionButton />);
+		return () => setHeaderLeftActions(null);
+	}, [setHeaderLeftActions]);
 
 	const externalSurface = useRef({ recipient: "penguin", scopeKey: "" });
 	useEffect(() => {
@@ -241,15 +244,10 @@ export function ChatView(props: ChatViewProps): JSX.Element {
 
 	return (
 		<DefaultChatView
-			messages={model.messages}
 			workspace={workspace}
 			workSurface={model.workSurface}
 			rootClassName={model.rootClassName}
-			exportState={
-				model.exporting
-					? { title: model.exportTitle, participants, onFinished: actions.finishExport }
-					: undefined
-			}
+			exportState={model.exporting ? { title: model.exportTitle, onFinished: actions.finishExport } : undefined}
 			surface={surface}
 		>
 			{surface === "conversation" ? (
@@ -258,7 +256,6 @@ export function ChatView(props: ChatViewProps): JSX.Element {
 						workspace={workspace}
 						pendingLabel={model.pendingLabel}
 						sessionId={model.sessionId}
-						participants={participants}
 						onSend={props.onSend}
 						onAbort={onAbort}
 					/>

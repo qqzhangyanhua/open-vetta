@@ -3,6 +3,7 @@ import type { RuntimeFailure } from "../../src/failure-contract.js";
 import { createRuntimeObservationPublisher, type RuntimeObservationRecord } from "../../src/observation/index.js";
 import {
 	ConfigurableRuntimeTurnRetryPolicy,
+	RUNTIME_UNLIMITED_RETRIES,
 	type RuntimeRetryDelay,
 	RuntimeTurnRetryCoordinator,
 	type RuntimeTurnRetryEvent,
@@ -36,6 +37,51 @@ describe("RuntimeTurnRetryCoordinator", () => {
 			payload: { phase: "scheduled", failureCode: "AI_RATE_LIMITED", failureOrigin: "provider" },
 		});
 		expect(JSON.stringify(records)).not.toContain("provider response body");
+	});
+
+	it("keeps retrying past the default limit when maxRetries is unlimited", async () => {
+		const events: RuntimeTurnRetryEvent[] = [];
+		const results = [
+			failed("AI_RATE_LIMITED"),
+			failed("AI_RATE_LIMITED"),
+			failed("AI_RATE_LIMITED"),
+			failed("AI_RATE_LIMITED"),
+			{ status: "completed" },
+		];
+		const execute = vi.fn(async () => results.shift());
+		const coordinator = createCoordinator({
+			settings: {
+				enabled: true,
+				maxRetries: RUNTIME_UNLIMITED_RETRIES,
+				baseDelayMs: 1,
+				maxDelayMs: 1,
+			},
+			events,
+			delay: { wait: async () => {} },
+		});
+
+		await expect(coordinator.run(execute, execute, readFailure)).resolves.toEqual({ status: "completed" });
+		expect(results).toEqual([]);
+		expect(events.filter((event) => event.type === "auto_retry_start").map((event) => event.maxAttempts)).toEqual([
+			-1, -1, -1, -1,
+		]);
+	});
+
+	it("rejects negative retry limits other than unlimited", () => {
+		const policy = new ConfigurableRuntimeTurnRetryPolicy({
+			readSettings: () => ({ enabled: true, maxRetries: -2, baseDelayMs: 1 }),
+		});
+
+		const failure: RuntimeFailure = {
+			code: "AI_TRANSPORT_FAILED",
+			message: "temporary outage",
+			retryable: true,
+			origin: "provider",
+		};
+		expect(policy.decide({ failure, completedRetries: 0 })).toEqual({
+			action: "stop",
+			reason: "invalid-settings",
+		});
 	});
 
 	it("treats Retry-After as a minimum and stops when it exceeds the configured ceiling", async () => {
@@ -93,6 +139,43 @@ describe("RuntimeTurnRetryCoordinator", () => {
 			failure: { code: "RETRY_CANCELLED" },
 		});
 		expect(coordinator.isRetrying).toBe(false);
+	});
+
+	it("cancels a scheduled retry only while it is waiting, never once its Turn has started", async () => {
+		const settings = { enabled: true, maxRetries: 1, baseDelayMs: 1 };
+		const neverElapses: RuntimeRetryDelay = {
+			wait: (_delayMs, signal) =>
+				new Promise((_resolve, reject) => {
+					signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+				}),
+		};
+		const events: RuntimeTurnRetryEvent[] = [];
+		const waiting = createCoordinator({ settings, delay: neverElapses, events });
+		expect(waiting.cancelScheduledRetry()).toBe(false);
+		const superseded = waiting.run(
+			async () => failed("TEMPORARY"),
+			async () => expect.unreachable(),
+			readFailure,
+		);
+		await vi.waitFor(() => expect(events).toHaveLength(1));
+
+		expect(waiting.cancelScheduledRetry()).toBe(true);
+		expect(waiting.cancelScheduledRetry()).toBe(false);
+		await expect(superseded).resolves.toMatchObject({ status: "failed" });
+
+		const started = createCoordinator({ settings, delay: { wait: async () => {} } });
+		const cancelledMidTurn: boolean[] = [];
+		await expect(
+			started.run<unknown>(
+				async () => failed("TEMPORARY"),
+				async () => {
+					cancelledMidTurn.push(started.cancelScheduledRetry());
+					return { status: "completed" };
+				},
+				readFailure,
+			),
+		).resolves.toEqual({ status: "completed" });
+		expect(cancelledMidTurn).toEqual([false]);
 	});
 
 	it("allows only one failed operation to own Session retry state", async () => {

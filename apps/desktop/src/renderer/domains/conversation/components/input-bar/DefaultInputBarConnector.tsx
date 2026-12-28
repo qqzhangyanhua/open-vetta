@@ -1,5 +1,6 @@
 import { InputBarToolbar } from "./InputBarToolbarActions";
 import { InputBarModelAction } from "./InputBarToolbar";
+import { PluginComposerActions } from "./PluginComposerActions";
 import { useBottomPanelPills } from "@domains/bottom-panel/hooks/useBottomPanelPills";
 import { pathBasename, toVettaFileUrl } from "@shared/lib/utils";
 import { browserCapturesAtom, currentScenarioAtom } from "@shared/store/atoms";
@@ -13,7 +14,7 @@ import {
 } from "@shared/store/external-recipient";
 import { isSshProjectUri } from "@vetta/ssh-transport/project-uri";
 import { useAtomValue } from "jotai";
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { externalAgentLabel } from "../external-invocation/external-agent-label";
 import { openLiveExternalInvocation } from "../external-invocation/open-external-invocation-tab";
 import { SessionExternalInvocationPage } from "../external-invocation/SessionExternalInvocationPage";
@@ -40,12 +41,14 @@ import {
 import { useInlinePromptSuggestion } from "./useInlinePromptSuggestion";
 import { useInputBarTriggerModel } from "./useInputBarTriggerModel";
 import { useSpeechInput } from "./useSpeechInput";
+import { useSwarmComposer } from "@domains/swarm/useSwarmComposer";
 import { useSessionDropZoneModel } from "../../hooks/useSessionDropZoneModel";
 import { useInputActionBarModel } from "../useInputActionBarModel";
 import { useDefaultContextRingModel } from "../../hooks/useContextRingModel";
 import { useDefaultExecutionModeSelectorModel } from "../../hooks/useExecutionModeSelectorModel";
 import { usePlanModeModel } from "../../hooks/usePlanModeModel";
 import { useGoalModeModel } from "../../hooks/useGoalModeModel";
+import { useSwarmSkillSendGate } from "../../hooks/useSwarmAvailability";
 
 /** 普通 Chat 的默认配方；每项能力由独立 source/model 提供，其他 Connector 可自行取舍。 */
 export const DefaultInputBarConnector = memo(function DefaultInputBarConnector(props: ConnectedInputBarProps): JSX.Element {
@@ -112,19 +115,25 @@ export const DefaultInputBarConnector = memo(function DefaultInputBarConnector(p
 			!session.isStreaming &&
 			(!session.isBlank || captures.length > 0 || Boolean(draft.appshotAttachment)) &&
 			externalRecipientId === "penguin";
+	const swarm = useSwarmComposer(runtimeId);
+	const holdSwarmSkillDraft = useSwarmSkillSendGate(runtimeId, session.effectiveCwd || undefined);
 	const handleSend = useCallback(
 		async (overrideText?: string, context?: Parameters<ConnectedInputBarProps["onSend"]>[1]): Promise<void> => {
 			if (composingGoal) {
 				await goalMode.submitDraft(overrideText);
 				return;
 			}
+			// A draft that names a worker goes to that worker, not the coordinator.
+			if (overrideText === undefined && (await swarm.sendDirective())) return;
+			if (overrideText === undefined && (await holdSwarmSkillDraft())) return;
 			await props.onSend(overrideText, context);
 		},
-		[composingGoal, goalMode.submitDraft, props.onSend],
+		[composingGoal, goalMode.submitDraft, holdSwarmSkillDraft, props.onSend, swarm.sendDirective],
 	);
 	const dropZone = useSessionDropZoneModel(session.effectiveCwd || undefined);
 	const trigger = useInputBarTriggerModel({
 		activeSession: session.activeSession,
+		attentionDrawerTabId: interactions.sandboxPermission ? "sandbox-permission" : null,
 		canSend: canSend,
 		firstSuggestion: firstSuggestion,
 		focusInputRequest: session.focusInputRequest,
@@ -134,6 +143,7 @@ export const DefaultInputBarConnector = memo(function DefaultInputBarConnector(p
 		onAbort: props.onAbort,
 		onExpandedChange: props.onExpandedChange,
 		onSend: handleSend,
+		onAtItemSelect: swarm.selectAtItem,
 	});
 	const imageAttachments = useMemo(
 		() => draft.imagePaths.map((path, index) => ({ path, name: pathBasename(path), url: toVettaFileUrl(path), label: t("inputBar.capsule.imageBadge", { index: index + 1 }) })),
@@ -206,9 +216,8 @@ export const DefaultInputBarConnector = memo(function DefaultInputBarConnector(p
 			return { placeholderTexts: [t(key, { agent })], placeholderRotating: false };
 		}
 		if (session.isStreaming) return { placeholderTexts: [t("inputBar.placeholder.thinking")], placeholderRotating: false };
-		if (firstSuggestion) return { placeholderTexts: [t("inputBar.placeholder.suggestion", { suggestion: firstSuggestion })], placeholderRotating: false };
 		return { placeholderTexts: defaultPlaceholders, placeholderRotating: defaultPlaceholders.length > 1 };
-	}, [defaultPlaceholders, externalRecipientId, firstSuggestion, recipientForm, session.hasSession, session.isStreaming, session.placeholderVisible, t]);
+	}, [defaultPlaceholders, externalRecipientId, recipientForm, session.hasSession, session.isStreaming, t]);
 	const labels = useMemo<InputBarModel["labels"]>(() => ({
 		capsule: { removeDefault: t("inputBar.capsule.removeDefault"), removeImage: t("inputBar.capsule.removeImage"), removeTooltip: (path) => t("inputBar.capsule.removeTooltip", { path }), activeGroup: (count) => t("inputBar.capsule.activeGroup", { count }) },
 		permission: { deny: t("inputBar.permission.deny"), allow: t("inputBar.permission.allow"), allowSession: t("inputBar.permission.allowSession") },
@@ -230,6 +239,7 @@ export const DefaultInputBarConnector = memo(function DefaultInputBarConnector(p
 		dropZone,
 		isStreaming: session.isStreaming,
 		sendPending: props.sendPending,
+		cardDecor: props.cardDecor,
 		pendingQuestion: interactions.pendingQuestion,
 		pendingMcpElicitation: interactions.pendingMcpElicitation,
 		pendingPlanReview: interactions.pendingPlanReview,
@@ -260,6 +270,7 @@ export const DefaultInputBarConnector = memo(function DefaultInputBarConnector(p
 			slashFilter: trigger.slashFilter,
 			atOpen: trigger.atOpen,
 			atFilter: trigger.atFilter,
+			atItems: swarm.atItems,
 			onTriggerChange: trigger.handleTriggerChange,
 			onSlashClose: trigger.handleSlashClose,
 			onSlashSelect: trigger.handleSlashSelect,
@@ -286,7 +297,7 @@ export const DefaultInputBarConnector = memo(function DefaultInputBarConnector(p
 		),
 		cancelPendingEditLabel: t("messageList.interrupt.cancel"),
 		contextMenu,
-		editor: { namespace: "chat-input" },
+		editor: { namespace: "chat-input", cwd: session.effectiveCwd || null },
 		sendingExternally: externalRecipientId !== "penguin",
 		externalInvocation: {
 			session: session.activeSession ? { sessionId: session.activeSession.runtimeId, cwd: session.effectiveCwd } : null,
@@ -361,34 +372,38 @@ export const DefaultInputBarConnector = memo(function DefaultInputBarConnector(p
 
 	const external = model.externalInvocation;
 	return (
-		<Fragment>
-			<InputBar model={model}>
-				<InputBarToolbar model={model}>
-					{external ? (
-						<SessionExternalInvocationPage
-							session={external.session}
-							client={external.client}
-							prompt={external.prompt}
-							onPromptChange={external.onPromptChange}
-							showPrompt={false}
-							penguinTools={null}
-							draftKey={external.draftKey}
-							images={external.images}
-							onRemoveImage={external.onRemoveImage}
-							referencedPaths={external.referencedPaths}
-							remote={external.remote}
-							ensureSession={external.ensureSession}
-							onBindSend={external.onBindSend}
-							onHideComposer={external.onHideComposer}
-							onRecipientChange={external.onRecipientChange}
-							onProcessFormChange={external.onProcessFormChange}
-							onInvocationEvent={external.onInvocationEvent}
-							onViewInTerminal={external.onViewInTerminal}
-						/>
-					) : null}
-					<InputBarModelAction visible={!model.commands?.slashOpen && !model.sendingExternally} />
-				</InputBarToolbar>
-			</InputBar>
-		</Fragment>
+		<InputBar model={model}>
+			<InputBarToolbar model={model} leading={props.toolbarLeading}>
+				{external ? (
+					<SessionExternalInvocationPage
+						session={external.session}
+						client={external.client}
+						prompt={external.prompt}
+						onPromptChange={external.onPromptChange}
+						showPrompt={false}
+						penguinTools={null}
+						draftKey={external.draftKey}
+						images={external.images}
+						onRemoveImage={external.onRemoveImage}
+						referencedPaths={external.referencedPaths}
+						remote={external.remote}
+						ensureSession={external.ensureSession}
+						onBindSend={external.onBindSend}
+						onHideComposer={external.onHideComposer}
+						onRecipientChange={external.onRecipientChange}
+						onProcessFormChange={external.onProcessFormChange}
+						onInvocationEvent={external.onInvocationEvent}
+						onViewInTerminal={external.onViewInTerminal}
+					/>
+				) : null}
+				{!model.sendingExternally ? (
+					<PluginComposerActions
+						surface={session.activeSession ? "conversation" : "new-session"}
+						cwd={session.effectiveCwd || null}
+					/>
+				) : null}
+				<InputBarModelAction visible={!model.commands?.slashOpen && !model.sendingExternally} />
+			</InputBarToolbar>
+		</InputBar>
 	);
 });

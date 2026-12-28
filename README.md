@@ -11,10 +11,11 @@
 <p align="center">
   <a href="https://www.openvetta.com"><img src="https://img.shields.io/badge/website-openvetta.com-0b7285" alt="Website"></a>
   <a href="https://docs.openvetta.com"><img src="https://img.shields.io/badge/docs-docs.openvetta.com-f06449" alt="Documentation"></a>
-  <a href="https://t.me/openvetta"><img src="https://img.shields.io/badge/Telegram-@openvetta-26A5E4?logo=telegram&logoColor=white" alt="Open Vetta Telegram channel"></a>
   <a href="https://discord.gg/qGqkk22Vg9"><img src="https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white" alt="Join the Open Vetta Discord"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0 license"></a>
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey" alt="macOS, Windows, and Linux">
+  <a href="https://testflight.apple.com/join/PF18AF4K"><img src="https://img.shields.io/badge/TestFlight-iOS%20public%20beta-0D96F6?logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0iI2ZmZiIgc3Ryb2tlPSIjZmZmIiBzdHJva2UtbGluZWpvaW49InJvdW5kIj48cGF0aCBkPSJNMTEgMWgybDEuNCA1LjJMMTMgMTFoLTJMOS42IDYuMnoiLz48cGF0aCBkPSJNMTEgMWgybDEuNCA1LjJMMTMgMTFoLTJMOS42IDYuMnoiIHRyYW5zZm9ybT0icm90YXRlKDEyMCAxMiAxMikiLz48cGF0aCBkPSJNMTEgMWgybDEuNCA1LjJMMTMgMTFoLTJMOS42IDYuMnoiIHRyYW5zZm9ybT0icm90YXRlKDI0MCAxMiAxMikiLz48L3N2Zz4%3D" alt="Join the iOS public beta on TestFlight"></a>
+  <a href="https://github.com/openvetta/open-vetta/releases"><img src="https://img.shields.io/github/downloads/openvetta/open-vetta/total?label=downloads" alt="Total downloads"></a>
   <a href="https://coderabbit.ai"><img src="https://img.shields.io/coderabbit/prs/github/openvetta/open-vetta?utm_source=oss&utm_medium=github&utm_campaign=openvetta%2Fopen-vetta&labelColor=171717&color=FF570A&link=https%3A%2F%2Fcoderabbit.ai&label=CodeRabbit+Reviews" alt="CodeRabbit Pull Request Reviews"></a>
 </p>
 
@@ -24,7 +25,6 @@
   <a href="https://www.openvetta.com/download">Download</a> ·
   <a href="https://docs.openvetta.com/getting-started/">Get started</a> ·
   <a href="https://github.com/openvetta/open-vetta/discussions">Discussions</a> ·
-  <a href="https://t.me/openvetta">Telegram</a> ·
   <a href="https://discord.gg/qGqkk22Vg9">Discord</a> ·
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
@@ -36,7 +36,7 @@ Open Vetta brings models, project files, local tools, and reusable capabilities 
 It is more than a chat interface: Vetta can inspect a workspace, use tools with visible permission boundaries, produce real files, and keep the execution trail available for review.
 
 <p align="center">
-  <img src="docs/assets/screenshot.png" alt="Open Vetta desktop workspace">
+  <img src="docs/assets/screenshot.webp" alt="Open Vetta desktop workspace">
 </p>
 
 ## Why Open Vetta
@@ -55,6 +55,7 @@ It is more than a chat interface: Vetta can inspect a workspace, use tools with 
 | I want to… | Start with |
 |---|---|
 | Use the desktop app | [Download for macOS, Windows, or Linux](https://www.openvetta.com/download), then follow [installation and first setup](https://docs.openvetta.com/getting-started/). |
+| Use Vetta on iPhone or iPad | [Join the public beta on TestFlight](https://testflight.apple.com/join/PF18AF4K) (iOS / iPadOS 26 or later). |
 | Complete a real task | Follow the [first-task walkthrough](https://docs.openvetta.com/getting-started/first-task/). |
 | Understand the product | Read the [product guide](https://docs.openvetta.com/product/overview/) and [security and data boundaries](https://docs.openvetta.com/reference/security-and-data/). |
 | Build an extension | Choose between [skills, MCP, plugins, themes, SDK, RPC, and CLI](https://docs.openvetta.com/developers/overview/). |
@@ -78,13 +79,33 @@ The development app uses `~/.vetta-dev` by default, keeping installed-app data i
 ## What you can do
 
 - **Work in projects and sessions.** Keep task history, files, context, artifacts, and execution details together.
-- **Use local and external tools.** Run commands, inspect files, connect MCP services, and approve sensitive operations explicitly.
+- **Use local and external tools.** New sessions run tools in a sandbox by default; actions outside the project ask for approval.
 - **Handle professional artifacts.** Preview and work with source code, PDF, Office files, spreadsheets, images, audio, video, SVG, and generated UI.
 - **Scale a proven task.** Run the same workflow across directories with batch tasks, or schedule it as an automation.
 - **Reuse organizational knowledge.** Build local knowledge bases and install reusable skills or scenarios.
 - **Keep working away from the desk.** Use supported IM bridges, webhooks, notifications, quick entry, and native desktop integrations.
 
 The public documentation has the current task guides and screenshots: [browse all product capabilities](https://docs.openvetta.com/product/overview/).
+
+## Swarm
+
+Give one agent a big task and let it lead a team. The agent you are talking to becomes the **queen**: it splits up the work, sends out **workers** that run at the same time, checks the results, and reports back to you.
+
+<p align="center">
+  <img src="apps/docs-site/public/images/product/swarm-card-en.webp" width="80%" alt="Swarm card in a conversation, listing four tasks, the worker on each one, and overall progress">
+</p>
+
+- **Nothing to set up.** The queen decides how many workers to send and what each one does. Let Vetta start a swarm when the task suits it, or type `/` and pick **Swarm collaboration** yourself.
+- **Workers talk to each other.** They ask and answer on a shared board, and you can read every message.
+- **No overwritten files.** By default, each worker edits its own copy, and the queen merges finished changes into your project. You can undo a merge until the swarm ends.
+- **Step in at any time.** Message the queen to change the plan, `@` a worker to talk to it directly, or pause the whole swarm.
+- **Save what works.** Write down how a job should be divided as a swarm skill, in plain language, and reuse it with `/`.
+
+<p align="center">
+  <img src="apps/docs-site/public/images/product/swarm-panel-en.webp" alt="Swarm panel in three views: Overview with the goal and tasks, Board with messages between workers, and Hive map with each worker's status">
+</p>
+
+Swarms suit work that splits into separate parts, such as research, multi-page design, or a feature with a page and a server side. Every worker uses your model quota, so a single agent is faster and cheaper for small changes. Requires Vetta 0.6.63 or later. See the [swarm guide](https://docs.openvetta.com/product/swarm/).
 
 ## Git and code review
 
@@ -131,6 +152,20 @@ Open a folder on an SSH host as a project. The agent's commands, file edits, and
 - **Background tasks keep running.** Dev servers the agent starts survive a dropped connection when Vetta's small helper can run on the host.
 
 Remote hosts need Linux or macOS; you can connect from macOS, Windows, or Linux. Remote projects have no sandbox, so commands run with the permissions of your login account. See [projects on a remote host](https://docs.openvetta.com/core/workspaces-and-sessions/#projects-on-a-remote-host) and [platform support](https://docs.openvetta.com/reference/compatibility/).
+
+## iPhone and iPad
+
+<p align="center">
+  <a href="https://testflight.apple.com/join/PF18AF4K"><img src="docs/assets/testflight-icon.webp" width="96" alt="TestFlight icon"></a>
+</p>
+
+<p align="center">
+  <a href="https://testflight.apple.com/join/PF18AF4K"><b>Join the public beta on TestFlight</b></a>
+</p>
+
+Pair your phone with Vetta on your computer to follow running sessions, send follow-ups, answer the agent's questions, and stop tasks while you are away from the desk. The connection is end-to-end encrypted, over your local network or a relay.
+
+Requires iOS or iPadOS 26 or later, and the Vetta desktop app on your computer. Install Apple's TestFlight app first, then open the link on your device.
 
 <p align="center">
   <img src="docs/assets/design-banner.webp" alt="Vetta Design">
@@ -235,7 +270,7 @@ Plugins add new pages, panels, and agent tools to Vetta. Find them under **Capab
 </p>
 
 - **Change more than the chat.** A plugin can add a full page, an activity or bottom panel, file previews, message cards, and top bar buttons.
-- **Give the agent new abilities.** Plugins can register tools and hooks, and bundle skills, MCP servers, agents, and teams. They can also connect model, image, video, and OCR services.
+- **Give the agent new abilities.** Plugins can register tools and hooks, and bundle skills and MCP servers. They can also connect model, image, video, and OCR services.
 - **You approve the permissions.** Each plugin declares what it needs. You grant permissions when you enable it and can review them later.
 - **Use your own sources.** Add a GitHub repository as an ability source, including private ones, or import a `.vettapkg` file.
 
@@ -345,16 +380,15 @@ The documentation site also publishes [`llms.txt`](https://docs.openvetta.com/ll
 
 ## Community
 
-Join Open Vetta on Telegram and Discord to ask questions, share workflows, skills, plugins and themes, follow release news, and talk to the maintainers.
+Join Open Vetta on Discord to ask questions, share workflows, skills, plugins and themes, follow release news, and talk to the maintainers.
 
 <p align="center">
-  <a href="https://t.me/openvetta"><img src="https://img.shields.io/badge/Open%20Vetta-Telegram-26A5E4?logo=telegram&logoColor=white&style=for-the-badge" alt="Open Vetta Telegram channel"></a>
   <a href="https://discord.gg/qGqkk22Vg9"><img src="https://img.shields.io/badge/Open%20Vetta-Discord-5865F2?logo=discord&logoColor=white&style=for-the-badge" alt="Open Vetta Discord"></a>
 </p>
 
-**https://t.me/openvetta** · **https://discord.gg/qGqkk22Vg9**
+**https://discord.gg/qGqkk22Vg9**
 
-Longer, searchable threads still belong in [GitHub Discussions](https://github.com/openvetta/open-vetta/discussions), and vulnerabilities go through [GitHub Security Advisories](https://github.com/openvetta/open-vetta/security/advisories/new) — please do not report them on Telegram or Discord.
+Longer, searchable threads still belong in [GitHub Discussions](https://github.com/openvetta/open-vetta/discussions), and vulnerabilities go through [GitHub Security Advisories](https://github.com/openvetta/open-vetta/security/advisories/new) — please do not report them on Discord.
 
 ## Credits and license
 

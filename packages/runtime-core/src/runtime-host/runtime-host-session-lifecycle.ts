@@ -18,7 +18,7 @@ export interface RuntimeHostSessionLifecycleOptions {
 	readonly queueSidecar: RuntimeHostQueueSidecar;
 	readonly backend: RuntimeHostAgentBackendRegistry;
 	readonly operations: RuntimeHostSessionOperations;
-	readonly getDefaultExecutionMode: () => SessionExecutionMode | Promise<SessionExecutionMode>;
+	readonly getDefaultExecutionMode: (config: SessionConfig) => SessionExecutionMode | Promise<SessionExecutionMode>;
 	readonly createRequest: (
 		config: SessionConfig,
 		executionMode: SessionExecutionMode,
@@ -133,6 +133,11 @@ export class RuntimeHostSessionLifecycle {
 		return result ? { sessionId: result.sessionId, handle: result.handle } : undefined;
 	}
 
+	/** 返回正在初始化、尚未注册进目录的 Session；用于等待创建完成后再操作同一路径。 */
+	pendingCreationByPath(sessionPath: string): Promise<{ sessionId: string }> | undefined {
+		return this.pendingSessionCreations.get(this.sessionCreationKey(sessionPath));
+	}
+
 	async disposeSession(sessionId: string): Promise<void> {
 		let sessionKey: string;
 		try {
@@ -178,7 +183,7 @@ export class RuntimeHostSessionLifecycle {
 			}
 		}
 
-		const executionMode = config.executionMode ?? (await this.options.getDefaultExecutionMode());
+		const executionMode = config.executionMode ?? (await this.options.getDefaultExecutionMode(config));
 		const sessionIdRef: { current?: string } = {};
 		const request = this.options.createRequest(config, executionMode, sessionIdRef);
 		const assembly = await this.options.backend.createAssembly(request);

@@ -10,6 +10,8 @@ import { pickDesignPaths } from "./discover";
  * 顺手把结论喂进来：正常情况下闸门一次磁盘都不碰。
  */
 const presenceByCwd = new Map<string, boolean>();
+/** 在途扫描去重：多个并发 SystemPromptProvider 或会话切换同时查同一个 cwd 时只扫一次。 */
+const inFlightByCwd = new Map<string, Promise<string[]>>();
 
 /** 已经拿到文件列表的调用方把结论喂进来（会话切换、vetd_create 落盘后）。 */
 export function setDesignPresence(cwd: string, present: boolean): void {
@@ -24,10 +26,43 @@ export function cachedDesignPresence(cwd: string): boolean | undefined {
 /** 测试用：清掉进程内缓存。 */
 export function resetDesignPresence(): void {
 	presenceByCwd.clear();
+	inFlightByCwd.clear();
+}
+
+/**
+ * 扫一次工作区里的设计路径，并同时刷新存在性与列表缓存。
+ * 同一个 cwd 上并发调用合并为一次 `listFilesRecursive(cwd)`。不按 design.json 过滤：
+ * v1 单文件设计（`x.vetd`）也要算「有设计」，而宿主的 `names` 只能精确匹配文件名。
+ */
+export function refreshDesignPaths(fs: PluginFsApi, cwd: string): Promise<string[]> {
+	const existing = inFlightByCwd.get(cwd);
+	if (existing) return existing;
+	const pending = fs
+		.listFilesRecursive(cwd)
+		.catch(() => [])
+		.then((files) => {
+			const { bundles, legacyFiles } = pickDesignPaths(files);
+			const found = [...bundles, ...legacyFiles].sort();
+			setDesignPaths(cwd, found);
+			return found;
+		})
+		.finally(() => {
+			if (inFlightByCwd.get(cwd) === pending) inFlightByCwd.delete(cwd);
+		});
+	inFlightByCwd.set(cwd, pending);
+	return pending;
+}
+
+/** 远程 SSH 工作区的全量递归扫描远超 Hook/Provider 的 3 秒预算，不能在同步热路径里阻塞等待。 */
+export function isRemoteWorkspaceCwd(cwd: string): boolean {
+	return cwd.startsWith("ssh://");
 }
 
 /**
  * cwd 里有没有设计稿。第一次探测会列举一次工作区，之后走缓存。
+ *
+ * 远程 `ssh://` 工作区在缓存未就绪时不阻塞等待全量扫描，而是触发后台预热并先按「没有」
+ * 处理，避免每次模型调用前连续撞上 3 秒 provider 超时；扫描完成后缓存生效。
  *
  * 列举失败按「没有」处理：闸门在拿不准时该关，误开的代价是模型又在纯代码仓库里
  * 看见一排设计工具。
@@ -35,11 +70,12 @@ export function resetDesignPresence(): void {
 export async function hasDesignInWorkspace(fs: PluginFsApi, cwd: string): Promise<boolean> {
 	const cached = presenceByCwd.get(cwd);
 	if (cached !== undefined) return cached;
-	const files = await fs.listFilesRecursive(cwd).catch(() => []);
-	const { bundles, legacyFiles } = pickDesignPaths(files);
-	const present = bundles.length + legacyFiles.length > 0;
-	presenceByCwd.set(cwd, present);
-	return present;
+	if (isRemoteWorkspaceCwd(cwd)) {
+		void refreshDesignPaths(fs, cwd);
+		return false;
+	}
+	const found = await refreshDesignPaths(fs, cwd);
+	return found.length > 0;
 }
 
 /**
@@ -86,4 +122,5 @@ export function subscribeDesignPaths(listener: () => void): () => void {
 /** 测试用：清掉进程内的设计列表缓存。 */
 export function resetDesignPaths(): void {
 	designsByCwd.clear();
+	inFlightByCwd.clear();
 }

@@ -150,6 +150,8 @@ export function createPluginAgentApi({
 				context: registration.context,
 				// 宿主自动检测：带自渲染槽的工具会被注入可选的 md_intro 参数（见 ADR-0047）。
 				rendersCard: hasToolCallSlot(toolName) || undefined,
+				// 插件声明会展示界面的工具不进入 codemode 脚本可调用集合。
+				presentsUi: registration.presentsUi === true || undefined,
 			};
 			registeredAgentTools.set(toolName, payload);
 			if (label) setAgentToolLabel(plugin.id, toolName, label);
@@ -209,6 +211,7 @@ export function createPluginAgentApi({
 			const handlerId = `${hookId}:${crypto.randomUUID()}`;
 			const handlerHandle = registerPluginAgentHookHandler({
 				pluginId: plugin.id,
+				hookId,
 				handlerId,
 				activationId,
 				handler: registration.handler as unknown as PluginCodingAgentHookHandler<PluginCodingAgentHookEventName>,
@@ -222,6 +225,7 @@ export function createPluginAgentApi({
 				timeoutMs: registration.timeoutMs,
 				scope_use: registration.scope_use,
 				toolNames: registration.toolNames,
+				required: registration.required,
 			};
 			const registrationPromise = window.vetta.plugins
 				.registerAgentHook(plugin.id, payload)
@@ -254,6 +258,7 @@ export function createPluginAgentApi({
 			const handlerId = `${providerId}:${crypto.randomUUID()}`;
 			const handlerHandle = registerPluginContinuationHandler({
 				pluginId: plugin.id,
+				providerId,
 				handlerId,
 				activationId,
 				handler: registration.handler,
@@ -295,6 +300,7 @@ export function createPluginAgentApi({
 			const handlerId = `${providerId}:${crypto.randomUUID()}`;
 			const handlerHandle = registerPluginSystemPromptHandler({
 				pluginId: plugin.id,
+				providerId,
 				handlerId,
 				activationId,
 				handler: registration.handler,
@@ -306,6 +312,7 @@ export function createPluginAgentApi({
 					handlerId,
 					activationId,
 					timeoutMs: registration.timeoutMs,
+					refresh: registration.refresh,
 					context: registration.context,
 				})
 				.catch((error: Error) => {

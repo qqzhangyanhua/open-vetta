@@ -1,5 +1,7 @@
 import type { DesktopMcpAppAttachment } from "@preload/api";
 import type { CardDescriptor } from "@vetta-org/plugin-sdk";
+import type { CodemodeUiDetails } from "./codemode-details";
+import type { ToolSearchUiDetails } from "./tool-search-details";
 
 export type ChatErrorKind = "rate_limit" | "quota" | "network" | "auth" | "server" | "unknown";
 
@@ -13,6 +15,8 @@ export interface ThinkingBlock {
 	type: "thinking";
 	id: string;
 	text: string;
+	/** When the model call that wrote it began. */
+	requestedAt?: number;
 }
 
 export interface ToolPhaseInfo {
@@ -23,6 +27,8 @@ export interface ToolPhaseInfo {
 export interface ToolImagePreview {
 	data: string;
 	mimeType: string;
+	/** Optional `vetta-asset://media/...` URL when main process externalized the image payload for IPC. */
+	url?: string;
 	originalPath?: string;
 	originalMimeType?: string;
 	originalSizeBytes?: number;
@@ -45,6 +51,8 @@ export interface ToolCallUiDetails {
 	askUserQuestion?: AskUserQuestionResolution;
 	planReview?: PlanReviewResolution;
 	knowledge?: KnowledgeToolUiDetails;
+	toolSearch?: ToolSearchUiDetails;
+	codemode?: CodemodeUiDetails;
 }
 
 /** exit_plan_mode 的审批结论；`plan` 是用户批准的定稿（可能与模型提交的不同）。 */
@@ -105,6 +113,10 @@ export interface ToolCallBlock {
 	uiDetails?: ToolCallUiDetails;
 	cards?: CardDescriptor[];
 	isError?: boolean;
+	/** When the model call that asked for it began; `startedAt` is when it ran. */
+	requestedAt?: number;
+	/** When its result was recorded; for history without execution timing. */
+	endedAt?: number;
 	startedAt?: number;
 	durationMs?: number;
 	phases?: ToolPhaseInfo[];

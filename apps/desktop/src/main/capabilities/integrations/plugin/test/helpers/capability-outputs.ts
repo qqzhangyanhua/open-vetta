@@ -189,7 +189,7 @@ function domainOutput(capabilityId: CapabilityId): unknown {
 		capabilityId === DOMAIN_AGENT_SETTINGS_CAPABILITIES.GET_EXPERIMENTAL.id ||
 		capabilityId === DOMAIN_AGENT_SETTINGS_CAPABILITIES.SET_EXPERIMENTAL.id
 	) {
-		return { vettaCli: true, promptPrediction: false, agentSkills: true };
+		return { vettaCli: true, promptPrediction: false, agentSkills: true, swarm: false };
 	}
 	if (capabilityId === DOMAIN_GENERAL_SETTINGS_CAPABILITIES.GET.id) {
 		return {
@@ -257,6 +257,10 @@ function domainOutput(capabilityId: CapabilityId): unknown {
 	if (capabilityId === DOMAIN_MODEL_CAPABILITIES.LIST_OWNED_PROVIDERS.id) {
 		return { providers: { google: { apiKey: "***", models: [{ id: "gemini-test" }] } } };
 	}
+	if (capabilityId === DOMAIN_MODEL_CAPABILITIES.LIST_GATEWAY_PROVIDERS.id) {
+		return { providers: [{ id: "deepseek", displayName: "DeepSeek", models: [] }] };
+	}
+	if (capabilityId === DOMAIN_MODEL_CAPABILITIES.SET_PROVIDER_GATEWAY.id) return { enabled: true };
 	if (capabilityId === DOMAIN_MCP_CAPABILITIES.LIST_SERVERS.id) {
 		return [{ name: "web", type: "http", disabled: false, url: "https://mcp.example.com" }];
 	}
@@ -333,6 +337,21 @@ function domainOutput(capabilityId: CapabilityId): unknown {
 		};
 	}
 	if (capabilityId === DOMAIN_SKILL_CAPABILITIES.SET_ENABLED.id) return { name: "review", enabled: false };
+	if (
+		capabilityId === DOMAIN_SKILL_CAPABILITIES.SWARM_READ.id ||
+		capabilityId === DOMAIN_SKILL_CAPABILITIES.SWARM_CREATE.id ||
+		capabilityId === DOMAIN_SKILL_CAPABILITIES.SWARM_UPDATE.id
+	) {
+		return {
+			name: "relay",
+			description: "Relay work",
+			color: 3,
+			body: "Split the task.",
+			content: "---\nname: relay\n---\n\nSplit the task.\n",
+			builtin: false,
+		};
+	}
+	if (capabilityId === DOMAIN_SKILL_CAPABILITIES.SWARM_DELETE.id) return { name: "relay", description: "Relay work" };
 	if (capabilityId === DOMAIN_SHORTCUT_CAPABILITIES.GET_SETTINGS.id) {
 		return {
 			bindings: [

@@ -9,11 +9,19 @@ import type {
 } from "@vetta/runtime-core/kernel";
 import type { RuntimeToolProjectionPipeline } from "@vetta/runtime-tools";
 import { filterAgentTools } from "../agent-configuration/resource-selection.js";
+import {
+	CODEMODE_TOOL_NAME,
+	type CodemodeLevel,
+	type CodemodeSandboxAssets,
+	createCodemodeTool,
+} from "../features/codemode/index.js";
 import type {
 	CodingAgentPluginMcpToolComposer,
 	CodingAgentSystemPromptOptionsResolver,
 	CodingAgentToolActivation,
+	CodingAgentToolDisclosurePort,
 } from "../runtime-contracts/index.js";
+import { TOOL_SEARCH_TOOL_NAME } from "../tool-policy/disclosure/tool-search-name.js";
 import { createCodingAgentToolProjectionPipeline } from "../tool-policy/tool-projection-policy.js";
 import type {
 	AgentPluginRuntimeConfig,
@@ -36,15 +44,17 @@ export interface CodingAgentModelCallFrameComposerOptions {
 	readonly bindSystemPromptOptions?: (
 		context: RuntimeSnapshotAcquireContext,
 	) => Promise<CodingAgentSystemPromptOptionsResolver> | CodingAgentSystemPromptOptionsResolver;
-	readonly readMcpPromptState?: () => CodingAgentMcpPromptState;
 	readonly readAvailableTools?: () => ReadonlyMap<string, RuntimeToolDefinition>;
 	readonly allowsTool?: (name: string) => boolean;
 	readonly bindToolSelection?: () => (name: string) => boolean;
 	readonly readActiveToolNamesOverride?: () => readonly string[] | undefined;
 	readonly pluginMcpRuntime?: CodingAgentPluginMcpToolComposer;
 	readonly readAgentMode?: () => string | undefined;
-	readonly isMcpToolVisible?: (toolName: string) => boolean;
-	readonly bindMcpToolVisibility?: () => (toolName: string) => boolean;
+	/** Decides which eligible tools are sent in full and which only appear in the deferred index. */
+	readonly toolDisclosure?: CodingAgentToolDisclosurePort;
+	/** Experimental: how the `codemode` tool is offered. Read on every model call; absent means `off`. */
+	readonly readCodemodeLevel?: () => CodemodeLevel;
+	readonly codemodeSandboxAssets?: CodemodeSandboxAssets;
 	readonly pluginRunOrchestrator?: CodingAgentModelCallPluginRunPort;
 	readonly pluginToolRuntime?: CodingAgentModelCallPluginToolPort;
 	readonly readAgentPlugins?: () => AgentPluginRuntimeConfig | undefined;
@@ -67,14 +77,6 @@ export interface CodingAgentModelCallFrameComposerOptions {
 	readonly onPromptDiagnostics?: (diagnostics: SystemPromptDiagnostics) => void;
 	readonly reportActiveToolNames?: (activeToolNames: readonly string[]) => Promise<void> | void;
 	readonly releaseTurnBinding?: () => Promise<void> | void;
-}
-
-export interface CodingAgentMcpPromptState {
-	readonly tools: readonly {
-		readonly name: string;
-		readonly description: string;
-	}[];
-	readonly deferred: boolean;
 }
 
 export interface CodingAgentModelCallToolSurface {
@@ -163,15 +165,7 @@ export class CodingAgentModelCallFrameComposer implements ModelCallFrameComposer
 				? new Map(this.options.readAvailableTools())
 				: undefined;
 			const activeToolNamesOverride = this.options.readActiveToolNamesOverride?.();
-			const mcpPromptState = this.options.readMcpPromptState?.();
 			const agentMode = this.options.readAgentMode?.();
-			// 冻结可见集的候选名必须并入 MCP 受管工具（含 Session Plugin MCP）：它们不在
-			// readAvailableTools 里（compose 阶段才由 pluginMcpRuntime 并入 frame），只按
-			// availableTools 过滤会把全部 plugin MCP 工具冻结成不可见。
-			const boundMcpToolVisibility = this.options.bindMcpToolVisibility?.() ?? this.options.isMcpToolVisible;
-			const mcpToolCandidates = availableTools
-				? new Set([...availableTools.keys(), ...(mcpPromptState?.tools.map(({ name }) => name) ?? [])])
-				: undefined;
 			pluginMcpRuntime = this.options.pluginMcpRuntime?.bindForTurn?.(context) ?? this.options.pluginMcpRuntime;
 			extensionToolRuntime =
 				this.options.extensionToolRuntime?.bindForTurn?.(context) ?? this.options.extensionToolRuntime;
@@ -198,11 +192,7 @@ export class CodingAgentModelCallFrameComposer implements ModelCallFrameComposer
 				resolveSystemPromptOptions,
 				readAvailableTools: availableTools ? () => availableTools : undefined,
 				readActiveToolNamesOverride: () => activeToolNamesOverride,
-				readMcpPromptState: mcpPromptState ? () => mcpPromptState : undefined,
 				readAgentMode: () => agentMode,
-				isMcpToolVisible: mcpToolCandidates
-					? (toolName) => mcpToolCandidates.has(toolName) && (boundMcpToolVisibility?.(toolName) ?? true)
-					: boundMcpToolVisibility,
 				wrapTools: boundToolWrapper?.wrapTools ?? this.options.wrapTools,
 				toolProjectionPipeline,
 				releaseTurnBinding: () =>
@@ -254,15 +244,43 @@ export class CodingAgentModelCallFrameComposer implements ModelCallFrameComposer
 		this.options.onPromptDiagnostics?.(compiledPrompt.diagnostics);
 		const systemPrompt = compiledPrompt.content;
 		this.options.extensionEvents?.recordSystemPrompt(systemPrompt);
-		const orderedTools = orderModelTools(selectedTools);
+		const disclosure = this.options.toolDisclosure;
+		const partition = disclosure?.partition({
+			activation: prepared.activation,
+			eligible: selectedTools,
+		});
+		// Late tools run through the same projection, wrapper and gates as listed ones; only the request leaves them out.
+		const orderedTools = orderModelTools(
+			this.withCodemode(
+				partition ? new Map([...partition.listed, ...partition.late]) : selectedTools,
+				selectedTools,
+				prepared,
+			),
+		);
 		const projectedTools =
 			this.options.toolProjectionPipeline?.projectTools(orderedTools, prepared.effectiveContext) ?? orderedTools;
-		const tools = this.options.wrapTools?.(projectedTools, prepared.effectiveContext) ?? projectedTools;
+		const surface = this.options.wrapTools?.(projectedTools, prepared.effectiveContext) ?? projectedTools;
+		// Without a proxy nothing is late, so nothing can be announced and the tools stay as they are.
+		const announce = (map: ReadonlyMap<string, RuntimeToolDefinition>) =>
+			partition?.proxy ? (disclosure?.withLoadAnnouncements(map, selectedTools) ?? map) : map;
+		const lateTools = partition ? onlyNames(surface, partition.late) : [];
+		const tools = announce(partition ? withoutNames(surface, partition.late) : surface);
 		try {
-			await this.options.reportActiveToolNames?.([...tools.keys()]);
+			// Late tools are callable like listed ones, so the state reports them although the request does not.
+			await this.options.reportActiveToolNames?.([...tools.keys(), ...lateTools.map(([name]) => name)]);
 		} catch {
 			// Session observation delivery is non-critical and cannot change the admitted model-call frame.
 		}
+		// Stubs are not executions of the real tool, so they skip interception, hooks and plan gates.
+		const unlistedTools = partition
+			? announce(
+					new Map([
+						...lateTools,
+						...partition.unlisted,
+						...(partition.proxy ? [[partition.proxy.definition.name, partition.proxy.fallback] as const] : []),
+					]),
+				)
+			: undefined;
 		return {
 			instructions: [
 				{
@@ -272,12 +290,48 @@ export class CodingAgentModelCallFrameComposer implements ModelCallFrameComposer
 				},
 			],
 			tools,
+			...(unlistedTools && unlistedTools.size > 0 ? { unlistedTools } : {}),
+			...(partition?.proxy ? { toolProxy: partition.proxy.definition } : {}),
 			// 整段 Prompt 只落在这一个 InstructionBlock 里，因此编译期算出的切分点可以直接透传给 Provider。
 			systemPromptStableLength: compiledPrompt.stableLength,
 			promptCacheSystemPromptBlocks: compiledPrompt.promptCacheBlocks,
 			...(this.options.promptCacheKey ? { promptCacheKey: this.options.promptCacheKey } : {}),
 			contextCompositionSections: composeContextSections(draft, tools),
 		};
+	}
+
+	/**
+	 * Adds `codemode` to the listed tools. Scripts call every eligible tool, loaded or not, through the
+	 * turn's wrapper, so they get the same gates and hooks as a call the model makes itself. The deferred
+	 * index is built before this and never sees the tool; the prompt only learns the level, for the
+	 * `prefer` guideline.
+	 */
+	private withCodemode(
+		listed: ReadonlyMap<string, RuntimeToolDefinition>,
+		eligible: ReadonlyMap<string, RuntimeToolDefinition>,
+		prepared: PreparedModelCallFrame,
+	): ReadonlyMap<string, RuntimeToolDefinition> {
+		const level = this.offeredCodemodeLevel(prepared.activation, prepared.override);
+		if (level === "off") return listed;
+		const callable = new Map([...eligible].filter(([, tool]) => tool.presentsUi !== true));
+		callable.delete(CODEMODE_TOOL_NAME);
+		callable.delete(TOOL_SEARCH_TOOL_NAME);
+		const wrapped = this.options.wrapTools?.(callable, prepared.effectiveContext) ?? callable;
+		const codemode = createCodemodeTool({ level, callable: wrapped, assets: this.options.codemodeSandboxAssets });
+		return new Map([...listed, [CODEMODE_TOOL_NAME, codemode]]);
+	}
+
+	/** The level this call offers codemode at; the prompt and the tool list read the same answer. */
+	private offeredCodemodeLevel(
+		activation: CodingAgentToolActivation,
+		override: readonly string[] | undefined,
+	): CodemodeLevel {
+		const level = this.options.readCodemodeLevel?.() ?? "off";
+		if (level === "off") return "off";
+		// An explicit tool list is the caller's complete tool surface.
+		if (activation.mode === "explicit" || override) return "off";
+		if (this.options.allowsTool && !this.options.allowsTool(CODEMODE_TOOL_NAME)) return "off";
+		return level;
 	}
 
 	/**
@@ -301,17 +355,14 @@ export class CodingAgentModelCallFrameComposer implements ModelCallFrameComposer
 		for (const [name, tool] of context.frame.tools) {
 			baseAvailableTools.set(name, tool);
 		}
-		const extensionToolSurface = this.options.extensionToolRuntime?.compose(
-			context,
-			baseAvailableTools,
-			this.options.resolveExtensionToolActivation?.(context) ?? { mode: "scope" },
-		);
+		const activation = this.options.resolveExtensionToolActivation?.(context) ?? { mode: "scope" };
+		const extensionToolSurface = this.options.extensionToolRuntime?.compose(context, baseAvailableTools, activation);
 		const extensionContext: ModelCallFrameCompositionContext = extensionToolSurface
 			? { ...context, frame: extensionToolSurface.frame }
 			: context;
 		const extensionAvailableTools = extensionToolSurface?.availableTools ?? baseAvailableTools;
 		const pluginMcpSurface = this.options.pluginMcpRuntime?.compose(extensionContext, extensionAvailableTools, {
-			isToolVisible: this.options.isMcpToolVisible ?? (() => true),
+			isToolVisible: (toolName) => activation.mode !== "explicit" || activation.toolNames.includes(toolName),
 		});
 		const mcpContext: ModelCallFrameCompositionContext = pluginMcpSurface
 			? { ...extensionContext, frame: pluginMcpSurface.frame }
@@ -325,17 +376,11 @@ export class CodingAgentModelCallFrameComposer implements ModelCallFrameComposer
 			pluginToolSurface?.availableTools ?? mcpAvailableTools,
 			this.options.allowsTool,
 		);
-		const reconciledContext = reconcileManagedMcpTools(
-			pluginContext,
-			availableTools,
-			this.options.readMcpPromptState?.(),
-			this.options.isMcpToolVisible,
-		);
 		const effectiveContext = {
-			...reconciledContext,
+			...pluginContext,
 			frame: {
-				...reconciledContext.frame,
-				tools: filterAgentTools(reconciledContext.frame.tools, this.options.allowsTool),
+				...pluginContext.frame,
+				tools: filterAgentTools(pluginContext.frame.tools, this.options.allowsTool),
 			},
 		};
 		const override = this.options.readActiveToolNamesOverride?.();
@@ -347,7 +392,6 @@ export class CodingAgentModelCallFrameComposer implements ModelCallFrameComposer
 			activeToolNames,
 		});
 		context.signal.throwIfAborted();
-		const mcpPromptState = this.options.readMcpPromptState?.();
 		const createDraft = (selectedTools: readonly string[]): SystemPromptDraft => {
 			const advertisedTools = [
 				...new Set(
@@ -360,12 +404,8 @@ export class CodingAgentModelCallFrameComposer implements ModelCallFrameComposer
 				...promptOptions,
 				selectedTools: orderModelToolNames(advertisedTools, availableTools),
 				toolDescriptions: Object.fromEntries([...availableTools].map(([name, tool]) => [name, tool.description])),
-				...(mcpPromptState
-					? {
-							mcpTools: mcpPromptState.tools.map(({ name, description }) => ({ name, description })),
-							mcpDeferred: mcpPromptState.deferred,
-						}
-					: {}),
+				...this.describeDisclosedTools(selectedTools, availableTools, activation),
+				codemodePreferred: this.offeredCodemodeLevel(activation, override) === "prefer",
 			});
 			appendFeatureInstructions(draft, effectiveContext.frame.instructions);
 			return (
@@ -378,42 +418,40 @@ export class CodingAgentModelCallFrameComposer implements ModelCallFrameComposer
 		return {
 			effectiveContext,
 			availableTools,
+			activation,
 			override,
 			activeToolNames,
 			createDraft,
 		};
 	}
-}
 
-function reconcileManagedMcpTools(
-	context: ModelCallFrameCompositionContext,
-	availableTools: ReadonlyMap<string, RuntimeToolDefinition>,
-	promptState: CodingAgentMcpPromptState | undefined,
-	isVisible: ((toolName: string) => boolean) | undefined,
-): ModelCallFrameCompositionContext {
-	if (!promptState || !isVisible) return context;
-	const tools = new Map(context.frame.tools);
-	let changed = false;
-	for (const { name } of promptState.tools) {
-		const visibleTool = isVisible(name) ? availableTools.get(name) : undefined;
-		if (visibleTool) {
-			if (tools.get(name) !== visibleTool) {
-				tools.set(name, visibleTool);
-				changed = true;
-			}
-		} else if (tools.delete(name)) {
-			changed = true;
+	/**
+	 * Progressive mode lists every deferred tool in the index block; full mode keeps the MCP section.
+	 * Both derive from the eligible names alone, so loading a tool never changes the system prompt.
+	 */
+	private describeDisclosedTools(
+		eligibleNames: readonly string[],
+		availableTools: ReadonlyMap<string, RuntimeToolDefinition>,
+		activation: CodingAgentToolActivation,
+	): Pick<BuildSystemPromptOptions, "mcpTools" | "toolIndex"> {
+		const disclosure = this.options.toolDisclosure;
+		if (!disclosure) return {};
+		const eligible = new Map(
+			eligibleNames.flatMap((name) => {
+				const tool = availableTools.get(name);
+				return tool ? [[name, tool] as const] : [];
+			}),
+		);
+		if (disclosure.resolveMode(activation) === "progressive") {
+			const toolIndex = disclosure.partition({ activation, eligible }).index;
+			return toolIndex.length > 0 ? { toolIndex } : {};
 		}
+		const mcpTools = disclosure
+			.readMcpCatalog()
+			.filter(({ name }) => eligible.has(name))
+			.map(({ name, description }) => ({ name, description }));
+		return mcpTools.length > 0 ? { mcpTools } : {};
 	}
-	if (!changed) return context;
-	const orderedTools = new Map<string, RuntimeToolDefinition>();
-	for (const [name, tool] of availableTools) {
-		if (tools.has(name)) orderedTools.set(name, tool);
-	}
-	for (const [name, tool] of tools) {
-		if (!orderedTools.has(name)) orderedTools.set(name, tool);
-	}
-	return { ...context, frame: { ...context.frame, tools: orderedTools } };
 }
 
 async function releaseTurnBindings(
@@ -479,9 +517,24 @@ function composeContextSections(
 interface PreparedModelCallFrame {
 	readonly effectiveContext: ModelCallFrameCompositionContext;
 	readonly availableTools: ReadonlyMap<string, RuntimeToolDefinition>;
+	readonly activation: CodingAgentToolActivation;
 	readonly override: readonly string[] | undefined;
 	readonly activeToolNames: readonly string[];
 	readonly createDraft: (selectedTools: readonly string[]) => SystemPromptDraft;
+}
+
+function withoutNames(
+	tools: ReadonlyMap<string, RuntimeToolDefinition>,
+	names: ReadonlyMap<string, unknown>,
+): ReadonlyMap<string, RuntimeToolDefinition> {
+	return new Map([...tools].filter(([name]) => !names.has(name)));
+}
+
+function onlyNames(
+	tools: ReadonlyMap<string, RuntimeToolDefinition>,
+	names: ReadonlyMap<string, unknown>,
+): Array<readonly [string, RuntimeToolDefinition]> {
+	return [...tools].filter(([name]) => names.has(name));
 }
 
 function orderModelTools(

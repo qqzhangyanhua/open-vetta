@@ -34,6 +34,7 @@ import {
 	installedPluginResourceUrl,
 	projectPluginVersion,
 	readPluginLocales,
+	readPluginThemes,
 	VETTA_PLUGIN_PACKAGE_EXTENSION,
 	validatePluginPackageResources,
 } from "./plugin-package.js";
@@ -92,13 +93,13 @@ export type { SetPluginDevLinkOptions } from "./plugin-dev-link-service.js";
 
 /**
  * Tell every renderer to re-list and re-load plugins (MF remotes + activity tabs).
- * Without this, install/enable via Action or workbench leaves the UI on the pre-install set.
+ * Without this, install/enable via Action or CLI leaves the UI on the pre-install set.
  */
 /**
  * 主进程内部的插件变更订阅。
  *
  * broadcastPluginsChanged 原本只往渲染进程发 IPC，但主进程自己也有需要跟着重算的东西
- * （如插件贡献的 Agent blueprint）。让它们订阅而不是在这里反向 import，插件目录才不会
+ * （如远程控制里的插件视图列表）。让它们订阅而不是在这里反向 import，插件目录才不会
  * 被拽着依赖上层业务。
  */
 const pluginsChangedListeners = new Set<() => void>();
@@ -237,6 +238,7 @@ export async function installPluginFromArchive(
 			options,
 			previous,
 			locales: readPluginLocales(sourceDir, pluginLog),
+			themes: readPluginThemes(sourceDir, manifest, pluginLog),
 			hostApiVersion: PLUGIN_API_VERSION,
 			rootPath: computePluginRootPath(manifest.id, options?.source ?? "archive", manifest.version),
 			reloadToken: Date.now().toString(),
@@ -465,6 +467,7 @@ export function reloadPlugin(id: string): InstalledPlugin {
 		projectPluginVersion({
 			manifest,
 			locales: readPluginLocales(versionDir, pluginLog),
+			themes: readPluginThemes(versionDir, manifest, pluginLog),
 			toResourceUrl: (path) => installedPluginResourceUrl(plugin.id, plugin.activeVersion, path, reloadToken),
 		}),
 	);

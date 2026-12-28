@@ -8,6 +8,7 @@ import {
 	useContext,
 } from "react";
 import { CollapsePanel } from "../shared/CollapsePanel";
+import { useStatusTransition } from "../shared/useStatusTransition";
 
 const ROW_BUTTON =
 	"inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-lg px-1.5 py-1 text-left transition-colors";
@@ -122,18 +123,19 @@ export function ToolCallStatusIcon({
 	readonly pending: boolean;
 	readonly stalled?: boolean;
 }): JSX.Element {
-	if (pending && stalled) {
-		return (
-			<span
-				className="icon-[solar--danger-circle-linear] h-3.5 w-3.5 shrink-0 text-amber-500"
-				data-activity="stalled"
-			/>
-		);
-	}
-	return pending ? (
-		<span className="icon-[solar--refresh-linear] h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground/50" />
-	) : (
-		<span className={`${icon} h-3.5 w-3.5 shrink-0 ${iconColorClass}`} />
+	const ref = useStatusTransition(pending);
+	return (
+		<span
+			ref={ref}
+			data-activity={pending && stalled ? "stalled" : undefined}
+			className={
+				pending && stalled
+					? "icon-[solar--danger-circle-linear] h-3.5 w-3.5 shrink-0 text-amber-500"
+					: pending
+						? "icon-[solar--refresh-linear] h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground/50"
+						: `${icon} h-3.5 w-3.5 shrink-0 ${iconColorClass}`
+			}
+		/>
 	);
 }
 

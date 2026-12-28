@@ -91,6 +91,18 @@ public enum RemoteRequestMethod: String, Sendable, CaseIterable {
 	case fileStat = "file.stat"
 	case fileRead = "file.read"
 	case screenSubscribe = "screen.subscribe"
+	/// The plugin tool-call views, their files and calls (ADR-0173); only sent to a desktop that declares `pluginViews`.
+	case pluginViews = "plugin.views"
+	case pluginAsset = "plugin.asset"
+	case toolCall = "tool.call"
+	case pluginCall = "plugin.call"
+	/// The session's swarm, after which the desktop pushes it as it changes; only sent to a desktop that declares `swarm`.
+	case sessionSwarm = "session.swarm"
+	/// What the swarm panel reads and does (ADR-0191); only sent to a desktop that declares `swarmDetail`.
+	case swarmBoard = "swarm.board"
+	case swarmEarlier = "swarm.earlier"
+	case swarmRecord = "swarm.record"
+	case swarmAction = "swarm.action"
 }
 
 public struct RemoteRequest: Equatable, Sendable {
@@ -114,7 +126,7 @@ public enum RemoteErrorCode: String, Sendable {
 	case forbidden
 	/// The file is larger than a phone may preview.
 	case tooLarge = "too_large"
-	/// The file changed between two chunks of one `file.read`.
+	/// The file changed between two chunks of one `file.read`, or a `plugin.asset` revision is stale.
 	case fileChanged = "file_changed"
 }
 
@@ -151,6 +163,10 @@ public enum RemoteEventName: String, Sendable, CaseIterable {
 	case screenStatus = "screen.status"
 	/// The desktop's pointer shape, for a phone that draws the pointer itself.
 	case screenCursor = "screen.cursor"
+	/// The desktop's plugin view list changed (ADR-0173).
+	case pluginViews = "plugin.views"
+	/// A session's swarm changed; only pushed to a phone that has asked `session.swarm`.
+	case sessionSwarm = "session.swarm"
 }
 
 public struct RemoteEvent: Equatable, Sendable {

@@ -14,13 +14,15 @@
  *      滑块就不会在 titlebar 里现身，也不会在滚到底时被渐隐吃掉尾部；
  *   2. 右缘槽位列：只在最后 8px 内为 1，`intersect`（相乘）到上面，把范围收进滚动条；
  *   1. 内容自己的纵向渐隐：`add` 回去，内容区观感与改动前一致。
- * 槽位宽度与全局 `::-webkit-scrollbar { width: 8px }` 一致；内容在纵向渐隐带里本来也
+ * 槽位宽度就是滚动条宽度（滚动条样式见 shared/presence-scrollbar.css）；内容在纵向渐隐带里本来也
  * 不占这一列（列表自带右内边距），补不透明的只有滚动条本身。
  *
  * 不用 `z-index`：mask 是绘制阶段的遮罩，滚动条无法被抬到它上面。
  */
 .message-feed-fade {
-	--message-feed-scrollbar-gutter: 8px;
+	/* 始终给滚动条留位：内容从不满一屏长到满一屏时不会被挤得横移。两侧都留，正文才与输入框同一中线。 */
+	scrollbar-gutter: stable both-edges;
+	--message-feed-scrollbar-gutter: var(--presence-scrollbar-width, 10px);
 	/* 底部 32px 渐隐：文字退出时不会被输入框硬切。 */
 	--message-feed-fade-content: linear-gradient(
 		to bottom,
@@ -77,4 +79,11 @@
 		black 80px,
 		black 100%
 	);
+}
+
+/* 非 mac 平台（Windows / Linux）禁用三层整屏 mask-image：滚动容器带蒙版会迫使 Chromium
+   每帧分配全视口离屏合成面，在 Windows 高分屏下会显著拖低滚动帧率。 */
+:root:not([data-platform="mac"]) .message-feed-fade {
+	mask-image: none;
+	-webkit-mask-image: none;
 }

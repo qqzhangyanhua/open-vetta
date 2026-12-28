@@ -10,7 +10,6 @@ import {
 	runtimeObservationFailure,
 } from "@vetta/runtime-core";
 import type { SessionExtensionComposition } from "@vetta/runtime-core/session-extensions";
-import type { McpDeferredToolController } from "@vetta/runtime-mcp";
 import type { CodingAgentSessionExecutionRuntime } from "../../execution/session/runtime.js";
 import type { CodingAgentExtensionRunBridge } from "../../extensions/runtime/extension-run-bridge.js";
 import type { CodingAgentExtensionToolRuntime } from "../../extensions/runtime/extension-tool-runtime.js";
@@ -23,10 +22,12 @@ import type {
 	CodingAgentPluginMcpRuntime,
 	CodingAgentRuntimeToolRegistration,
 	CodingAgentToolActivation,
+	CodingAgentToolDisclosurePort,
 } from "../../runtime-contracts/index.js";
 import { CODING_AGENT_LIFECYCLE_ISSUE_OBSERVATION } from "../../runtime-contracts/lifecycle-observability.js";
 import type { CodingAgentConversationContextOverlay } from "../../sessions/projection/conversation-context-overlay.js";
 import type { CodingAgentSubagentRuntime } from "../subagent/runtime.js";
+import type { CodingAgentSwarmRuntime } from "../swarm/runtime.js";
 import type { CodingToolsRuntimeComposition } from "../tool-surface/runtime-tools-composition.js";
 import type { CodingAgentTurnCapabilitySessionAssembly } from "../turn/capability-session-assembly.js";
 import {
@@ -42,7 +43,6 @@ export interface CodingAgentSessionHookController {
 }
 
 export interface CodingAgentSessionResourceIndexes {
-	readonly mcpControllers: RuntimeSessionValueIndex<McpDeferredToolController>;
 	readonly pluginMcpRuntimes: RuntimeSessionValueIndex<CodingAgentPluginMcpRuntime>;
 	readonly executionRuntimes: RuntimeSessionValueIndex<CodingAgentSessionExecutionRuntime>;
 	readonly configurationStates: RuntimeSessionValueIndex<CodingAgentSessionConfigurationState>;
@@ -81,11 +81,12 @@ export interface CodingAgentSessionResourceLifecycleOptions {
 	readonly todoToolRegistration: CodingAgentRuntimeToolRegistration;
 	readonly todoEnabled: boolean;
 	readonly subagentRuntime?: CodingAgentSubagentRuntime;
+	readonly swarmRuntime?: CodingAgentSwarmRuntime;
 	readonly executionRuntime: CodingAgentSessionExecutionRuntime;
 	readonly configurationState: CodingAgentSessionConfigurationState;
 	readonly pluginConfigurationRuntime: CodingAgentPluginConfigurationRuntime;
 	readonly pluginMcpRuntime?: CodingAgentPluginMcpRuntime;
-	readonly mcpController?: McpDeferredToolController;
+	readonly toolDisclosure: CodingAgentToolDisclosurePort;
 	readonly codingTools: CodingToolsRuntimeComposition;
 	readonly specializedToolRegistrations: readonly CodingAgentRuntimeToolRegistration[];
 	readonly activation: CodingAgentToolActivation;
@@ -206,6 +207,7 @@ function createResources(
 		sessionExtensions: options.sessionExtensions,
 		contextRuntime: options.contextRuntime,
 		subagentRuntime: options.subagentRuntime,
+		swarmRuntime: options.swarmRuntime,
 		executionRuntime: options.executionRuntime,
 		configurationState: options.configurationState,
 		pluginConfigurationRuntime: options.pluginConfigurationRuntime,
@@ -215,7 +217,7 @@ function createResources(
 		todoToolRegistration: options.todoToolRegistration,
 		todoEnabled: options.todoEnabled,
 		memoryRuntime: options.memoryRuntime,
-		mcpController: options.mcpController,
+		toolDisclosure: options.toolDisclosure,
 		activation: options.activation,
 		knowledgeAvailable: options.knowledgeAvailable,
 		backgroundTasksAvailable: options.backgroundTasksAvailable,
@@ -337,7 +339,6 @@ function unbindSessionResources(
 ): void {
 	const sessionId = options.session.readSessionId();
 	options.indexes.hookSessionControllers.unbind(sessionId, hookController);
-	if (options.mcpController) options.indexes.mcpControllers.unbind(sessionId, options.mcpController);
 	options.indexes.configurationStates.unbind(sessionId, options.configurationState);
 	options.indexes.resourceContexts.unbind(sessionId, options.resourceContext);
 	options.indexes.extensionEventBridges.unbind(sessionId, options.extensionEvents);
@@ -352,9 +353,6 @@ function rebindSessionIndexes(
 ): void {
 	if (options.memoryController) {
 		options.indexes.memoryControllers.rebind(previousSessionId, nextSessionId, options.memoryController);
-	}
-	if (options.mcpController) {
-		options.indexes.mcpControllers.rebind(previousSessionId, nextSessionId, options.mcpController);
 	}
 	if (options.pluginMcpRuntime) {
 		options.indexes.pluginMcpRuntimes.rebind(previousSessionId, nextSessionId, options.pluginMcpRuntime);

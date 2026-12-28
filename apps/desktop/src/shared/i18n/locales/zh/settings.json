@@ -1,5 +1,12 @@
 {
   "section_workspaces": "工作空间",
+  "executionModeMigration": {
+    "title": "新会话的默认访问范围",
+    "body": "新版本默认在沙盒中运行工具。你之前的默认设置是「完全访问」，要改用沙盒吗？只影响之后新建的会话，已有会话保持完全访问。之后可在「设置 → 通用」修改。",
+    "useSandbox": "改用沙盒（推荐）",
+    "keepFullAccess": "保持完全访问"
+  },
+  "anthropicSubscriptionTokenUnsupported": "penguin 不能使用 Anthropic 订阅令牌（sk-ant-oat…），请在 Anthropic Console 创建 API Key 后填写。",
   "tabSpaces": "工作空间",
   "shortcutSpaceDesc": "按侧栏顺序切换到对应工作空间。",
   "shortcutSpace1Label": "工作空间 1",
@@ -131,13 +138,13 @@
       "note2Desc": "带选项的内容会变成编号列表，回复编号或选项文字即可。"
     }
   },
-  "title": "设置",
   "remote": {
     "title": "远程连接",
     "description": "在手机上查看并继续这台电脑上的会话，全程端到端加密。",
     "actionFailed": "操作失败，请重试。",
     "loadFailed": "暂时无法加载远程连接状态，请稍后重试。",
     "connectionFailed": "手机连接暂时不可用，请稍后重试。",
+    "relayConflict": "这台电脑上还有另一个 penguin（比如开发版）在用同一份配对，手机会在两者之间来回切换。请只保留一个在运行。",
     "approvals": {
       "title": "等待你放行的手机",
       "description": "核对手机上的验证码一致后再允许。",
@@ -148,7 +155,7 @@
     "devices": {
       "title": "已配对的手机",
       "empty": "还没有配对的手机",
-      "emptyHint": "用上方的二维码或连接码，在手机上的 Vetta 里完成配对。",
+      "emptyHint": "用上方的二维码或连接码，在手机上的 penguin 里完成配对。",
       "unnamed": "手机",
       "online": "在线",
       "onlineVia": "在线 · {{channel}}",
@@ -165,7 +172,7 @@
     "pairing": {
       "create": "生成二维码",
       "cancel": "刷新",
-      "qrAlt": "Vetta 手机配对二维码",
+      "qrAlt": "penguin 手机配对二维码",
       "generating": "正在准备二维码…",
       "empty": "二维码不可用",
       "createFailed": "二维码生成失败，请重试。",
@@ -264,10 +271,8 @@
   "fullAccess": "完全访问",
   "useSandbox": "使用沙盒",
   "systemNotifications": "系统通知",
-  "systemNotificationsDescription": "控制 Agent 事件的系统横幅；手机连接等安全通知仍保持原有行为",
   "notificationSystemTiming": "系统通知时机",
   "notificationSound": "提示音",
-  "notificationSoundDescription": "任务完成、失败或等待审批时播放提示音",
   "notificationSoundTiming": "提示音时机",
   "notificationSoundVolume": "提示音音量",
   "notificationEvents": "事件",
@@ -275,24 +280,39 @@
   "notificationEventFailed": "任务失败",
   "notificationEventActionRequired": "等待处理",
   "notificationSystemBanner": "系统通知",
-  "notificationPreview": "试听提示音",
-  "notificationPreviewAction": "播放",
-  "notificationNoSound": "无提示音",
+  "notificationSoundPicker": {
+    "title": "选择提示音",
+    "description": "点一下即可试听并换上。",
+    "close": "关闭"
+  },
   "notificationScopeBackground": "仅应用在后台",
   "notificationScopeAway": "离开当前会话时",
   "notificationScopeAlways": "始终",
   "notificationSoundSoftChime": "柔和和弦",
-  "notificationSoundSingleBell": "单音铃声",
-  "notificationSoundWoodTap": "木质轻敲",
-  "notificationSoundDigitalPulse": "数字脉冲",
+  "notificationSoundWarmTone": "温润单音",
+  "notificationSoundQuickDouble": "轻快双响",
+  "notificationSoundCrispDrop": "清脆落点",
+  "notificationSoundFallingChime": "回落铃音",
+  "notificationSoundCrystalBell": "晶莹长铃",
+  "notificationSoundBounce": "弹跳音",
+  "notificationSoundRisingTriad": "上行三音",
+  "notificationSoundSoftChimeDescription": "两声和弦一前一后，最安静的一款，整天开着也不打扰。",
+  "notificationSoundWarmToneDescription": "一声圆润的中音，轻轻落下，适合长时间专注时。",
+  "notificationSoundQuickDoubleDescription": "短促的两下轻点，一闪而过，几乎不打断思路。",
+  "notificationSoundCrispDropDescription": "一高一低的清脆落点，干净利落，很好分辨。",
+  "notificationSoundFallingChimeDescription": "先亮后沉的两声铃音，尾音稍长，像在说「好了」。",
+  "notificationSoundCrystalBellDescription": "晶莹的长铃，泛音绵延，最容易从背景里听出来。",
+  "notificationSoundBounceDescription": "一下弹起再落回，轻快俏皮。",
+  "notificationSoundRisingTriadDescription": "三个音一路向上，带点完成时的雀跃。",
   "debugMode": "调试模式",
   "debugModeDescription": "打开调试模式，可以协助开发者定位问题",
   "exportDiagnostics": "导出诊断包",
   "exportDiagnosticsDescription": "打包最近日志、内存日志缓冲与系统信息，便于反馈问题时排查",
   "export": "导出",
   "startAppGuide": "App 引导",
-  "startAppGuideDescription": "重新打开首次进入时的引导流程（语言与外观、权限等）",
   "startAppGuideAction": "启动App引导",
+  "githubStar": "GitHub",
+  "githubStarAction": "去点 Star",
   "gotIt": "知道了",
   "closeDebugTitle": "关闭调试模式",
   "closeDebugMessage": "关闭后将清空所有调试数据（请求历史记录），确定继续？",
@@ -414,7 +434,24 @@
     "installed": "已安装",
     "enabled": "已启用",
     "disabled": "已禁用",
-    "pluginCount": "已安装 {{count}} 个插件"
+    "pluginCount": "已安装 {{count}} 个插件",
+    "commandDisabledTitle": "命令已禁用",
+    "commandDisabledMessage": "「{{plugin}}」尝试执行 {{file}}，但你已在插件设置里关闭它。",
+    "openSettings": "前往设置"
+  },
+  "pluginAi": {
+    "notConfigured": "还没有可用的模型，请先添加一个。",
+    "defaultUnavailable": "模型 {{model}} 已不可用，请换一个。",
+    "requestedUnavailable": "选用的模型 {{model}} 已不可用，请在插件里换一个。",
+    "credentialsMissing": "服务商 {{provider}} 没有可用的凭据，请填写 API Key 或重新登录。",
+    "addModel": "去添加模型",
+    "changeModel": "更换模型",
+    "fillCredentials": "前往设置"
+  },
+  "pluginNotify": {
+    "copyStack": "复制堆栈",
+    "stackCopied": "错误堆栈已复制到剪贴板",
+    "stackCopyFailed": "复制失败，请到日志里查看"
   },
   "extensions": {
     "title": "更多选项",
@@ -449,6 +486,18 @@
         "images": {
           "title": "图片处理",
           "description": "配置图片规范化、安全限制、压缩和模型请求预算。"
+        },
+        "retry": {
+          "title": "自动重试",
+          "description": "模型请求因限流、网络波动或服务端错误失败时自动重试，重试间隔会逐步拉长。"
+        },
+        "experimental": {
+          "title": "实验性功能",
+          "description": "仍在调整中的功能，可能随版本变化或被移除。"
+        },
+        "tools": {
+          "title": "工具加载",
+          "description": "选择非核心工具是按需加载，还是每次请求都完整携带。"
         }
       },
       "vetta": {
@@ -459,9 +508,23 @@
       }
     },
     "fields": {
+      "loadOnDemand": {
+        "title": "按需加载工具",
+        "description": "每次请求只携带核心工具，其余工具在需要时通过工具检索加载，长会话更省 token。小模型不擅长调用工具检索时可以关闭。"
+      },
       "enabled": {
         "title": "自动压缩",
         "description": "在上下文接近模型上限时自动整理长对话；关闭后仍可手动压缩。"
+      },
+      "maxRetries": {
+        "title": "重试次数",
+        "description": "单次请求失败后最多自动重试的次数。选「无限重连」会持续重试，直到恢复或你手动停止。",
+        "options": {
+          "3": "3 次",
+          "5": "5 次",
+          "10": "10 次",
+          "unlimited": "无限重连"
+        }
       },
       "reserveTokens": {
         "title": "剩余空间阈值（tokens）",
@@ -473,7 +536,7 @@
       },
       "keepRecentTokens": {
         "title": "压缩后保留的最近对话（tokens）",
-        "description": "压缩时保留最近约这么多 token 的对话原文，更早的整理成摘要。"
+        "description": "压缩时保留最近约这么多 token 的对话原文，更早的整理成摘要。为 0 时只保留最近一步。"
       },
       "autoResize": {
         "title": "自动缩放",
@@ -565,14 +628,14 @@
     "description": "Git 面板和 Agent 执行 git 命令都依赖它",
     "missing": "未安装",
     "installing": "安装中…",
-    "managedSuffix": "Vetta 专用",
+    "managedSuffix": "penguin 专用",
     "installXcode": "安装",
-    "installManaged": "为 Vetta 安装",
+    "installManaged": "为 penguin 安装",
     "redetect": "重新检测",
     "detecting": "检测中…",
     "xcodeHint": "点「安装」会打开系统的「命令行开发者工具」安装窗口，装好后回到这里点「重新检测」。",
     "xcodeLaunched": "已打开系统安装窗口。安装完成后点「重新检测」。",
-    "managedHint": "「为 Vetta 安装」只在 Vetta 内生效，不修改系统环境。想在终端或其他软件里也能用 Git，请",
+    "managedHint": "「为 penguin 安装」只在 penguin 内生效，不修改系统环境。想在终端或其他软件里也能用 Git，请",
     "download": "下载 Git 安装包",
     "packageManagerHint": "在终端运行下面的命令安装，装好后点「重新检测」。",
     "packageManagerFallback": "请用系统的包管理器安装 git，装好后点「重新检测」。也可以",
@@ -835,30 +898,49 @@
       "auto": "自动选择",
       "custom": {
         "add": "添加服务",
+        "addModel": "手动添加",
         "apiKey": "API Key",
         "apiKeyKeepHint": "已保存，留空则保持不变",
         "baseUrl": "Base URL",
         "cancel": "取消",
         "delete": "删除",
-        "description": "添加兼容 OpenAI 的图片服务，保存后可在上方下拉中选择。API Key 加密存储在本机。",
+        "description": "添加兼容 OpenAI 的图片服务，一个服务可以有多个模型，保存后可在上方下拉中选择。API Key 加密存储在本机。",
         "edit": "编辑",
         "errors": {
           "apiKey": "请填写 API Key。",
           "baseUrl": "Base URL 需以 http:// 或 https:// 开头。",
-          "capability": "文生图和图生图至少选择一项。",
-          "required": "名称、Base URL 和模型名都必填。",
+          "capability": "「{{model}}」至少要支持文生图或图生图中的一项。",
+          "duplicateModel": "模型「{{model}}」重复了。",
+          "required": "名称、Base URL 必填，并至少添加一个模型。",
           "saveFailed": "保存失败：{{message}}"
         },
+        "fetchErrors": {
+          "api-key-required": "请先填写 API Key。更换了 Base URL 的主机时，需要重新输入。",
+          "http": "接口返回 HTTP {{status}}。请稍后重试，或关闭后手动添加模型。",
+          "invalid-base-url": "Base URL 无效，请检查后重试。",
+          "invalid-response": "接口返回的不是模型列表。请检查 Base URL 是否包含版本段（如 /v1），或关闭后手动添加模型。",
+          "network": "无法连接到服务：{{detail}}",
+          "no-models": "接口没有返回任何模型。请关闭后手动添加模型。",
+          "not-supported": "该服务没有提供模型列表接口（HTTP {{status}}）。请检查 Base URL，或关闭后手动添加模型。",
+          "timeout": "请求超时。请检查网络后重试，或关闭后手动添加模型。",
+          "unauthorized": "服务拒绝了这个 API Key（HTTP {{status}}）。请检查 Key，或关闭后手动添加模型。"
+        },
+        "fetchModels": "从接口拉取",
+        "fetchModelsHint": "请先填写 Base URL 和 API Key",
+        "fetchedHint": "接口返回 {{n}} 个模型，其中可能有不能生图的；添加后请核对每个模型支持的能力",
         "model": "模型名",
+        "models": "模型",
         "name": "名称",
+        "removeModel": "移除模型",
         "save": "保存",
         "supportsImageToImage": "支持图生图",
         "supportsTextToImage": "支持文生图",
         "title": "自定义图片服务"
       },
-      "description": "Agent 生成或编辑图片时的默认模型；自动选择跟随可用服务。",
+      "description": "Agent 生成或编辑图片时的默认模型；自动选择跟随可用服务；由 Agent 选择则每次按需求挑选可用模型。",
       "imageToImage": "图生图模型",
       "loading": "正在读取图片生成服务…",
+      "modelChoice": "由 Agent 选择",
       "noProviders": "当前没有可用的图片生成服务。",
       "textToImage": "文生图模型",
       "unavailable": "不可用"
@@ -869,7 +951,18 @@
     "appOp": "penguin 应用操作",
     "appOpDesc": "开启后，在新建的对话会话中让 agent 使用 penguin 应用操作能力。",
     "inputPrediction": "输入预测",
-    "inputPredictionDesc": "每轮回答后预测你的下一句，以淡色显示在空输入框里，按 Tab 填入。",
+    "inputPredictionDesc": "每轮回答后预测你的下一句，列在输入框上方：点击直接发送，按 Tab 把第一条填入输入框。",
+    "inputMcpReferences": "在输入框中引用 MCP",
+    "inputMcpReferencesDesc": "在斜杠面板里列出当前会话可用的 MCP 服务，可以下钻到具体工具，引用后由 Agent 决定是否调用。",
+    "sessionAssistance": {
+      "followSession": "跟随会话",
+      "titleModel": "自动标题模型",
+      "titleModelDesc": "生成会话标题时使用的模型与思考强度。",
+      "promptPredictionModel": "输入预测模型",
+      "promptPredictionModelDesc": "生成输入预测时使用的模型与思考强度。",
+      "loadFailed": "读取模型设置失败",
+      "saveFailed": "保存模型设置失败，已恢复为之前的设置"
+    },
     "agentSkill": "适配通用 Agent Skill",
     "agentSkillDesc": "自动发现 ~/.agents/skills 与项目 .agents/skills 下的 Agent Skill。",
     "maxTokens": "最大令牌数",
@@ -890,6 +983,57 @@
     "terminalType": "终端类型",
     "nativeTerminal": "原生终端",
     "webTerminal": "Web 终端"
+  },
+  "sandboxDirectories": {
+    "writable": "可读写的目录",
+    "writableDesc": "沙箱会话可以直接读写这些工作区外的目录，不再逐次询问。请选数据目录，不要选程序所在的目录：Agent 改写了程序文件后，这些程序之后会在沙箱外运行。",
+    "writableAdd": "添加可读写的目录",
+    "readable": "只读的目录",
+    "readableDesc": "沙箱会话可以直接读取这些工作区外的目录，写入仍会询问。",
+    "readableAdd": "添加只读的目录",
+    "placeholder": "绝对路径，或以 ~/ 开头",
+    "add": "添加",
+    "edit": "修改 {{entry}}",
+    "remove": "删除 {{entry}}",
+    "problemInvalid": "要填绝对路径，或以 ~/ 开头。",
+    "problemMissing": "找不到这个目录。",
+    "problemNotDirectory": "这是一个文件，要选目录。",
+    "problemTooBroad": "范围太大：不能添加磁盘根目录、用户主目录，或包含敏感目录的上级目录。",
+    "problemSensitive": "这里存放登录凭据或 Vetta 自己的数据，不能添加。",
+    "problemDuplicate": "列表里已经有这个目录了。",
+    "problemFull": "列表已满，先删掉不用的再添加。"
+  },
+  "swarmSettings": {
+    "enabled": "开启蜂巢模式",
+    "enabledDesc": "让对话与项目里的 Agent 派出一组工蜂并行工作。只对之后新建的会话生效，已有会话保持创建时的样子。",
+    "workerDefaultModel": "工蜂默认模型",
+    "workerDefaultModelDesc": "蜂后派工蜂时没有指定模型，就用这里选的模型；蜂后指定了模型时以蜂后的为准。选「跟随蜂后」则用蜂后当时的模型。",
+    "followCoordinator": "跟随蜂后",
+    "workerDefaultModelUnavailable": "这个模型已不可用（被删除或服务商已停用），工蜂会改用蜂后的模型。",
+    "maxActiveWorkers": "同时工作上限",
+    "maxActiveWorkersDesc": "同一时刻在跑模型的工蜂数，待命和排队的不算；超出时排队等名额。",
+    "maxWorkersPerSwarm": "单个蜂群工蜂总数",
+    "maxWorkersPerSwarmDesc": "一个蜂群累计能派出的工蜂数（含已退役），用来防止花费失控；超出时拒绝再派。",
+    "dangerousCommandFlags": "危险参数",
+    "dangerousCommandFlagsDesc": "蜂群里的命令带这些参数时，在完全访问模式下会被拒绝，并提示切换到沙箱模式。内置参数不能修改或删除，可以添加自己的。",
+    "addFlag": "添加危险参数",
+    "flagPlaceholder": "如 --force",
+    "flagInvalid": "参数里不能有空格，最长 128 个字符。",
+    "sandboxReadOnlyPaths": "沙箱内可读",
+    "sandboxReadOnlyPathsDesc": "沙箱模式下工蜂的命令使用临时主目录，外部工具会找不到自己的登录信息。在这里列出允许读取（不能写入）的目录或文件，比如某个工具的登录目录。填绝对路径，或以 ~/ 开头。",
+    "addPath": "添加沙箱内可读路径",
+    "pathPlaceholder": "~/.config/某个工具",
+    "pathInvalid": "要填绝对路径，或以 ~/ 开头。",
+    "addEntry": "添加",
+    "editEntry": "修改 {{entry}}",
+    "removeEntry": "删除 {{entry}}",
+    "entryBuiltin": "内置",
+    "entryDuplicate": "列表里已经有这一项了。",
+    "entryListFull": "列表已满，先删掉不用的再添加。",
+    "increase": "增加",
+    "decrease": "减少",
+    "createSkill": "新建蜂巢",
+    "manageSkills": "管理蜂巢"
   },
   "sidebar": {
     "themeTitle": "主题",
@@ -1014,6 +1158,10 @@
   "jsonErrorParse": "JSON 解析错误",
   "configFilePath": "配置文件路径",
   "noCustomModels": "暂无自定义模型",
+  "missingApiType": "未设置 API 类型",
+  "providerConfigInvalid": "配置无效",
+  "modelsConfigFileInvalidTitle": "模型配置文件无法加载",
+  "modelsConfigOtherInvalidTitle": "以下服务商配置无效，当前未生效",
   "modelsThinkingGlobal": "全局设置，所有会话立即生效。模型不支持时自动降级。",
   "thinkingOff": "关闭",
   "thinkingMinimal": "极低",
@@ -1143,7 +1291,7 @@
   "appOp": "penguin 应用操作",
   "appOpDesc": "开启后，在新建的对话会话中让 agent 使用 penguin 应用操作能力。",
   "inputPrediction": "输入预测",
-  "inputPredictionDesc": "每轮回答后预测你的下一句，以淡色显示在空输入框里，按 Tab 填入。",
+  "inputPredictionDesc": "每轮回答后预测你的下一句，列在输入框上方：点击直接发送，按 Tab 把第一条填入输入框。",
   "agentSkill": "适配通用 Agent Skill",
   "agentSkillDesc": "自动发现 ~/.agents/skills 与项目 .agents/skills 下的 Agent Skill。",
   "maxTokens": "最大令牌数",
@@ -1166,9 +1314,7 @@
   "webTerminal": "Web 终端",
   "themeTitle": "主题",
   "settings": "设置",
-  "sandboxDescription": "新建会话未单独设置时使用的工具访问范围；不会改变已打开会话",
   "linkOpenTarget": "链接打开方式",
-  "linkOpenTargetDescription": "对话里的链接默认在哪打开；右键链接或按住 ⌘/Ctrl 点击可改用另一种",
   "linkOpenTargetBuiltin": "Vetta 内置浏览器",
   "linkOpenTargetSystem": "系统默认浏览器",
   "sandboxTitle": "默认沙盒状态",
@@ -1193,6 +1339,9 @@
   "unarchive": "取消归档",
   "deleteProject": "删除",
   "archivedSelectAll": "全选",
+  "archivedDeselectAll": "取消全选",
+  "archivedSelectMode": "选择",
+  "archivedSelectDone": "完成",
   "archivedSelectProject": "选择「{{name}}」",
   "archivedSelectedCount": "已选 {{count}} 个",
   "archivedClearSelection": "取消选择",
@@ -1227,6 +1376,8 @@
   "uiThemeDefault": "默认主题",
   "uiThemeDefaultHint": "使用标准桌面界面",
   "uiThemeUnavailable": "尽请期待",
+  "colorThemeDarkOnly": "仅深色",
+  "colorThemeLightOnly": "仅浅色",
   "colorThemes": {
     "mono": "默认",
     "default": "经典",
@@ -1279,6 +1430,7 @@
   "tabLauncher": "启动器",
   "tabAppearance": "外观",
   "tabContext": "Agent配置",
+  "tabSwarm": "蜂巢模式",
   "tabModels": "模型配置",
   "tabMcp": "MCP 管理",
   "tabIm": "Claw",
@@ -1299,6 +1451,7 @@
   "section_launcher-features": "能做什么",
   "section_launcher-shortcut": "快捷键",
   "section_general-notifications": "通知",
+  "section_general-sandbox": "沙箱可访问的目录",
   "section_general-network": "网络代理",
   "section_general-app": "应用",
   "section_general-developer": "开发者",
@@ -1307,11 +1460,13 @@
   "section_appearance-theme": "主题颜色",
   "section_appearance-language": "语言",
   "section_appearance-ornament": "装饰件",
-  "ornamentHint": "新会话页输入框上方那块挂饰位",
+  "ornamentHint": "新会话页输入框上方那块挂饰位，在页面上右键它也能快速切换",
   "ornamentNoneTitle": "无",
   "ornamentNoneHint": "空着这块位置，页面更清爽。",
-  "ornamentViviTitle": "Vivi",
-  "ornamentViviHint": "penguin 的企鹅 Vivi，会不时眨眼、挥手、从输入框上方走过。",
+  "ornamentViviTitle": "经典 Vivi",
+  "ornamentViviHint": "penguin 的企鹅 Vivi，稳稳站在输入框顶边上。",
+  "ornamentViviWinterTitle": "冬季 Vivi",
+  "ornamentViviWinterHint": "戴圣诞帽的 Vivi，趴在积雪上；新会话页的输入框会盖上一层雪，边角结霜。",
   "ornamentMarioTitle": "马里奥",
   "ornamentMarioHint": "一排像素砖块，顶一下中间的问号砖块会蹦出蘑菇。",
   "section_appearance-texture": "纹理",
@@ -1328,8 +1483,11 @@
   "textureDoodleHint": "对话页那层细线图标：密密麻麻的小图案，统一透过一条彩色渐变上色。",
   "newSessionDecorTitle": "新会话页装饰",
   "newSessionDecorHint": "只影响新会话页：装饰件在输入框上方，纹理是整页底衬。",
+  "githubStarPrompt": "显示 GitHub Star 引导",
+  "githubStarPromptHint": "新会话页问候语末尾「给 penguin 点 Star」的链接",
   "section_appearance-chat-background": "聊天外观",
   "chatAppearanceBackground": "聊天背景",
+  "chatAppearancePreview": "预览",
   "userBubbleShape": "气泡外观",
   "userBubbleColor": "气泡颜色",
   "userBubbleColorCustom": "自定义",
@@ -1362,6 +1520,17 @@
   "chatBackgroundDoodleTitle": "涂鸦",
   "chatBackgroundDoodleHint": "铺满极细线的小图标，整体透一层五颜六色的渐变。",
   "section_appearance-app-icon": "应用图标",
+  "colorThemePairing": {
+    "hint": "自带搭配",
+    "intact": "背景和装饰件已跟随这款主题，也可以在下面单独更换。",
+    "changed": "背景或装饰件已单独改过，和这款主题的默认搭配不同。",
+    "restore": "恢复默认搭配"
+  },
+  "colorThemePicker": {
+    "description": "点一下即可换上。",
+    "viewMore": "查看更多",
+    "close": "关闭"
+  },
   "appIconPicker": {
     "close": "关闭",
     "description": "拖动浏览，点一下就换上。"
@@ -1405,8 +1574,13 @@
   "defaultModelSection": {
     "description": "新会话、定时任务等没有指定模型时使用的模型。",
     "rowTitle": "默认模型",
-    "rowDescription": "用户未选择模型时使用；输入栏里选过的模型优先。",
-    "unset": "未设置"
+    "rowDescription": "为新会话指定模型，或沿用当前会话的模型。你也可以在输入栏为本次会话另选模型。",
+    "unset": "未设置",
+    "noModels": "请先添加或启用一个模型，再设置默认模型。",
+    "followSession": "跟随会话",
+    "followingModel": "跟随会话（{{model}}）",
+    "fallback": "模型 {{unavailable}} 已不可用，新会话将使用 {{model}}。",
+    "noFallback": "模型 {{unavailable}} 已不可用。请先添加或启用一个模型。"
   },
   "section_models-thinking": "思考模式",
   "section_models-transport": "OpenAI Responses 传输方式",
@@ -1423,6 +1597,7 @@
   "section_environment-mirrors": "镜像源",
   "section_storage-overview": "占用概览",
   "section_storage-clean": "清理",
+  "section_storage-worktree-cleanup": "自动清理 worktree",
   "section_storage-largest": "占用最大的对话和项目",
   "section_permissions-system": "系统权限",
   "section_imbridge-basics": "基础",
@@ -1434,10 +1609,14 @@
   "section_appshot-gesture": "触发快捷键",
   "section_appshot-permissions": "权限",
   "section_archived-list": "归档列表",
+  "section_agent-enhancements": "功能增强",
+  "section_swarm-mode": "蜂巢模式",
+  "section_swarm-workers": "工蜂",
+  "section_swarm-safety": "安全",
   "section_agent-personalization": "个性化",
   "section_agent-images": "图片",
   "section_agent-session-import": "外部工具会话导入",
-  "section_agent-experimental": "扩展功能",
+  "section_experimental-features": "实验性功能",
   "section_agent-runtime": "运行时",
   "section_knowledge-processing": "后台加工",
   "section_knowledge-actions": "手动操作",
@@ -1448,7 +1627,7 @@
   "section_pet-developer": "开发调试",
   "updaterChecking": "正在检查...",
   "appVersion": "当前版本",
-  "updaterExternallyManaged": "请通过原安装渠道更新 Vetta（当前版本 {{version}}）。",
+  "updaterExternallyManaged": "请通过原安装渠道更新 penguin（当前版本 {{version}}）。",
   "updaterIdle": "当前已是最新版本（{{version}}）",
   "updaterCheck": "检查更新",
   "updaterCheckingBtn": "检查中...",
@@ -1530,6 +1709,7 @@
   "loadFailed": "加载失败",
   "added": "已添加",
   "jsonMustHaveMcpServers": "JSON 必须包含 mcpServers 对象",
+  "jsonPasteNoServers": "没有找到连接器。请粘贴完整的 mcpServers 配置，或 \"名字\": { ... } 这样带名字的一段。",
   "jsonTypeMustBeStdioOrHttp": "服务器 \"{{name}}\" 的 type 必须是 \"stdio\"、\"http\" 或 \"sse\"",
   "jsonMissingUrl": "服务器 \"{{name}}\" 缺少 url 字段",
   "jsonMissingCommand": "服务器 \"{{name}}\" 缺少 command 字段",
@@ -1556,7 +1736,7 @@
     "customConnector": "自定义连接器",
     "customConnectorTitle": "添加自定义连接器",
     "manualHint": "填写你自己的 MCP 配置。多数情况使用「推荐」即可。",
-    "jsonHint": "粘贴标准 MCP JSON；其中的连接器会合并到现有配置。",
+    "jsonHint": "粘贴 MCP JSON，其中的连接器会合并到现有配置。可以是完整的 mcpServers 配置，也可以只粘贴 \"名字\": { ... } 这一段。",
     "jsonInputLabel": "MCP JSON 配置",
     "useJsonConfig": "JSON 配置",
     "useFormConfig": "表单配置",
@@ -1610,7 +1790,8 @@
     "groups": {
       "conversations": "对话",
       "projects": "项目",
-      "knowledge": "知识库"
+      "knowledge": "知识库",
+      "worktrees": "Worktree"
     },
     "owner": {
       "conversations": "对话",
@@ -1631,6 +1812,16 @@
         "title": "闲置对话的依赖",
         "description": "超过 14 天没用过的对话里的 node_modules，可以按锁文件重新安装。",
         "confirm": "将删除 {{count}} 处依赖，共 {{size}}。对话记录和其他文件会保留；再次使用这些依赖前需要联网重新安装。"
+      },
+      "snapshots": {
+        "title": "本轮审阅快照",
+        "description": "非 Git 项目（如 SVN）为审阅和撤回每轮改动存的快照。清理后上一轮改动不能再撤回，下一轮会重新记录。",
+        "confirm": "将删除 {{count}} 个项目的本轮审阅快照，共 {{size}}。这些项目上一轮的改动将不能再撤回，项目文件本身不受影响。"
+      },
+      "worktrees": {
+        "title": "用不着的 worktree",
+        "description": "改动都已在项目目录里、或本来就没有改动的 worktree，以及 Git 已经不认的残留目录。还有改动的会保留，留给你判断。",
+        "confirm": "将删除 {{count}} 个用不着的 worktree，共 {{size}}，在里面运行的会话一起删除。它们的改动都已在项目目录里，或本来就没有改动；分支按规则保留或删除。"
       }
     },
     "assistTitle": "让 Vetta 清理",
@@ -1638,7 +1829,19 @@
     "assistAction": "开始对话",
     "assistNoModel": "需要先配置模型，Vetta 才能帮你清理。",
     "assistSetupModel": "配置模型",
-    "assistMessage": "@skill:vetta-storage-cleanup 帮我看看 Vetta 占用了多少空间，列出可以清理的内容"
+    "assistMessage": "@skill:vetta-storage-cleanup 帮我看看 Vetta 占用了多少空间，列出可以清理的内容",
+    "worktreeCleanup": {
+      "description": "Vetta 建的 worktree 多了会占磁盘。删除前会存成快照，在里面运行过的会话保留，打开时可以恢复。有会话正在运行或已置顶的 worktree 不清理。",
+      "maxKept": "每个仓库最多保留",
+      "maxKeptDescription": "超出的按最近使用时间，从最久没用的开始清理。",
+      "idleDays": "闲置多久后清理",
+      "idleDaysDescription": "按 worktree 里会话最后一条消息或最近一次 git 操作计算。",
+      "unlimited": "不限",
+      "never": "不清理",
+      "count": "{{count}} 个",
+      "days": "{{count}} 天",
+      "saveFailed": "没能保存自动清理设置"
+    }
   },
   "aiAssist": {
     "cta": "让penguin帮您配置",
@@ -1860,7 +2063,6 @@
   "kbParallelDesc": "文件多时同时开几个 AI 会话并行整理，越大越快但越占用模型额度。",
   "kbParallelN": "{{n}} 个",
   "kbModel": "整理用哪个模型",
-  "kbModelDesc": "整理资料必须指定模型",
   "kbSelectModel": "请选择模型（必选）",
   "kbCloudOnly": "云端",
   "kbTestConnect": "测试连通",
@@ -1872,10 +2074,8 @@
   "kbRetryFailedDesc": "多次整理失败的文件会暂停重试；修好后点这里解除暂停并立即重试。",
   "kbRetryFailedBtn": "重试失败",
   "kbRecords": "整理记录",
-  "kbRecordsDesc": "看看 AI 每次都整理了哪些资料。",
   "kbViewRecords": "查看记录",
   "kbClearWiki": "清空 wiki",
-  "kbClearWikiDesc": "删除已整理的 wiki 笔记和记录（原始资料保留），下次会全部重新整理。",
   "kbClearWikiBtn": "清空 wiki",
   "kbClearWikiTitle": "清空 wiki",
   "kbClearWikiMsg": "将删除所有知识库已整理出的 wiki 笔记和整理记录（原始资料保留）。清空后下次整理会把全部资料重新整理一遍，可能消耗较多模型额度。确定继续？",
@@ -2189,7 +2389,6 @@
   "dialogModel": "对话模型",
   "dialogModelDesc": "IM 桥接拉起的 coding-agent 子进程会用这个模型回复消息；未设置时跟随 penguin 全局默认模型。",
   "imbAutomationDeliveryChat": "自动化结果接收",
-  "imbAutomationDeliveryChatDesc": "开启「通过 Claw 发送」的自动化会把结果发到这里。第一个与机器人私聊的对话会自动成为接收对话；想改发到别的对话（包括群聊），在那里发 /notify。",
   "imbAutomationDeliveryChatFirstPrivate": "首个私聊",
   "imbAutomationDeliveryChatChosen": "用 /notify 指定的对话",
   "imbAutomationDeliveryChatClear": "清除",
@@ -2224,9 +2423,15 @@
   "imSignalAccount": "Signal 账号",
   "imSignalAttachments": "附件目录（可选）",
   "imMessageDbPath": "chat.db 路径（可选）",
-  "imAllowlist": "允许列表（可选）",
+  "imAllowlist": "允许的账号",
   "imAllowlistPlaceholder": "使用逗号分隔 ID、号码或句柄",
-  "imAllowlistDesc": "留空表示不限制来源。",
+  "imAllowlistDesc": "只有列表中的账号能使用 Claw。留空时拒绝所有消息。",
+  "imAllowlistTelegramNumeric": "Telegram ID 必须是数字。",
+  "imAccessEmptyWarning": "未授权任何账号，所有消息都会被拒绝。",
+  "imPairingStart": "生成配对码",
+  "imPairingCancel": "取消",
+  "imPairingCodeHint": "在 {{platform}} 里用你自己的账号私聊机器人，发送这个配对码。",
+  "imPairingStartFailed": "无法开始配对，请确认渠道正在运行。",
   "imWhatsappBindDesc": "点击绑定后，Claw 会启动 WhatsApp 二维码配对流程。",
   "imWhatsappBind": "开始绑定",
   "imWhatsappLogout": "解除绑定",
@@ -2424,6 +2629,55 @@
   "feishuUnbindApp": "解绑应用",
   "feishuQrExpired": "二维码已过期，请重新扫码",
   "pleaseBindFeishu": "请先扫码接入飞书机器人",
+  "experimentalCodemode": {
+    "title": "Codemode",
+    "badge": "实验功能",
+    "intro": "开启后，模型可以写一小段 JavaScript，在沙箱里一次调用多个工具，只有脚本的返回结果会回到对话里。",
+    "benefitsTitle": "好处",
+    "benefits": {
+      "roundTrips": "少几轮模型往返，任务更快完成",
+      "context": "中间的工具输出不进入上下文，长任务更省 token",
+      "parallel": "循环和并行调用在一步之内完成"
+    },
+    "costTitle": "代价",
+    "costs": {
+      "quality": "模型要写出正确的 JavaScript，较弱的模型更容易写出失败的脚本",
+      "experimental": "实验性功能，行为可能随版本调整"
+    },
+    "levelsLabel": "调用档位",
+    "levels": {
+      "off": {
+        "label": "关闭",
+        "description": "不向模型提供 Codemode，所有操作都由模型逐个调用工具完成。"
+      },
+      "auto": {
+        "label": "按需",
+        "description": "提供 Codemode，由模型自己判断何时使用，多数时候仍逐个调用工具。适合大多数模型。"
+      },
+      "prefer": {
+        "label": "优先",
+        "description": "提示模型多步骤任务优先写脚本，最省上下文。适合代码能力强的模型，较弱的模型失败会更多。"
+      }
+    },
+    "footnote": "改动从下一轮开始生效。切换档位会让提示缓存重建一次，之后恢复命中。",
+    "close": "关闭"
+  },
+  "tabAbout": "关于 penguin",
+  "section_about-version": "版本",
+  "section_about-community": "社区与链接",
+  "aboutVersion": "版本 {{version}}",
+  "aboutLaunchTips": "启动提示",
+  "aboutLaunchTipsReplay": "重播",
+  "aboutDiscord": "Discord 社区",
+  "aboutDiscordAction": "加入",
+  "aboutX": "@openvetta",
+  "aboutXAction": "关注",
+  "aboutWebsite": "www.openvetta.com",
+  "aboutWebsiteAction": "访问",
+  "aboutContributors": "penguin 的贡献者",
+  "aboutContributorsAction": "查看",
+  "aboutEmailAction": "发邮件",
+  "tabExperimental": "实验性功能",
   "tabSshHosts": "SSH 主机",
   "section_ssh-hosts-list": "主机列表",
   "sshHostsDescription": "登记可跑项目的远程主机；Agent 的命令与文件读写会在该主机上进行。",
@@ -2435,6 +2689,48 @@
   "sshRemove": "删除主机",
   "sshRemoveTitle": "删除这台主机？",
   "sshRemoveConfirm": "删除后「{{name}}」将从列表中移除。远端机器上的文件不受影响；如果还有项目放在这台主机上，需要先移除那些项目。",
+  "sshKindSsh": "SSH 主机",
+  "sshKindWsl": "本机 WSL",
+  "sshFieldDistro": "发行版名称",
+  "sshFieldDistroHint": "用 wsl -l -q 里显示的名字，例如 Ubuntu 或 Ubuntu-22.04。",
+  "shellTitle": "命令 Shell",
+  "shellDescription": "Agent 执行命令和内置终端都用这个 shell。",
+  "shellAuto": "自动选择",
+  "shellChange": "更改",
+  "shellChooseTitle": "选择命令 Shell",
+  "shellEmpty": "没有探测到任何可用的 shell。",
+  "shellCustomPath": "自定义路径",
+  "shellCustomPathHint": "路径必须真实存在，否则命令执行会直接报错，而不会悄悄换一个 shell。",
+  "shellSave": "使用",
+  "shellRefresh": "重新探测",
+  "shellPlatform": {
+    "mac": {
+      "autoHint": "Agent 用系统自带的 bash，终端用你的登录 shell（通常是 zsh）。",
+      "chooseDescription": "Agent 执行命令和内置终端都用这里选的 shell。一般用「自动选择」就好；命令要用 zsh 语法，或依赖登录配置里的环境变量时，再指定一个。",
+      "customPathPlaceholder": "/opt/homebrew/bin/bash"
+    },
+    "linux": {
+      "autoHint": "Agent 用系统的 bash，终端用你的登录 shell。",
+      "chooseDescription": "Agent 执行命令和内置终端都用这里选的 shell。一般用「自动选择」就好；命令要用 zsh 语法，或依赖登录配置里的环境变量时，再指定一个。",
+      "customPathPlaceholder": "/usr/bin/zsh"
+    },
+    "windows": {
+      "autoHint": "优先 PowerShell 7，其次 Windows PowerShell，最后 cmd。",
+      "chooseDescription": "Agent 执行命令和内置终端都用这里选的 shell。一般用「自动选择」就好；想用 bash 语法，可以选 Git Bash。",
+      "customPathPlaceholder": "C:\\Program Files\\Git\\bin\\bash.exe"
+    }
+  },
+  "shellHint": {
+    "zsh": "Agent 的命令按 zsh 语法执行，会读 ~/.zprofile，不读 ~/.zshrc。",
+    "bash": "Agent 的命令按 bash 语法执行，会读登录配置（如 ~/.bash_profile），不会直接读 ~/.bashrc。",
+    "windowsPosix": "命令按 bash 语法执行，可以用 && 和 $VAR。"
+  },
+  "wslDistroLabel": "发行版",
+  "wslDistroPlaceholder": "Ubuntu",
+  "wslDistroHint": "从本机已安装的发行版中选择。",
+  "wslDistroShowInternal": "显示容器运行时创建的发行版",
+  "wslDistroNone": "本机没有安装任何 WSL 发行版。",
+  "wslDistroRefresh": "刷新列表",
   "sshFieldLabel": "显示名称",
   "sshFieldHost": "主机地址",
   "sshFieldHostHint": "IP、域名，或 ~/.ssh/config 里的别名。",
@@ -2445,6 +2741,18 @@
   "sshFieldPort": "端口",
   "sshFieldIdentityFile": "私钥文件",
   "sshFieldIdentityFileHint": "留空则交给 ssh-agent 与 OpenSSH 的默认身份。",
+  "sshIdentityFileDialogTitle": "选择私钥文件",
+  "sshIdentityFilePick": "选择文件",
+  "sshIdentityFileFilterPrivateKey": "私钥文件",
+  "sshIdentityFileFilterAll": "所有文件",
+  "sshIdentityFileChecking": "正在检查私钥…",
+  "sshIdentityFileOk": "将使用 {{path}}",
+  "sshIdentityFileWarningPermissions": "私钥权限过宽，其他用户也可以读取；OpenSSH 可能拒绝使用，建议执行 chmod 600。",
+  "sshIdentityFileErrorEmpty": "请填写私钥路径，或留空使用默认身份。",
+  "sshIdentityFileErrorInvalid": "私钥路径无效。",
+  "sshIdentityFileErrorNotFound": "找不到该私钥文件。",
+  "sshIdentityFileErrorNotAFile": "该路径不是文件。",
+  "sshIdentityFileErrorUnreadable": "无法读取该私钥文件。",
   "sshAuthKey": "私钥",
   "sshAuthPassword": "密码",
   "sshFieldPassword": "登录密码",
@@ -2540,6 +2848,11 @@
     "reattachTargetOf": "把这组记忆挂到的项目：{{path}}",
     "orphanActionError": "这次没有改成，项目记忆保持原样。"
   },
+  "navGroupApp": "应用",
+  "navGroupAgent": "Agent",
+  "navGroupConnection": "连接",
+  "navGroupData": "数据与系统",
+  "navSearch": "搜索",
   "tabUsage": "用量",
   "section_usage-overview": "概览",
   "section_usage-trend": "用量趋势",
@@ -2565,7 +2878,9 @@
       "requests": "模型请求",
       "inputHint": "缓存命中 {{rate}} · {{value}}",
       "outputHint": "占总用量 {{rate}}",
-      "requestsHint": "含工具调用后的每轮续写"
+      "requestsHint": "含工具调用后的每轮续写",
+      "cost": "估算花费",
+      "costHint": "按模型单价估算，未配置单价的不计入"
     },
     "sections": {
       "trend": "用量趋势",
@@ -2581,7 +2896,8 @@
     "table": {
       "model": "模型",
       "total": "合计",
-      "share": "占比"
+      "share": "占比",
+      "cost": "估算花费"
     },
     "series": {
       "unknown": "未知模型",

@@ -1,21 +1,22 @@
 import type { ThinkingLevel } from "@vetta/agent-core";
 import type { Api, Message, Model } from "@vetta/ai";
 import { RuntimeAgentRuntime } from "../agents/index.js";
-import type {
-	HistoryEntry,
-	ProjectInfo,
-	PromptRequest,
-	RuntimeQueuePromptIfRunningOutcome,
-	RuntimeSandboxGrantInfo,
-	RuntimeTurnPromptOutcome,
-	SessionAttachment,
-	SessionConfig,
-	SessionEvent,
-	SessionExecutionMode,
-	SessionFacade,
-	SessionHistoryInfo,
-	SessionStateSnapshot,
-	SettingsPatch,
+import {
+	DEFAULT_SESSION_EXECUTION_MODE,
+	type HistoryEntry,
+	type ProjectInfo,
+	type PromptRequest,
+	type RuntimeQueuePromptIfRunningOutcome,
+	type RuntimeSandboxGrantInfo,
+	type RuntimeTurnPromptOutcome,
+	type SessionAttachment,
+	type SessionConfig,
+	type SessionEvent,
+	type SessionExecutionMode,
+	type SessionFacade,
+	type SessionHistoryInfo,
+	type SessionStateSnapshot,
+	type SettingsPatch,
 } from "../contracts.js";
 import type { ConversationDocument } from "../conversation/document.js";
 import type { ConversationMessageRecord } from "../conversation/message-contract.js";
@@ -50,6 +51,7 @@ import type {
 	RuntimeContextCompactionState,
 	RuntimeContextSummaryRequest,
 	RuntimeContextSummaryResult,
+	RuntimeRecalledQueuedMessage,
 	RuntimeSessionContextDeliveryMode,
 	RuntimeSessionContextUsage,
 	RuntimeSessionExecutionObservation,
@@ -168,7 +170,7 @@ export class RuntimeHost implements SessionFacade {
 			queueSidecar: this.queueSidecar,
 			backend: this.agentBackends,
 			operations: this.sessionOperations,
-			getDefaultExecutionMode: options.getDefaultExecutionMode ?? (() => "sandbox"),
+			getDefaultExecutionMode: options.getDefaultExecutionMode ?? (() => DEFAULT_SESSION_EXECUTION_MODE),
 			createRequest: (config, executionMode, sessionIdRef) =>
 				this.sessionRequestFactory.create(config, executionMode, sessionIdRef),
 			assertHostOpen: () => this.assertOpen(),
@@ -338,6 +340,10 @@ export class RuntimeHost implements SessionFacade {
 
 	removeQueuedMessage(sessionId: string, itemId: string): boolean {
 		return this.sessionOperations.removeQueuedMessage(sessionId, itemId);
+	}
+
+	recallQueuedMessage(sessionId: string, itemId: string): RuntimeRecalledQueuedMessage | null {
+		return this.sessionOperations.recallQueuedMessage(sessionId, itemId);
 	}
 
 	reorderQueuedMessages(sessionId: string, itemIds: readonly string[]): void {
@@ -594,7 +600,7 @@ export class RuntimeHost implements SessionFacade {
 	 * read-only viewer for sessions whose sidecar may be actively
 	 * writing to the same file.
 	 */
-	readSessionHistoryFromFile(path: string): { history: HistoryEntry[] } {
+	readSessionHistoryFromFile(path: string): Promise<{ history: HistoryEntry[] }> {
 		return this.catalogFacade.readSessionHistoryFromFile(path);
 	}
 
@@ -648,6 +654,11 @@ export class RuntimeHost implements SessionFacade {
 
 	async renameSession(sessionPath: string, name: string): Promise<void> {
 		await this.catalogFacade.renameSession(sessionPath, name);
+	}
+
+	/** Point a session at another working directory; a live session is disposed first and reopens there. */
+	async relocateSession(sessionPath: string, cwd: string): Promise<void> {
+		await this.catalogFacade.relocateSession(sessionPath, cwd);
 	}
 
 	/** Snapshot of session paths whose agent loop is currently active. */

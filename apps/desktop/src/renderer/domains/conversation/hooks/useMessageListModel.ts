@@ -2,13 +2,14 @@ import { useModelOptions } from "@shared/components/ModelSelect/useModelOptions"
 import { useMemo, useRef } from "react";
 import type { ModelSwitchLabel } from "../components/message-list/message-list-derived";
 import { collectModelSwitchLabels, userModelSwitchFingerprint } from "../components/message-list/message-list-derived";
+import { collectReplySegments, type ReplySegment } from "../components/message-list/replySegments";
 import type { MessageListModel, MessageListModelInput } from "../components/message-list/types";
 import type { MessageListScrollModel } from "./useMessageListScrollModel";
 
 const EMPTY_PARTICIPANTS: NonNullable<MessageListModelInput["participants"]> = [];
 
 export function useMessageListModel(
-	{ messages, isStreaming, participants, onTeamMemberOpen }: MessageListModelInput,
+	{ messages, isStreaming, participants }: MessageListModelInput,
 	scroll: MessageListScrollModel,
 	derivationMessages: MessageListModelInput["messages"],
 ): MessageListModel {
@@ -34,21 +35,20 @@ export function useMessageListModel(
 	}
 	const modelSwitchLabels = modelSwitchCacheRef.current.labels;
 
-	const participantsById = useMemo(
-		() => new Map(resolvedParticipants.map((participant) => [participant.id, participant])),
-		[resolvedParticipants],
-	);
+	const replySegmentsRef = useRef<ReadonlyMap<string, ReplySegment>>(new Map());
+	const replySegments = useMemo(() => collectReplySegments(messages, replySegmentsRef.current), [messages]);
+	replySegmentsRef.current = replySegments;
+
 	return useMemo(
 		() => ({
 			isStreaming,
 			messages,
 			modelSwitchLabels,
+			replySegments,
 			scroll,
 			tailMessageId: messages.at(-1)?.id ?? null,
-			participantsById,
 			participants: resolvedParticipants,
-			onTeamMemberOpen,
 		}),
-		[isStreaming, messages, modelSwitchLabels, onTeamMemberOpen, participantsById, resolvedParticipants, scroll],
+		[isStreaming, messages, modelSwitchLabels, replySegments, resolvedParticipants, scroll],
 	);
 }

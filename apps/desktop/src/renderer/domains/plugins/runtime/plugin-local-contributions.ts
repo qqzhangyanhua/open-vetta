@@ -4,6 +4,7 @@ import type {
 	PluginActivityTabContribution,
 	PluginBottomPanelContribution,
 	PluginCardRendererContribution,
+	PluginComposerActionContribution,
 	PluginFileExplorerContextMenuContribution,
 	PluginFileExplorerDecorationProvider,
 	PluginFileExplorerEntry,
@@ -19,6 +20,7 @@ import type {
 	PluginTurnCardContribution,
 	PluginWorkspaceViewContribution,
 } from "@vetta-org/plugin-sdk";
+import type { PluginSessionAuthority } from "./superseded-capability-sessions";
 
 /**
  * 宿主侧补全的上下文区贡献：`canReadDraft` 在注册时按插件权限定下来。
@@ -30,6 +32,15 @@ export type ResolvedPluginNewSessionContextContribution = PluginNewSessionContex
 	width: NonNullable<PluginNewSessionContextContribution["width"]>;
 	/** 拥有者插件的原色图标，与 `canReadDraft` 同理：只有注册这一刻看得到插件记录。 */
 	pluginIconUrl?: string;
+};
+
+/**
+ * 宿主侧补全的输入栏动作：草稿读写权限在注册时钉死，理由同
+ * {@link ResolvedPluginNewSessionContextContribution}。
+ */
+export type ResolvedPluginComposerActionContribution = PluginComposerActionContribution & {
+	canReadDraft: boolean;
+	canWriteDraft: boolean;
 };
 
 /** Host-normalized workspace view with a resolved full-color image source. */
@@ -55,11 +66,15 @@ export interface LoadedPlugin {
 	inputActions: PluginInputActionContribution[];
 	newSessionContexts: ResolvedPluginNewSessionContextContribution[];
 	headerActions: PluginHeaderActionContribution[];
+	composerActions: ResolvedPluginComposerActionContribution[];
 	cardRenderers: PluginCardRendererContribution[];
 	toolCallSlots: PluginToolCallSlotContribution[];
 	turnCards: PluginTurnCardContribution[];
 	workspaceViews: ResolvedPluginWorkspaceViewContribution[];
-	dispose(): Promise<void>;
+	/** Permissions this activation's capability session was opened with. */
+	authority: PluginSessionAuthority;
+	/** Pass the instance that replaces this one, so a running Turn can finish on the old handlers. */
+	dispose(successor?: LoadedPlugin): Promise<void>;
 }
 
 export interface ResolvedPluginBottomPanelContribution extends PluginBottomPanelContribution {
@@ -85,6 +100,7 @@ export class PluginLocalContributions {
 	readonly inputActions: PluginInputActionContribution[] = [];
 	readonly newSessionContexts: ResolvedPluginNewSessionContextContribution[] = [];
 	readonly headerActions: PluginHeaderActionContribution[] = [];
+	readonly composerActions: ResolvedPluginComposerActionContribution[] = [];
 	readonly cardRenderers: PluginCardRendererContribution[] = [];
 	readonly toolCallSlots: PluginToolCallSlotContribution[] = [];
 	readonly turnCards: PluginTurnCardContribution[] = [];
@@ -103,13 +119,14 @@ export class PluginLocalContributions {
 		this.inputActions.length = 0;
 		this.newSessionContexts.length = 0;
 		this.headerActions.length = 0;
+		this.composerActions.length = 0;
 		this.cardRenderers.length = 0;
 		this.toolCallSlots.length = 0;
 		this.turnCards.length = 0;
 		this.workspaceViews.length = 0;
 	}
 
-	toLoadedPlugin(plugin: InstalledPlugin, dispose: () => Promise<void>): LoadedPlugin {
+	toLoadedPlugin(plugin: InstalledPlugin, dispose: LoadedPlugin["dispose"]): LoadedPlugin {
 		return {
 			id: plugin.id,
 			name: plugin.name,
@@ -128,10 +145,15 @@ export class PluginLocalContributions {
 			inputActions: this.inputActions,
 			newSessionContexts: this.newSessionContexts,
 			headerActions: this.headerActions,
+			composerActions: this.composerActions,
 			cardRenderers: this.cardRenderers,
 			toolCallSlots: this.toolCallSlots,
 			turnCards: this.turnCards,
 			workspaceViews: this.workspaceViews,
+			authority: {
+				grantedPermissions: [...(plugin.grantedPermissions ?? [])],
+				trustLevel: plugin.trustLevel,
+			},
 			dispose,
 		};
 	}

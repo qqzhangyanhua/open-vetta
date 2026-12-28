@@ -35,6 +35,7 @@ import {
 	pendingSessionCreationAtom,
 	pendingSessionOpenAtom,
 	projectsAtom,
+	rememberWorktreeSessionProject,
 	renameBottomPanelScopeAtom,
 	retryProgressAtom,
 	type SessionExecutionMode,
@@ -42,11 +43,16 @@ import {
 	sessionsMapAtom,
 } from "@shared/store/atoms";
 import { setQueueForSessionAtom, setQueuePausedAtom } from "@shared/store/message-queue-atoms";
+import { forgetRemovedSessionReferences } from "@shared/store/session-reference-cleanup";
 import { assignSpace, spacesAtom } from "@shared/store/spaces";
-import { showToast } from "@shared/store/toast-atoms";
+import { dismissToast, showToast } from "@shared/store/toast-atoms";
 import { useNavigate } from "@tanstack/react-router";
 import { getDefaultStore, useAtomValue, useSetAtom } from "jotai";
 import { type MutableRefObject, startTransition, useCallback, useRef } from "react";
+import { sandboxUnavailableOf } from "@/shared/sandbox-unavailable";
+import { removedWorktreeOf } from "@/shared/worktrees-ipc";
+import { removedWorktreeSessionAtom } from "../components/RemovedWorktreeSessionStage";
+import { sandboxUnavailableSessionAtom } from "../components/SandboxUnavailableStage";
 import {
 	bumpOpenSessionToken,
 	currentUnsubscribe,
@@ -64,8 +70,12 @@ import {
 	resetConversationFeed,
 } from "../services/conversation-feed-store";
 import { applySessionHydrationStateAtom } from "../services/session-hydration-state";
-import { isNoAvailableModelError, sessionOpenFailureToast } from "./session-open-failure";
+import { isMissingSessionError, isNoAvailableModelError, sessionOpenFailureToast } from "./session-open-failure";
+import { persistSelectedModel } from "./useModelSelectorModel";
 import { useSessionEventController } from "./useSessionEventController";
+
+/** 远程 SSH 会话初始化超过该时长后展示非阻塞连接提示，避免用户误以为界面卡死。 */
+const REMOTE_SESSION_LOADING_NOTICE_DELAY_MS = 1_500;
 
 export interface SessionOpenerController {
 	openSession: (
@@ -109,8 +119,7 @@ function sameActiveSession(left: ActiveSession | null, right: ActiveSession): bo
 		left.sessionPath === right.sessionPath &&
 		left.runtimeId === right.runtimeId &&
 		left.parentSessionPath === right.parentSessionPath &&
-		left.parentEntryId === right.parentEntryId &&
-		left.agentProfileId === right.agentProfileId
+		left.parentEntryId === right.parentEntryId
 	);
 }
 
@@ -349,14 +358,79 @@ export function useSessionOpener(): SessionOpenerController {
 			// 新会话页与项目详情页复用同一个纯函数，插槽过滤才不会与建会话时的判定错位。
 			// 标签只落在「对话」项目的会话上；与新会话的场景用同一个归桶谓词。
 			const defaultCwd = defaultConversationCwdRef.current;
-			const isDefaultConversation = !!defaultCwd && conversationBucketCwd(cwd, defaultCwd) === defaultCwd;
+			const requestedBucketCwd = conversationBucketCwd(cwd, defaultCwd);
+			const isDefaultConversation = !!defaultCwd && requestedBucketCwd === defaultCwd;
 			const scenario = resolveConversationScenario({
 				cwd,
 				defaultConversationCwd: defaultConversationCwdRef.current,
 				batch: isBatchSession || isBatchProject,
 				projectType,
 			});
+			// 分叉等新落盘会话在 session.create 完成前尚未进入侧边栏列表；远程项目的 session.create
+			// 需要走远端 SSH 资源扫描，不能等到它返回才读本机列表，否则侧边栏长时间无条目也无选中反馈。
+			if (sessionPath !== undefined) {
+				const listed = getDefaultStore().get(sessionsMapAtom).get(requestedBucketCwd) ?? [];
+				if (!listed.some((s) => s.path === sessionPath)) {
+					void loadSessions(requestedBucketCwd).catch((err) => {
+						console.warn("[useSessionManager] pre-open session list refresh failed", err);
+					});
+				}
+			}
+			let resolvedWorktreePath = options?.worktreePath;
+			if (!resolvedWorktreePath && options?.prepareWorktree) {
+				const updatePendingStatus = (statusLabel: string | null): void => {
+					if (myOpenToken !== getOpenSessionToken()) return;
+					setPendingSessionCreation((current) =>
+						current?.interactionId === (interactionId ?? "")
+							? {
+									cwd: current.cwd,
+									interactionId: current.interactionId,
+									...(statusLabel ? { statusLabel } : {}),
+								}
+							: current,
+					);
+				};
+				let prepared: string | null | undefined;
+				try {
+					prepared = await options.prepareWorktree(updatePendingStatus);
+				} catch (error) {
+					console.error("[useSessionOpener] prepareWorktree failed:", error);
+					prepared = null;
+				}
+				if (myOpenToken !== getOpenSessionToken()) {
+					finishCancelledOpen();
+					return;
+				}
+				if (prepared === null) {
+					clearOwnPendingTransition();
+					try {
+						options?.onCreateError?.(new Error("Worktree preparation cancelled"));
+					} catch (restoreError) {
+						console.error("[useSessionOpener] staged input restore failed:", restoreError);
+					}
+					if (navigateBeforeCreate) {
+						void navigate({
+							to: "/new-session/$cwd",
+							params: { cwd: encodeURIComponent(cwd) },
+						});
+					}
+					return;
+				}
+				resolvedWorktreePath = prepared;
+				updatePendingStatus(null);
+			}
 			let createResult: Awaited<ReturnType<typeof window.vetta.session.create>>;
+			let remoteLoadingToastId: string | null = null;
+			const remoteLoadingTimer = cwd.startsWith("ssh://")
+				? setTimeout(() => {
+						if (myOpenToken !== getOpenSessionToken()) return;
+						remoteLoadingToastId = showToast({
+							variant: "info",
+							message: i18n.t("chat:session.connectingRemote"),
+							durationMs: 0,
+						});
+					}, REMOTE_SESSION_LOADING_NOTICE_DELAY_MS)
+				: undefined;
 			try {
 				perfSendMark("session-create-start", interactionId);
 				markSessionSwitch("session-create-start");
@@ -366,7 +440,8 @@ export function useSessionOpener(): SessionOpenerController {
 						sessionPath,
 						executionMode,
 						scenario,
-						...(options?.agentProfileId ? { agentProfileId: options.agentProfileId } : {}),
+						...(resolvedWorktreePath ? { worktreePath: resolvedWorktreePath } : {}),
+						...(options?.withoutSwarm ? { withoutSwarm: true } : {}),
 					},
 					sessionKind,
 					interactionId ? { interactionId } : undefined,
@@ -376,25 +451,56 @@ export function useSessionOpener(): SessionOpenerController {
 			} catch (error) {
 				perfSendMark("session-create-failed", interactionId);
 				markSessionSwitch("session-create-failed");
-				if (isExistingSessionOpen) perfSessionSwitchComplete("failed", interactionId);
 				const message = error instanceof Error ? error.message : String(error);
 				console.error("[useSessionOpener] session.create failed:", error);
-				dispatchConversationFeed({ type: "error.appended", message, timestamp: Date.now() });
+				if (myOpenToken !== getOpenSessionToken()) {
+					finishCancelledOpen();
+					return;
+				}
+				const diagnostics = isNoAvailableModelError(message)
+					? await window.vetta?.models?.getDiagnostics?.().catch(() => null)
+					: null;
+				if (myOpenToken !== getOpenSessionToken()) {
+					finishCancelledOpen();
+					return;
+				}
+				if (isExistingSessionOpen) perfSessionSwitchComplete("failed", interactionId);
+				const missingSession = isMissingSessionError(message);
+				const silentMissing = missingSession && options?.quietMissingSession === true;
+				if (missingSession && sessionPath) {
+					forgetRemovedSessionReferences(getDefaultStore(), [sessionPath]);
+				}
+				if (!silentMissing) {
+					dispatchConversationFeed({ type: "error.appended", message, timestamp: Date.now() });
+				}
 				setActiveSession(null);
 				activeSessionRef.current = null;
 				setChatStreamOwner(null);
-				clearOwnPendingTransition();
-				const notifyOpenFailure = () =>
+				const removedWorktree = removedWorktreeOf(message);
+				const sandboxUnavailable = sandboxUnavailableOf(message);
+				const notifyOpenFailure = (): void => {
+					// 沙盒起不来要由用户选下一步（ADR-0175），一闪而过的提示条不够。
+					if (sandboxUnavailable) {
+						getDefaultStore().set(sandboxUnavailableSessionAtom, {
+							...sandboxUnavailable,
+							cwd,
+							...(sessionPath ? { sessionPath } : {}),
+						});
+						return;
+					}
 					showToast(
 						sessionOpenFailureToast({
 							message,
-							t: (key) => i18n.t(key),
+							diagnostics,
+							t: (key, params) => i18n.t(key, params),
 							openModelSettings: () =>
 								void navigate({ to: "/settings/$tab", params: { tab: "models" }, search: {} }),
 						}),
 					);
+				};
 				if (navigateBeforeCreate) {
-					if (isNoAvailableModelError(message)) notifyOpenFailure();
+					clearOwnPendingTransition();
+					notifyOpenFailure();
 					try {
 						options?.onCreateError?.(error);
 					} catch (restoreError) {
@@ -405,17 +511,43 @@ export function useSessionOpener(): SessionOpenerController {
 						params: { cwd: encodeURIComponent(cwd) },
 					});
 				} else if (shouldNavigate) {
+					// 「正在打开」留到跳转落地再清：先清的话，根路由守卫看到「/」上什么都没有，
+					// 会抢在这次跳转之前把人带到「对话」的新会话页。
+					const leaveTo = (navigation: Promise<void>, afterwards?: () => void): void =>
+						void navigation.finally(() => {
+							clearOwnPendingTransition();
+							afterwards?.();
+						});
 					// 主机已不在列表里的远程项目，退回欢迎页等于把人扔在一个看不出原因的地方；
 					// 带回这个项目的新会话页，那里会换成「重新绑定主机」的卡片。
 					if (isUnknownSshHostError(message)) {
-						void navigate({ to: "/new-session", search: { cwd: encodeURIComponent(cwd) } });
+						leaveTo(navigate({ to: "/new-session", search: { cwd: encodeURIComponent(cwd) } }));
+					} else if (removedWorktree && sessionPath) {
+						// worktree 已删除（ADR-0172）：回到它所属项目的新会话页，不去「对话」的欢迎页；
+						// 跳转完成后用舞台说明原因，不弹提示条。
+						const projectCwd = conversationBucketCwd(cwd, defaultConversationCwdRef.current);
+						leaveTo(navigate({ to: "/new-session/$cwd", params: { cwd: encodeURIComponent(projectCwd) } }), () =>
+							getDefaultStore().set(removedWorktreeSessionAtom, {
+								sessionPath,
+								worktreeCwd: removedWorktree,
+								projectCwd,
+							}),
+						);
 					} else {
 						// 会话流里那条错误会随退回欢迎页清掉,只留它用户会以为「点了没反应」。
-						notifyOpenFailure();
-						void navigate({ to: "/" });
+						if (!silentMissing) notifyOpenFailure();
+						leaveTo(navigate({ to: "/" }));
 					}
+				} else {
+					clearOwnPendingTransition();
 				}
 				return;
+			} finally {
+				if (remoteLoadingTimer !== undefined) clearTimeout(remoteLoadingTimer);
+				if (remoteLoadingToastId) {
+					dismissToast(remoteLoadingToastId);
+					remoteLoadingToastId = null;
+				}
 			}
 			const { sessionId } = createResult;
 			if (myOpenToken !== getOpenSessionToken()) {
@@ -430,6 +562,8 @@ export function useSessionOpener(): SessionOpenerController {
 			// ADR-0007: 「对话」项目下 main 会把 cwd 改写成 per-session 子目录，
 			// 这里以 main 返回的 effective cwd 为准，保证 FilesPanel/调试 cwd 都指向子目录。
 			const effectiveCwd = createResult.cwd ?? cwd;
+			// worktree 会话（ADR-0172）跑在 worktree 里，侧边栏仍列在项目下：乐观行、改名、刷新列表都按项目找。
+			if (resolvedWorktreePath) rememberWorktreeSessionProject(effectiveCwd, cwd);
 			const spaceId = options?.newConversationSpace;
 			const assignNewConversation = (path: string): void => {
 				if (isExistingSessionOpen || !spaceId || !path) return;
@@ -449,7 +583,6 @@ export function useSessionOpener(): SessionOpenerController {
 				cwd: effectiveCwd,
 				sessionPath: canonicalSessionPath,
 				runtimeId: sessionId,
-				...(createResult.agentProfileId ? { agentProfileId: createResult.agentProfileId } : {}),
 			};
 			// Existing-session UI already follows pendingSessionOpen and the history read from its file.
 			// Keep Runtime identity out of presentation state until getState can commit the
@@ -491,27 +624,31 @@ export function useSessionOpener(): SessionOpenerController {
 				const attach = (): void => {
 					const store = getDefaultStore();
 					const shown = store.get(conversationFeedAtom).items;
-					const items = fullHistoryToChat(snapshot.history);
-					markSessionSwitch("session-history-mapped");
-					startTransition(() => {
-						dispatchConversationFeed(
-							{
-								type: "feed.attached",
-								runtimeId: sessionId,
-								items,
-								revision,
-								...(snapshot.runningTurnId ? { runningTurnId: snapshot.runningTurnId } : {}),
-							},
-							store,
+					try {
+						const items = fullHistoryToChat(snapshot.history);
+						markSessionSwitch("session-history-mapped");
+						startTransition(() => {
+							dispatchConversationFeed(
+								{
+									type: "feed.attached",
+									runtimeId: sessionId,
+									items,
+									revision,
+									...(snapshot.runningTurnId ? { runningTurnId: snapshot.runningTurnId } : {}),
+								},
+								store,
+							);
+						});
+						// The feed keeps its items when the canonical history equals the preview.
+						markSessionSwitch(
+							store.get(conversationFeedAtom).items === shown
+								? "session-history-commit-skipped-equivalent"
+								: "session-history-committed",
 						);
-					});
-					// The feed keeps its items when the canonical history equals the preview.
-					markSessionSwitch(
-						store.get(conversationFeedAtom).items === shown
-							? "session-history-commit-skipped-equivalent"
-							: "session-history-committed",
-					);
-					releaseFeedWrites(sessionId);
+					} finally {
+						// 历史映射失败也不能让后续实时事件永远停留在暂扣队列里。
+						releaseFeedWrites(sessionId);
+					}
 				};
 				// A new session has nothing to map, and a running Turn streams onto this
 				// snapshot, so neither waits.
@@ -619,9 +756,12 @@ export function useSessionOpener(): SessionOpenerController {
 			// 用户的选择覆盖成默认模型（显示与本轮实际发送的模型不一致），所以反过来把前端选择
 			// push 到后端会话 settings，两端保持一致。
 			const backendModelKey = state.model ? `${state.model.provider}/${state.model.id}` : null;
+			const recentModelKey =
+				sessionPath === undefined ? (selectedModelRef.current ?? backendModelKey) : backendModelKey;
+			if (recentModelKey) persistSelectedModel(recentModelKey);
 			if (sessionPath === undefined) {
 				const desired = selectedModelRef.current;
-				if (desired && desired !== backendModelKey) {
+				if (desired && desired !== backendModelKey && desired !== options?.initialGoalModelKey) {
 					void window.vetta.session.updateSettings(sessionId, { modelKey: desired });
 				}
 			}
@@ -653,7 +793,6 @@ export function useSessionOpener(): SessionOpenerController {
 					runtimeId: sessionId,
 					parentSessionPath,
 					parentEntryId,
-					...(createResult.agentProfileId ? { agentProfileId: createResult.agentProfileId } : {}),
 				};
 				commitActiveSession(sessionInfo);
 			}

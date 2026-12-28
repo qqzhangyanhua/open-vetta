@@ -1,3 +1,4 @@
+import type { Api, Model } from "@vetta/ai";
 import type { EcosystemHookAdapterFactory, HookConfigLayer } from "@vetta/ecosystem-adapter";
 import type {
 	RuntimeAgentDefinition,
@@ -17,13 +18,19 @@ import type {
 import type { McpRuntimeToolSource } from "@vetta/runtime-mcp";
 import type { ConversationOwnershipManager } from "@vetta/runtime-storage/conversation";
 import type { SubagentTypeRegistryLike } from "@vetta/runtime-subagents";
-import type { CodingToolResultPolicy } from "@vetta/runtime-tools";
+import type { CodingToolResultPolicy, ImageTextRecognizer } from "@vetta/runtime-tools";
+import type { CodemodeLevel, CodemodeSandboxAssets } from "../../features/codemode/index.js";
 import type { CodingAgentKnowledgeRuntime } from "../../features/knowledge/contracts.js";
+import type { CodingAgentSessionAssistancePreferenceReader } from "../../features/session-assistance/session-assistance-contract.js";
 import type { CodingAgentTodoRuntime } from "../../features/todo/contracts.js";
 import type { CodingAgentMemoryRolloverRuntime } from "../../memory/index.js";
 import type { ModelInputImageProcessor } from "../../model-context/image-normalization.js";
 import type { CodingAgentModePromptResolver } from "../../model-context/system-prompt-sources.js";
 import type { ConversationScenario } from "../../profiles/index.js";
+import type { ToolDisclosureMode } from "../../tool-policy/disclosure/contracts.js";
+
+export type { ToolDisclosureMode };
+
 import type {
 	CodingAgentCompactionExtensionRuntime,
 	CodingAgentCompactionRuntimeOptions,
@@ -49,6 +56,7 @@ import type {
 	CodingAgentSubagentProfile,
 	CodingAgentSubagentWorkspacePort,
 } from "./subagent.js";
+import type { CodingAgentSwarmHostPort } from "./swarm-host.js";
 import type { CodingAgentToolEnvironmentFactory } from "./tool-environment.js";
 
 export type {
@@ -79,8 +87,17 @@ export interface CodingAgentRuntimeModelOptions {
 	readonly initialModel: NonNullable<SessionConfig["model"]>;
 	readonly initialThinkingLevel: NonNullable<SessionConfig["thinkingLevel"]>;
 	readonly streamFn?: AgentCoreTurnEngineOptions["streamFn"];
+	/**
+	 * Where one Session model call actually goes, for example through a local gateway a plugin runs.
+	 * Asked on every call because a Session keeps a snapshot of its model; an endpoint stored there
+	 * would outlive the gateway. Applies to the Session's Turn calls and to compaction decisions only:
+	 * calls without a sessionId, titles and next-prompt suggestions keep the model as configured.
+	 */
+	readonly resolveModelForCall?: (model: Model<Api>) => Model<Api>;
 	/** 模型图片处理由最终平台选择；缺省时安全省略图片，不隐式选择 Node 实现。 */
 	readonly modelInputImageProcessor?: ModelInputImageProcessor;
+	/** 当前模型不收图片时，宿主用它把图片识别成文字；缺省则图片以"OCR 不可用"占位。 */
+	readonly imageTextRecognizer?: ImageTextRecognizer;
 }
 
 export interface CodingAgentRuntimeToolOptions {
@@ -95,6 +112,11 @@ export interface CodingAgentRuntimeToolOptions {
 	readonly knowledgeRuntime?: CodingAgentKnowledgeRuntime;
 	/** 仅用于保留宿主既有系统提示词合同；不会把名称对应的工具加入可执行 Tool Frame。 */
 	readonly systemPromptAdvertisedToolNames?: readonly string[];
+	/**
+	 * `progressive` (default) sends only the always-loaded tools in full and lists the rest for
+	 * `tool_search`; `full` sends every eligible tool. An explicit activation always runs `full`.
+	 */
+	readonly toolDisclosure?: ToolDisclosureMode;
 	readonly mcpSource?: McpRuntimeToolSource;
 	readonly tokenBudget?: number;
 	readonly reservedOutputTokens?: number;
@@ -115,6 +137,8 @@ export interface CodingAgentRuntimeSubagentOptions {
 	};
 	/** Host-owned workspace lease provider for definitions that request isolation. */
 	readonly subagentWorkspacePort?: CodingAgentSubagentWorkspacePort;
+	/** Host resources for swarm workers; only sessions with the swarm enabled use it. */
+	readonly swarmHost?: CodingAgentSwarmHostPort;
 	/** 子代理 Child 创建的产品边界；未提供时使用 Coding Agent Child Composition。 */
 	readonly createSubagentChildFactory?: (
 		context: CodingAgentSubagentChildFactoryContext,
@@ -166,6 +190,11 @@ export interface CodingAgentPromptRuntimeSourceContext {
 export interface CodingAgentPromptRuntimeSources {
 	readonly resourceSource: CodingAgentPromptResourceSource;
 	readonly settingsSource: CodingAgentPromptSettingsSource;
+	/**
+	 * 远程项目的资源刷新经 SSH 扫描，通常要数秒到数十秒。置位后 Turn admission
+	 * 不等待刷新：本轮沿用上一次快照，后台扫描完成后从下一次 admission 生效。
+	 */
+	readonly deferredResourceRefresh?: boolean;
 }
 
 export interface CodingAgentRuntimePluginOptions {
@@ -209,6 +238,14 @@ export interface CodingAgentRuntimeContextOptions {
 	readonly createTodoRuntime?: (sessionOptions: CodingAgentRuntimeSessionOptions) => CodingAgentTodoRuntime;
 	/** 运行中读取压缩设置；未提供时使用 Coding Agent 既有默认值。 */
 	readonly resolveCompactionSettings?: CodingAgentCompactionRuntimeOptions["resolveSettings"];
+	/** 每个 Turn 读取「按需加载工具」设置；返回值优先于 `toolDisclosure`。显式工具列表恒为 "full"，不受它影响。 */
+	readonly resolveToolDisclosure?: () => ToolDisclosureMode;
+	/** 每个模型调用读取「实验性 codemode」档位（off / auto / prefer）；未提供视为 off。显式工具列表不受它影响。 */
+	readonly resolveCodemodeLevel?: () => CodemodeLevel;
+	/** 打包后的宿主提供沙箱 worker 与 wasm 的位置；未提供时用 pi-codemode 的默认解析。 */
+	readonly codemodeSandboxAssets?: CodemodeSandboxAssets;
+	/** 读取自动标题、输入预测的专用模型与档位；未提供或未指定时用会话模型的最低档。 */
+	readonly readSessionAssistancePreference?: CodingAgentSessionAssistancePreferenceReader;
 	/** 为每个 Session 创建 Extension 压缩事件的窄适配器。 */
 	readonly createCompactionExtensionRuntime?: (
 		sessionOptions: CodingAgentRuntimeSessionOptions,

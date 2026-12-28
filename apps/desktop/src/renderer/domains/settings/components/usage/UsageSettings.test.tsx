@@ -3,10 +3,12 @@
  * 设置 → 用量：打开页面后先出页面壳再读报表，默认看今天；切换时间范围、点热力图某天、加载失败重试。
  */
 import settings from "@/shared/i18n/locales/zh/settings.json";
+import { pageHeaderRightSlotAtom, pageHeaderTitleAtom } from "@shared/store/atoms";
 import type { UsageReport } from "@preload/api-types/app-monitor";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createInstance } from "i18next";
+import { getDefaultStore, useAtomValue } from "jotai";
 import { I18nextProvider } from "react-i18next";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -17,8 +19,8 @@ const { UsageSettings } = await import("./UsageSettings");
 const i18n = createInstance();
 await i18n.init({ lng: "zh", resources: { zh: { settings } }, interpolation: { escapeValue: false } });
 
-function totals(input: number, output: number, requests: number) {
-	return { inputTokens: input, outputTokens: output, cacheReadTokens: 0, cacheWriteTokens: 0, costTotal: 0, requests };
+function totals(input: number, output: number, requests: number, costTotal = 0) {
+	return { inputTokens: input, outputTokens: output, cacheReadTokens: 0, cacheWriteTokens: 0, costTotal, requests };
 }
 
 const REPORT: UsageReport = {
@@ -55,10 +57,15 @@ function mockReport(getUsageReport: () => Promise<UsageReport>): void {
 	(window as unknown as { vetta: unknown }).vetta = { appMonitor: { getUsageReport } };
 }
 
+function HeaderActionHost(): JSX.Element {
+	return <>{useAtomValue(pageHeaderRightSlotAtom)}</>;
+}
+
 function renderPage() {
 	return render(
 		<I18nextProvider i18n={i18n}>
 			<UsageSettings />
+			<HeaderActionHost />
 		</I18nextProvider>,
 	);
 }
@@ -87,7 +94,8 @@ describe("用量设置页", () => {
 		mockReport(async () => REPORT);
 		renderPage();
 
-		expect(screen.getByRole("heading", { name: "用量" })).toBeTruthy();
+		// 页面标题已挪到全局页头，内容区不再有 h1。
+		expect(getDefaultStore().get(pageHeaderTitleAtom)).toBe("用量");
 		await screen.findByRole("table");
 
 		expect(cardValue("总用量")).toBe("1.5K");
@@ -103,6 +111,37 @@ describe("用量设置页", () => {
 		await userEvent.click(screen.getByRole("button", { name: "全部" }));
 		expect(cardValue("总用量")).toBe("12.5K");
 		expect(modelNames()).toContain("未区分模型（早期记录）");
+	});
+
+	it("有计价的时间段显示估算花费卡片与每个模型的金额，没有计价则都不显示", async () => {
+		mockReport(async () => ({
+			...REPORT,
+			days: [
+				{
+					day: "2026-11-23",
+					totals: totals(4200, 800, 5, 1.5),
+					bySeries: {
+						"anthropic/claude-opus": totals(1200, 300, 3, 1.2),
+						"openai/gpt-5": totals(3000, 500, 2, 0.3),
+					},
+					hourlyTokens: null,
+				},
+			],
+		}));
+		renderPage();
+		await screen.findByRole("table");
+
+		expect(cardValue("估算花费")).toBe("$1.50");
+		const rows = within(screen.getByRole("table")).getAllByRole("row").slice(1);
+		expect(within(rows[0] as HTMLElement).getByText("$0.3000")).toBeTruthy();
+		expect(within(rows[1] as HTMLElement).getByText("$1.20")).toBeTruthy();
+
+		mockReport(async () => REPORT);
+		cleanup();
+		renderPage();
+		await screen.findByRole("table");
+		expect(screen.queryByText("估算花费", { selector: "div" })).toBeNull();
+		expect(within(screen.getByRole("table")).queryByText(/\$/)).toBeNull();
 	});
 
 	it("点热力图里的某一天，切到那一天的明细", async () => {

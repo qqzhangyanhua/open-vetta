@@ -1,7 +1,8 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { getVettaHomePath } from "@vetta/action-rpc";
+import { isSshProjectUri } from "@vetta/ssh-transport";
 import { resolvePluginText } from "@vetta-org/plugin-sdk";
 import type { AppMonitorResourceOperation } from "../../preload/api-types/app-monitor.js";
 import type { SkillPresentation, SkillProvenance } from "../../preload/api-types/skills.js";
@@ -25,12 +26,18 @@ import { readDesktopConfig } from "../config/desktop-config-store.js";
 import { getAppLanguage } from "../i18n/index.js";
 import { getAppLogger } from "../logger.js";
 import { listPlugins, pluginAgentContributionService } from "../plugins/plugin-catalog.js";
+import { pluginDisplayName } from "../plugins/plugin-display-name.js";
 import { shouldListSkill } from "./skill-list-policy.js";
 import { buildPluginSkillSources, findPluginSkillSource, resolvePluginSkillPresentation } from "./skill-provenance.js";
 
 const skillsLog = getAppLogger("skills");
 const skillsBaseDir = join(getVettaHomePath(), "skills");
 const manifestPath = join(getVettaHomePath(), "skills-manifest.json");
+
+function isManagedSkillFile(filePath: string): boolean {
+	const path = relative(skillsBaseDir, filePath);
+	return path !== "" && path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path);
+}
 
 export type InstalledSkillType = "skill";
 
@@ -68,11 +75,15 @@ export interface ListedSkill {
 	provenance?: SkillProvenance;
 	/** 插件贡献的 skill 来源插件 ID；其它来源未定义。 */
 	sourcePluginId?: string;
+	/** 来源插件给用户看的名字，按界面语言解析。 */
+	sourcePluginName?: string;
 	/** 产品界面的展示策略；不影响运行时加载与调用。 */
 	presentation?: SkillPresentation;
 	type: InstalledSkillType;
 	/** 插件贡献 skill 时带宿主插件 iconUrl，供命令区 / 能力页展示。 */
 	icon?: string;
+	/** 蜂巢技能标记（frontmatter `metadata["vetta-swarm"]`）：工蜂色板序号。 */
+	swarm?: { color: number };
 }
 
 export function getSkillBaseDir(): string {
@@ -126,6 +137,27 @@ export function writeSkillsManifest(manifest: Record<string, InstalledSkill>): v
 	writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), "utf-8");
 }
 
+/**
+ * 把已经写在用户技能目录、却没登记的技能登记为自建技能，能力页才列得出、能启停与删除（迁移写出的技能用）。
+ * 已登记的不动；返回是否新登记。
+ */
+export function registerCustomSkill(skill: { name: string; description: string; alias?: string }): boolean {
+	const manifest = readSkillsManifest();
+	if (manifest[skill.name]) return false;
+	manifest[skill.name] = {
+		name: skill.name,
+		version: "1.0.0",
+		installedAt: new Date().toISOString(),
+		source: "custom",
+		enabled: true,
+		type: "skill",
+		description: skill.description,
+		...(skill.alias ? { alias: skill.alias } : {}),
+	};
+	writeSkillsManifest(manifest);
+	return true;
+}
+
 export function ensureDirWritable(dir: string): void {
 	if (!existsSync(dir)) return;
 	try {
@@ -168,16 +200,22 @@ export class SkillService {
 		);
 		const pluginSources = buildPluginSkillSources(skillPathContributions, pluginIconById);
 		const language = getAppLanguage();
+		const isRemoteProject = cwd !== undefined && isSshProjectUri(cwd);
 		const listed = skills
-			.filter((skill) => {
-				if (isBuiltinSkillFile(skill.filePath)) return builtinManifest[skill.name]?.enabled ?? false;
-				return shouldListSkill(skill, manifest[skill.name]);
-			})
-			.map((skill): ListedSkill => {
-				const isBuiltin = isBuiltinSkillFile(skill.filePath);
+			.map((skill) => {
+				const isRemoteSkill = isRemoteProject && (skill.source === "project" || skill.source === "agents-project");
+				const isBuiltin = !isRemoteSkill && isBuiltinSkillFile(skill.filePath);
 				const builtinEntry = isBuiltin ? builtinManifest[skill.name] : undefined;
-				const entry = isBuiltin ? undefined : manifest[skill.name];
-				const pluginSource = isBuiltin ? undefined : findPluginSkillSource(skill.filePath, pluginSources);
+				const entry =
+					!isRemoteSkill && !isBuiltin && isManagedSkillFile(skill.filePath) ? manifest[skill.name] : undefined;
+				return { skill, isRemoteSkill, isBuiltin, builtinEntry, entry };
+			})
+			.filter(({ skill, isBuiltin, builtinEntry, entry }) =>
+				isBuiltin ? builtinEntry?.enabled : shouldListSkill(skill, entry),
+			)
+			.map(({ skill, isRemoteSkill, isBuiltin, builtinEntry, entry }): ListedSkill => {
+				const pluginSource =
+					isRemoteSkill || isBuiltin ? undefined : findPluginSkillSource(skill.filePath, pluginSources);
 				const sourcePlugin = pluginSource ? pluginById.get(pluginSource.pluginId) : undefined;
 				const presentation =
 					pluginSource && sourcePlugin
@@ -193,16 +231,18 @@ export class SkillService {
 							})
 						: undefined;
 				let declaredIcon: string | undefined;
-				try {
-					declaredIcon = loadSkillPackagePresentationIcon({
-						filePath: skill.filePath,
-						baseDir: skill.baseDir,
-						...(sourcePlugin
-							? { assetUrlResolver: (absolutePath) => installedPluginAssetUrl(sourcePlugin, absolutePath) }
-							: {}),
-					});
-				} catch (error) {
-					skillsLog.warn(`skill ${skill.name} presentation ignored`, error);
+				if (!isRemoteSkill) {
+					try {
+						declaredIcon = loadSkillPackagePresentationIcon({
+							filePath: skill.filePath,
+							baseDir: skill.baseDir,
+							...(sourcePlugin
+								? { assetUrlResolver: (absolutePath) => installedPluginAssetUrl(sourcePlugin, absolutePath) }
+								: {}),
+						});
+					} catch (error) {
+						skillsLog.warn(`skill ${skill.name} presentation ignored`, error);
+					}
 				}
 				const icon = resolveProvidedSkillPresentationIcon({
 					skillIcon: declaredIcon,
@@ -225,8 +265,10 @@ export class SkillService {
 							: (skill.provenance ?? { kind: "native", scope: skill.source }),
 					...(presentation ? { presentation } : {}),
 					...(pluginSource ? { sourcePluginId: pluginSource.pluginId } : {}),
+					...(sourcePlugin ? { sourcePluginName: pluginDisplayName(sourcePlugin, getAppLanguage()) } : {}),
 					type: "skill",
 					...(icon ? { icon } : {}),
+					...(skill.swarm ? { swarm: { color: skill.swarm.color } } : {}),
 				};
 			});
 

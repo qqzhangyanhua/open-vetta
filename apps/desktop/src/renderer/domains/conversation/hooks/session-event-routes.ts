@@ -22,6 +22,8 @@ const RUNTIME_EVENT_ROUTES = {
 	"conversation.turn.cancelled": "conversation-feed",
 	"conversation.turn.failed": "conversation-feed",
 	"conversation.message.appended": "conversation-feed",
+	// What woke the agent, shown on the reply it starts.
+	"conversation.context.appended": "conversation-feed",
 	"model.request.started": "conversation-feed",
 	"tool.start": "conversation-feed",
 	"tool.phase": "conversation-feed",
@@ -30,12 +32,15 @@ const RUNTIME_EVENT_ROUTES = {
 	"session.context.state": "session-state",
 	"usage.update": "session-state",
 	"queue.changed": "session-state",
-	"retry.start": "session-state",
-	"retry.end": "session-state",
+	// The retry banner, and the failed reply the retry continues.
+	"retry.start": "both",
+	// The retry banner, and the waiting reply a stopped retry settles.
+	"retry.end": "both",
 	"compaction.start": "both",
 	"compaction.end": "both",
 	active_tools_update: "session-state",
 	"session.extension": "session-state",
+	"session.notice": "session-state",
 	// Streaming state follows conversation.turn.* facts; the lifecycle is kept for other hosts.
 	"session.lifecycle": "ignored",
 	// The durable path is adopted from session.create and history, not from this notice.

@@ -25,6 +25,7 @@ export type {
 	CodingAgentKnowledgeRuntime,
 	CodingAgentKnowledgeWriteOperations,
 	CodingAgentMemoryRuntimeFactoryOptions,
+	ToolDisclosureMode,
 } from "./contracts/runtime-composition-options.js";
 export {
 	CODING_AGENT_SESSION_ASSISTANCE_OBSERVATION,
@@ -50,6 +51,20 @@ export {
 	type CodingAgentSubagentIssueObservation,
 	type CodingAgentSubagentIssueOperation,
 } from "./contracts/subagent-observability.js";
+export type {
+	CodingAgentSwarmActivity,
+	CodingAgentSwarmBrowserProfileLeaseRequest,
+	CodingAgentSwarmBrowserProfileWait,
+	CodingAgentSwarmHostPort,
+	CodingAgentSwarmLandResult,
+	CodingAgentSwarmLease,
+	CodingAgentSwarmSyncConflict,
+	CodingAgentSwarmSyncResult,
+	CodingAgentSwarmUndoResult,
+	CodingAgentSwarmWorkerSession,
+	CodingAgentSwarmWorkingCopyPort,
+	CodingAgentSwarmWorkspace,
+} from "./contracts/swarm-host.js";
 export type {
 	CodingAgentToolEnvironment,
 	CodingAgentToolEnvironmentContext,

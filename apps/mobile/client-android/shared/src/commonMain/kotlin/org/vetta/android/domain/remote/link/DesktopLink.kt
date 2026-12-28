@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -29,6 +31,7 @@ import org.vetta.android.domain.remote.connection.RemoteConnectionEvent
 import org.vetta.android.domain.remote.connection.RemoteConnectionOptions
 import org.vetta.android.domain.remote.connection.RemoteConnectionState
 import org.vetta.android.domain.remote.connection.RemoteLogger
+import org.vetta.android.domain.remote.connection.RemoteRequestException
 import org.vetta.android.domain.remote.connection.RemoteTransport
 import org.vetta.android.domain.remote.connection.UnknownPairingException
 import org.vetta.android.domain.remote.lanControlUrl
@@ -73,6 +76,11 @@ data class DesktopLinkOptions(
      * is current whenever someone looks, for a request of under a kilobyte.
      */
     val rttSampleIntervalMs: Long = 2_000,
+    /**
+     * How long a latency probe, or the check on returning to the foreground, waits for the
+     * desktop's answer. The desktop answers it from memory, so a link that misses this is dead.
+     */
+    val probeTimeoutMs: Long = 5_000,
     /** How long a request waits for a recovering connection to catch up. */
     val recoveryWaitMs: Long = 3_000,
     val logger: RemoteLogger = NoopRemoteLogger,
@@ -124,8 +132,17 @@ class DesktopLink(
     private var reconnectJob: Job? = null
     private var rttJob: Job? = null
     private val rttWindow = RttWindow()
+    private var checkJob: Job? = null
+
+    /** Probes in a row the desktop left unanswered on the active channel. */
+    private var unansweredProbes = 0
     private var probeJob: Job? = null
     private var p2pJob: Job? = null
+
+    /** The local-network or relay connection opened beside P2P for requests too large for it. */
+    private var side: Candidate? = null
+    private var sideIdleJob: Job? = null
+    private val sideMutex = Mutex()
     private var backoffMs = INITIAL_BACKOFF_MS
     private var reconnectAttempt = 0
 
@@ -138,13 +155,17 @@ class DesktopLink(
         launchAttempt()
     }
 
-    /** App came to the foreground or the network changed: reconnect now instead of after the backoff. */
+    /**
+     * App came to the foreground or the network changed: reconnect now instead of after the
+     * backoff, and check that a link that looks online still reaches the desktop.
+     */
     fun refresh() {
         foreground = true
         if (!running) return
         clearReconnect()
         backoffMs = INITIAL_BACKOFF_MS
         if (_snapshot.value.status == LinkStatus.Online) {
+            launchCheck()
             if (active?.channel == LinkChannel.Relay) launchProbe()
             if (active?.channel != LinkChannel.P2p) {
                 clearP2pProbe()
@@ -175,6 +196,7 @@ class DesktopLink(
         clearProbe()
         clearP2pProbe()
         stopRttSampling()
+        closeSide()
         active?.let(::dispose)
         active = null
         publish(LinkSnapshot.Offline)
@@ -188,7 +210,8 @@ class DesktopLink(
     ): JsonElement? {
         val candidate = active
         if (candidate == null || !_snapshot.value.isUsable) throw LinkOfflineException()
-        val connection = candidate.connection
+        val beside = candidate.channel == LinkChannel.P2p && payload != null && payload.toString().encodeToByteArray().size > MAX_P2P_PAYLOAD_BYTES
+        val connection = if (beside) connectionBesideP2p() else candidate.connection
         // A sequence gap puts the connection into `recovering` until the desktop
         // replays the missing tail, which is typical right after a (re)connect.
         // The link is still up, so wait for the replay instead of failing.
@@ -200,7 +223,50 @@ class DesktopLink(
         if (connection.state.value != RemoteConnectionState.Online) throw LinkOfflineException()
         // Not taken as the latency: a request's round trip includes the desktop's work on it,
         // hundreds of milliseconds for a session list, which made the figure jump.
-        return connection.request(method, payload, sessionId)
+        return try {
+            connection.request(method, payload, sessionId)
+        } finally {
+            if (beside) scheduleSideClose()
+        }
+    }
+
+    /**
+     * The local-network or relay connection for a request P2P cannot carry, such as a picture.
+     * The desktop answers on the link a request came in on, and events keep to P2P. It stays
+     * open a little while, so several attachments share one.
+     */
+    private suspend fun connectionBesideP2p(): RemoteConnection =
+        sideMutex.withLock {
+            sideIdleJob?.cancel()
+            side?.takeIf { it.connection.state.value in USABLE }?.let { return it.connection }
+            closeSide()
+            val current = generation
+            val opened = raceLan(current) ?: connectRelay(current) ?: throw LinkOfflineException()
+            if (current != generation) {
+                dispose(opened)
+                throw LinkOfflineException()
+            }
+            side = opened
+            opened.connection
+        }
+
+    private fun scheduleSideClose() {
+        sideIdleJob?.cancel()
+        sideIdleJob =
+            scope.launch {
+                delay(SIDE_IDLE_MS)
+                // Another request may still be on it.
+                while ((side?.connection?.snapshot()?.pendingRequestCount ?: 0) > 0) delay(RETIRE_POLL_MS)
+                side?.let(::dispose)
+                side = null
+            }
+    }
+
+    private fun closeSide() {
+        sideIdleJob?.cancel()
+        sideIdleJob = null
+        side?.let(::dispose)
+        side = null
     }
 
     private fun launchAttempt() {
@@ -531,10 +597,20 @@ class DesktopLink(
         reconnectJob = null
     }
 
+    /**
+     * A socket whose path died while the app was away still looks open, and the transport
+     * would take up to half a minute to notice; one probe tells at once.
+     */
+    private fun launchCheck() {
+        if (checkJob?.isActive == true || !_snapshot.value.isUsable) return
+        checkJob = scope.launch { sampleRtt(check = true) }
+    }
+
     /** A new channel starts a new window: its route, and so its latency, differs. */
     private fun startRttSampling() {
         stopRttSampling()
         rttWindow.clear()
+        unansweredProbes = 0
         rttJob =
             scope.launch {
                 sampleRtt()
@@ -549,24 +625,39 @@ class DesktopLink(
      * One `diagnostics.snapshot`: its round trip is the latency, its payload the desktop's facts.
      * The desktop answers it from memory, so the round trip is the link's own.
      */
-    private suspend fun sampleRtt() {
+    private suspend fun sampleRtt(check: Boolean = false) {
         val candidate = active ?: return
         val startedAt = options.now()
         val result =
             try {
-                candidate.connection.request(RemoteRequestMethod.DiagnosticsSnapshot)
+                candidate.connection.request(RemoteRequestMethod.DiagnosticsSnapshot, timeoutMs = options.probeTimeoutMs)
             } catch (error: CancellationException) {
                 throw error
-            } catch (_: Throwable) {
+            } catch (error: Throwable) {
+                // Only an unanswered probe says the link is dead. A connection that is recovering
+                // or a desktop the relay reports away fails it at once, and that is no reason to
+                // reconnect: a sleeping desktop would otherwise cause a reconnect loop.
+                if ((error as? RemoteRequestException)?.remoteError?.code == RemoteErrorCode.RequestTimeout) onUnanswered(candidate, check)
                 return
             }
         if (active !== candidate) return
+        unansweredProbes = 0
         publish(
             _snapshot.value.copy(
                 rttMs = rttWindow.add(maxOf(0, options.now() - startedAt)),
                 diagnostics = readDiagnostics(result) ?: _snapshot.value.diagnostics,
             ),
         )
+    }
+
+    /**
+     * Two unanswered probes in a row, or an unanswered check on returning to the foreground: the
+     * link only looks online, so it is dropped and a new one opened at once.
+     */
+    private fun onUnanswered(candidate: Candidate, check: Boolean) {
+        if (active !== candidate || !_snapshot.value.peerOnline) return
+        unansweredProbes += 1
+        if (check || unansweredProbes >= UNANSWERED_PROBE_LIMIT) dropActive(candidate, UNRESPONSIVE)
     }
 
     private fun stopRttSampling() {
@@ -612,7 +703,17 @@ class DesktopLink(
         const val UNAUTHORIZED = "unauthorized"
         const val UNKNOWN_PAIRING = "unknown_pairing"
 
+        /**
+         * Largest serialized payload sent over P2P. A WebRTC data channel fails for good on a
+         * message over 256 KiB, and sealing a request makes it 4/3 of its size on the wire.
+         */
+        const val MAX_P2P_PAYLOAD_BYTES = 190_000
+
+        private const val SIDE_IDLE_MS = 10_000L
+        private val USABLE = setOf(RemoteConnectionState.Online, RemoteConnectionState.Recovering)
         private const val INITIAL_BACKOFF_MS = 1_000L
+        private const val UNRESPONSIVE = "unresponsive"
+        private const val UNANSWERED_PROBE_LIMIT = 2
         private const val RETIRE_WAIT_MS = 10_000L
         private const val RETIRE_POLL_MS = 50L
         private const val EVENT_BUFFER = 256

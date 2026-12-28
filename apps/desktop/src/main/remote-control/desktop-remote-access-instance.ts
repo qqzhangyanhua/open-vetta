@@ -6,6 +6,7 @@ import { DEFAULT_CONVERSATION_CWD, readDesktopConfig, updateDesktopConfig } from
 import { onConversationListChanged } from "../conversations/conversation-list-events.js";
 import { getDesktopConversationService } from "../conversations/desktop-conversation-service.js";
 import { createDesktopSessionCommands } from "../conversations/desktop-session-commands.js";
+import { listSessionArchives, onSessionArchivesChanged } from "../conversations/session-archives-store.js";
 import { isConversationCwd } from "../conversations/session-paths.js";
 import { listSessionPins, onSessionPinsChanged, pinSession } from "../conversations/session-pins-store.js";
 import { getDesktopUserQuestionBroker } from "../conversations/user-question-broker.js";
@@ -18,6 +19,9 @@ import { getDesktopProjectService } from "../projects/project-service-instance.j
 import { getSharedRuntime } from "../runtime.js";
 import { notifyAutomationSessionsDeleted } from "../scheduler/session-deletion.js";
 import { getDesktopSkillService } from "../skills/skill-service.js";
+import { getSpaceStore, onSpaceStoreChanged } from "../spaces/space-store-instance.js";
+import { sessionWorktreeLabel } from "../worktrees/session-worktree-label.js";
+import { onWorktreesChanged } from "../worktrees/worktree-service.js";
 import { desktopDeviceId, desktopDisplayName, desktopHardware, formatOsLabel } from "./desktop-host-info.js";
 import type { DesktopRemoteDesktopController } from "./desktop-remote-access-manager.js";
 import { DesktopRemoteAccessManager } from "./desktop-remote-access-manager.js";
@@ -27,6 +31,7 @@ import type { RemoteActionHost } from "./remote-actions.js";
 import { RemoteDeviceStore } from "./remote-device-store.js";
 import { RemoteFiles } from "./remote-files.js";
 import { scaleImageForPhone } from "./remote-image-scale.js";
+import type { RemotePluginViewsHost } from "./remote-plugin-views.js";
 import { desktopScreenPermissions } from "./remote-screen-permissions.js";
 import { toRemoteSkillOptions } from "./remote-skills.js";
 import { saveRemoteUpload } from "./remote-upload-store.js";
@@ -42,6 +47,8 @@ export function getDesktopRemoteAccessManager(
 	defaultRelayBaseUrl?: string,
 	remoteDesktop?: DesktopRemoteDesktopController,
 	actions?: RemoteActionHost,
+	legacyRelayBaseUrls?: readonly string[],
+	pluginViews?: RemotePluginViewsHost,
 ): DesktopRemoteAccessManager {
 	manager ??= new DesktopRemoteAccessManager({
 		store: new RemoteDeviceStore({
@@ -50,6 +57,7 @@ export function getDesktopRemoteAccessManager(
 			vault: getDesktopCredentialVault(),
 			defaultRelayBaseUrl,
 		}),
+		legacyRelayBaseUrls,
 		deviceId: desktopDeviceId(),
 		deviceName: desktopDisplayName(),
 		osLabel: formatOsLabel(),
@@ -58,12 +66,11 @@ export function getDesktopRemoteAccessManager(
 		readCursor: process.platform === "darwin" ? readMacCursor : undefined,
 		runningSessionCount: () => getSharedRuntime().getRunningSessionPaths().length,
 		notifications: {
-			deviceConnected: ({ name }) => void notify({ type: "remote-device-connected", deviceName: name }),
 			pairingRequested: ({ deviceName, code }) => void notify({ type: "remote-pairing-request", deviceName, code }),
 			screenPermissionMissing: ({ deviceName, screen, input }) =>
 				void notify({ type: "remote-screen-permission", deviceName, screen, input }),
 		},
-		createMirror: (emit, deviceStatus) =>
+		createMirror: (emit, deviceStatus, emitTo) =>
 			new DesktopRemoteMirror({
 				runtime: getSharedRuntime(),
 				conversations: getDesktopConversationService(),
@@ -84,6 +91,7 @@ export function getDesktopRemoteAccessManager(
 				conversationLabel: mainT("remote.conversationProject"),
 				isConversationCwd,
 				emit,
+				emitTo,
 				deviceStatus,
 				saveUpload: saveRemoteUpload,
 				files: new RemoteFiles({
@@ -106,9 +114,25 @@ export function getDesktopRemoteAccessManager(
 					set: (path, pinned) => void pinSession({ path, pinned }),
 					onChanged: (listener) => onSessionPinsChanged(() => listener()),
 				},
+				archives: {
+					list: () => listSessionArchives(),
+					onChanged: (listener) => onSessionArchivesChanged(() => listener()),
+				},
 				onCatalogChanged: (listener) => onConversationListChanged(() => listener()),
+				spaces: {
+					read: async () => (await getSpaceStore().read()).data,
+					assignConversation: async (sessionPath, spaceId) => {
+						await getSpaceStore().update((data) => ({
+							...data,
+							conversations: { ...data.conversations, [sessionPath]: spaceId },
+						}));
+					},
+					onChanged: onSpaceStoreChanged,
+				},
+				worktrees: { label: sessionWorktreeLabel, onChanged: onWorktreesChanged },
 				hardware: desktopHardware,
 				actions,
+				pluginViews,
 			}),
 	});
 	return manager;

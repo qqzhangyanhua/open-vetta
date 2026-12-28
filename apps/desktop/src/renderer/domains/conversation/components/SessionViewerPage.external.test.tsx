@@ -78,7 +78,7 @@ describe("SessionViewerPage external source banner", () => {
 		expect(captured.feed).toHaveBeenCalledWith(
 			expect.objectContaining({
 				feedKey: "/tmp/grok/sessions/demo/a/summary.json",
-				isStreaming: false,
+				messages: [{ id: "message-1" }],
 			}),
 		);
 	});

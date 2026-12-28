@@ -1,4 +1,36 @@
 {
+	"sandboxUnavailable": {
+		"title": "沙盒不可用，会话没有打开",
+		"body": "你的输入已放回输入框。可以重新检测，或让这个会话改用完全访问，然后重新发送。完全访问下，命令可以读写整台电脑。",
+		"bodyExisting": "可以重新检测，或让这个会话改用完全访问后打开。完全访问下，命令可以读写整台电脑。",
+		"tag": "无法启动",
+		"cardTitle": "{{platform}} 沙盒",
+		"reason": "原因",
+		"details": "详细信息",
+		"recheck": "重新检测",
+		"checking": "正在检测…",
+		"recovered": "沙盒可以用了",
+		"resend": "请重新发送刚才的内容。",
+		"stillUnavailable": "沙盒仍然不可用",
+		"installGuide": "查看安装说明",
+		"useFullAccessOnce": "本会话改用完全访问",
+		"openSettings": "打开设置",
+		"close": "关闭"
+	},
+	"sandboxReason": {
+		"binary_not_found": "未找到沙盒组件（Linux 需要 bubblewrap）",
+		"userns_unavailable": "系统禁止非特权 user namespace",
+		"binary_not_executable": "沙盒组件不可执行",
+		"probe_command_failed": "沙盒探测命令失败",
+		"unsupported_platform": "当前平台不支持沙盒",
+		"backend_error": "沙盒后端初始化失败",
+		"unsupported_host_option": "沙盒组件版本不匹配",
+		"limited_host_capabilities": "沙盒组件缺少必要能力",
+		"temp_root_not_isolated": "沙盒临时目录不可用",
+		"write_root_not_enforced": "沙盒没能拦住越界写入",
+		"deny_write_not_enforced": "沙盒没能拦住禁止的写入",
+		"unknown_error": "未知沙盒错误"
+	},
 	"annotations": {
 		"title": "问答批注",
 		"ask": "问问 AI",
@@ -6,6 +38,7 @@
 		"saved": "查看 {{count}} 条问答批注",
 		"close": "关闭批注",
 		"contextHint": "参考截至此处的文字对话，单独讨论，不影响主对话。问答自动保存。",
+		"historyHint": "这个对话里保存的全部问答批注，点开一条可以接着追问。",
 		"source": "回到原消息",
 		"sourceUnavailable": "原消息不在当前分支中，仍可查看已保存的批注。",
 		"question": "你的问题",
@@ -29,7 +62,7 @@
 		"fileMissing": "文件不存在：{{path}}",
 		"openFile": "打开",
 		"revealInFinder": "在访达中显示",
-		"openLinkInVetta": "在 Vetta 中打开",
+		"openLinkInVetta": "在 penguin 中打开",
 		"openLinkInSystemBrowser": "在系统浏览器中打开",
 		"copyLink": "复制链接",
 		"revealInExplorer": "在资源管理器中显示",
@@ -63,7 +96,6 @@
 			"backgroundTasks": "后台任务",
 			"debug": "调试",
 			"knowledgeHistory": "知识库加工历史",
-			"workflow": "工作流",
 			"plan": "计划",
 			"ports": "端口映射"
 		},
@@ -78,11 +110,36 @@
 			"durationMin": "{{min}} 分 {{sec}} 秒",
 			"durationHour": "{{hr}} 小时 {{min}} 分",
 			"empty": "暂无后台任务",
+			"taskCount_other": "{{count}} 个任务",
 			"clearFinished": "清除已结束 ({{count}})",
 			"stop": "终止",
 			"statusExited": "已退出",
 			"detachedBadge": "后台进程",
-			"detachedHint": "命令结束后仍在运行的进程（进程组 {{processGroupId}}）。关闭 Vetta 也不会停止，回到这个对话可以随时终止。"
+			"detachedHint": "命令结束后仍在运行的进程（进程组 {{processGroupId}}）。关闭 penguin 也不会停止，回到这个对话可以随时终止。",
+			"stage": {
+				"close": "关闭",
+				"command": "命令",
+				"task": "任务",
+				"output": "执行结果",
+				"loadingOutput": "正在加载完整输出…",
+				"noOutput": "暂无输出",
+				"error": "错误",
+				"status": "状态",
+				"duration": "耗时",
+				"exitCode": "退出码",
+				"cwd": "工作目录",
+				"processGroup": "进程组",
+				"progress": "进度",
+				"usage": "用量",
+				"server": "服务",
+				"tool": "工具",
+				"copyOutput": "复制输出",
+				"copied": "已复制",
+				"jumpToBottom": "跳到底部",
+				"bashDescription": "在后台运行的命令行任务",
+				"detachedDescription": "命令结束后仍在运行的后台进程组",
+				"mcpDescription": "通过 MCP 协议追踪的远端任务"
+			}
 		},
 		"mcpTasks": {
 			"statusWorking": "处理中",
@@ -206,19 +263,6 @@
 		"htmlPreview": {
 			"title": "HTML 预览"
 		},
-		"workflow": {
-			"empty": "暂无工作流",
-			"noTranscript": "工作流尚未产生消息",
-			"stop": "停止",
-			"statusQueued": "排队中",
-			"statusPending": "启动中",
-			"statusRunning": "运行中",
-			"statusCompleted": "已完成",
-			"statusFailed": "失败",
-			"statusInterrupted": "已中断",
-			"processingTitle": "有 {{count}} 个工作流正在处理",
-			"doneTitle": "工作流已全部结束"
-		},
 		"plan": {
 			"headline": "当前计划"
 		}
@@ -227,10 +271,22 @@
 		"display": {
 			"invalidPatterns": "最多可填写 100 条规则，每条不超过 1024 个字符",
 			"title": "文件显示设置",
+			"description": "选择文件图标，决定项目文件树里显示哪些文件。",
+			"close": "关闭",
 			"showHidden": "显示以点开头的文件和文件夹",
 			"exclude": "隐藏规则",
 			"excludeHint": "每行一条，按项目相对路径匹配，例如 **/node_modules 或 **/*.log。清空可显示全部普通文件。",
 			"iconTheme": "文件图标主题",
+			"iconThemes": {
+				"fluentEmoji": "Fluent Emoji Flat",
+				"vscodeIcons": "VS Code Icons",
+				"solarDuotone": "Solar · Bold Duotone",
+				"tabler": "Tabler Icons",
+				"mdi": "Material Design Icons",
+				"material": "Material Icon Theme",
+				"catppuccin": "Catppuccin Icons",
+				"flatColor": "Flat Color Icons"
+			},
 			"builtin": "内置图标",
 			"unavailable": "所选主题不可用（暂用内置图标）",
 			"apply": "应用隐藏规则",
@@ -301,6 +357,12 @@
 			"commitFailed": "文件传输失败",
 			"failedCount": "有 {{count}} 项传输失败"
 		}
+	},
+	"previewConsent": {
+		"title": "这个文件不在任何项目里",
+		"description": "允许后就能预览它，以及同一文件夹里的其他文件。",
+		"allow": "允许预览…",
+		"error": "找不到这个文件，可能已被移动或删除"
 	},
 	"fileEditor": {
 		"loading": "正在打开文件…",
@@ -434,6 +496,7 @@
 	"capability": {
 		"network": "网络",
 		"read": "读",
+		"unsandboxed": "不经沙盒",
 		"write": "写"
 	},
 	"chatExport": {
@@ -510,14 +573,26 @@
 		}
 	},
 	"contextRing": {
+		"hint": {
+			"title": "上下文",
+			"used": "{{tokens}} / {{window}} tokens",
+			"unknown": "窗口 {{window}}，用量未知",
+			"compacting": "正在压缩上下文…",
+			"openDetails": "查看构成"
+		},
 		"tooltip": {
 			"compacting": "正在压缩上下文...",
 			"unknown": "上下文窗口 {{window}}（使用量未知）",
 			"usage": "上下文已使用 {{tokens}} tokens（{{percent}}%，{{window}} 窗口）"
 		},
 		"details": {
-			"title": "上下文构成（最近一次调用）",
+			"stageTitle": "上下文构成",
+			"description": "最近一次调用发给模型的内容，按来源分组。点一组可以看到里面每一项。",
+			"model": "模型",
+			"close": "关闭",
 			"actual": "实际输入",
+			"sessionCost": "本会话估算花费",
+			"sessionCostHint": "按模型配置的单价估算，未配置单价的调用不计入",
 			"section": "区块",
 			"category": "分类",
 			"tokens": "Token",
@@ -576,6 +651,7 @@
 		"oldTextEmpty": "空匹配文本"
 	},
 	"executionModeSelector": {
+		"defaultBadge": "默认",
 		"fullAccess": {
 			"label": "完全访问",
 			"title": "允许完全访问当前系统"
@@ -585,7 +661,11 @@
 			"title": "仅允许工作区受限访问"
 		},
 		"sandboxUnavailable": "{{platform}} 沙盒不可用：{{reason}}",
-		"sandboxUnavailableRemote": "远程项目没有沙盒：沙盒只能约束这台电脑上的进程，而远程项目的命令在远端主机上执行"
+		"sandboxUnavailableRemote": "远程项目没有沙盒：沙盒只能约束这台电脑上的进程，而远程项目的命令在远端主机上执行",
+		"setDefault": {
+			"label": "将「{{mode}}」设为默认",
+			"title": "以后新建的会话默认使用这个模式"
+		}
 	},
 	"export": {
 		"shareNavDescription": "分享了一个会话",
@@ -596,16 +676,14 @@
 		"noResults": "没有命中任何页面",
 		"noTitle": "(无标题)"
 	},
-	"guideBadgeSwiper": {
-		"dismissTooltip": "不再提示",
-		"petFeatureText": "新增桌宠功能，点击前往设置开启"
-	},
 	"imagePreview": {
 		"altText": "读取的图片",
 		"imageLabel": "图片",
 		"originalLabel": "原图",
 		"processedLabel": "模型使用图",
-		"showInFolderButton": "在文件管理器中显示原图"
+		"showInFolderButton": "在文件管理器中显示原图",
+		"showInFinderButton": "在访达中显示原图",
+		"showInExplorerButton": "在资源管理器中显示原图"
 	},
 	"inputActionBar": {
 		"chip": {
@@ -683,6 +761,11 @@
 		}
 	},
 	"inputBar": {
+		"remoteAttachment": {
+			"directory": "远程项目不能附加本机文件夹：{{names}}",
+			"tooLarge": "远程项目不能附加超过 100 MB 的文件：{{names}}",
+			"unreadable": "无法读取，未附加：{{names}}"
+		},
 		"capsule": {
 			"appshotThumbnailAlt": "截图",
 			"appshotPreview": "预览截图",
@@ -697,6 +780,8 @@
 			"permissionDesc": "等待确认",
 			"permissionLabel": "权限请求",
 			"queueDelete": "删除",
+			"queueEdit": "撤回修改",
+			"queueEditOverwriteBody": "输入框中已有内容。撤回这条排队消息进行修改将覆盖当前草稿。",
 			"contextCompaction": "压缩上下文",
 			"queueDesc": "{{count}} 条待发",
 			"queueEmpty": "暂无排队消息",
@@ -732,7 +817,8 @@
 		"toolbar": {
 			"addImage": "添加图片",
 			"attachFile": "附加文件引用",
-			"skills": "技能"
+			"skills": "技能",
+			"moreActions": "收纳"
 		},
 		"speech": {
 			"actions": {
@@ -804,8 +890,7 @@
 		"assistantFoldTip": {
 			"collapseLabel": "收起",
 			"expandLabel": "展开",
-			"streaming": "正在处理 · {{duration}}",
-			"waiting": "已等待 · {{duration}}",
+			"stopped": "已停止",
 			"done": "完成",
 			"work": {
 				"collapse": "已完成",
@@ -818,9 +903,17 @@
 			"predicting": "penguin 正在预测…",
 			"processing": "处理中…",
 			"stalled": "可能已卡住",
-			"waiting": "等待模型响应",
-			"preparing": "正在准备请求",
 			"creatingSession": "正在创建会话"
+		},
+		"wake": {
+			"generic": "被唤醒，继续工作",
+			"taskCompleted": "后台任务完成",
+			"taskFailed": "后台任务失败",
+			"taskStopped": "你停止了后台任务",
+			"taskKilled": "后台任务被终止",
+			"tasksEnded": "{{count}} 个后台任务结束",
+			"exitCode": "退出码 {{code}}",
+			"after": "{{duration}}后"
 		},
 		"duration": {
 			"lessThanSecond": "少于1秒",
@@ -830,6 +923,10 @@
 		},
 		"navigation": {
 			"title": "提问",
+			"description": "这段对话里的每个提问，点一条跳到对应位置；搜索也会查找回复里的内容。",
+			"totalLabel": "提问数",
+			"currentLabel": "当前位置",
+			"current": "第 {{turnNumber}} 个",
 			"count": "{{count}}",
 			"open": "查看提问",
 			"close": "关闭提问目录",
@@ -841,6 +938,8 @@
 		},
 		"tokenUsage": {
 			"trigger": "查看 Token 用量",
+			"description": "发给模型和模型回复的 Token。命中缓存的部分计价更低、回得更快。",
+			"close": "关闭",
 			"sessionTitle": "会话 Token",
 			"messageTitle": "当前消息 Token",
 			"scopeLabel": "Token 统计范围",
@@ -849,6 +948,8 @@
 			"modelCalls": "{{count}} 次模型调用",
 			"total": "总计",
 			"prompt": "Prompt Token",
+			"cost": "估算花费",
+			"costHint": "按模型配置的单价估算，未配置单价的调用不计入",
 			"uncachedInput": "输入",
 			"output": "输出",
 			"cacheRead": "缓存命中",
@@ -900,7 +1001,10 @@
 			"tokensBefore": "压缩前 {{tokens}} tokens"
 		},
 		"retryIndicator": "正在重新连接（{{attempt}}/{{maxAttempts}}）",
+		"retryIndicatorUnlimited": "正在重新连接（第 {{attempt}} 次）",
 		"retryReason": "上次请求失败：{{reason}}",
+		"modelImageInputUnsupported": "{{model}} 实际不支持图片输入，已改用文字识别继续。请在模型设置中关闭该模型的「视觉」。",
+		"dismissNotice": "关闭提示",
 		"streamingPhrases": [
 			"penguin 正在回复…",
 			"请耐心等待…",
@@ -964,6 +1068,7 @@
 			"copy": "复制",
 			"addToInput": "添加到输入框"
 		},
+		"actionFailed": "操作失败，请重试",
 		"delete": {
 			"title": "删除此消息？",
 			"body": "删除后将保留后续消息，但它们的上下文将不再包含此消息。此操作无法撤销。",
@@ -973,6 +1078,8 @@
 		},
 		"editButton": "编辑",
 		"forkButton": "分叉为新会话",
+		"forkFailed": "分叉会话失败，请重试",
+		"forkOpenFailed": "分叉已创建，但打开失败",
 		"forkOrigin": {
 			"label": "分叉自原会话",
 			"labelWithPreview": "分叉自消息"
@@ -1000,13 +1107,13 @@
 			"cancel": "取消"
 		},
 		"progressGroup": {
-			"fallbackTitle": "正在处理",
 			"stalled": "可能已卡住",
 			"stalledActivity": "可能已卡住 · {{action}}",
-			"genericDone": "完成了 {{count}} 步操作",
+			"stageCount": "{{count}}个任务",
+			"worked": "工作过程",
+			"workedFor": "工作了{{duration}}",
 			"genericRunning": "正在处理…",
 			"thinking": "正在思考",
-			"thinkingActivity": "思考：{{text}}",
 			"thinkingLabel": "思考"
 		},
 		"toolCallGroup": {
@@ -1021,18 +1128,11 @@
 		"visionBadge": "支持图片输入"
 	},
 	"newSession": {
-		"greetingDefault": "今天怎么样？",
+		"greetingDefault": "今天做点什么？",
 		"greetingTitle": "你好，{{nickname}}",
-		"subtitle": "我可以帮助你处理工作，有什么我可以帮你的吗？",
+		"subtitle": "说一声，我这就开工。",
 		"defaultContext": "普通会话",
-		"teamNewWorkspaceContext": "新工作空间",
 		"projectContext": "项目 · {{name}}",
-		"mascot": {
-			"menuTrigger": "吉祥物设置",
-			"hideMascot": "关闭吉祥物",
-			"showMascot": "显示吉祥物",
-			"playOnce": "播放一次当前吉祥物动画"
-		},
 		"mario": {
 			"hit": "顶出蘑菇",
 			"reset": "把蘑菇收回砖块"
@@ -1048,23 +1148,95 @@
 			"creating": "正在创建…",
 			"preparing": "正在准备项目",
 			"triggerTitle": "选择本次会话所属的项目",
-			"createFailedTitle": "项目创建失败"
+			"createFailedTitle": "项目创建失败",
+			"close": "关闭",
+			"description": "这次会话在哪个项目目录里工作。列表里没有合适的，可以新建一个，或打开电脑上已有的文件夹。"
 		},
-		"agentSelector": {
-			"clear": "不指定智能体",
-			"searchPlaceholder": "搜索团队或智能体",
-			"empty": "没有匹配的团队或智能体",
-			"loading": "正在加载…",
-			"error": "列表加载失败",
-			"invalid": "这个团队已不可用，请选择其他团队",
-			"agentInvalid": "这个智能体已不可用，请重新选择",
-			"retry": "重试",
-			"memberCount": "{{count}} 位成员",
-			"groupTeams": "团队",
-			"groupAgents": "智能体",
-			"pick": "切换智能体",
-			"pickTitle": "指定一个团队或单个智能体来完成这次任务",
-			"switchTitle": "更换本次会话的团队或智能体"
+		"swarmSelector": {
+			"trigger": "团队协作",
+			"triggerTitle": "这次会话要不要用蜂巢协作",
+			"description": "选一个蜂巢，由蜂后把任务拆开，派几只工蜂分头去做。不选时，penguin 会按任务判断要不要开蜂群。",
+			"clear": "由 penguin 判断",
+			"searchPlaceholder": "搜索蜂巢",
+			"empty": "没有匹配的蜂巢",
+			"create": "新建蜂巢",
+			"close": "关闭",
+			"off": "不使用蜂巢",
+			"offDescription": "这次会话不会派出工蜂"
+		},
+		"worktree": {
+			"triggerTitle": "这次会话在哪个分支、哪个目录里运行",
+			"description": "留在项目目录，或者让会话在一个独立的 worktree 里改，互不干扰。",
+			"close": "关闭",
+			"detached": "分离的 HEAD",
+			"projectDirectory": "项目目录",
+			"groupExisting": "已有 worktree",
+			"newWorktree": "新建 worktree",
+			"newHint": "开一个新分支，改动不碰项目目录",
+			"newFrom": "{{branch}}，从 {{start}} 开始",
+			"newBadge": "新建",
+			"inUse": "{{count}} 个会话在用 · {{path}}",
+			"searchPlaceholder": "搜索分支或路径",
+			"empty": "没有匹配的 worktree",
+			"newDescription": "发送第一条消息时才会创建，放在仓库的 .vetta/worktrees 下。",
+			"branchLabel": "分支名",
+			"startLabel": "从哪里开始",
+			"branchExists": "已有这个分支，会直接检出它",
+			"branchCheckedOut": "这个分支已经在别的目录检出",
+			"branchInvalid": "分支名不合法",
+			"back": "返回",
+			"confirmNew": "确定",
+			"creating": "正在创建 worktree…",
+			"settingUp": "正在初始化 worktree（{{index}}/{{total}}）：{{command}}",
+			"setupApproveTitle": "运行初始化命令？",
+			"setupApproveMessage": "这个仓库的 .vetta/worktrees.json 要在新 worktree 里运行：\n\n{{commands}}\n\n允许后不再询问；命令变了会重新询问。",
+			"setupApproveConfirm": "运行",
+			"setupApproveCancel": "跳过",
+			"setupFailedTitle": "初始化命令失败",
+			"setupFailedMessage": "{{command}} 退出码 {{code}}。\n\n{{output}}",
+			"setupFailedConfirm": "仍然开始",
+			"setupFailedCancel": "取消并删除 worktree",
+			"createFailedTitle": "无法创建 worktree",
+			"autoBranch": "AI 命名",
+			"branchAutoPlaceholder": "留空，由 AI 按第一条消息命名",
+			"branchAutoHint": "发出第一条消息后，AI 会给分支起名，例如 vetta/fix-login-timeout。",
+			"fromPullRequest": "从 PR 开始",
+			"fromPullRequestHint": "把一个开放的 PR 检出到新的 worktree",
+			"prTitle": "从 PR 开始",
+			"prSearch": "搜索编号、标题或分支",
+			"prNone": "没有开放的 PR",
+			"prLoading": "正在读取 PR…",
+			"prNoGitHub": "这个仓库没有指向 GitHub 的远端。",
+			"prUnavailable": "读不到 {{repo}} 的 PR 列表。私有仓库要先装好 GitHub CLI 并登录（gh auth login）。也可以直接填 PR 编号。",
+			"prNumberPlaceholder": "PR 编号，例如 128",
+			"prOpenNumber": "确定",
+			"prRetry": "重试",
+			"prDraft": "草稿",
+			"switchLabel": "新建工作树",
+			"switchTitle": "在独立的工作树目录中运行这次会话，不改动项目目录",
+			"menuLabel": "工作树与分支",
+			"branchMenuLabel": "分支",
+			"branchTriggerTitle": "选择工作树与分支",
+			"branchListLabel": "本地分支",
+			"branchSearchPlaceholder": "搜索分支…",
+			"branchEmpty": "没有匹配的分支",
+			"currentBranchBadge": "当前",
+			"inWorktreeBadge": "已在工作树中",
+			"createAndCheckoutBranch": "创建并检出分支…",
+			"createBranchTitle": "创建并检出分支",
+			"createBranchProjectDescription": "将在项目目录里新建并检出这个分支，不会新建工作树。",
+			"branchNamePlaceholder": "输入新分支名，例如 feat/login",
+			"checkoutFromPullRequest": "从 PR 检出…",
+			"checkoutConfirmTitle": "切换到分支 {{branch}}？",
+			"checkoutConfirmMessage": "将在项目目录里切换到分支 {{branch}}，工作区文件会随之变化。如不想改动项目目录，可以打开「新建工作树」。",
+			"checkoutNewConfirmTitle": "创建并切换到分支 {{branch}}？",
+			"checkoutNewConfirmMessage": "将在项目目录里从 {{start}} 新建并切换到分支 {{branch}}，工作区文件会随之变化。如不想改动项目目录，可以打开「新建工作树」。",
+			"checkoutConfirmAction": "切换分支",
+			"checkoutCreateConfirmAction": "创建并切换",
+			"checkoutBlockedTitle": "项目目录里有会话正在运行",
+			"checkoutBlockedMessage": "现在切换项目目录的分支会影响正在运行的会话。建议打开「新建工作树」，在独立目录里使用分支 {{branch}}。",
+			"checkoutBlockedEnableWorktree": "打开新建工作树",
+			"checkoutFailedTitle": "无法切换分支"
 		}
 	},
 	"planMode": {
@@ -1105,13 +1277,28 @@
 	"goalMode": {
 		"actions": {
 			"clear": "清除目标",
+			"close": "关闭目标详情",
+			"copiedPrompt": "已复制",
+			"copyPrompt": "复制提示词",
 			"pause": "暂停目标",
 			"resume": "继续目标"
 		},
 		"operationFailed": "目标操作失败",
+		"stage": {
+			"continuations": "自动续跑",
+			"continuationsValue": "{{count}} 次",
+			"description": "目标会驱动 Agent 自主持续推进，直到完成、受阻或你手动暂停。",
+			"duration": "耗时",
+			"durationValue": "{{seconds}} 秒",
+			"promptLabel": "目标提示词",
+			"status": "状态",
+			"tokens": "用量"
+		},
 		"summary": {
 			"groupLabel": "当前目标",
-			"usage": "{{tokens}} Token · {{seconds}} 秒 · 续跑 {{count}} 次"
+			"label": "目标",
+			"usage": "{{tokens}} Token · {{seconds}} 秒 · 续跑 {{count}} 次",
+			"triggerLabel": "目标 · {{status}}"
 		},
 		"status": {
 			"active": "执行中",
@@ -1134,10 +1321,28 @@
 		"title": "penguin 需要你的选择"
 	},
 	"sandboxGrantsBadge": {
+		"close": "关闭",
+		"firstTarget": "首次触发目标",
+		"grantedAt": "授权时间",
 		"revoke": "撤销",
 		"revokeAll": "全部撤销",
+		"scope": "授权范围",
+		"stageDescription": "这条授权在本会话内持续有效，撤销后相关操作会重新询问。",
 		"title": "本会话沙箱授权",
 		"tooltip": "本会话沙箱授权"
+	},
+	"sandboxPermission": {
+		"command": "命令：{{command}}",
+		"directory": "目录：{{cwd}}",
+		"fromSubagent": "子代理「{{taskName}}」发起的申请",
+		"fromSwarmWorker": "工蜂 @{{taskName}} 发起的申请",
+		"networkGrantScope": "本会话所有命令",
+		"networkScope": "只放开网络，文件限制不变。选「本会话不再询问」后，本会话之后的命令都可联网。",
+		"networkTitle": "允许这条命令联网？",
+		"reason": "原因：{{justification}}",
+		"unsandboxedOnceScope": "这条命令将不经沙盒运行，可访问全部文件、网络和钥匙串。它包含多个程序或命令替换，只能允许本次。",
+		"unsandboxedProgramScope": "这条命令将不经沙盒运行，可访问全部文件、网络和钥匙串。选「本会话不再询问」只对之后运行 {{program}} 的命令生效。",
+		"unsandboxedTitle": "允许这条命令不经沙盒运行？"
 	},
 	"sendButton": {
 		"sendMessage": "发送消息",
@@ -1145,11 +1350,14 @@
 	},
 	"sessionOpenFailed": {
 		"title": "对话没能打开",
-		"noModel": "当前没有可用模型。请在设置里添加模型服务商，或在 Magpie 里接入 Vetta。",
+		"noModel": "当前没有可用模型。请在设置里添加模型服务商，或在 Magpie 里接入 penguin。",
+		"invalidModelConfig": "已配置的模型服务商存在无效项，当前没有可用模型：{{reason}}",
+		"allProvidersDisabled": "已配置的模型服务商当前均已停用。请在设置里启用至少一个服务商，或添加新的模型服务商。",
 		"openModelSettings": "去设置模型"
 	},
 	"session": {
-		"emptyMessageLabel": "(图片)"
+		"emptyMessageLabel": "(图片)",
+		"connectingRemote": "正在连接远程主机并恢复会话…"
 	},
 	"subagentCard": {
 		"back": "返回父会话",
@@ -1273,7 +1481,27 @@
 			"plugin": "插件",
 			"market": "市场"
 		},
-		"connectorsSection": "已接入"
+		"connectorsSection": "已接入",
+		"mcp": {
+			"section": "MCP",
+			"projectTag": "项目",
+			"citeServer": "让 Agent 使用这个 MCP",
+			"backHint": "Esc 返回",
+			"loading": "正在读取工具…",
+			"loadFailed": "读取工具失败：{{message}}",
+			"noTools": "这个 MCP 没有可用的工具"
+		},
+		"swarm": {
+			"title": "蜂巢协作任务",
+			"entryCount": "{{count}} 个可选",
+			"backHint": "Esc 返回",
+			"blockedTitle": "这里不能用 /{{name}}",
+			"unavailable": {
+				"scenario": "只能在桌面对话和项目会话里使用",
+				"switchedOff": "蜂群已在设置里关闭",
+				"session": "这个会话创建时没开蜂群，新建会话后可用"
+			}
+		}
 	},
 	"suggestionBubbles": {
 		"sendTooltip": "点击发送此建议"
@@ -1288,6 +1516,11 @@
 		"title": "思考过程"
 	},
 	"toolCall": {
+		"phase": {
+			"preparingCopies": "正在准备工蜂的工作副本",
+			"commandQueued": "等别的工蜂跑完测试或构建",
+			"commandRunning": "正在运行"
+		},
 		"error": "Error",
 		"meta": "meta",
 		"metaLabel": "本地元数据，仅 UI 展示，不发送给大模型",
@@ -1297,17 +1530,17 @@
 		"unknown": "未知"
 	},
 	"toolLabel": {
+		"codemode": "运行脚本",
+		"codemodeCalls_other": "{{count}} 次调用",
+		"notLoaded": "已加载，需重新调用",
 		"alias": {
 			"ask_user_question": "询问",
 			"bash": "执行命令",
+			"codemode": "运行脚本",
 			"current_time": "当前时间",
 			"dir_tree": "目录树",
-			"dispatch_workflows": "派发工作流",
-			"doc_to_pdf": "转 PDF",
 			"easy_use_vettaApp": "使用应用",
 			"edit": "修改",
-			"extract_text_from_img": "图片取字",
-			"extract_text_from_pdf": "PDF 取字",
 			"find": "查找文件",
 			"followup_task": "追加任务",
 			"glob": "匹配文件",
@@ -1321,14 +1554,13 @@
 			"memory": "记忆",
 			"read": "读取",
 			"recall": "检索记忆",
-			"render_pdf_page": "渲染 PDF 页",
 			"send_message": "发送消息",
 			"shell": "执行命令",
 			"spawn_agent": "派生子代理",
 			"task_output": "任务输出",
 			"task_stop": "停止任务",
 			"todo": "待办",
-			"tool_search": "检索工具",
+			"tool_search": "加载工具",
 			"tree": "目录树",
 			"wait_agent": "等待子代理",
 			"write": "写入"
@@ -1347,6 +1579,53 @@
 	"usageBar": {
 		"durationLabel": "耗时 {{duration}}",
 		"speedLabel": "速度 {{speed}} tok/s"
+	},
+	"codemodeView": {
+		"script": "脚本",
+		"calls": "调用",
+		"noCalls": "脚本没有调用任何工具",
+		"output": "返回给模型的内容",
+		"noOutput": "没有输出",
+		"statusOk": "成功",
+		"statusError": "失败",
+		"callArguments": "参数",
+		"callResult": "结果",
+		"omittedChars": "还有 {{formatted}} 个字符没有保存",
+		"legacyCut": "这次调用由旧版本记录，只保存了开头部分",
+		"errorKind": {
+			"script": "脚本出错",
+			"timeout": "脚本超时",
+			"aborted": "脚本被中止",
+			"sandbox": "沙箱出错"
+		}
+	},
+	"codemodeTurn": {
+		"badge": "实验功能",
+		"donePrefix_other": "完成 {{count}} 次",
+		"runningPrefix": "正在运行",
+		"suffix_other": "任务",
+		"calls_other": "{{count}} 次调用",
+		"untitled": "未命名脚本",
+		"state": {
+			"running": "运行中",
+			"ok": "完成",
+			"failed": "失败",
+			"timeout": "超时",
+			"aborted": "已中止"
+		}
+	},
+	"codemodeStage": {
+		"close": "关闭",
+		"fallbackDescription": "模型写的一段脚本，在沙箱里依次调用工具",
+		"turnDescription_other": "本轮模型写了 {{count}} 段脚本，在沙箱里调用工具",
+		"scripts": "脚本数",
+		"status": "状态",
+		"duration": "耗时",
+		"roundTrips": "往返",
+		"roundTripsValue_other": "{{count}} 次完成 {{calls}} 次调用",
+		"keptOut": "未进上下文",
+		"tokens_other": "约 {{formatted}} token",
+		"keptOutNote": "按文字估算：工具完整输出 {{toolOutput}}，脚本带回 {{returned}}，脚本本身 {{script}}，相减即未进上下文的部分。没算 codemode 工具定义每次请求带来的固定开销；这些内容本会在后续每一轮被重复读取，实际节省通常更多。"
 	},
 	"writeContent": {
 		"label": "写入内容"
@@ -1377,5 +1656,123 @@
 		"budget": "截图总体积过大，请移除部分截图后重试。",
 		"hint": "悬停高亮元素，单击选中，按住左键拖动框选区域，按 Esc 取消。",
 		"changed": "页面已变化，请重新选择目标。"
+	},
+	"worktreeBadge": {
+		"title": "在 worktree 里运行：{{branch}}",
+		"apply": "应用到项目目录",
+		"applyHint": "把这里的全部改动合进项目目录，不切分支、不动暂存区",
+		"applyConfirmTitle": "应用到项目目录？",
+		"applyConfirmMessage": "把 {{branch}} 自分叉以来的全部改动（含未提交的）逐个文件合进项目目录。两边改过同一处的文件会列出来，可以交给 Agent 合并。",
+		"applyFailed": "没能应用到项目目录",
+		"applied": "已应用 {{count}} 个文件",
+		"andMore": "等另外 {{count}} 个",
+		"nothingToApply": "worktree 里没有需要应用的改动",
+		"skipped": "跳过了符号链接或子模块：\n{{files}}",
+		"conflictsTitle": "{{count}} 个文件需要合并",
+		"conflictsMessage": "已应用 {{applied}} 个文件。下面这些两边都改过，没能自动合并：\n\n{{files}}\n\n可以交给 Agent 在项目目录里合并：会开一个新会话，写好要做的事，你看过再发。合并完后 Vetta 会提醒你收尾这个 worktree。",
+		"resolveWithAgent": "交给 Agent 合并",
+		"resolveMyself": "我自己处理",
+		"agentPrompt": {
+			"intro": "我把 worktree 分支 {{branch}}（{{worktree}}）的改动应用到了项目目录 {{root}}，下面这些文件两边都改过，请帮我合并。",
+			"conflicts": "这些文件里留下了冲突标记：<<<<<<< project 与 ======= 之间是项目目录的版本，======= 与 >>>>>>> worktree 之间是 worktree 的版本。\n{{files}}",
+			"unmerged": "这些文件没法逐行合并（二进制，或者一边删了），项目目录里还是原样；worktree 的版本在 {{worktree}} 下的同一相对路径。\n{{files}}",
+			"outro": "先弄清两边各自想做什么，把两边的改动都保留下来合成一份，删掉冲突标记；拿不准的地方先问我。只改上面这些文件，不要提交。"
+		},
+		"undoApply": "撤销上次应用",
+		"undoApplyHint": "把项目目录里上次应用改过的文件还原，只能撤销一次",
+		"undoConfirmTitle": "撤销上次应用？",
+		"undoConfirmMessage": "项目目录里上次应用改过、新增或删掉的文件会还原成应用之前的样子，worktree 里的改动不动。只能撤销一次。",
+		"undoChangedTitle": "{{count}} 个文件在应用之后又改过",
+		"undoChangedMessage": "这些文件在应用之后又被改过，撤销会覆盖这些后来的改动：\n\n{{files}}\n\n还没有动任何文件。",
+		"undoAnyway": "仍然撤销",
+		"undone": "已撤销应用，还原了 {{count}} 个文件",
+		"undoFailed": "没能撤销应用",
+		"nothingToUndo": "没有可以撤销的应用"
+	},
+	"sessionCrumb": {
+		"openProject": "打开项目「{{name}}」"
+	},
+	"removedWorktree": {
+		"eyebrow": "会话打不开",
+		"title": "worktree 已删除",
+		"description": "这个会话运行的 worktree 已经不在了，没法再接着聊。留着它也打不开，建议删掉。",
+		"tag": "已删除",
+		"untitled": "未命名会话",
+		"project": "项目",
+		"worktree": "Worktree",
+		"delete": "删除这个会话",
+		"keep": "先留着",
+		"close": "关闭",
+		"failed": "没能删除会话",
+		"descriptionSnapshot": "这个会话运行的 worktree 已经删除，删除前留了快照。恢复会在原来的位置建回 worktree 和当时未提交的改动，然后接着聊。",
+		"restore": "恢复 worktree 并继续",
+		"restoring": "正在恢复 worktree…",
+		"runningSetup": "正在运行初始化命令：{{command}}",
+		"restored": "已恢复 worktree",
+		"restoredOnBranch": "原分支已经变了，恢复在新分支 {{branch}} 上",
+		"setupFailed": "初始化命令失败：{{command}}。依赖等被忽略的文件可能不全。",
+		"setupSkipped": "仓库的初始化命令还没被允许过，这次没有运行。依赖等被忽略的文件可能不全。",
+		"restoreFailed": "没能恢复 worktree"
+	},
+	"worktreeCleanup": {
+		"applied": "已应用到项目目录",
+		"appliedUnresolved": "已应用，{{count}} 个文件待合并",
+		"changedSinceApplied": "应用后又有改动",
+		"remove": "删除 worktree",
+		"title": "删除 worktree「{{branch}}」？",
+		"message": "会删除目录 {{path}}。Vetta 建的分支，没有新提交、或改动已全部应用到项目目录且从没推送过的，会一起删除；其余保留。",
+		"sessions": "在里面运行的 {{count}} 个会话也会一起删除：worktree 删了，它们就再也打不开了。",
+		"safe": "它的改动已经全部应用到项目目录，删掉不会丢。",
+		"unresolved": "上次应用有 {{count}} 个文件留待合并，它们在 worktree 里的版本会一起删掉。确认合并完了再删。",
+		"dirty": "里面有还没应用到项目目录的未提交改动，会一起丢掉。",
+		"confirm": "删除",
+		"confirmWithSessions": "删除 worktree 和会话",
+		"running": "worktree 里有会话正在运行，先停下再删除。",
+		"removed": "已删除 worktree",
+		"removedWithBranch": "已删除 worktree 和分支 {{branch}}",
+		"removedSessions": "一起删除了 {{count}} 个会话",
+		"failed": "删除 worktree 失败",
+		"ahead": "分支 {{branch}} 上有 {{count}} 个提交还不在项目目录的分支里。删掉 worktree 后它们仍留在这个分支上。",
+		"aheadDetached": "它有 {{count}} 个提交不在任何分支上，删掉 worktree 后就找不回来了。",
+		"messageExternal": "会删除目录 {{path}}。这个 worktree 不是 Vetta 建的，它的分支保留不动。",
+		"removing": "正在删除…",
+		"dirtySnapshot": "里面有还没应用到项目目录的未提交改动。删除前会存成快照，打开在里面运行过的会话时可以恢复（被忽略的文件不在快照里）。",
+		"sessionsKept": "在里面运行的 {{count}} 个会话会保留：打开它们时可以从快照恢复 worktree，接着聊。",
+		"removedKeptSessions": "{{count}} 个会话保留，打开时可以恢复 worktree"
+	},
+	"worktreeWrapUp": {
+		"eyebrow": "收尾",
+		"tagApplied": "已应用",
+		"tagMerged": "合并完成",
+		"titleApplied": "改动已经在项目目录了",
+		"titleMerged": "冲突都处理好了",
+		"descriptionApplied": "{{count}} 个文件已经应用到项目目录。worktree 用不着的话可以删掉；在里面运行的会话会保留，需要时可以从快照恢复。",
+		"descriptionNothing": "项目目录已经和这个 worktree 一样，没有需要应用的改动。用不着的话可以删掉；在里面运行的会话会保留，需要时可以从快照恢复。",
+		"descriptionMerged": "上次应用留下的 {{count}} 个文件都处理好了，worktree 里的改动都在项目目录里了。用不着的话可以删掉；在里面运行的会话会保留，需要时可以从快照恢复。",
+		"project": "项目",
+		"worktree": "Worktree",
+		"sessions": "会话",
+		"sessionCount": "{{count}} 个，会保留",
+		"noSessions": "没有",
+		"remove": "删除 worktree",
+		"keep": "先留着",
+		"close": "关闭"
+	},
+	"worktreeHandoff": {
+		"running": "会话正在运行，等它停下再搬。",
+		"failed": "没能搬动会话",
+		"toWorktreeTitle": "把会话搬到新 worktree？",
+		"toWorktreeMessage": "会从项目目录当前的提交新建一个 worktree（按仓库的 .vetta/worktrees.json 初始化），把项目目录里还没提交的改动复制过去，之后这个会话在 worktree 里运行。项目目录里的文件不动。",
+		"toWorktreeConfirm": "搬到新 worktree",
+		"preparing": "正在准备 worktree…",
+		"movedToWorktree": "会话已搬到 worktree {{branch}}",
+		"carried": "复制了 {{count}} 个未提交的文件",
+		"toProjectTitle": "把会话搬回项目目录？",
+		"toProjectMessage": "会先把这个 worktree 的改动应用到项目目录（同「应用到项目目录」，两边都改过的文件会留下冲突标记），之后这个会话在项目目录里运行。worktree 保留。",
+		"toProjectConfirm": "搬回项目目录",
+		"toProjectHint": "先把这里的改动应用到项目目录，会话之后在项目目录里运行",
+		"movedToProject": "会话已搬回项目目录",
+		"applied": "应用了 {{count}} 个文件",
+		"leftToMerge": "{{count}} 个文件两边都改过，留在项目目录里待合并，可以让这个会话接着合并。"
 	}
 }

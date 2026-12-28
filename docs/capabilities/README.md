@@ -498,7 +498,7 @@ Plugin Adapter 负责：
 
 Plugin 开发者仍然只导入 `plugin-sdk` 并调用 `ctx.fs.readFile()`。宿主桥接把调用交给 Plugin Adapter，后者包装 `FS_READ_FILE` Token，不再直接调用原始 `window.vetta.fs.*`。Plugin Adapter 本身不作为第三方 API 导出。
 
-Plugin Loader 激活插件时向宿主打开一个与 `pluginId` 绑定的 Capability Session，并把不透明的 session ID 封装在 `ctx.fs` 实现中；插件停用、激活失败或重新加载时关闭对应 activation 的 session。事务式重新加载会在新 activation 就绪前暂时保留旧 activation 及其 session，成功发布后再按 session ID 精确关闭旧实例，失败则只关闭新实例并继续使用 last-known-good。每次调用都重新读取插件当前的启用状态、声明权限和用户授权，因此撤销 `fs.read`、`fs.write` 或禁用插件后无需等待旧 session 过期。跨进程接口只暴露 Plugin Adapter 已封装的文件操作，不提供任意 Capability ID 调用入口。
+Plugin Loader 激活插件时向宿主打开一个与 `pluginId` 绑定的 Capability Session，并把不透明的 session ID 封装在 `ctx.fs` 实现中；插件停用、激活失败或重新加载时关闭对应 activation 的 session。事务式重新加载会在新 activation 就绪前暂时保留旧 activation 及其 session，成功发布后再按 session ID 精确关闭旧实例，失败则只关闭新实例并继续使用 last-known-good。如果活动 Turn 仍租用旧 activation 的 Agent handler（ADR-0069），旧 session 会保留到最后一个 handler 释放；插件停用、卸载、权限被收回或宿主卸载时不等待，立即关闭。每次调用都重新读取插件当前的启用状态、声明权限和用户授权，因此撤销 `fs.read`、`fs.write` 或禁用插件后无需等待旧 session 过期。跨进程接口只暴露 Plugin Adapter 已封装的文件操作，不提供任意 Capability ID 调用入口。
 
 ### 7.4 Theme Adapter
 
@@ -640,7 +640,7 @@ window.vetta.capabilities.invoke({
 - 官方插件的知识库管理已迁移为 `PluginOfficialApi knowledge facade -> Preload/IPC 桥接 -> Plugin Adapter -> AccessSession -> Domain Knowledge Capability -> KnowledgeService`；知识库查询与增删改、文件状态、文件导入/删除、加工状态与设置、立即加工和失败重试共十二个操作分别使用精确 Grant，原 Knowledge IPC 与 Provider 共用同一个领域服务。
 - 官方插件的批量任务管理已迁移为 `PluginOfficialApi batchTasks facade -> Preload/IPC 桥接 -> Plugin Adapter -> AccessSession -> Domain Batch Task Capability -> BatchTaskService`；项目查询与增删改、单任务运行/重试/停止/删除/续跑/会话删除，以及项目批量启动、停止、清理和重置共十七个操作分别使用精确 Grant，`listProjectIds` 继续由项目列表派生，原 Batch Tasks IPC 与 Provider 共用同一个服务实例。
 - 官方插件的应用更新管理已迁移为 `PluginOfficialApi updater facade -> Preload/IPC 桥接 -> Plugin Adapter -> AccessSession -> Domain Updater Capability -> UpdaterService`；状态与当前版本查询、检查、下载、安装、稍后处理和取消共七个操作分别使用精确 Grant，原 Updater IPC 与 Provider 共用同一个服务实例，Desktop UI 的状态事件仍保留为内部订阅通道。
-- 官方插件的技能管理已迁移为 `PluginOfficialApi skills facade -> Preload/IPC 桥接 -> Plugin Adapter -> AccessSession -> Domain Skill Capability -> SkillService`；技能发现、已安装清单、启停和卸载分别使用精确 Grant，原 Skills IPC 与 Provider 共用同一个服务单例，市场安装和自定义导入仍保留在原系统流程中。
+- 官方插件的技能管理已迁移为 `PluginOfficialApi skills facade -> Preload/IPC 桥接 -> Plugin Adapter -> AccessSession -> Domain Skill Capability -> SkillService`；技能发现、已安装清单、启停和卸载分别使用精确 Grant，原 Skills IPC 与 Provider 共用同一个服务单例，市场安装和自定义导入仍保留在原系统流程中。蜂巢技能的读取、新建、修改与删除（`skill.swarm.*`）同样各用一个精确 Grant，由主进程校验 frontmatter、强制写入 `disable-model-invocation: true` 与合法颜色；内置技能只读（docs/swarm/swarm-skills.md）。
 - 官方插件的快捷键管理已迁移为 `PluginOfficialApi shortcuts facade -> Preload/IPC 桥接 -> Plugin Adapter -> AccessSession -> Domain Shortcut Capability -> ShortcutService`；绑定查询、设置、单项重置、全部重置、快捷面板触发键和发送后行为分别使用精确 Grant，原 Config/Quick Panel IPC 与 Provider 共用同一个服务单例。同步的动作目录仍由 Plugin 系统 facade 从宿主共享的静态应用目录派生，不进入能力契约。
 - `PluginOfficialApi.plugins` 属于 Plugin 系统自己的安装、启停、卸载和重载业务，不定义为 Domain Capability；当前通过绑定 `capabilitySessionId` 的 Plugin System IPC 调用，宿主侧 Plugin Adapter 在每次操作前重新校验 Session 和 official 状态，再复用 Desktop 插件管理副作用。
 - Desktop Renderer 的 `HostedRouteService` 提供 namespace 注册、路径解析和实际导航基础设施；Capability 层以 `cap.domain.vetta.navigation.open-hosted-route` 和可序列化 `HostedRouteRef` 暴露受授权命令。Plugin/Theme Renderer Adapter 分别固定 namespace 与当前 owner，并通过精确 Grant 和可撤销 Session 调用该能力。现有 `/theme/...`、`/workspace/...` URL、React 页面 Registry、加载和 ErrorBoundary 仍由 Desktop 及来源系统拥有；Plugin Loader 继续用主进程返回的 `capabilitySessionId` 关联 Renderer Session，Theme Runtime 则随激活主题创建并撤销 Session。

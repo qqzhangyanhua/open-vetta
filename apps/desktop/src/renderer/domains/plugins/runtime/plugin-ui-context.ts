@@ -22,7 +22,6 @@ import {
 	setActivityTabDefaultWidthAtom,
 	workspaceViewHeaderKey,
 } from "@shared/store/atoms";
-import { showToast } from "@shared/store/toast-atoms";
 import { isSshProjectUri } from "@vetta/ssh-transport/project-uri";
 import type {
 	Disposable,
@@ -32,6 +31,7 @@ import type {
 	PluginActivityTabTargetOptions,
 	PluginBottomPanelContribution,
 	PluginCardRendererContribution,
+	PluginComposerActionContribution,
 	PluginContext,
 	PluginFilePreviewContribution,
 	PluginGlobalSlotContribution,
@@ -41,7 +41,6 @@ import type {
 	PluginInputActionContribution,
 	PluginNavBadge,
 	PluginNewSessionContextContribution,
-	PluginNotifyOptions,
 	PluginOpenActivityTabOptions,
 	PluginPreviewFileRef,
 	PluginPromptAttachment,
@@ -61,15 +60,16 @@ const HEADER_ACTION_SURFACES = new Set<PluginHeaderActionSurface>(["conversation
 import { explicitTabVisibility, withPluginTabVisibility } from "./attached-tabs";
 import { assertActivityTabSessionId, classifyActivityTabRequest } from "./plugin-activity-tab-focus";
 import type { PluginAgentApiRegistration } from "./plugin-agent-context";
-import { copyTextToClipboard, formatPluginErrorDetail, resolvePluginDisplayText } from "./plugin-host-apis";
 import { activateInputActionIds } from "./plugin-input-action-state";
 import type {
 	PluginLocalContributions,
 	ResolvedPluginBottomPanelContribution,
+	ResolvedPluginComposerActionContribution,
 	ResolvedPluginNewSessionContextContribution,
 	ResolvedPluginWorkspaceViewContribution,
 } from "./plugin-local-contributions";
 import { resolveNavIcon } from "./plugin-nav-icon";
+import { createPluginNotify } from "./plugin-notify";
 import {
 	createPluginPermissionApi,
 	hasPluginPermission,
@@ -307,6 +307,7 @@ export function createPluginUiApi({
 		inputActions,
 		newSessionContexts,
 		headerActions,
+		composerActions,
 		cardRenderers,
 		toolCallSlots,
 		turnCards,
@@ -516,12 +517,9 @@ export function createPluginUiApi({
 			throw new Error("New session context render is invalid");
 		}
 		const activateWhen = contribution.activateWhen ?? {};
-		if (
-			!activateWhen.agents?.length &&
-			!activateWhen.teams?.length &&
-			!activateWhen.skills?.length &&
-			!activateWhen.mcpServers?.length
-		) {
+		if (!activateWhen.skills?.length && !activateWhen.mcpServers?.length) {
+			// 旧插件只按团队或智能体激活：两者都已移除，这块上下文不会再命中，跳过而不是让插件激活失败。
+			if ("teams" in activateWhen || "agents" in activateWhen) return noopDisposable;
 			// 全空等于「任何新会话都上屏」，那不是上下文区该有的行为。
 			throw new Error("New session context must declare at least one activation condition");
 		}
@@ -590,6 +588,53 @@ export function createPluginUiApi({
 			dispose: () => {
 				const index = headerActions.indexOf(normalized);
 				if (index >= 0) headerActions.splice(index, 1);
+				onChanged();
+			},
+		};
+	};
+
+	const registerComposerAction = (contribution: PluginComposerActionContribution): Disposable => {
+		if (!hasPluginPermission(plugin, "ui.slot.composer-action")) {
+			warnSkippedPluginContribution(plugin, "ui.slot.composer-action", "composer action");
+			return noopDisposable;
+		}
+		if (typeof contribution.id !== "string" || contribution.id.trim().length === 0) {
+			throw new Error("Composer action id is required");
+		}
+		if (contribution.id.length > 64) {
+			throw new Error("Composer action id must be at most 64 characters");
+		}
+		if (composerActions.some((existing) => existing.id === contribution.id)) {
+			throw new Error(`Composer action id already registered: ${contribution.id}`);
+		}
+		if (typeof contribution.useAction !== "function") {
+			throw new Error("Composer action `useAction` must be a function (a React hook returning the action state)");
+		}
+		if (contribution.order !== undefined && !Number.isFinite(contribution.order)) {
+			throw new Error("Composer action order must be a finite number");
+		}
+		if (contribution.surfaces !== undefined) {
+			if (
+				!Array.isArray(contribution.surfaces) ||
+				contribution.surfaces.some((surface) => !HEADER_ACTION_SURFACES.has(surface))
+			) {
+				throw new Error(`Composer action surfaces must be an array of ${[...HEADER_ACTION_SURFACES].join(" | ")}`);
+			}
+		}
+		const normalized: ResolvedPluginComposerActionContribution = {
+			id: contribution.id,
+			order: contribution.order,
+			...(contribution.surfaces ? { surfaces: [...new Set(contribution.surfaces)] } : {}),
+			useAction: contribution.useAction,
+			canReadDraft: hasPluginPermission(plugin, "conversation.draft.read"),
+			canWriteDraft: hasPluginPermission(plugin, "conversation.draft.write"),
+		};
+		composerActions.push(normalized);
+		onChanged();
+		return {
+			dispose: () => {
+				const index = composerActions.indexOf(normalized);
+				if (index >= 0) composerActions.splice(index, 1);
 				onChanged();
 			},
 		};
@@ -1072,53 +1117,7 @@ export function createPluginUiApi({
 		disposers.push(dispose);
 		return { dispose };
 	};
-	const notify = (options: PluginNotifyOptions): void => {
-		if (options == null || typeof options !== "object" || typeof options.message !== "string") {
-			throw new Error("notify() requires { message: string }");
-		}
-		const message = options.message.trim();
-		if (message.length === 0) {
-			throw new Error("notify() message must be non-empty");
-		}
-		const hasError = options.error !== undefined;
-		const variant = options.variant ?? (hasError ? "error" : "info");
-		// 清单里的 name 通常是 `%plugin.name%` 这种 catalog 键，直接塞进 toast 会原样显示。
-		const title = resolvePluginDisplayText(plugin, options.title?.trim() || plugin.name);
-		const detail = hasError ? formatPluginErrorDetail(plugin, options.error) : null;
-		const durationMs = options.durationMs ?? (hasError ? 0 : undefined);
-		showToast({
-			variant,
-			title,
-			message,
-			durationMs,
-			action: detail
-				? {
-						label: "复制堆栈",
-						onClick: () => {
-							void copyTextToClipboard(detail).then((ok) => {
-								showToast({
-									variant: ok ? "success" : "warning",
-									message: ok ? "错误堆栈已复制到剪贴板" : "复制失败，请手动从控制台复制",
-									durationMs: 2500,
-								});
-							});
-						},
-					}
-				: undefined,
-		});
-		if (detail) {
-			logPluginRuntimeError(
-				"plugin notification reported an error",
-				{
-					pluginId: plugin.id,
-					pluginVersion: plugin.activeVersion,
-					capabilitySessionId,
-					stage: "notify",
-				},
-				options.error,
-			);
-		}
-	};
+	const notify = createPluginNotify(plugin, capabilitySessionId);
 
 	return {
 		registerGlobalSlot,
@@ -1133,6 +1132,7 @@ export function createPluginUiApi({
 		registerInputAction,
 		registerNewSessionContext,
 		registerHeaderAction,
+		registerComposerAction,
 		registerCardRenderer,
 		registerToolCallSlot,
 		registerTurnCard,

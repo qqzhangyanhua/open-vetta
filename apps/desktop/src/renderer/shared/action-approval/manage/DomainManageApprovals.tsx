@@ -29,6 +29,8 @@ import {
 	ModelsUpsertProviderApproval,
 } from "./models";
 import {
+	PluginsDevWatchApproval,
+	PluginsDevWatchStopApproval,
 	PluginsInstallFromPathApproval,
 	PluginsInstallFromUrlApproval,
 	PluginsReloadApproval,
@@ -52,6 +54,9 @@ import {
 	SkillsInstallFromMarketApproval,
 	SkillsSetEnabledApproval,
 	SkillsUninstallApproval,
+	SwarmSkillCreateApproval,
+	SwarmSkillDeleteApproval,
+	SwarmSkillUpdateApproval,
 } from "./skills";
 import { StorageCleanApproval } from "./storage";
 import {
@@ -88,6 +93,9 @@ export function DomainManageApprovals(): JSX.Element {
 			<SkillsSetEnabledApproval />
 			<SkillsUninstallApproval />
 			<SkillsInstallFromMarketApproval />
+			<SwarmSkillCreateApproval />
+			<SwarmSkillUpdateApproval />
+			<SwarmSkillDeleteApproval />
 
 			<ProjectsCreateApproval />
 			<ProjectsOpenApproval />
@@ -122,6 +130,8 @@ export function DomainManageApprovals(): JSX.Element {
 			<PluginsInstallFromPathApproval />
 			<PluginsUninstallApproval />
 			<PluginsReloadApproval />
+			<PluginsDevWatchApproval />
+			<PluginsDevWatchStopApproval />
 
 			<ImSetEnabledApproval />
 			<ImRestartApproval />

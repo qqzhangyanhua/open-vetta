@@ -12,7 +12,11 @@ const mocks = vi.hoisted(() => ({
 	ensureLocalSession: vi.fn(),
 	loadSessions: vi.fn(async () => undefined),
 	navigate: vi.fn(async () => undefined),
-	prompt: vi.fn(async (): Promise<unknown> => ({ status: "completed" })),
+	prompt: vi.fn(
+		async (_runtimeId?: string, _req?: Record<string, unknown>): Promise<unknown> => ({
+			status: "completed",
+		}),
+	),
 }));
 
 vi.mock("@tanstack/react-router", () => ({
@@ -172,6 +176,111 @@ async function mount(input: string, streaming: boolean): Promise<ReturnType<type
 	});
 	return store;
 }
+
+it("目标模型设置尚未完成时，水合不会发起重复设置", { timeout: 30_000 }, async () => {
+	const sessionApi = (window as unknown as { vetta: { session: Record<string, unknown> } }).vetta.session;
+	const modelUpdate = deferred<void>();
+	const updates: string[] = [];
+	sessionApi.create = vi.fn(async () => ({ cwd, sessionId: runtimeId, sessionPath }));
+	sessionApi.getState = vi.fn(async () => ({
+		activeToolNames: [],
+		contextPercent: null,
+		contextWindow: 128_000,
+		executionMode: "sandbox",
+		isStreaming: false,
+		messageCount: 0,
+		model: { provider: "other", id: "old" },
+		scenario: "project",
+	}));
+	sessionApi.updateSettings = async (_id: string, settings: { modelKey: string }) => {
+		updates.push(settings.modelKey);
+		await modelUpdate.promise;
+	};
+	const store = await mount("", false);
+	const { selectedModelAtom } = await import("@shared/store/atoms");
+	await act(async () => {
+		store.set(selectedModelAtom, "test/chosen");
+	});
+	sessionApi.attach = vi.fn(async (_id: string, handlers: { onSnapshot: (snapshot: unknown) => void }) => {
+		handlers.onSnapshot({ history: [] });
+		return vi.fn();
+	});
+	let goalModel = "not started";
+	await act(async () => {
+		await manager?.openSession(cwd, undefined, "sandbox", {
+			initialGoalModelKey: "test/chosen",
+			onPromptReady: async () => {
+				await (sessionApi.updateSettings as (id: string, settings: { modelKey: string }) => Promise<void>)(
+					runtimeId,
+					{ modelKey: "test/chosen" },
+				);
+				goalModel = "test/chosen";
+			},
+		});
+	});
+	expect(updates).toEqual(["test/chosen"]);
+	expect(goalModel).toBe("not started");
+	await act(async () => {
+		modelUpdate.resolve();
+		await modelUpdate.promise;
+	});
+	expect(goalModel).toBe("test/chosen");
+});
+
+it("打开已有会话时把后端模型记为最近使用", { timeout: 30_000 }, async () => {
+	const sessionApi = (window as unknown as { vetta: { session: Record<string, unknown> } }).vetta.session;
+	sessionApi.create = vi.fn(async () => ({ cwd, sessionId: runtimeId, sessionPath }));
+	sessionApi.getSessionPath = vi.fn(async () => sessionPath);
+	sessionApi.getState = vi.fn(async () => ({
+		activeToolNames: [],
+		contextPercent: null,
+		contextWindow: 128_000,
+		executionMode: "sandbox",
+		isStreaming: false,
+		messageCount: 0,
+		model: { provider: "backend", id: "model-a" },
+		scenario: "project",
+	}));
+	const store = await mount("", false);
+	const { activeSessionAtom, SELECTED_MODEL_STORAGE_KEY } = await import("@shared/store/atoms");
+	localStorage.setItem(SELECTED_MODEL_STORAGE_KEY, "stored/model-b");
+
+	await act(async () => {
+		await manager?.openSession(cwd, sessionPath);
+	});
+
+	expect(store.get(activeSessionAtom)?.runtimeId).toBe(runtimeId);
+	expect(localStorage.getItem(SELECTED_MODEL_STORAGE_KEY)).toBe("backend/model-a");
+});
+
+it("新建会话时把输入栏所选模型记为最近使用", { timeout: 30_000 }, async () => {
+	const sessionApi = (window as unknown as { vetta: { session: Record<string, unknown> } }).vetta.session;
+	sessionApi.create = vi.fn(async () => ({ cwd, sessionId: runtimeId, sessionPath }));
+	sessionApi.getSessionPath = vi.fn(async () => sessionPath);
+	sessionApi.getState = vi.fn(async () => ({
+		activeToolNames: [],
+		contextPercent: null,
+		contextWindow: 128_000,
+		executionMode: "sandbox",
+		isStreaming: false,
+		messageCount: 0,
+		model: { provider: "backend", id: "model-a" },
+		scenario: "project",
+	}));
+	sessionApi.updateSettings = vi.fn(async () => undefined);
+	const store = await mount("", false);
+	const { SELECTED_MODEL_STORAGE_KEY, selectedModelAtom } = await import("@shared/store/atoms");
+	localStorage.setItem(SELECTED_MODEL_STORAGE_KEY, "stored/model-b");
+	await act(async () => {
+		store.set(selectedModelAtom, "composer/model-c");
+	});
+
+	await act(async () => {
+		await manager?.openSession(cwd, undefined, "sandbox");
+	});
+
+	expect(localStorage.getItem(SELECTED_MODEL_STORAGE_KEY)).toBe("composer/model-c");
+});
 
 it("新会话在订阅建立后立即发送，不等待空历史与状态水合", { timeout: 30_000 }, async () => {
 	const state = deferred<{
@@ -1213,4 +1322,72 @@ it("排队消息已开始一轮、这一轮失败时，不把消息还原回输�
 	expect(store.get(inputValueAtom)).toBe("");
 	expect(store.get(browserCapturesAtom)).toEqual([]);
 	expect(JSON.stringify(store.get(conversationFeedAtom))).toContain("模型调用失败");
+});
+
+it("欢迎页选中画布元素发送首条消息时，即便切页卸载清掉了 promptAttachmentAtom，发送给 Agent 的请求仍携带选中元素上下文", async () => {
+	const sentRequests: Array<Record<string, unknown>> = [];
+	mocks.prompt.mockImplementation(async (_runtimeId, req) => {
+		if (req) sentRequests.push(req);
+		return { status: "completed" };
+	});
+	const store = await mount("把这个按钮改成红色", false);
+	const { activeInputDraftKeyAtom, inputSegmentsAtom, inputValueAtom, newSessionInputDraftKey, promptAttachmentAtom } =
+		await import("@shared/store/atoms");
+	const { stageNewSessionSend } = await import("../services/staged-new-session-send");
+
+	const canvasAttachment = {
+		id: "vetta-ui-design:canvas-selection",
+		label: "button · 登录页",
+		labels: ["button · 登录页"],
+		lifecycle: "sticky" as const,
+		ownerPluginId: "vetta-ui-design",
+		instructions: ["Start from selection.element.source."],
+		context: {
+			schema: "vetta.ui-design.canvas-selection",
+			version: 1,
+			payload: {
+				format: "vetta.ui-design.canvas-selection",
+				schemaVersion: 1,
+				selection: {
+					frameIds: ["login"],
+					element: { frameId: "login", tag: "button", source: "frames/login.tsx:42" },
+				},
+			},
+		},
+	};
+
+	store.set(activeInputDraftKeyAtom, newSessionInputDraftKey(cwd));
+	store.set(inputValueAtom, "把这个按钮改成红色");
+	store.set(inputSegmentsAtom, [{ kind: "text", text: "把这个按钮改成红色" }]);
+	store.set(promptAttachmentAtom, canvasAttachment);
+
+	// 1) 在欢迎页按下回车：冻结输入快照
+	const stagedInput = stageNewSessionSend(undefined, "new-session-canvas-send");
+	if (!stagedInput) throw new Error("expected staged input");
+
+	// 2) 模拟 navigateBeforeCreate 立刻卸载 NewSessionPage 上的 DesignCanvas，清掉全局 promptAttachmentAtom
+	store.set(promptAttachmentAtom, null);
+
+	// 3) 会话创建就绪后，onPromptReady 派发首条消息
+	await act(async () => {
+		await manager?.sendMessage(undefined, { stagedInput, stagedInputOrigin: "new-session" });
+	});
+
+	expect(sentRequests).toHaveLength(1);
+	expect(sentRequests[0]?.metadata).toMatchObject({
+		pluginInstructions: ["Start from selection.element.source."],
+		pluginPromptContexts: [
+			{
+				pluginId: "vetta-ui-design",
+				schema: "vetta.ui-design.canvas-selection",
+				version: 1,
+				payload: {
+					selection: {
+						frameIds: ["login"],
+						element: { frameId: "login", tag: "button", source: "frames/login.tsx:42" },
+					},
+				},
+			},
+		],
+	});
 });

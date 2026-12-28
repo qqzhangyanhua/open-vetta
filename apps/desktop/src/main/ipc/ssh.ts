@@ -1,6 +1,8 @@
+import { listWslDistros } from "@vetta/runtime-node/coding";
 import type { SshHostInput } from "@vetta/ssh-transport";
 import { ipcMain } from "electron";
 import { getDesktopCredentialVault } from "../credentials/desktop-credential-vault.js";
+import { inspectIdentityFile } from "../ssh/identity-file.js";
 import { getSshPortForwardService } from "../ssh/port-forward-service.js";
 import { probeSshHost } from "../ssh/ssh-host-probe.js";
 import { SshHostRebindError } from "../ssh/ssh-host-service.js";
@@ -16,6 +18,7 @@ const CHANNELS = {
 	REBIND_HOST: "vetta:ssh:rebind-host",
 	IMPORT_CONFIG: "vetta:ssh:import-config",
 	LIST_CONFIG_ALIASES: "vetta:ssh:list-config-aliases",
+	LIST_WSL_DISTROS: "vetta:ssh:list-wsl-distros",
 	TEST_HOST: "vetta:ssh:test-host",
 	HOST_STATUS: "vetta:ssh:get-host-status",
 	LIST_REMOTE_DIR: "vetta:ssh:list-remote-dir",
@@ -24,6 +27,7 @@ const CHANNELS = {
 	OPEN_FORWARD: "vetta:ssh:open-port-forward",
 	CLOSE_FORWARD: "vetta:ssh:close-port-forward",
 	TERMINATE_PROCESS: "vetta:ssh:terminate-process",
+	INSPECT_IDENTITY_FILE: "vetta:ssh:inspect-identity-file",
 } as const;
 
 function asString(value: unknown): string {
@@ -38,6 +42,7 @@ function asPort(value: unknown): number {
 function toHostInput(value: unknown): SshHostInput {
 	const raw = (value ?? {}) as Record<string, unknown>;
 	return {
+		kind: raw.kind === "wsl" ? "wsl" : undefined,
 		label: asString(raw.label),
 		target: asString(raw.target),
 		port: typeof raw.port === "number" ? raw.port : undefined,
@@ -112,6 +117,9 @@ export function registerSshIpc(): () => void {
 
 	ipcMain.handle(CHANNELS.LIST_CONFIG_ALIASES, () => listSshConfigAliases());
 
+	// 本机 WSL 发行版：设置页用它填下拉，用户不必自己记住 wsl -l -q 的输出。
+	ipcMain.handle(CHANNELS.LIST_WSL_DISTROS, () => listWslDistros());
+
 	ipcMain.handle(CHANNELS.IMPORT_CONFIG, (_event, aliases: unknown) =>
 		getSshHostService().importFromSshConfig(
 			Array.isArray(aliases) ? aliases.filter((item): item is string => typeof item === "string") : [],
@@ -149,6 +157,10 @@ export function registerSshIpc(): () => void {
 		const scope = asString(hostId);
 		return getSshPortForwardService().list(scope === "" ? undefined : scope);
 	});
+
+	// 表单填写或从文件选择器选中私钥后，立刻告诉用户这份路径能不能用、权限是否过宽。
+	// 只做检查，不阻止保存：ssh-agent 与 ssh config 仍可能提供可用身份，保存本身是用户的决定。
+	ipcMain.handle(CHANNELS.INSPECT_IDENTITY_FILE, (_event, path: unknown) => inspectIdentityFile(asString(path)));
 
 	ipcMain.handle(CHANNELS.OPEN_FORWARD, (_event, input: unknown) => {
 		const raw = (input ?? {}) as Record<string, unknown>;

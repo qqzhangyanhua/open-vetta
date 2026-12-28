@@ -46,14 +46,13 @@ The manifest structure has exactly one implementation: the TypeBox schema export
       required: true,
     },
     pluginApiVersion: {
-      description: "Compatible Plugin API range. Declare the tier your plugin actually uses, for example ^2.0.0 or ^2.14.0. See the version table below.",
+      description: "Compatible Plugin API range. Declare the tier your plugin actually uses, for example ^2.0.0 or ^2.15.0. See the version table below.",
       type: "string",
       required: true,
     },
     entry: {
-      description: "Module Federation manifest path, usually dist/mf-manifest.json.",
+      description: "Module Federation manifest path, usually dist/mf-manifest.json. Required for plugins with code; an appearance-only plugin omits it together with moduleFederation.",
       type: "string",
-      required: true,
     },
     "moduleFederation.remoteName": {
       description: "Module Federation remote name; must match the name in the Vite config.",
@@ -64,6 +63,18 @@ The manifest structure has exactly one implementation: the TypeBox schema export
       description: "Exposed entry; must match the expose in the Vite config. Defaults to ./plugin.",
       type: "string",
       required: true,
+    },
+    backgrounds: {
+      description: "Wallpapers and textures for the new-session and chat pages, each { id, label, image, fit, … }. Needs Plugin API ^2.20.0.",
+      type: "object[]",
+    },
+    ornaments: {
+      description: "Still images on the new-session composer, each { id, label, image, … }. Needs Plugin API ^2.20.0.",
+      type: "object[]",
+    },
+    themes: {
+      description: "Color themes the plugin carries, each { id, label, path }. Needs Plugin API ^2.20.0.",
+      type: "object[]",
     },
     styles: {
       description: "Stylesheets to inject, relative to the plugin root.",
@@ -98,7 +109,7 @@ The manifest structure has exactly one implementation: the TypeBox schema export
       type: "string[]",
     },
     agent: {
-      description: "Agent-side contributions: systemPrompt, skillPaths, skillPresentation, mcpServers, toolPolicy, agents, teams.",
+      description: "Agent-side contributions: systemPrompt, skillPaths, skillPresentation, mcpServers, toolPolicy.",
       type: "object",
     },
     providers: {
@@ -118,12 +129,12 @@ The manifest structure has exactly one implementation: the TypeBox schema export
 
 ## Plugin API versions
 
-The desktop host currently implements Plugin API `2.14.0`. Set `pluginApiVersion` to the tier your plugin actually uses: manifest validation fails closed on unknown fields, so an older host rejects a whole manifest that uses newer fields. With the version declared, the older host reports a clear "version not supported" error instead of silently dropping a contribution. Plugins that only use the basics can declare `^2.0.0`.
+The desktop host currently implements Plugin API `2.22.0`. Set `pluginApiVersion` to the tier your plugin actually uses: manifest validation fails closed on unknown fields, so an older host rejects a whole manifest that uses newer fields. With the version declared, the older host reports a clear "version not supported" error instead of silently dropping a contribution. Plugins that only use the basics can declare `^2.0.0`.
 
 | Version | Adds |
 | --- | --- |
-| `2.2.0` | Role slots and cross-plugin references for team members (`agents[].roles`, `members[].role` / `optional`) |
-| `2.3.0` | Per-member briefs (`members[].instructions` / `instructionsPath`) |
+| `2.2.0` | Role slots on agents (`agents[].roles`) and cross-plugin references for team members (`members[].role` / `optional`), removed with `agent.agents` and `agent.teams` |
+| `2.3.0` | Per-member briefs (`members[].instructions` / `instructionsPath`, removed with `agent.teams`) |
 | `2.4.0` | Media Provider v5 model catalog and controlled input reads |
 | `2.5.0` | Build-time identity-bound persistent `logger` |
 | `2.6.0` | Default position for activity-panel tabs (`order` on `registerActivityTab`) |
@@ -135,10 +146,18 @@ The desktop host currently implements Plugin API `2.14.0`. Set `pluginApiVersion
 | `2.12.0` | Generation metrics (`useGenerationMetrics`, `conversation.getGenerationMetrics` / `onGenerationMetrics`) and `agent.session.metrics` |
 | `2.13.0` | `labelRole: "readout"` for header actions |
 | `2.14.0` | `sessionId` on `openActivityTab` / `setActivityPanelWidth`; `ui.isSessionInView`; `toolNames` on conversation messages; `defaultWidth` on `registerActivityTab` |
+| `2.15.0` | Input box buttons (`registerComposerAction`, `ui.slot.composer-action`) and `conversation.draft.write` for rewriting the draft |
+| `2.16.0` | `conversation.getMessages` for a one-off read of the active conversation's recent messages |
+| `2.17.0` | Binary output from `command.run` as raw bytes (`stdoutEncoding: "base64"`) |
+| `2.18.0` | Checks that must pass before a tool runs (`required` on `registerHook`); refreshing the system prompt after mid-turn input (`refresh: "user-input"`) |
+| `2.19.0` | Model providers that manage context externally (`contextManagement: "external"`) |
+| `2.20.0` | `themes`, `backgrounds`, and `ornaments` in the manifest: bundled color themes, backdrops, and ornaments; appearance-only plugins may omit `entry` |
+| `2.21.0` | Reviewing a reply before it is shown and saved (`AssistantMessagePreCommit` on `registerHook`) |
+| `2.22.0` | `themes[].pairing` in the manifest: the backgrounds and ornament a theme brings along |
 
 ## Skill presentation
 
-Skills packaged through `agent.skillPaths` are hidden as implementation details by default: they still load and the agent can still call them, but they do not appear as standalone options in the ability catalog, agent ability configuration, command menu, or skill picker. Declare the ones you want to expose in `agent.skillPresentation`:
+Skills packaged through `agent.skillPaths` are hidden as implementation details by default: they still load and the agent can still call them, but they do not appear as standalone options in the ability catalog, command menu, or skill picker. Declare the ones you want to expose in `agent.skillPresentation`:
 
 ```json
 {
@@ -155,7 +174,7 @@ Skills packaged through `agent.skillPaths` are hidden as implementation details 
 ```
 
 - `defaultVisibility`: the default for all of this plugin's skills, `visible` or `hidden`.
-- `surfaces`: an object of per-entry overrides keyed by `abilityCatalog`, `agentConfiguration`, `commandPalette`, `skillPicker`, or `pluginDetail`, each set to `visible` or `hidden`.
+- `surfaces`: an object of per-entry overrides keyed by `abilityCatalog`, `commandPalette`, `skillPicker`, or `pluginDetail`, each set to `visible` or `hidden`. `agentConfiguration` is still accepted for older manifests but no longer shown anywhere.
 - `skills.<skill name>`: override a single skill by the name in its `SKILL.md`, with `defaultVisibility`, `surfaces`, `displayName`, or `displayDescription`.
 - `displayName` / `displayDescription` only change the text users see and accept `%catalogKey%`; they do not change the skill name, invocation route, or saved references.
 
@@ -199,7 +218,7 @@ On update the host keeps permissions that were already granted and are still dec
 
 <Accordions type="single">
   <Accordion title="Interface and file explorer">
-    `ui.slot.global`, `ui.slot.workspace-view`, `ui.slot.file-preview`, `ui.slot.activity-tab`, `ui.slot.bottom-panel`, `ui.slot.input-action`, `ui.slot.new-session-context`, `ui.slot.header-action`, `ui.slot.message`, `ui.slot.tool-call`, `ui.slot.turn-card`, `ui.slot.ability-detail`, `ui.shortcuts.register`, `ui.file-explorer.decorations`, `ui.file-explorer.context-menu`, `ui.file-explorer.toolbar`, `workspace.read`, `conversation.draft.read`, `shell.openExternal`
+    `ui.slot.global`, `ui.slot.workspace-view`, `ui.slot.file-preview`, `ui.slot.activity-tab`, `ui.slot.bottom-panel`, `ui.slot.input-action`, `ui.slot.new-session-context`, `ui.slot.header-action`, `ui.slot.composer-action`, `ui.slot.message`, `ui.slot.tool-call`, `ui.slot.turn-card`, `ui.slot.ability-detail`, `ui.shortcuts.register`, `ui.file-explorer.decorations`, `ui.file-explorer.context-menu`, `ui.file-explorer.toolbar`, `workspace.read`, `conversation.draft.read`, `conversation.draft.write`, `shell.openExternal`
   </Accordion>
   <Accordion title="Conversation and commands">
     `agent.session.read`, `agent.session.metrics` (read-only generation speed and usage), `agent.session.write`, `agent.command.run`, `agent.command.spawn`, `terminal.run`, `capture.offscreen`
@@ -224,7 +243,7 @@ On update the host keeps permissions that were already granted and are still dec
   </Accordion>
 </Accordions>
 
-The manifest fields `agent.agents`, `agent.teams`, and `guidingWords` need no permission, and neither do `ctx.ui.notify` or `ctx.i18n`.
+The manifest field `guidingWords` needs no permission, and neither do `ctx.ui.notify` or `ctx.i18n`.
 
 ## commands is a second gate on execution
 

@@ -57,6 +57,18 @@ describe("Git settings page chrome", () => {
 		expect(document.querySelector('[data-setting-section-id="git-panel-behavior"]')).not.toBeNull();
 	});
 
+	it("scrolls itself, because the host fills the page but does not scroll plugin views", async () => {
+		host();
+		const { container } = render(<GitSettingsView />);
+
+		await screen.findByText("settings.commitSectionTitle");
+		// jsdom 没有布局，只能看结构：最外层要能在宿主的 flex 列里收缩（min-h-0 flex-1）并纵向滚动，
+		// 整页内容（含底部的保存按钮）都在这个容器里。
+		const root = container.firstElementChild as HTMLElement;
+		expect(root.className.split(" ")).toEqual(expect.arrayContaining(["min-h-0", "flex-1", "overflow-y-auto"]));
+		expect(root.contains(screen.getByRole("button", { name: "settings.save" }))).toBe(true);
+	});
+
 	it("uses the host model picker and shows the saved model key", async () => {
 		host();
 		render(<GitSettingsView />);
@@ -72,5 +84,23 @@ describe("Git settings page chrome", () => {
 
 		const picker = await screen.findByTestId("host-model-picker");
 		expect(picker.textContent).toBe("settings.modelDefault");
+	});
+
+	it("shows where the turn changes card is enabled, as last saved", async () => {
+		host();
+		storageWith({ messageTemplate: "", modelKey: null, pushAfterCommit: false, confirmDiscard: true, turnReview: "git" });
+		render(<GitSettingsView />);
+
+		await screen.findByText("settings.turnReviewTitle");
+		expect(document.querySelector('[data-setting-section-id="git-turn-review"]')).not.toBeNull();
+		expect(screen.getByText("settings.turnReviewGitOnly")).toBeTruthy();
+	});
+
+	it("enables the card everywhere when the saved value is missing or unknown", async () => {
+		host();
+		storageWith({ messageTemplate: "", modelKey: null, pushAfterCommit: false, confirmDiscard: true, turnReview: "sometimes" });
+		render(<GitSettingsView />);
+
+		expect(await screen.findByText("settings.turnReviewAll")).toBeTruthy();
 	});
 });

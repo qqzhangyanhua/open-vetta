@@ -12,15 +12,15 @@ import {
 } from "@/shared/memory";
 import { SETTINGS_SECTION } from "../registry";
 import type { MemoryEntryDraft, MemorySettingsModel } from "./useMemorySettingsModel";
+import { useSettingsPageHeader } from "./useSettingsPageHeader";
 
 export function MemorySettingsView({ model }: { readonly model: MemorySettingsModel }): JSX.Element {
+	useSettingsPageHeader({
+		title: model.labels.title,
+		description: model.status === "loading" ? undefined : model.labels.description,
+	});
 	return (
-		<SettingsPageShellView
-			title={model.labels.title}
-			description={model.status === "loading" ? undefined : model.labels.description}
-			loading={model.status === "loading"}
-			loadingLabel={model.labels.loading}
-		>
+		<SettingsPageShellView loading={model.status === "loading"} loadingLabel={model.labels.loading}>
 			{model.status === "loading" ? null : (
 				<SettingSection section={SETTINGS_SECTION["memory-global"]} title={model.labels.section}>
 					{model.status === "error" ? null : (

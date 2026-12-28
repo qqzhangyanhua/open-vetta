@@ -5,8 +5,15 @@
 @import "./file-preview/syntax-tokens.css";
 /* Command Menu 的一次性装饰动效（组件侧也会 side-effect import）。 */
 @import "./overlays/command-menu.css";
+/* 随指针变化的滚动条（ScrollArea 与会话消息流共用）。 */
+@import "./shared/presence-scrollbar.css";
 /* 会话消息流的上下渐隐：两层 mask 把滚动条槽位排除在渐隐之外。 */
 @import "./chat/message-feed-fade.css";
+/* Swarm 蜜蜂与蜂巢的步进动画（组件侧也会 side-effect import）。 */
+@import "./swarm/pixel-bee.css";
+@import "./swarm/swarm.css";
+/* 会话流动效：弹簧曲线与新内容入场。 */
+@import "./shared/streaming-motion.css";
 
 @keyframes pulse {
 	0%,
@@ -51,7 +58,7 @@
 
 /* ─── 「进行中」指示器 ───
    .processing-shimmer / .vetta-live-dot / .tool-call-shimmer-text / .send-button-ripple-* /
-   .todo-label-sheen / .todo-marker-spin / .activity-dot-* 这些类在 CSS 里只写静止态，
+   .todo-label-sheen / .activity-dot-* 这些类在 CSS 里只写静止态，
    不写 infinite 关键帧：macOS 主窗口带毛玻璃，页面每出一帧系统都要整窗重合成，各自 60fps 的
    呼吸/波纹叠在一起足以把 GPU 顶到几成。呼吸由宿主（apps/desktop shared/lib/live-animations.ts）
    用 Web Animations API 挂上 steps(16) 的合成器动画，并把所有指示器的 startTime 锁到同一相位，
@@ -89,6 +96,7 @@ textarea::placeholder {
 	--color-input: var(--input);
 	--color-input-bar-bg: var(--input-bar-bg);
 	--color-muted: var(--muted);
+	--color-panel: var(--panel);
 	--color-muted-foreground: var(--muted-foreground);
 	--color-popover: var(--popover);
 	--color-popover-foreground: var(--popover-foreground);
@@ -97,4 +105,12 @@ textarea::placeholder {
 	--color-ring: var(--ring);
 	--color-secondary: var(--secondary);
 	--color-secondary-foreground: var(--secondary-foreground);
+	--color-settings-icon-1: var(--settings-icon-1);
+	--color-settings-icon-2: var(--settings-icon-2);
+	--color-settings-icon-3: var(--settings-icon-3);
+	--color-settings-icon-4: var(--settings-icon-4);
+	--color-settings-icon-5: var(--settings-icon-5);
+	--color-settings-icon-6: var(--settings-icon-6);
+	--color-settings-icon-7: var(--settings-icon-7);
+	--color-settings-icon-8: var(--settings-icon-8);
 }

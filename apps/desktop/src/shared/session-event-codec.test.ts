@@ -21,6 +21,24 @@ describe("decodeSessionEvent", () => {
 		}
 	});
 
+	it("round-trips a session notice and rejects an unknown event type", () => {
+		const notice = {
+			schemaVersion: 1,
+			channel: "runtime",
+			sessionId: "session-1",
+			eventId: "notice-1",
+			timestamp: 10,
+			source: "agent",
+			type: "session.notice",
+			code: "model-image-input-unsupported",
+			provider: "private-llm",
+			modelId: "small-vl",
+		};
+
+		expect(decodeSessionEvent(notice)).toBe(notice);
+		expect(() => decodeSessionEvent({ ...notice, type: "session.notices" })).toThrow();
+	});
+
 	it("keeps a valid raw assistant event structurally unchanged", () => {
 		const payload = {
 			schemaVersion: 1,
@@ -62,8 +80,10 @@ describe("decodeSessionEvent", () => {
 
 		expect(decodeSessionEvent(started)).toBe(started);
 		expect(decodeSessionEvent(message)).toBe(message);
+		expect(decodeSessionEvent({ ...message, entryId: "event-2" })).toMatchObject({ entryId: "event-2" });
 		expect(() => decodeSessionEvent({ ...started, turnId: "" })).toThrow("conversation turnId is missing");
 		expect(() => decodeSessionEvent({ ...message, messageId: "" })).toThrow("conversation messageId is missing");
+		expect(() => decodeSessionEvent({ ...message, entryId: "" })).toThrow("conversation entryId is invalid");
 	});
 
 	it("rejects malformed raw assistant deltas", () => {

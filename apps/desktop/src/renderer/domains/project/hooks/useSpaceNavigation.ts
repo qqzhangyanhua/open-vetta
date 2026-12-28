@@ -28,10 +28,6 @@ type Store = ReturnType<typeof useStore>;
 const pendingSpaceNavigation = new WeakMap<Store, object>();
 
 function locationItem(location: SpaceLocation, defaultCwd: string): SpaceItem {
-	if (location.kind === "team")
-		return location.projectCwd
-			? { kind: "project", key: location.projectCwd }
-			: { kind: "conversation", key: location.sessionId };
 	if (location.kind === "conversation" && conversationBucketCwd(location.cwd, defaultCwd) === defaultCwd) {
 		return { kind: "conversation", key: location.path };
 	}
@@ -71,18 +67,12 @@ function cachedSessionFor(
 }
 
 function isSpaceRoute(path: string): boolean {
-	return (
-		path === "/" ||
-		(["/project/", "/viewer/", "/new-session", "/agent-teams/"].some((prefix) => path.startsWith(prefix)) &&
-			(!path.startsWith("/agent-teams/") || path.includes("/sessions/")))
-	);
+	return path === "/" || ["/project/", "/viewer/", "/new-session"].some((prefix) => path.startsWith(prefix));
 }
 
 function isLocationOpen(path: string, location: SpaceLocation, store: Store): boolean {
 	if (path === "/")
 		return location.kind === "conversation" && store.get(activeSessionAtom)?.sessionPath === location.path;
-	if (location.kind === "team")
-		return path.includes("/sessions/") && path.endsWith(`/${encodeURIComponent(location.sessionId)}`);
 	if (location.kind === "project")
 		return path.startsWith("/project/") && decodeRouteValue(path.slice(9)) === location.cwd;
 	return path.startsWith("/viewer/") && decodeRouteValue(path.slice(8)) === location.path;
@@ -117,12 +107,19 @@ export function moveSpaceItem(store: Store, pathname: string, item: SpaceItem, i
 	});
 }
 
+export interface SwitchSpaceOptions {
+	force?: boolean;
+	skipPaintBarrier?: boolean;
+}
+
 export function useSpaceNavigation() {
 	const store = useStore();
 	const navigate = useNavigate();
 	const pathname = useLocation({ select: (location) => location.pathname });
 	return useCallback(
-		async (id: string, force = false): Promise<void> => {
+		async (id: string, options?: boolean | SwitchSpaceOptions): Promise<void> => {
+			const force = typeof options === "boolean" ? options : (options?.force ?? false);
+			const skipPaintBarrier = typeof options === "boolean" ? false : (options?.skipPaintBarrier ?? false);
 			const state = store.get(spacesAtom);
 			if (!spaceExists(state, id) || (!force && state.selected === id)) return;
 			// 切换空间右侧内容不跟着换是用户最容易感知的卡顿，所以复用打开会话的诊断链路：
@@ -137,14 +134,16 @@ export function useSpaceNavigation() {
 				perfSessionSwitchComplete("completed", interactionId);
 				return;
 			}
-			// 切换空间时侧栏高亮和右侧内容如果在同一个同步任务里换，浏览器要等整段卸载/挂载
-			// 跑完才画第一帧（实测 100–330ms，点击后像没反应）。先让带新高亮的一帧提交出去，
-			// 再做读配置、读会话目录、打开会话这些重活。
-			await waitForCommittedPaint();
-			perfSessionSwitchMark("space-painted", interactionId);
-			if (!current()) {
-				perfSessionSwitchComplete("cancelled", interactionId);
-				return;
+			if (!skipPaintBarrier) {
+				// 切换空间时侧栏高亮和右侧内容如果在同一个同步任务里换，浏览器要等整段卸载/挂载
+				// 跑完才画第一帧（实测 100–330ms，点击后像没反应）。先让带新高亮的一帧提交出去，
+				// 再做读配置、读会话目录、打开会话这些重活。
+				await waitForCommittedPaint();
+				perfSessionSwitchMark("space-painted", interactionId);
+				if (!current()) {
+					perfSessionSwitchComplete("cancelled", interactionId);
+					return;
+				}
 			}
 			if (store.get(pendingSessionOpenAtom)) bumpOpenSessionToken();
 			const defaultCwd = store.get(defaultConversationCwdAtom);
@@ -170,37 +169,55 @@ export function useSpaceNavigation() {
 							perfSessionSwitchComplete("completed", interactionId);
 							return;
 						}
-						if (location.kind === "team") {
-							const sessions = await window.vetta.agentTeams.listSessions(location.teamId);
-							if (!current()) return;
-							if (sessions.some((session) => session.id === location.sessionId)) {
-								await navigate({ to: "/agent-teams/$teamId/sessions/$sessionId", params: location });
+						const bucketCwd = conversationBucketCwd(location.cwd, defaultCwd);
+						const cached = cachedSessionFor(store.get(sessionsMapAtom).get(bucketCwd), location.path);
+						let attemptedDirectOpen = false;
+						if (
+							cached === null &&
+							!location.viewer &&
+							location.path &&
+							location.cwd &&
+							openSessionFnRef.current
+						) {
+							attemptedDirectOpen = true;
+							perfSessionSwitchMark("space-session-open-start", interactionId);
+							try {
+								await openSessionFnRef.current(location.cwd, location.path, undefined, {
+									quietMissingSession: true,
+								});
+							} catch (error) {
+								console.warn("[space] direct session restore failed, falling back to listSessions", error);
+							}
+							if (!current()) {
+								perfSessionSwitchComplete("cancelled", interactionId);
+								return;
+							}
+							if (store.get(activeSessionAtom)?.sessionPath) {
+								perfSessionSwitchMark("space-session-open-done", interactionId);
+								perfSessionSwitchComplete("completed", interactionId);
+								return;
+							}
+						}
+						const session =
+							cached !== null
+								? cached
+								: (await window.vetta.session.listSessions(bucketCwd)).find(
+										(candidate) => candidate.path === location.path,
+									);
+						if (!current()) return;
+						const target = session?.access
+							? resolveDesktopSessionOpenTarget(session.access)
+							: session
+								? "interactive"
+								: "unavailable";
+						if (session && target !== "unavailable") {
+							if (location.viewer || target === "viewer") {
+								await navigate({ to: "/viewer/$path", params: { path: encodeURIComponent(location.path) } });
 								perfSessionSwitchMark("space-route-committed", interactionId);
 								perfSessionSwitchComplete("completed", interactionId);
 								return;
 							}
-						} else {
-							const bucketCwd = conversationBucketCwd(location.cwd, defaultCwd);
-							const cached = cachedSessionFor(store.get(sessionsMapAtom).get(bucketCwd), location.path);
-							const session =
-								cached !== null
-									? cached
-									: (await window.vetta.session.listSessions(bucketCwd)).find(
-											(candidate) => candidate.path === location.path,
-										);
-							if (!current()) return;
-							const target = session?.access
-								? resolveDesktopSessionOpenTarget(session.access)
-								: session
-									? "interactive"
-									: "unavailable";
-							if (session && target !== "unavailable") {
-								if (location.viewer || target === "viewer") {
-									await navigate({ to: "/viewer/$path", params: { path: encodeURIComponent(location.path) } });
-									perfSessionSwitchMark("space-route-committed", interactionId);
-									perfSessionSwitchComplete("completed", interactionId);
-									return;
-								}
+							if (!attemptedDirectOpen) {
 								perfSessionSwitchMark("space-session-open-start", interactionId);
 								await openSessionFnRef.current?.(location.cwd, location.path);
 								if (store.get(activeSessionAtom)?.sessionPath === location.path) {

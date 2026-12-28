@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -6,17 +6,23 @@ import { getVettaHomePath } from "@vetta/action-rpc";
 import type { SshHost } from "@vetta/ssh-transport";
 import { atomicWriteJSON, atomicWriteJSONAsync } from "@vetta/toolkit/atomic-write";
 import { type AppIconId, isAppIconId } from "../../shared/app-icon.js";
+import { DESKTOP_DEFAULT_EXECUTION_MODE } from "../../shared/execution-mode-defaults.js";
 import { isLanguagePreference, type LanguagePreference } from "../../shared/i18n/config.js";
 import {
 	DEFAULT_NOTIFICATION_PREFERENCES,
 	type DesktopNotificationPreferences,
 	normalizeNotificationPreferences,
 } from "../../shared/notification-preferences.js";
+import { normalizeSandboxDirectories, type SandboxDirectories } from "../../shared/sandbox-directories.js";
+import type { DesktopSessionAssistancePreferences } from "../../shared/session-assistance-preferences.js";
 import { normalizeShortcutsConfig, type ShortcutsConfig } from "../../shared/shortcuts.js";
+import { normalizeSwarmSettings, type SwarmSettings } from "../../shared/swarm-settings.js";
 import { normalizeUiZoomFactor } from "../../shared/ui-zoom.js";
-import { isAgentMode } from "../agent-modes/index.js";
+import { normalizeWorktreeCleanup, type WorktreeCleanupSettings } from "../../shared/worktrees-ipc.js";
+import { DEFAULT_AGENT_MODE, isAgentMode } from "../agent-modes/index.js";
 import { DEFAULT_PROXY_CONFIG, type DesktopProxyConfig, normalizeProxyConfig } from "../proxy/proxy-settings.js";
 import { DESKTOP_CONFIG_SCHEMA_VERSION, migrateDesktopConfig } from "./desktop/migrate-config.js";
+import { mergeSessionAssistancePreferences } from "./session-assistance-preferences.js";
 
 export interface ProjectEntry {
 	path: string;
@@ -31,15 +37,23 @@ export interface ExperimentalConfig {
 	promptPrediction?: boolean;
 	/** 适配通用 Agent Skill。缺省开。 */
 	agentSkills?: boolean;
+	/** Vetta Swarm（docs/swarm）。没写过时开启，写过的值原样保留；只对之后新建的会话生效。键名沿用 experimental 以兼容已存配置。 */
+	swarm?: boolean;
 }
 
 /** Agent 图片生成 Provider 偏好；未设置时沿用内置 Provider 优先策略。 */
 export interface ImageGenerationConfig {
 	textToImageProviderId?: string;
 	textToImageModelId?: string;
+	/** 由模型在每次生图时自选可用模型；为 true 时 Provider/Model 固定偏好不生效。 */
+	textToImageModelChoice?: boolean;
 	imageToImageProviderId?: string;
 	imageToImageModelId?: string;
+	/** 由模型在每次改图时自选可用模型；为 true 时 Provider/Model 固定偏好不生效。 */
+	imageToImageModelChoice?: boolean;
 }
+
+export type ExecutionModeDefaultSource = "factory" | "user" | "legacy-unconfirmed";
 
 export interface DesktopConfig {
 	schemaVersion: number;
@@ -47,6 +61,13 @@ export interface DesktopConfig {
 	archivedProjects: ProjectEntry[];
 	workspacePath: string;
 	defaultExecutionMode: "sandbox" | "full-access";
+	/** defaultExecutionMode 的来源。legacy-unconfirmed 表示 v2 时代落盘的 full-access，需要用户确认一次。 */
+	executionModeDefaultSource: ExecutionModeDefaultSource;
+	/**
+	 * 默认值从完全访问迁到沙盒的时刻（毫秒时间戳）。迁移只影响新会话：在此之前创建的会话
+	 * 重新打开时仍用完全访问。没有迁移过、或用户之后又主动改了默认值时为空。
+	 */
+	fullAccessForSessionsBefore?: number;
 	debugMode?: boolean;
 	vettaAppPath?: string;
 	vettaCliAppPath?: string;
@@ -62,11 +83,17 @@ export interface DesktopConfig {
 	/** 新建会话的默认工作模式（合法值来自 main/agent-modes 模式注册表，ADR-0071）。会话创建时固化进会话，改这里只影响之后新建的会话。 */
 	defaultAgentMode?: string;
 	experimental?: ExperimentalConfig;
+	/**
+	 * 斜杠面板里列出 MCP 服务与工具供引用（设置 → Agent配置 → 在输入框中引用 MCP）。缺省关。
+	 * 不放进 experimental：那一组由 agent-settings-service 按 capability 键整体改写。
+	 */
+	inputMcpReferences?: boolean;
 	/** 应用代理（设置 → 通用设置 → 网络代理）。缺省不启用。 */
 	proxy?: DesktopProxyConfig;
 	imageGeneration?: ImageGenerationConfig;
 	/** 外部工具会话导入。缺省全关，打开前不扫描外部对话。 */
 	sessionImport?: SessionImportConfig;
+	sessionAssistance?: DesktopSessionAssistancePreferences;
 	knowledgeBase?: KnowledgeBaseConfig;
 	shortcuts?: ShortcutsConfig;
 	appshot?: AppshotConfig;
@@ -85,6 +112,12 @@ export interface DesktopConfig {
 	 * {@link updateDesktopConfig} 会忽略这个字段。
 	 */
 	sshHosts?: SshHost[];
+	/** 自动清理 Vetta 建的 worktree（设置 → 存储，#165）。缺省不清理。 */
+	worktreeCleanup?: WorktreeCleanupSettings;
+	/** 蜂群的上限与危险参数（设置 → 蜂巢模式）；开关在 experimental.swarm。 */
+	swarm?: SwarmSettings;
+	/** 沙箱会话长期放行的工作区外目录（ADR-0190）；只能由用户在设置页改，不提供给 Agent 的动作。 */
+	sandboxDirectories?: SandboxDirectories;
 }
 
 export interface RemoteControlDeviceRecord {
@@ -110,6 +143,8 @@ export interface RemoteControlDeviceRecord {
 	mobileIdentityKey?: string;
 	createdAt: number;
 	lastSeenAt?: number;
+	/** 最近一次通过设备状态告诉这部手机的中继地址；手机会跟着改，之后不必再到旧中继等它。 */
+	relayAnnounced?: string;
 }
 
 export interface RemoteControlPendingPairing {
@@ -186,8 +221,9 @@ const DEFAULT_CONFIG: DesktopConfig = {
 	projects: [],
 	archivedProjects: [],
 	workspacePath: join(getVettaHomePath(), "workspace"),
-	defaultExecutionMode: "full-access",
-	defaultAgentMode: "work",
+	defaultExecutionMode: DESKTOP_DEFAULT_EXECUTION_MODE,
+	executionModeDefaultSource: "factory",
+	defaultAgentMode: DEFAULT_AGENT_MODE,
 	debugMode: false,
 	notificationsEnabled: true,
 	notificationPreferences: DEFAULT_NOTIFICATION_PREFERENCES,
@@ -214,12 +250,30 @@ export function normalizeLinkOpenTarget(value: unknown): LinkOpenTarget {
 }
 
 export function normalizeExecutionMode(value: unknown): "sandbox" | "full-access" {
-	return value === "sandbox" ? "sandbox" : "full-access";
+	return value === "full-access" ? "full-access" : DESKTOP_DEFAULT_EXECUTION_MODE;
+}
+
+export function normalizeExecutionModeDefaultSource(value: unknown): ExecutionModeDefaultSource {
+	return value === "factory" || value === "user" || value === "legacy-unconfirmed" ? value : "factory";
+}
+
+export function withUserExecutionMode(config: DesktopConfig, mode: "sandbox" | "full-access"): DesktopConfig {
+	return {
+		...config,
+		defaultExecutionMode: mode,
+		executionModeDefaultSource: "user",
+		fullAccessForSessionsBefore: nextFullAccessCutoff(config, mode),
+	};
+}
+
+function nextFullAccessCutoff(config: DesktopConfig, mode: "sandbox" | "full-access"): number | undefined {
+	if (config.executionModeDefaultSource === "legacy-unconfirmed") return mode === "sandbox" ? Date.now() : undefined;
+	return mode === config.defaultExecutionMode ? config.fullAccessForSessionsBefore : undefined;
 }
 
 export function normalizeAgentMode(value: unknown): string {
-	// 合法模式由 main/agent-modes 的 modes/*.md 注册表定义（ADR-0071）；无效值回落 work。
-	return isAgentMode(value) ? value : "work";
+	// 合法模式由 main/agent-modes 的 modes/*.md 注册表定义（ADR-0071）；无效值回落出厂默认。
+	return isAgentMode(value) ? value : DEFAULT_AGENT_MODE;
 }
 
 const KB_POLL_INTERVALS = [3, 5, 10, 30];
@@ -268,13 +322,16 @@ export function normalizeExperimental(value: unknown): ExperimentalConfig {
 			vettaCli: true,
 			promptPrediction: false,
 			agentSkills: true,
+			swarm: true,
 		};
 	}
 	const input = value as Record<string, unknown>;
 	return {
-		vettaCli: typeof input.vettaCli === "boolean" ? input.vettaCli : true,
+		// Vetta 应用操作默认开启且不可关闭，忽略旧配置里保存过的 false。
+		vettaCli: true,
 		promptPrediction: typeof input.promptPrediction === "boolean" ? input.promptPrediction : false,
 		agentSkills: typeof input.agentSkills === "boolean" ? input.agentSkills : true,
+		swarm: typeof input.swarm === "boolean" ? input.swarm : true,
 	};
 }
 
@@ -313,24 +370,74 @@ function assignImportDir(target: SessionImportConfig, key: keyof SessionImportCo
 export function normalizeImageGeneration(value: unknown): ImageGenerationConfig {
 	if (typeof value !== "object" || value === null) return {};
 	const input = value as Record<string, unknown>;
+	const nonEmptyString = (candidate: unknown): string | undefined =>
+		typeof candidate === "string" && candidate.trim().length > 0 ? candidate : undefined;
+	const textToImageProviderId = nonEmptyString(input.textToImageProviderId);
+	const imageToImageProviderId = nonEmptyString(input.imageToImageProviderId);
+	// 「由 Agent 选择」与固定 Provider 互斥：固定偏好存在时以固定偏好为准，选了模型选择则丢弃固定偏好。
+	const textToImageModelChoice =
+		textToImageProviderId === undefined && input.textToImageModelChoice === true ? true : undefined;
+	const imageToImageModelChoice =
+		imageToImageProviderId === undefined && input.imageToImageModelChoice === true ? true : undefined;
 	return {
-		textToImageProviderId:
-			typeof input.textToImageProviderId === "string" && input.textToImageProviderId.trim().length > 0
-				? input.textToImageProviderId
-				: undefined,
-		textToImageModelId:
-			typeof input.textToImageModelId === "string" && input.textToImageModelId.trim().length > 0
-				? input.textToImageModelId
-				: undefined,
-		imageToImageProviderId:
-			typeof input.imageToImageProviderId === "string" && input.imageToImageProviderId.trim().length > 0
-				? input.imageToImageProviderId
-				: undefined,
-		imageToImageModelId:
-			typeof input.imageToImageModelId === "string" && input.imageToImageModelId.trim().length > 0
-				? input.imageToImageModelId
-				: undefined,
+		textToImageProviderId,
+		textToImageModelId: textToImageModelChoice === true ? undefined : nonEmptyString(input.textToImageModelId),
+		textToImageModelChoice,
+		imageToImageProviderId,
+		imageToImageModelId: imageToImageModelChoice === true ? undefined : nonEmptyString(input.imageToImageModelId),
+		imageToImageModelChoice,
 	};
+}
+
+interface FileStatSignature {
+	readonly exists: boolean;
+	readonly mtimeNs: bigint;
+	readonly ctimeNs: bigint;
+	readonly size: bigint;
+	readonly ino: bigint;
+}
+
+interface ConfigSyncCacheEntry {
+	readonly configSig: FileStatSignature;
+	readonly sshHostsSig: FileStatSignature;
+	readonly value: DesktopConfig;
+}
+
+let readConfigSyncCache: ConfigSyncCacheEntry | null = null;
+
+function readFileStatSignature(path: string): FileStatSignature {
+	try {
+		const info = statSync(path, { bigint: true });
+		return {
+			exists: true,
+			mtimeNs: info.mtimeNs,
+			ctimeNs: info.ctimeNs,
+			size: info.size,
+			ino: info.ino,
+		};
+	} catch {
+		return {
+			exists: false,
+			mtimeNs: 0n,
+			ctimeNs: 0n,
+			size: 0n,
+			ino: 0n,
+		};
+	}
+}
+
+function sameFileStatSignature(left: FileStatSignature, right: FileStatSignature): boolean {
+	return (
+		left.exists === right.exists &&
+		left.mtimeNs === right.mtimeNs &&
+		left.ctimeNs === right.ctimeNs &&
+		left.size === right.size &&
+		left.ino === right.ino
+	);
+}
+
+function invalidateConfigSyncCache(): void {
+	readConfigSyncCache = null;
 }
 
 export function readDesktopConfig(): Promise<DesktopConfig> {
@@ -338,11 +445,12 @@ export function readDesktopConfig(): Promise<DesktopConfig> {
 		try {
 			const raw: unknown = JSON.parse(await readFile(CONFIG_PATH, "utf8"));
 			const result = migrateDesktopConfig(raw);
-			readSshHostsSync(result.config.sshHosts);
+			const sshHosts = readSshHostsSync(result.config.sshHosts);
 			if (result.migrated) {
 				await atomicWriteJSONAsync(CONFIG_PATH, { ...result.config, sshHosts: undefined });
+				invalidateConfigSyncCache();
 			}
-			return parseDesktopConfig(result.config);
+			return parseDesktopConfig(result.config, sshHosts);
 		} catch {
 			return { ...DEFAULT_CONFIG };
 		}
@@ -350,9 +458,27 @@ export function readDesktopConfig(): Promise<DesktopConfig> {
 }
 
 export function readConfigSync(): DesktopConfig {
+	const configSig = readFileStatSignature(CONFIG_PATH);
+	const sshHostsSig = readFileStatSignature(SSH_HOSTS_PATH);
+	if (
+		readConfigSyncCache &&
+		sameFileStatSignature(readConfigSyncCache.configSig, configSig) &&
+		sameFileStatSignature(readConfigSyncCache.sshHostsSig, sshHostsSig)
+	) {
+		return structuredClone(readConfigSyncCache.value);
+	}
+	if (!configSig.exists) {
+		const fallback = { ...DEFAULT_CONFIG };
+		readConfigSyncCache = { configSig, sshHostsSig, value: structuredClone(fallback) };
+		return fallback;
+	}
 	try {
 		const raw = readFileSync(CONFIG_PATH, "utf8");
-		return migrateAndParseDesktopConfig(JSON.parse(raw));
+		const parsed = migrateAndParseDesktopConfig(JSON.parse(raw));
+		// 若读路径触发了 legacy sshHosts 迁出写盘，刷新 sshHosts 签名避免下次误判失配。
+		const nextSshHostsSig = readFileStatSignature(SSH_HOSTS_PATH);
+		readConfigSyncCache = { configSig, sshHostsSig: nextSshHostsSig, value: structuredClone(parsed) };
+		return parsed;
 	} catch {
 		return { ...DEFAULT_CONFIG };
 	}
@@ -360,11 +486,11 @@ export function readConfigSync(): DesktopConfig {
 
 function migrateAndParseDesktopConfig(value: unknown): DesktopConfig {
 	const result = migrateDesktopConfig(value);
-	readSshHostsSync(result.config.sshHosts);
-	return parseDesktopConfig(result.config);
+	const sshHosts = readSshHostsSync(result.config.sshHosts);
+	return parseDesktopConfig(result.config, sshHosts);
 }
 
-function parseDesktopConfig(parsed: Record<string, unknown>): DesktopConfig {
+function parseDesktopConfig(parsed: Record<string, unknown>, sshHosts: SshHost[] | undefined): DesktopConfig {
 	return {
 		schemaVersion:
 			typeof parsed.schemaVersion === "number" && Number.isInteger(parsed.schemaVersion)
@@ -377,6 +503,9 @@ function parseDesktopConfig(parsed: Record<string, unknown>): DesktopConfig {
 				? expandTildePath(parsed.workspacePath)
 				: DEFAULT_CONFIG.workspacePath,
 		defaultExecutionMode: normalizeExecutionMode(parsed.defaultExecutionMode),
+		executionModeDefaultSource: normalizeExecutionModeDefaultSource(parsed.executionModeDefaultSource),
+		fullAccessForSessionsBefore:
+			typeof parsed.fullAccessForSessionsBefore === "number" ? parsed.fullAccessForSessionsBefore : undefined,
 		// 兼容 0.x 的旧字段名 agentMode（当时语义是全局工作模式），老用户配置不丢。
 		defaultAgentMode: normalizeAgentMode(parsed.defaultAgentMode ?? parsed.agentMode),
 		debugMode: typeof parsed.debugMode === "boolean" ? parsed.debugMode : false,
@@ -389,14 +518,19 @@ function parseDesktopConfig(parsed: Record<string, unknown>): DesktopConfig {
 		uiZoomFactor: typeof parsed.uiZoomFactor === "number" ? normalizeUiZoomFactor(parsed.uiZoomFactor) : undefined,
 		appIconId: isAppIconId(parsed.appIconId) ? parsed.appIconId : undefined,
 		experimental: normalizeExperimental(parsed.experimental),
+		inputMcpReferences: parsed.inputMcpReferences === true,
 		proxy: normalizeProxyConfig(parsed.proxy),
 		imageGeneration: normalizeImageGeneration(parsed.imageGeneration),
 		sessionImport: normalizeSessionImport(parsed.sessionImport),
+		sessionAssistance: mergeSessionAssistancePreferences(undefined, parsed.sessionAssistance),
 		knowledgeBase: normalizeKnowledgeBase(parsed.knowledgeBase),
 		shortcuts: normalizeShortcuts(parsed.shortcuts),
 		appshot: normalizeAppshot(parsed.appshot),
 		remoteControl: normalizeRemoteControl(parsed.remoteControl),
-		sshHosts: readSshHostsSync(parsed.sshHosts),
+		sshHosts,
+		worktreeCleanup: normalizeWorktreeCleanup(parsed.worktreeCleanup),
+		swarm: normalizeSwarmSettings(parsed.swarm),
+		sandboxDirectories: normalizeSandboxDirectories(parsed.sandboxDirectories),
 	};
 }
 
@@ -419,6 +553,7 @@ function readSshHostsSync(legacy: unknown): SshHost[] | undefined {
 
 function writeSshHostsSync(hosts: readonly SshHost[]): void {
 	atomicWriteJSON(SSH_HOSTS_PATH, { version: 1, hosts });
+	invalidateConfigSyncCache();
 }
 
 /** SSH 主机列表的唯一写入口；调用方应是 SshHostService。 */
@@ -453,6 +588,7 @@ export function normalizeRemoteControl(value: unknown): DesktopConfig["remoteCon
 							typeof record.mobileIdentityKey === "string" ? record.mobileIdentityKey : undefined,
 						createdAt: typeof record.createdAt === "number" ? record.createdAt : 0,
 						lastSeenAt: typeof record.lastSeenAt === "number" ? record.lastSeenAt : undefined,
+						...(typeof record.relayAnnounced === "string" ? { relayAnnounced: record.relayAnnounced } : {}),
 					},
 				];
 			})
@@ -522,15 +658,24 @@ function normalizeSshHosts(value: unknown): SshHost[] | undefined {
 		const target = typeof input.target === "string" ? input.target.trim() : "";
 		if (id.length === 0 || target.length === 0) continue;
 		const port = typeof input.port === "number" && Number.isInteger(input.port) ? input.port : undefined;
+		const label = typeof input.label === "string" && input.label.trim().length > 0 ? input.label.trim() : target;
+		const source = input.source === "ssh-config" ? ("ssh-config" as const) : ("manual" as const);
+		// `kind` 决定这条记录怎么连：`wsl` 走 `wsl.exe`，缺省的 `ssh` 走系统 ssh。丢了它，
+		// 本机发行版会变成「用 ssh 连一台名叫 Ubuntu 的主机」，报的是主机名解析失败。
+		// 与 normalizeSshHostInput 同义：wsl 条目上的 ssh 专有字段没有意义，不保留。
+		if (input.kind === "wsl") {
+			hosts.push({ kind: "wsl", id, label, target, source });
+			continue;
+		}
 		hosts.push({
 			id,
-			label: typeof input.label === "string" && input.label.trim().length > 0 ? input.label.trim() : target,
+			label,
 			target,
 			...(port !== undefined && port > 0 && port <= 65535 ? { port } : {}),
 			...(typeof input.identityFile === "string" && input.identityFile.trim().length > 0
 				? { identityFile: input.identityFile.trim() }
 				: {}),
-			source: input.source === "ssh-config" ? "ssh-config" : "manual",
+			source,
 			...(input.authMethod === "password" ? { authMethod: "password" as const } : {}),
 			...(typeof input.credentialRef === "string" && input.credentialRef.length > 0
 				? { credentialRef: input.credentialRef }
@@ -568,8 +713,8 @@ export function updateDesktopConfig(update: DesktopConfigUpdater): Promise<Deskt
 		const raw = readRawConfigSync();
 		const migrated = migrateDesktopConfig(raw).config;
 		// 迁移没来得及发生时（文件由外部写入、本进程还没读过）先把旧字段迁出，再从这里删掉。
-		readSshHostsSync(migrated.sshHosts);
-		const current = parseDesktopConfig(migrated);
+		const sshHosts = readSshHostsSync(migrated.sshHosts);
+		const current = parseDesktopConfig(migrated, sshHosts);
 		const next = await update(current);
 		if (next === current) return current;
 		// sshHosts 由 writeSshHosts 独占：调用方手里的 DesktopConfig 只是只读投影，不能写回。
@@ -580,6 +725,7 @@ export function updateDesktopConfig(update: DesktopConfigUpdater): Promise<Deskt
 			notificationPreferences,
 			sshHosts: undefined,
 		});
+		invalidateConfigSyncCache();
 		return next;
 	});
 }

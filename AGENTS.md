@@ -77,6 +77,8 @@ Desktop 主进程部分目录还有更细规则；修改对应目录时必须继
 | --- | --- |
 | 选择质量门禁与测试范围 | [`docs/dev/quality-gates.md`](docs/dev/quality-gates.md) |
 | 设计、编写或审查测试 | [`.agents/skills/vetta-testing/SKILL.md`](.agents/skills/vetta-testing/SKILL.md) |
+| 提交、推送、开或更新 PR | [`.agents/skills/vetta-ship/SKILL.md`](.agents/skills/vetta-ship/SKILL.md) |
+| 独立评审 PR | [`.agents/skills/vetta-review/SKILL.md`](.agents/skills/vetta-review/SKILL.md) |
 | Desktop 启动、调试与 UI 验证（仅在用户明确要求时） | [`docs/dev/README.md`](docs/dev/README.md) |
 | 新增 workspace 包 | [`docs/monorepo-new-package.md`](docs/monorepo-new-package.md) |
 | Plugin SDK、Preset 或外置插件 | [`packages/plugins/README.md`](packages/plugins/README.md) |
@@ -232,24 +234,9 @@ Desktop 主进程部分目录还有更细规则；修改对应目录时必须继
 
 ## 发布说明与新增包
 
-发布说明写在 `.github/release-notes/v<版本号>.md`，一个版本一个文件，版本号以 `apps/desktop/package.json` 的 `version` 为准。**该文件就是 GitHub Release 的正文**，也是应用内「本版本功能」的内容，读者是用户而不是维护者。格式、内容规则、门禁命令只在 [`.github/release-notes/README.md`](.github/release-notes/README.md) 维护一份，这里不复述。
+### 发布说明
 
-### 开发期：留下可追溯的记录，而不是写发布说明
-
-发布说明**在发版当天一次成稿**（走 `vetta-release` skill），不在开发过程中逐条追加：逐条追写得到的是一份流水账，无法按用户视角合并与取舍。
-
-开发期的义务是把原料写清楚，让发版那天能还原：
-
-- commit 标题概括单一变更，正文写清「为什么」，按本文件「Git 与并行工作区」的多行格式。
-- PR 按模板填写「What users will see」与 Surface area；用户可见的行为变化必须能在 PR 里读到一句用户语言。
-- 破坏性变更、需要用户动手的迁移（重新登录、配置迁移、旧项目要重开）在 PR 里显式标注，发版时会进「升级注意」。
-
-### 发版期：一次写成双语定稿
-
-- 两段（`## English`、`## 中文`）+ 每段最多 6 条 + 单条长度上限 + 文末 Full Changelog，由 `node scripts/release/release-notes.mjs --check` 机械校验；流水线 quality 阶段跑的就是它，不合规会直接失败。
-- 内部改动（重构、测试、依赖升级、开发文档）不进用户正文；确实整版没有可见变化时，两段各写一句说明。
-- 已发布版本的说明不得修改；发现写错另起一条修订说明。
-- `apps/desktop/CHANGELOG.md` 自 0.5.58 起冻结，只保留历史记录，不再追加。
+发布说明（`.github/release-notes/v<版本号>.md`）是 GitHub Release 正文，也是应用内「本版本功能」，在发版当天由 `vetta-release` skill 一次成稿，开发期不往里追加。开发期要留下什么、怎么写、门禁命令，都只在 [`.github/release-notes/README.md`](.github/release-notes/README.md) 维护。
 
 ### 新增包
 
@@ -260,13 +247,20 @@ Desktop 主进程部分目录还有更细规则；修改对应目录时必须继
 
 - 工作区可能同时包含用户或其他 Agent 的改动。不要覆盖、回退、移动或删除不是本次任务产生的变更。
 - 禁止使用 `git reset --hard`、`git checkout .`、`git clean -fd`、`git stash`、`git add .`、`git add -A` 和 `git commit --no-verify`。
-- 只有用户明确要求提交时才提交。暂存时逐个列出本次修改的具体路径，并在提交前用 `git status` 核对 staged 内容。
+- 只有用户明确要求提交时才提交（用户要求走 PR 流水线时视为已授权提交、推送和开 PR）。暂存时逐个列出本次修改的具体路径，并在提交前用 `git status` 核对 staged 内容。
 - Commit message 必须使用中文多行格式，至少包含标题、空行和正文，不得只写单行标题。
 - 标题应简短概括单一逻辑变更，并遵循仓库现有的语义化前缀风格（如 `feat(auth): ...`）；标题与正文之间保留一个空行。
 - 正文用 1–3 句说明改动动机、背景和影响，重点解释“为什么”，避免逐项复述 diff；长段落按约 72 个字符换行，使用Markdown列表来分别列出做了什么。
 - 不添加 `Co-Authored-By`、`Signed-off-by` 等作者信息。存在关联工单时，在正文后空一行添加独立尾注 `fixes #N` 或 `closes #N`。
 - 不 force push。Rebase 冲突若落在本次未修改的文件中，立即中止并请求用户处理。
 - 推送只发到 `origin`（`qqzhangyanhua/open-vetta`）。`upstream` 只用于 `git fetch` 同步代码，不向 `openvetta/open-vetta` 推送或开 Pull Request。工单边界见下方 Issue tracker。
+
+## PR 流水线
+
+- 默认在基于 `origin/dev` 的独立 worktree 和短分支里开发，不在 `dev` 的 checkout 里直接提交；文档、错字、版本号、revert 这类不改行为的小事可走例外通道直接推 `dev`。
+- 收尾调用 `vetta-ship`：按影响面定档验证、小步提交、推分支、按 PR 模板开 PR 到 `dev`；它不合并。
+- PR 开出后由全新上下文的评审 Agent 调用 `vetta-review`，只看 PR 编号并自己重跑检查：`FAIL` 时在同一个分支修复后重审（最多 2 轮），`ESCALATE` 或两轮仍失败时停下汇报，`PASS` 且不涉及公共合同、默认行为变化、依赖升级或跨多包时，才可用 `gh pr merge <N> -R openvetta/open-vetta --merge --delete-branch --auto` 开启自动合并。
+- 不自动推 `main`、不打 tag、不发版；发版走 `vetta-release`，由用户触发。
 
 ## 交付要求
 
@@ -276,7 +270,7 @@ Desktop 主进程部分目录还有更细规则；修改对应目录时必须继
 - 修改了哪些主要文件
 - 实际运行了哪些测试和检查及其结果
 - 哪些验证未运行以及原因
-- 本次条目已写入 `.github/release-notes/v<版本号>.md`（改动、修正、新增、合并 PR、关闭 issue 均需写入）
+- 用户可见的变化已写进 commit 正文或 PR 的「What users will see」（发布说明在发版当天成稿，开发期不写）
 - 已知风险、兼容性影响或仍需用户决定的事项
 
 不得声称未实际执行的测试、构建或人工验证已经通过。

@@ -88,6 +88,7 @@ Filename: "{app}\penguin.exe"; Description: "{cm:LaunchProgram,penguin}"; Flags:
 Type: filesandordirs; Name: "{localappdata}\Vetta\versions"
 Type: filesandordirs; Name: "{localappdata}\Vetta\installer"
 Type: filesandordirs; Name: "{localappdata}\Vetta\staging"
+Type: filesandordirs; Name: "{localappdata}\Vetta\icons"
 Type: files; Name: "{localappdata}\Vetta\current.json"
 
 [Code]

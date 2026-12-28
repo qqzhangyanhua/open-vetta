@@ -8,15 +8,25 @@ export interface CodingAgentSubagentWorkRuntime {
 	interruptAll(): readonly CodingAgentSubagentSnapshot[];
 }
 
+/** A session's swarm, which the stop button pauses instead of tearing down. */
+export interface CodingAgentSwarmWorkRuntime {
+	/** Pauses a running swarm; returns how many workers stopped, or 0 when there was nothing to pause. */
+	pause(): number;
+}
+
 export interface CodingAgentBackgroundWorkRuntime {
 	clearFinished(): number;
 	clearFinishedTasks(): number;
 	clearFinishedSubagents(): number;
 	killTask(taskId: string): boolean;
 	readTasks(): readonly BackgroundCommandSnapshot[];
+	readTaskOutput?(taskId: string): string;
 	readSubagents(): readonly CodingAgentSubagentSnapshot[];
 	interruptSubagent(target: string): CodingAgentSubagentSnapshot | undefined;
-	/** Unconditional stop: every live subagent and every running background command. */
+	/**
+	 * Unconditional stop: every live subagent and every running background command. A running swarm
+	 * pauses instead: its workers stop where they are and keep their changes.
+	 */
 	stopAllWork(): number;
 }
 
@@ -25,6 +35,7 @@ export class CodingAgentBackgroundWorkController implements CodingAgentBackgroun
 	constructor(
 		private readonly backgroundService: BackgroundCommandService,
 		private readonly subagents?: CodingAgentSubagentWorkRuntime,
+		private readonly swarm?: CodingAgentSwarmWorkRuntime,
 	) {}
 
 	clearFinished(): number {
@@ -47,6 +58,10 @@ export class CodingAgentBackgroundWorkController implements CodingAgentBackgroun
 		return this.backgroundService.list().map((task) => ({ ...task }));
 	}
 
+	readTaskOutput(taskId: string): string {
+		return this.backgroundService.readOutput(taskId, { fromStart: true, advanceCursor: false });
+	}
+
 	readSubagents(): readonly CodingAgentSubagentSnapshot[] {
 		return this.subagents?.list().map((subagent) => ({ ...subagent, usage: { ...subagent.usage } })) ?? [];
 	}
@@ -56,11 +71,12 @@ export class CodingAgentBackgroundWorkController implements CodingAgentBackgroun
 	}
 
 	stopAllWork(): number {
+		const paused = this.swarm?.pause() ?? 0;
 		const interrupted = this.subagents?.interruptAll().length ?? 0;
 		const killed = this.backgroundService
 			.list()
 			.filter((task) => task.status === "running")
 			.filter((task) => this.backgroundService.stop(task.id, "caller")).length;
-		return interrupted + killed;
+		return paused + interrupted + killed;
 	}
 }

@@ -17,9 +17,10 @@ import {
 	createNodePathBoundaryClassifier,
 	createNodeSandboxCodingToolEnvironment,
 	createNodeShellEnvironment,
-	getNodeShellCommandPrefix,
 	resolveNodeShell,
+	resolveNodeShellCommandPrefix,
 } from "@vetta/runtime-node/coding";
+import { nodeSessionResultDirectories } from "@vetta/runtime-node/host";
 
 export interface CliCodingAgentToolEnvironmentOptions {
 	readonly agentDir: string;
@@ -76,8 +77,13 @@ export function createCliCodingAgentSessionExecutionEnvironmentFactory(
 					createNodeSandboxCodingToolEnvironment({
 						...sandboxOptions,
 						cwd: context.cwd,
+						sessionResultDirectories: nodeSessionResultDirectories(
+							context.agentDir ?? options.agentDir,
+							context.sessionId,
+						),
 						resolveShell: host.resolveShell,
 						environment: command.commandEnvironment,
+						unsandboxedCommandOperations: command.commandOperations,
 						protectedDirectories: host.protectedCommandDirectories,
 						editPathPolicy: host.editPathPolicy,
 						writePathPolicy: host.writePathPolicy,
@@ -117,7 +123,10 @@ function createCliNodeToolHost(
 	};
 	const resolveShell = () => {
 		const shell = resolveNodeShell({ customShellPath: options.settings.getShellPath(), settingsPath });
-		return { ...shell, commandPrefix: getNodeShellCommandPrefix(shell.executable) };
+		return {
+			...shell,
+			commandPrefix: resolveNodeShellCommandPrefix(shell.executable, options.settings.getShellCommandPrefix()),
+		};
 	};
 
 	return {

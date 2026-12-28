@@ -50,6 +50,76 @@ describe("StageDialogContent", () => {
 		expect(stage()).toBeNull();
 	});
 
+	it("puts toolbar entries left of the close button, in the given order", () => {
+		const clicks: string[] = [];
+		act(() =>
+			root.render(
+				<Dialog defaultOpen>
+					<StageDialogContent
+						closeLabel="Close poster"
+						toolbar={[
+							{ key: "settings", icon: "icon-[solar--settings-linear]", label: "Settings", onClick: () => clicks.push("settings") },
+							{ key: "help", icon: "icon-[solar--question-circle-linear]", label: "Help", onClick: () => clicks.push("help") },
+						]}
+						artwork={<p>Poster</p>}
+					>
+						<DialogTitle>Share poster</DialogTitle>
+						<DialogDescription>Save it as an image.</DialogDescription>
+					</StageDialogContent>
+				</Dialog>,
+			),
+		);
+		const labels = [...(stage()?.querySelectorAll('button:not([aria-hidden="true"])') ?? [])].map((button) =>
+			button.getAttribute("aria-label"),
+		);
+		expect(labels).toEqual(["Settings", "Help", "Close poster"]);
+
+		act(() => stage()?.querySelector<HTMLButtonElement>('button[aria-label="Settings"]')?.click());
+		expect(clicks).toEqual(["settings"]);
+	});
+
+	it("keeps focus where the open handler moved it inside the stage", () => {
+		act(() =>
+			root.render(
+				<Dialog defaultOpen>
+					<StageDialogContent
+						onOpenAutoFocus={(event) => {
+							event.preventDefault();
+							document.querySelector<HTMLTextAreaElement>("#question")?.focus();
+						}}
+						artwork={
+							<>
+								<button type="button">First</button>
+								<textarea id="question" />
+							</>
+						}
+					>
+						<DialogTitle>Ask</DialogTitle>
+						<DialogDescription>Ask about the quote.</DialogDescription>
+					</StageDialogContent>
+				</Dialog>,
+			),
+		);
+		expect(document.activeElement?.id).toBe("question");
+	});
+
+	it("falls back to the stage itself when the open handler only cancels the default focus", () => {
+		act(() =>
+			root.render(
+				<Dialog defaultOpen>
+					<StageDialogContent
+						onOpenAutoFocus={(event) => event.preventDefault()}
+						artwork={<button type="button">First</button>}
+					>
+						<DialogTitle>Ask</DialogTitle>
+						<DialogDescription>Ask about the quote.</DialogDescription>
+					</StageDialogContent>
+				</Dialog>,
+			),
+		);
+		expect(document.activeElement).toBe(stage());
+	});
+
 	it("shows no close button without a label, and still closes on a backdrop click", () => {
 		openStage();
 		expect(stage()?.textContent).toContain("Poster");
@@ -57,5 +127,20 @@ describe("StageDialogContent", () => {
 
 		act(() => stage()?.querySelector<HTMLButtonElement>('button[aria-hidden="true"]')?.click());
 		expect(stage()).toBeNull();
+	});
+
+	it("can keep the backdrop from closing the stage", () => {
+		act(() =>
+			root.render(
+				<Dialog defaultOpen>
+					<StageDialogContent dismissOnBackdrop={false} artwork={<p>Poster</p>}>
+						<DialogTitle>Share poster</DialogTitle>
+						<DialogDescription>Save it as an image.</DialogDescription>
+					</StageDialogContent>
+				</Dialog>,
+			),
+		);
+		expect(stage()?.textContent).toContain("Poster");
+		expect(document.querySelector('button[aria-hidden="true"]')).toBeNull();
 	});
 });

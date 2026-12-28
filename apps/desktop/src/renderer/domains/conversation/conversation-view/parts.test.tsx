@@ -108,13 +108,14 @@ vi.mock("@vetta-org/theme-ui/chat/MessageFeedView", () => ({
 		),
 		RailContent: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 	},
-	MessageSelectionContextMenuView: () => null,
 }));
 
 vi.mock("../hooks/useMessageSelectionContextMenu", () => ({
 	useMessageSelectionContextMenu: () => ({
 		containerRef: { current: null },
-		contextMenu: null,
+		selection: null,
+		onCopy: vi.fn(),
+		onAddToInput: vi.fn(),
 		onContextMenuCapture: vi.fn(),
 	}),
 }));
@@ -154,6 +155,7 @@ function props(
 			isStreaming,
 			messages: [createConversationAgentMessage({ id: "message-1", text: "full content", blocks: [] })],
 			modelSwitchLabels: new Map(),
+			replySegments: new Map(),
 			scroll: {
 				virtuosoRef: { current: null },
 				scrollerRef: vi.fn(),
@@ -166,7 +168,6 @@ function props(
 				initialTopMostItemIndex: 0,
 			} as never,
 			tailMessageId: "message-1",
-			participantsById: new Map(),
 			participants: [],
 		},
 		sessionId: "/sessions/a.jsonl",

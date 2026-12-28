@@ -25,14 +25,13 @@
 
 ### 唯一真源：`docs/plugin/`
 
-手册写在仓库根的 `docs/plugin/`，**不要在别处维护副本**。它有两个自动出口：
+手册写在仓库根的 `docs/plugin/`，**不要在别处维护副本**。它的自动出口：
 
 | 出口 | 机制 | 到达谁 |
 | --- | --- | --- |
 | npm tarball | `plugin-sdk/scripts/bundle-docs.mjs` 在 `plugin-sdk` 的 `build` 里跑，把整个目录拷进包 | 插件工程的 `node_modules/@vetta-org/plugin-sdk/docs/`，由 `vetta-plugin-cli docs` 解析 |
-| 插件工作台 | 工作台内置 `plugin-cli`（`bundle-cli.mjs`），由它解析上面那份 | 工作台里开发的插件 |
 
-两条都是构建期自动的，**不需要手工拷贝**。改 `docs/plugin/` 就够了。
+这条出口是构建期自动的，**不需要手工拷贝**。改 `docs/plugin/` 就够了。
 
 ### 一次对外合同改动要动的东西
 
@@ -50,7 +49,7 @@
    推了版本号，作者声明 `^<新版本>` 之后旧宿主给出的才是「Unsupported plugin API version」这种
    指向明确的错误。同时在手册里写明该写哪一档。
 5. **`apps/docs-site/content/docs/plugins/*.mdx` 与 `en/` 镜像**——公开文档站是**独立内容，不自动同步**。
-   只在能力面、权限面、或某条约束的结论变了时才需要动（例如「团队成员只能引用本插件的智能体」
+   只在能力面、权限面、或某条约束的结论变了时才需要动（例如「上下文区只能按本插件自己的能力激活」
    这类判断句）。API 细节不进文档站。改了中文版就要改 `en/` 那份。
 6. **合同测试**——`plugin-sdk` 的 Schema 变化必须覆盖合法输入、拒绝输入和存量清单的兼容路径。
    见下方「测试要求」。
@@ -108,11 +107,6 @@ VETTA_TENANT=common bun run dist:win
 `.artifacts/system-plugins` 下不属于该组合的旧插件；`prepare-pack.js` 只把该
 profile + 租户的 zip 制品打入 `Resources/system-plugins`。同一次构建务必使用一致的
 `VETTA_SYSTEM_PLUGIN_PROFILE` 与 `VETTA_TENANT`，否则打包阶段会因缺少对应 zip 而报错。
-
-若租户包含 `plugin-workbench`，`build-presets.mjs` 在算缓存哈希之前会先跑
-`presets/plugin-workbench/scripts/bundle-cli.mjs`，把 `plugin-cli` 的构建产物内置到该插件包内
-`agent/cli/`。**工作台不再自带手册副本**：手册随 `@vetta-org/plugin-sdk` 进被编辑工程自己的
-`node_modules`，由 CLI 的 `docs` 命令解析——那份才与该工程实际编译的 SDK 版本一致。
 
 ## Preset 与外置插件的区别
 

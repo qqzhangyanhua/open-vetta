@@ -8,17 +8,19 @@ import {
 } from "@vetta-org/ui";
 import { useTranslation } from "react-i18next";
 
-/** 本地导入通道：skill 压缩包、插件 zip、手动 MCP。 */
+/** 本地导入通道：skill 压缩包、插件 zip、手动 MCP；以及新建蜂巢技能。 */
 export function AddAbilityMenu({
 	importing,
 	onImportSkill,
 	onImportPlugin,
 	onAddMcp,
+	onCreateSwarmSkill,
 }: {
 	importing: boolean;
 	onImportSkill: () => void;
 	onImportPlugin: () => void;
 	onAddMcp: () => void;
+	onCreateSwarmSkill: () => void;
 }): JSX.Element {
 	const { t } = useTranslation("abilities");
 
@@ -33,7 +35,7 @@ export function AddAbilityMenu({
 			</DropdownMenuTrigger>
 			<DropdownMenuContent align="end" className="w-72">
 				<DropdownMenuLabel>{t("add.title")}</DropdownMenuLabel>
-				<DropdownMenuItem disabled={importing} onSelect={onImportSkill} className="items-start gap-2.5 py-2.5">
+				<DropdownMenuItem disabled={importing} onSelect={onImportSkill} className="items-start gap-2.5 py-1.5">
 					<span
 						className={`mt-0.5 h-4 w-4 shrink-0 ${
 							importing ? "icon-[solar--refresh-linear] animate-spin" : "icon-[solar--archive-up-linear]"
@@ -46,7 +48,7 @@ export function AddAbilityMenu({
 						</span>
 					</span>
 				</DropdownMenuItem>
-				<DropdownMenuItem disabled={importing} onSelect={onImportPlugin} className="items-start gap-2.5 py-2.5">
+				<DropdownMenuItem disabled={importing} onSelect={onImportPlugin} className="items-start gap-2.5 py-1.5">
 					<span
 						className={`mt-0.5 h-4 w-4 shrink-0 ${
 							importing ? "icon-[solar--refresh-linear] animate-spin" : "icon-[solar--widget-2-linear]"
@@ -59,12 +61,21 @@ export function AddAbilityMenu({
 						</span>
 					</span>
 				</DropdownMenuItem>
-				<DropdownMenuItem onSelect={onAddMcp} className="items-start gap-2.5 py-2.5">
+				<DropdownMenuItem onSelect={onAddMcp} className="items-start gap-2.5 py-1.5">
 					<span className="icon-[solar--server-square-cloud-linear] mt-0.5 h-4 w-4 shrink-0" />
 					<span className="min-w-0">
 						<span className="block text-[13px] font-medium">{t("add.addMcp")}</span>
 						<span className="mt-0.5 block text-[11px] leading-relaxed text-muted-foreground/70">
 							{t("add.addMcpHint")}
+						</span>
+					</span>
+				</DropdownMenuItem>
+				<DropdownMenuItem onSelect={onCreateSwarmSkill} className="items-start gap-2.5 py-1.5">
+					<span className="icon-[solar--pen-new-square-linear] mt-0.5 h-4 w-4 shrink-0" />
+					<span className="min-w-0">
+						<span className="block text-[13px] font-medium">{t("add.createSwarmSkill")}</span>
+						<span className="mt-0.5 block text-[11px] leading-relaxed text-muted-foreground/70">
+							{t("add.createSwarmSkillHint")}
 						</span>
 					</span>
 				</DropdownMenuItem>

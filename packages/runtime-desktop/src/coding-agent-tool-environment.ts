@@ -24,11 +24,10 @@ import {
 	createNodePathBoundaryClassifier,
 	createNodeSandboxCodingToolEnvironment,
 	createNodeShellEnvironment,
-	createNodeSpecializedToolRegistrations,
-	getNodeShellCommandPrefix,
 	resolveNodeShell,
+	resolveNodeShellCommandPrefix,
 } from "@vetta/runtime-node/coding";
-import { NodeScopedTextStorage } from "@vetta/runtime-node/host";
+import { NodeScopedTextStorage, nodeSessionResultDirectories } from "@vetta/runtime-node/host";
 import { createSshCodingToolEnvironment, createSshPathPolicies } from "@vetta/runtime-ssh";
 import { parseProjectLocation } from "@vetta/ssh-transport";
 import { resolveProjectSettingsPath } from "./project-settings-path.js";
@@ -53,9 +52,6 @@ export const createDesktopCodingAgentToolEnvironment: CodingAgentToolEnvironment
 			writePathPolicy: policies.writePathPolicy,
 			readOptions: CODING_AGENT_READ_TOOL_OPTIONS,
 			localReadRoots: resolveLocalReadRoots(context.agentDir),
-			// PDF / OCR / 文档转换依赖本机的引擎：远端文件取回本机处理，产物再传回去。
-			createLocalFileToolRegistrations: (localCwd, { ocrExecutionGate }) =>
-				createNodeSpecializedToolRegistrations(localCwd, { executionGate: ocrExecutionGate }),
 		});
 	}
 	const host = createDesktopNodeToolHost(context.cwd, context.agentDir);
@@ -132,8 +128,13 @@ export const createDesktopCodingAgentSessionExecutionEnvironment: CodingAgentSes
 				createNodeSandboxCodingToolEnvironment({
 					...options,
 					cwd: context.cwd,
+					sessionResultDirectories: nodeSessionResultDirectories(
+						context.agentDir ?? getAgentDir(),
+						context.sessionId,
+					),
 					resolveShell: host.resolveShell,
 					environment: command.commandEnvironment,
+					unsandboxedCommandOperations: command.commandOperations,
 					protectedDirectories: host.protectedCommandDirectories,
 					editPathPolicy: host.editPathPolicy,
 					writePathPolicy: host.writePathPolicy,
@@ -174,7 +175,10 @@ function createDesktopNodeToolHost(cwd: string, configuredAgentDir?: string) {
 	};
 	const resolveShell = () => {
 		const shell = resolveNodeShell({ customShellPath: settings.getShellPath(), settingsPath });
-		return { ...shell, commandPrefix: getNodeShellCommandPrefix(shell.executable) };
+		return {
+			...shell,
+			commandPrefix: resolveNodeShellCommandPrefix(shell.executable, settings.getShellCommandPrefix()),
+		};
 	};
 
 	return {

@@ -5,9 +5,15 @@ import {
 	getAIErrorDetails,
 	isAIError,
 	type Message,
+	toProtocolAssistantMessage,
 } from "@vetta/ai";
 import { validateAgentRunLimits } from "./limits.js";
 import { executeRuntimeToolCalls } from "./tool-executor.js";
+import {
+	AgentOutputLimitExhaustedError,
+	findTruncatedToolCall,
+	MAX_TRUNCATED_TOOL_CALL_CONTINUATIONS,
+} from "./truncated-tool-calls.js";
 import type {
 	AgentCheckpointResult,
 	AgentExecutionEvent,
@@ -26,6 +32,7 @@ interface RunState {
 	recoveryAttempts: number;
 	/** 自最近一次模型调用产出可用结果以来的连续恢复次数；恢复策略据此区分“重试仍失败”与“推进后再次失败”。 */
 	consecutiveRecoveryAttempts: number;
+	consecutiveTruncatedToolCalls: number;
 	lastAssistantMessage?: AgentRunResult["lastAssistantMessage"];
 }
 
@@ -59,6 +66,7 @@ async function executeRun(
 		toolCalls: 0,
 		recoveryAttempts: 0,
 		consecutiveRecoveryAttempts: 0,
+		consecutiveTruncatedToolCalls: 0,
 	};
 	const emit = createEmitter(stream, request.observer);
 	emit({ type: "run_start" });
@@ -157,8 +165,11 @@ async function executeRun(
 			// assistant_message 事件（宿主据此落盘），这里走统一 aborted 终止。
 			if (signal.aborted) throw abortError(signal.reason);
 
-			const toolCalls = state.lastAssistantMessage?.content.filter((block) => block.type === "toolCall") ?? [];
+			const assistantMessage = state.lastAssistantMessage;
+			const toolCalls = assistantMessage?.content.filter((block) => block.type === "toolCall") ?? [];
+			const truncatedCall = assistantMessage ? findTruncatedToolCall(assistantMessage) : undefined;
 			if (toolCalls.length === 0) {
+				state.consecutiveTruncatedToolCalls = 0;
 				const completed = await checkpoint(
 					request,
 					"assistant_result",
@@ -188,14 +199,15 @@ async function executeRun(
 				finish("completed", state, emit);
 				return;
 			}
+			const executableCount = toolCalls.length - (truncatedCall ? 1 : 0);
 			if (
 				request.limits.maxToolCalls !== undefined &&
-				state.toolCalls + toolCalls.length > request.limits.maxToolCalls
+				state.toolCalls + executableCount > request.limits.maxToolCalls
 			) {
 				finish("max_tool_calls", state, emit);
 				return;
 			}
-			state.toolCalls += toolCalls.length;
+			state.toolCalls += executableCount;
 			state.consecutiveRecoveryAttempts = 0;
 			const batch = await interruptible(
 				executeRuntimeToolCalls({
@@ -207,13 +219,23 @@ async function executeRun(
 					policy: request.toolPolicy,
 					emit,
 					takeSteeringMessages: request.takeSteeringMessages,
+					hasPendingSteering: request.hasPendingSteering,
+					truncatedCallId: truncatedCall?.id,
 				}),
 				signal,
 			);
 			state.messages.push(...batch.results);
-			if (batch.steeringMessages && batch.steeringMessages.length > 0) {
-				pendingInput = { kind: "steering", messages: batch.steeringMessages };
+			const userInterjected = (batch.steeringMessages?.length ?? 0) > 0;
+			state.consecutiveTruncatedToolCalls =
+				truncatedCall && !userInterjected ? state.consecutiveTruncatedToolCalls + 1 : 0;
+			if (state.consecutiveTruncatedToolCalls > MAX_TRUNCATED_TOOL_CALL_CONTINUATIONS) {
+				finish("failed", state, emit, new AgentOutputLimitExhaustedError(MAX_TRUNCATED_TOOL_CALL_CONTINUATIONS));
+				return;
 			}
+			pendingInput =
+				batch.steeringMessages && batch.steeringMessages.length > 0
+					? { kind: "steering", messages: batch.steeringMessages }
+					: await takeInput(request, "context", state, signal);
 		}
 	} catch (error) {
 		finish(signal.aborted ? "aborted" : "failed", state, emit, error);
@@ -226,7 +248,12 @@ async function takeInput(
 	state: RunState,
 	signal: AbortSignal,
 ): Promise<PendingInput | undefined> {
-	const collector = kind === "steering" ? request.takeSteeringMessages : request.takeContinuationMessages;
+	const collector =
+		kind === "steering"
+			? request.takeSteeringMessages
+			: kind === "continuation"
+				? request.takeContinuationMessages
+				: request.takeContextMessages;
 	if (!collector) return undefined;
 	const messages = await interruptible(
 		collector({ modelCallIndex: state.modelCalls, messages: [...state.messages], signal }),
@@ -299,7 +326,7 @@ async function consumeModelResponse(
 		]);
 		if (salvaged?.status === "fulfilled") return { message: salvaged.value };
 		if (lastPartial && lastPartial.content.length > 0) {
-			return { message: { ...lastPartial, stopReason: "aborted" as const } };
+			return { message: { ...toProtocolAssistantMessage(lastPartial), stopReason: "aborted" as const } };
 		}
 		throw error;
 	}
@@ -314,20 +341,20 @@ async function checkpoint(
 	assistantMessage?: AgentRunResult["lastAssistantMessage"],
 ): Promise<AgentCheckpointResult | undefined> {
 	if (!request.checkpoint) return undefined;
-	return await withTimeout(
-		request.checkpoint(
-			{
-				reason,
-				messages: [...state.messages],
-				modelCallIndex,
-				recoveryAttempt: state.consecutiveRecoveryAttempts,
-				assistantMessage,
-			},
-			signal,
-		),
-		request.limits.checkpointTimeoutMs,
-		signal,
+	const timeoutMs = request.limits.checkpointTimeoutMs;
+	// The checkpoint gets its own signal so its work stops once the run gives up waiting for it.
+	const timedOut = new AbortController();
+	const work = request.checkpoint(
+		{
+			reason,
+			messages: [...state.messages],
+			modelCallIndex,
+			recoveryAttempt: state.consecutiveRecoveryAttempts,
+			assistantMessage,
+		},
+		AbortSignal.any([signal, timedOut.signal]),
 	);
+	return await withTimeout(work, timeoutMs, signal, timedOut);
 }
 
 function finish(
@@ -400,10 +427,19 @@ function interruptible<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> 
 	});
 }
 
-function withTimeout<T>(promise: Promise<T>, timeoutMs: number, signal: AbortSignal): Promise<T> {
+function withTimeout<T>(
+	promise: Promise<T>,
+	timeoutMs: number,
+	signal: AbortSignal,
+	onTimeout: AbortController,
+): Promise<T> {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const timeout = new Promise<never>((_resolve, reject) => {
-		timer = setTimeout(() => reject(new Error(`Agent checkpoint exceeded ${timeoutMs}ms`)), timeoutMs);
+		timer = setTimeout(() => {
+			const error = new Error(`Agent checkpoint exceeded ${timeoutMs}ms`);
+			onTimeout.abort(error);
+			reject(error);
+		}, timeoutMs);
 	});
 	return interruptible(Promise.race([promise, timeout]), signal).finally(() => {
 		if (timer) clearTimeout(timer);

@@ -1,3 +1,4 @@
+export { ToolCallSupersededError } from "@vetta/agent-core";
 export type {
 	RuntimeExecutionObservationEvent,
 	RuntimeMessageEnvelope,
@@ -13,6 +14,7 @@ export {
 	type CreateAgentSessionOptions,
 	createAgentSession,
 	resumeAgentSession,
+	type SelfStartedTurnRunner,
 } from "./agent-session.js";
 export {
 	ConsecutiveFailureCircuitBreaker,
@@ -96,11 +98,18 @@ export type {
 	ModelCallFrameCompositionContext,
 	ModelCallMessageFinalizationInput,
 	ModelCallMessageFinalizer,
+	ModelCallSideRequest,
+	ModelCallSideRequestFactory,
+	ModelCallSideRequestStreamOptions,
 	ObserverFailedEvent,
 	PreparedContext,
 	QueuedSessionInput,
 	QueuedSessionInputResult,
 	QueueSessionInputIfRunningResult,
+	ReplyReview,
+	ReplyReviewContext,
+	ReplyReviewDecision,
+	ReplyReviewer,
 	RuntimeCapabilityDefinition,
 	RuntimeExecutionObservationEnvelope,
 	RuntimeInputRequestPreparationContext,
