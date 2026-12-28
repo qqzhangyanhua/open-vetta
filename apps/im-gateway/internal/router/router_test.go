@@ -555,6 +555,137 @@ func TestRouter_DiscardsCrashedSessionWithoutReplayingTurn(t *testing.T) {
 	}
 }
 
+func TestRouter_SurvivesTransportRebuildAndCtxCancel(t *testing.T) {
+	tr1 := newFakeTransport()
+	tr2 := newFakeTransport()
+	st := newFakeStore()
+	pool := hostclient.NewProcessPool(&streamingFakeClient{reply: "ok"}, 4)
+	pool.SetCloseOnIdle(true)
+	r := New(tr1, command.NewRouter(), st, pool, testCwd)
+	defer r.Shutdown()
+
+	firstCtx, cancelFirst := context.WithCancel(context.Background())
+	if err := r.HandleInbound(firstCtx, transport.InboundMessage{
+		Platform: "fake", ChatID: "c1", UserID: "u1", MessageID: "m1", Text: "before rebuild",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	waitForSend(t, tr1, 1, 2*time.Second)
+
+	// Simulate rebuildTransport: old transport context is canceled and a fresh transport is installed.
+	cancelFirst()
+	r.SetTransport(tr2)
+
+	if err := r.HandleInbound(context.Background(), transport.InboundMessage{
+		Platform: "fake", ChatID: "c1", UserID: "u1", MessageID: "m2", Text: "after rebuild",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	waitForSend(t, tr2, 1, 2*time.Second)
+
+	got := tr2.snapshot()
+	if strings.HasPrefix(got[0].Text, "error:") {
+		t.Fatalf("expected successful reply after transport rebuild, got error: %q", got[0].Text)
+	}
+}
+
+type blockingTurnClient struct {
+	started chan struct{}
+	release chan struct{}
+
+	mu      sync.Mutex
+	prompts []string
+}
+
+func (c *blockingTurnClient) OpenSession(_ context.Context, _, path string) (hostclient.HostSession, error) {
+	if path == "" {
+		path = "/sessions/blocking.jsonl"
+	}
+	return &blockingTurnSession{client: c, path: path, events: make(chan hostclient.AgentEvent, 4)}, nil
+}
+
+type blockingTurnSession struct {
+	client    *blockingTurnClient
+	path      string
+	events    chan hostclient.AgentEvent
+	closeOnce sync.Once
+}
+
+func (s *blockingTurnSession) Send(_ context.Context, cmd hostclient.Command) (hostclient.Response, error) {
+	if cmd.Type == hostclient.CommandTypePrompt {
+		msg, _ := cmd.Data["message"].(string)
+		s.client.mu.Lock()
+		s.client.prompts = append(s.client.prompts, msg)
+		count := len(s.client.prompts)
+		s.client.mu.Unlock()
+		if count == 1 {
+			close(s.client.started)
+			go func() {
+				<-s.client.release
+				delta, _ := json.Marshal(map[string]any{
+					"type": hostclient.AgentEventTypeMessageUpdate,
+					"assistantMessageEvent": map[string]any{
+						"type":  "text_delta",
+						"delta": "finished cleanly",
+					},
+				})
+				end, _ := json.Marshal(map[string]any{"type": hostclient.AgentEventTypeAgentEnd})
+				s.events <- hostclient.AgentEvent{Type: hostclient.AgentEventTypeMessageUpdate, Raw: delta}
+				s.events <- hostclient.AgentEvent{Type: hostclient.AgentEventTypeAgentEnd, Raw: end}
+			}()
+		}
+	}
+	return hostclient.Response{Success: true}, nil
+}
+
+func (s *blockingTurnSession) SendNoReply(_ context.Context, _ hostclient.Command) error { return nil }
+func (s *blockingTurnSession) Events() <-chan hostclient.AgentEvent                      { return s.events }
+func (s *blockingTurnSession) SessionPath() string                                       { return s.path }
+func (s *blockingTurnSession) Close() error {
+	s.closeOnce.Do(func() { close(s.events) })
+	return nil
+}
+
+func TestRouter_ShutdownDrainsInFlightTurnWithoutSpuriousSteers(t *testing.T) {
+	tr := newFakeTransport()
+	st := newFakeStore()
+	client := &blockingTurnClient{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	pool := hostclient.NewProcessPool(client, 4)
+	r := New(tr, command.NewRouter(), st, pool, testCwd)
+
+	if err := r.HandleInbound(context.Background(), transport.InboundMessage{
+		Platform: "fake", ChatID: "c1", UserID: "u1", MessageID: "m1", Text: "slow work",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	<-client.started
+
+	shutdownDone := make(chan struct{})
+	go func() {
+		r.Shutdown()
+		close(shutdownDone)
+	}()
+
+	time.Sleep(40 * time.Millisecond)
+	close(client.release)
+
+	select {
+	case <-shutdownDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Shutdown timed out waiting for in-flight turn")
+	}
+
+	client.mu.Lock()
+	prompts := append([]string(nil), client.prompts...)
+	client.mu.Unlock()
+	if len(prompts) != 1 || prompts[0] != "slow work" {
+		t.Fatalf("expected exactly 1 prompt and 0 spurious steers during Shutdown, got %d prompts: %v", len(prompts), prompts[:min(len(prompts), 5)])
+	}
+}
+
 func waitForSend(t *testing.T, tr *fakeTransport, n int, timeout time.Duration) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)

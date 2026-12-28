@@ -62,7 +62,7 @@ type session struct {
 
 	cmd    *exec.Cmd
 	stdin  io.WriteCloser
-	stderr *bytes.Buffer // captured for error reporting on early exit
+	stderr *lockedBuffer // captured for error reporting on early exit
 
 	// pending request correlation
 	pendingMu sync.Mutex
@@ -392,6 +392,24 @@ func (s *session) markExited(err error) {
 		}
 	}
 	s.pendingMu.Unlock()
+}
+
+// lockedBuffer serializes concurrent os/exec stderr writes against tailStderr reads.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 func (s *session) tailStderr() string {

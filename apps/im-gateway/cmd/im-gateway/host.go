@@ -11,6 +11,7 @@ import (
 
 	"vetta-im-gateway/internal/access"
 	"vetta-im-gateway/internal/command"
+	"vetta-im-gateway/internal/config"
 	"vetta-im-gateway/internal/hostclient"
 	hclocal "vetta-im-gateway/internal/hostclient/local"
 	"vetta-im-gateway/internal/hostproto"
@@ -34,6 +35,7 @@ type hostOptions struct {
 	stdin          io.Reader
 	stdout         io.Writer
 	buildTransport transportBuilder
+	hostClient     hostclient.HostClient
 	initTimeout    time.Duration
 	shutdownGrace  time.Duration
 }
@@ -171,8 +173,11 @@ func runHostWithIO(opts hostOptions) int {
 				"serverUrl":  initFrame.CodingAgent.ServerURL,
 			})
 	}
-	hostClient := hclocal.New(hclocalOpts)
-	pool := hostclient.NewProcessPool(hostClient, 0)
+	hostClient := opts.hostClient
+	if hostClient == nil {
+		hostClient = hclocal.New(hclocalOpts)
+	}
+	pool := hostclient.NewProcessPool(hostClient, config.DefaultPoolMaxSize)
 	// IM messages arrive sparsely. Keep coding-agent subprocesses warm
 	// between turns of the SAME chat is wasteful, and — worse — the
 	// subprocess holds the session-file lockfile for its entire lifetime,

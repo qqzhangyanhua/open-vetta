@@ -105,7 +105,7 @@ func (brokenPipeWriter) Close() error              { return nil }
 func TestHandshakeReportsProcessExitWhenWriteFailsBeforeExitIsObserved(t *testing.T) {
 	s := &session{
 		stdin:   brokenPipeWriter{},
-		stderr:  &bytes.Buffer{},
+		stderr:  &lockedBuffer{},
 		pending: make(map[string]chan hostclient.Response),
 		events:  make(chan hostclient.AgentEvent),
 		exited:  make(chan struct{}),

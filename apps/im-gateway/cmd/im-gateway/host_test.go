@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"vetta-im-gateway/internal/access"
+	"vetta-im-gateway/internal/hostclient"
 	"vetta-im-gateway/internal/hostproto"
 	"vetta-im-gateway/internal/transport"
 	"vetta-im-gateway/internal/transport/wechat"
@@ -950,6 +951,166 @@ func TestHost_PairingFrames(t *testing.T) {
 	paired := waitForType(t, out, hostproto.TypeAccessPaired, 2*time.Second)
 	if paired["userId"] != "u9" || paired["platform"] != "telegram" {
 		t.Fatalf("access_paired = %v", paired)
+	}
+
+	in.Close()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("host did not exit")
+	}
+}
+
+type hostConcurrentClient struct {
+	opened  chan string
+	release chan struct{}
+
+	mu  sync.Mutex
+	seq int
+}
+
+func (c *hostConcurrentClient) OpenSession(_ context.Context, _, path string) (hostclient.HostSession, error) {
+	c.mu.Lock()
+	c.seq++
+	id := c.seq
+	c.mu.Unlock()
+	if path == "" {
+		path = filepath.Join("/sessions", "concurrent-"+string(rune('0'+id))+".jsonl")
+	}
+	c.opened <- path
+	return &hostConcurrentSession{path: path, release: c.release, events: make(chan hostclient.AgentEvent, 4)}, nil
+}
+
+type hostConcurrentSession struct {
+	path      string
+	release   chan struct{}
+	events    chan hostclient.AgentEvent
+	closeOnce sync.Once
+}
+
+func (s *hostConcurrentSession) Send(_ context.Context, cmd hostclient.Command) (hostclient.Response, error) {
+	if cmd.Type == hostclient.CommandTypePrompt {
+		prompt, _ := cmd.Data["message"].(string)
+		go func() {
+			<-s.release
+			delta, _ := json.Marshal(map[string]any{
+				"type": hostclient.AgentEventTypeMessageUpdate,
+				"assistantMessageEvent": map[string]any{
+					"type":  "text_delta",
+					"delta": "reply:" + prompt,
+				},
+			})
+			end, _ := json.Marshal(map[string]any{"type": hostclient.AgentEventTypeAgentEnd})
+			s.events <- hostclient.AgentEvent{Type: hostclient.AgentEventTypeMessageUpdate, Raw: delta}
+			s.events <- hostclient.AgentEvent{Type: hostclient.AgentEventTypeAgentEnd, Raw: end}
+		}()
+	}
+	return hostclient.Response{Success: true}, nil
+}
+func (s *hostConcurrentSession) SendNoReply(_ context.Context, _ hostclient.Command) error { return nil }
+func (s *hostConcurrentSession) Events() <-chan hostclient.AgentEvent                      { return s.events }
+func (s *hostConcurrentSession) SessionPath() string                                       { return s.path }
+func (s *hostConcurrentSession) Close() error {
+	s.closeOnce.Do(func() { close(s.events) })
+	return nil
+}
+
+type capturingHostTransport struct {
+	*recordingTransport
+	sendMu sync.Mutex
+	sends  map[string][]string
+}
+
+func newCapturingHostTransport() *capturingHostTransport {
+	return &capturingHostTransport{
+		recordingTransport: newRecordingTransport(),
+		sends:              make(map[string][]string),
+	}
+}
+
+func (t *capturingHostTransport) SendMessage(_ context.Context, chatID string, msg transport.OutboundMessage) (string, error) {
+	t.sendMu.Lock()
+	t.sends[chatID] = append(t.sends[chatID], msg.Text)
+	t.sendMu.Unlock()
+	return "msg-1", nil
+}
+
+func (t *capturingHostTransport) repliesFor(chatID string) []string {
+	t.sendMu.Lock()
+	defer t.sendMu.Unlock()
+	return append([]string(nil), t.sends[chatID]...)
+}
+
+func TestRunHost_AllowsConcurrentConversationsWithoutPoolExhaustion(t *testing.T) {
+	in := newPipeReader()
+	out := &captureWriter{}
+	tr := newCapturingHostTransport()
+	client := &hostConcurrentClient{
+		opened:  make(chan string, 4),
+		release: make(chan struct{}),
+	}
+	cwd := t.TempDir()
+
+	done := make(chan int, 1)
+	go func() {
+		done <- runHostWithIO(hostOptions{
+			stdin:          in,
+			stdout:         out,
+			buildTransport: func(*buildSpec) (transport.Transport, error) { return tr, nil },
+			hostClient:     client,
+			initTimeout:    2 * time.Second,
+			shutdownGrace:  500 * time.Millisecond,
+		})
+	}()
+
+	initData, _ := hostproto.EncodeFrame(hostproto.InitFrame{
+		Type:            hostproto.TypeInit,
+		Telegram:        &hostproto.TelegramConfig{BotToken: "t", AllowedUserIDs: []int64{101, 202}},
+		ConversationCwd: cwd,
+	})
+	in.Write(initData)
+
+	handler := tr.waitHandler(t)
+	_ = waitForType(t, out, hostproto.TypeReady, 2*time.Second)
+
+	if err := handler.HandleInbound(context.Background(), transport.InboundMessage{
+		Platform: "telegram", ChatID: "chat-1", UserID: "101", Private: true, Addressed: true, Text: "first",
+	}); err != nil {
+		t.Fatalf("HandleInbound chat-1: %v", err)
+	}
+	// Wait until chat-1 is actively holding an in-flight session in the pool before chat-2 arrives.
+	select {
+	case <-client.opened:
+	case <-time.After(1 * time.Second):
+		close(client.release)
+		t.Fatal("chat-1 session was not acquired")
+	}
+	time.Sleep(20 * time.Millisecond)
+
+	if err := handler.HandleInbound(context.Background(), transport.InboundMessage{
+		Platform: "telegram", ChatID: "chat-2", UserID: "202", Private: true, Addressed: true, Text: "second",
+	}); err != nil {
+		t.Fatalf("HandleInbound chat-2: %v", err)
+	}
+
+	// Second conversation must acquire concurrently while chat-1 is still in flight.
+	select {
+	case <-client.opened:
+	case <-time.After(1 * time.Second):
+		close(client.release)
+		t.Fatalf("chat-2 failed to acquire concurrently while chat-1 was in flight (replies chat-1=%v chat-2=%v)", tr.repliesFor("chat-1"), tr.repliesFor("chat-2"))
+	}
+	close(client.release)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if len(tr.repliesFor("chat-1")) > 0 && len(tr.repliesFor("chat-2")) > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if r1, r2 := tr.repliesFor("chat-1"), tr.repliesFor("chat-2"); len(r1) != 1 || r1[0] != "reply:first" || len(r2) != 1 || r2[0] != "reply:second" {
+		t.Fatalf("unexpected replies: chat-1=%v chat-2=%v", r1, r2)
 	}
 
 	in.Close()

@@ -46,6 +46,12 @@ type Router struct {
 	// (see SetDeliveryChatHandler).
 	onDeliveryChat DeliveryChatHandler
 
+	// baseCtx owns per-conversation worker lifetime independently of any
+	// single transport generation so rebuildTransport() does not poison
+	// existing chat workers with a canceled context.
+	baseCtx context.Context
+	cancel  context.CancelFunc
+
 	wg sync.WaitGroup
 }
 
@@ -58,6 +64,7 @@ func New(
 	pool *hostclient.ProcessPool,
 	conversationCwd string,
 ) *Router {
+	baseCtx, cancel := context.WithCancel(context.Background())
 	return &Router{
 		tr:              tr,
 		commands:        commands,
@@ -65,6 +72,8 @@ func New(
 		pool:            pool,
 		conversationCwd: conversationCwd,
 		queues:          make(map[string]chan transport.InboundMessage),
+		baseCtx:         baseCtx,
+		cancel:          cancel,
 	}
 }
 
@@ -117,7 +126,7 @@ func (r *Router) HandleInbound(ctx context.Context, msg transport.InboundMessage
 		q = make(chan transport.InboundMessage, 32)
 		r.queues[key] = q
 		r.wg.Add(1)
-		go r.processConversation(ctx, q)
+		go r.processConversation(r.baseCtx, q)
 	}
 	r.mu.Unlock()
 
@@ -148,6 +157,7 @@ func (r *Router) Shutdown() {
 	r.queues = nil
 	r.mu.Unlock()
 	r.wg.Wait()
+	r.cancel()
 }
 
 func convKey(userID, chatID string) string {
@@ -270,7 +280,10 @@ func (r *Router) runTurn(
 drain:
 	for {
 		select {
-		case m := <-queue:
+		case m, ok := <-queue:
+			if !ok {
+				break drain
+			}
 			prompt += "\n" + buildPromptMessage(m)
 		default:
 			break drain
@@ -285,7 +298,7 @@ drain:
 		return nil, fmt.Errorf("send prompt: %w", err)
 	}
 
-	br := bridge.New(r.tr, seed.ChatID)
+	br := bridge.New(r.getTransport(), seed.ChatID)
 	// Reply anchoring + status reactions target the message that triggered
 	// the turn (best-effort; only used on platforms that support it).
 	br.SetInboundRef(seed.MessageID)
@@ -316,6 +329,7 @@ drain:
 	done := make(chan error, 1)
 	go func() { done <- br.Run(ctx, session.Events()) }()
 
+	activeQueue := queue
 	for {
 		select {
 		case err := <-done:
@@ -323,7 +337,13 @@ drain:
 			return nil, err
 		case <-ctx.Done():
 			return nil, ctx.Err()
-		case m := <-queue:
+		case m, ok := <-activeQueue:
+			if !ok {
+				// Shutdown closed the queue while a turn is still running: stop
+				// reading from the closed channel and wait for the turn to drain.
+				activeQueue = nil
+				continue
+			}
 			// A message arrived during the live turn. If the turn just ended,
 			// hand it back as the next turn's seed rather than steering it into
 			// an agent that is no longer listening.
