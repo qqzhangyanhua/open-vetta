@@ -130,6 +130,8 @@ export interface CapabilityBinding {
 	readonly revision: string;
 }
 
+export type RuntimeToolConcurrency = "serial" | "readonly-parallel";
+
 export interface RuntimeToolDefinition<TInput extends object = Readonly<Record<string, unknown>>> {
 	readonly name: string;
 	readonly label: string;
@@ -137,6 +139,8 @@ export interface RuntimeToolDefinition<TInput extends object = Readonly<Record<s
 	readonly inputSchema: Readonly<Record<string, unknown>>;
 	/** Optional host validator/decoder for schema dialects or normalized input. */
 	readonly validateInput?: (input: Record<string, unknown>) => TInput;
+	/** 工具并发语义；未声明时默认 `"serial"`。 */
+	readonly concurrency?: RuntimeToolConcurrency;
 	/** Optional provenance used by context composition reports. */
 	readonly contextSource?: ContextSectionSource;
 	readonly contextCategory?: string;

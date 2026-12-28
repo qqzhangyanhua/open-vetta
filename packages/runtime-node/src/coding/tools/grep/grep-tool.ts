@@ -125,6 +125,7 @@ export function createGrepTool(cwd: string, options: GrepToolOptions = {}): Runt
 		label: "grep",
 		description: GREP_TOOL_DESCRIPTION,
 		inputSchema: GrepToolInputSchema,
+		concurrency: "readonly-parallel",
 		async execute(request) {
 			if (request.signal.aborted) {
 				throw new Error("Operation aborted");

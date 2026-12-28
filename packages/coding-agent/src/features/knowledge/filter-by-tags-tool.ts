@@ -55,6 +55,7 @@ function createCodingAgentKnowledgeFilterByTagsTool(
 		label: "KB Filter by Tags",
 		description: CODING_AGENT_KNOWLEDGE_FILTER_BY_TAGS_TOOL_DESCRIPTION,
 		inputSchema: CodingAgentKnowledgeFilterByTagsToolInputSchema,
+		concurrency: "readonly-parallel",
 		async execute({ input }) {
 			const pages = await options.operations.queryByTags(input);
 			const details: CodingAgentKnowledgeFilterByTagsDetails = { count: pages.length, pages };

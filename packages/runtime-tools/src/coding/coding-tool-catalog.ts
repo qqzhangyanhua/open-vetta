@@ -322,6 +322,7 @@ function freezeToolDefinition(tool: RuntimeToolDefinition): RuntimeToolDefinitio
 		description: tool.description,
 		inputSchema: tool.inputSchema,
 		validateInput: tool.validateInput,
+		concurrency: tool.concurrency,
 		contextSource: tool.contextSource,
 		contextCategory: tool.contextCategory,
 		modelOrder: tool.modelOrder,

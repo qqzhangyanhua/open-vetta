@@ -99,12 +99,19 @@ export interface RuntimeToolResult<TDetails = unknown> {
 	readonly isError?: boolean;
 }
 
+export type RuntimeToolConcurrency = "serial" | "readonly-parallel";
+
 export interface RuntimeToolDefinition<TSchemaDef extends TSchema = TSchema, TDetails = unknown> {
 	readonly name: string;
 	readonly description: string;
 	readonly inputSchema: TSchemaDef;
 	/** Optional host validator for standard JSON Schema or other schema dialects. */
 	readonly validateInput?: (input: ToolCall["arguments"]) => Static<TSchemaDef>;
+	/**
+	 * 工具并发语义：默认为 `"serial"`（每次调用前都让位给用户插话 steering）。
+	 * 声明为 `"readonly-parallel"` 的纯只读工具可在连续窗口内并发执行，遇到串行工具前仍保留 steering 栅栏。
+	 */
+	readonly concurrency?: RuntimeToolConcurrency;
 	execute(
 		input: Static<TSchemaDef>,
 		context: RuntimeToolExecutionContext<TDetails>,

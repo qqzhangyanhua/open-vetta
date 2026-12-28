@@ -144,6 +144,7 @@ export function createReadTool(cwd: string, options: ReadToolOptions = {}): Runt
 		label: "read",
 		description: READ_TOOL_DESCRIPTION,
 		inputSchema: ReadToolInputSchema,
+		concurrency: "readonly-parallel",
 		execute(request) {
 			const { path, offset, limit, pages } = request.input;
 			const absolutePath = resolveReadPath(path, cwd, options?.pathHost ?? localToolPathHost);

@@ -29,14 +29,34 @@ export interface ToolExecutionBatchResult {
 	readonly steeringMessages?: readonly Message[];
 }
 
+const MAX_CONCURRENT_READONLY_TOOLS = 6;
+
+function isReadonlyParallelCall(call: ToolCall, request: ExecuteToolCallsRequest): boolean {
+	if (call.id === request.truncatedCallId) return false;
+	const tool = request.tools.find((candidate) => candidate.name === call.name);
+	return tool?.concurrency === "readonly-parallel";
+}
+
+function collectReadonlyParallelBatch(request: ExecuteToolCallsRequest, startIndex: number): ToolCall[] {
+	const batch: ToolCall[] = [];
+	const end = Math.min(request.calls.length, startIndex + MAX_CONCURRENT_READONLY_TOOLS);
+	for (let cursor = startIndex; cursor < end; cursor += 1) {
+		const call = request.calls[cursor];
+		if (!call || !isReadonlyParallelCall(call, request)) break;
+		batch.push(call);
+	}
+	return batch;
+}
+
 /**
- * 逐个执行是有意的：每个工具启动前都要能让位给用户插话（steering），跳过尚未启动的调用。
- * 并发执行会失去这个边界，只能等整批完成或整体中止（openvetta/open-vetta#115）。
+ * 默认逐个串行执行：每个有副作用的工具启动前都让位给用户插话（steering），跳过尚未启动的调用
+ * （openvetta/open-vetta#115）。显式声明 `concurrency: "readonly-parallel"` 的纯只读工具在连续窗口内
+ * 并发执行（按原始调用顺序归位结果），窗口边界与任何串行工具之前仍保持完整的 steering 栅栏。
  */
 export async function executeRuntimeToolCalls(request: ExecuteToolCallsRequest): Promise<ToolExecutionBatchResult> {
 	const results: ToolResultMessage[] = [];
-	// 多走一步：最后一个工具结束后还要收一次。
-	for (let index = 0; index <= request.calls.length; index += 1) {
+	// 多走一步：最后一个工具（或批次）结束后还要收一次 steering。
+	for (let index = 0; index <= request.calls.length; ) {
 		// 先确认未取消再收插话：取走后随回合中止会丢掉用户的消息。
 		request.signal.throwIfAborted();
 		const steeringMessages = await request.takeSteeringMessages?.({
@@ -52,11 +72,24 @@ export async function executeRuntimeToolCalls(request: ExecuteToolCallsRequest):
 		}
 		const call = request.calls[index];
 		if (!call) break;
+
+		if (isReadonlyParallelCall(call, request)) {
+			const batch = collectReadonlyParallelBatch(request, index);
+			const batchResults =
+				batch.length === 1
+					? [await executeOne(batch[0]!, request)]
+					: await Promise.all(batch.map((item) => executeOne(item, request)));
+			results.push(...batchResults);
+			index += batch.length;
+			continue;
+		}
+
 		results.push(
 			call.id === request.truncatedCallId
 				? rejectTruncatedCall(call, request.emit)
 				: await executeOne(call, request),
 		);
+		index += 1;
 	}
 	return { results };
 }

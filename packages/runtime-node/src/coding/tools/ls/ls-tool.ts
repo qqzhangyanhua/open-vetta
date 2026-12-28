@@ -61,6 +61,7 @@ export function createLsTool(cwd: string, options: LsToolOptions = {}): RuntimeT
 		label: "ls",
 		description: LS_TOOL_DESCRIPTION,
 		inputSchema: LsToolInputSchema,
+		concurrency: "readonly-parallel",
 		execute(request) {
 			return new Promise<RuntimeToolResult>((resolve, reject) => {
 				if (request.signal.aborted) {

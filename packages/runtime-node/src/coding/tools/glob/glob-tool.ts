@@ -236,6 +236,7 @@ export function createGlobTool(cwd: string, options: GlobToolOptions = {}): Runt
 		label: "glob",
 		description: GLOB_TOOL_DESCRIPTION,
 		inputSchema: GlobToolInputSchema,
+		concurrency: "readonly-parallel",
 		async execute(request) {
 			const start = Date.now();
 			let searchPath = resolveExistingPath(request.input.path ?? ".", cwd, pathHost);

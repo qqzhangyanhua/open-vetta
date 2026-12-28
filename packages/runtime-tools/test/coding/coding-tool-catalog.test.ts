@@ -429,6 +429,18 @@ describe("generational coding tool catalog", () => {
 		).toThrow("reuses a leased binding");
 		void lease.release();
 	});
+
+	it("preserves declared concurrency metadata on frozen tool registrations", () => {
+		const readonlyRegistration: CodingToolRegistration = {
+			...registration("read"),
+			tool: {
+				...registration("read").tool,
+				concurrency: "readonly-parallel",
+			},
+		};
+		const registry = new InMemoryCodingToolRegistry([readonlyRegistration]);
+		expect(registry.resolve("read")?.registration.tool.concurrency).toBe("readonly-parallel");
+	});
 });
 
 function registration(name: string): CodingToolRegistration {

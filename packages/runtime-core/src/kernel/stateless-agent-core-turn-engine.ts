@@ -825,6 +825,7 @@ function toAgentTool(
 		description: tool.description,
 		inputSchema: parameters,
 		validateInput: boundValidateInput,
+		...(tool.concurrency === undefined ? {} : { concurrency: tool.concurrency }),
 		async execute(input, context) {
 			try {
 				const result = await tool.execute({

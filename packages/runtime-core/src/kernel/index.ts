@@ -121,6 +121,7 @@ export type {
 	RuntimeSnapshotAcquireReason,
 	RuntimeSnapshotLease,
 	RuntimeSnapshotProvider,
+	RuntimeToolConcurrency,
 	RuntimeToolDefinition,
 	RuntimeToolExecutionRequest,
 	RuntimeToolResult,

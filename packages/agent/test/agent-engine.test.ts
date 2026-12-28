@@ -590,6 +590,162 @@ describe("runAgentTurn", () => {
 		]);
 	});
 
+	it("runs consecutive readonly-parallel tools concurrently while preserving result order and serial steering barriers", async () => {
+		const deferred = () => {
+			let resolve!: () => void;
+			const promise = new Promise<void>((res) => {
+				resolve = res;
+			});
+			return { promise, resolve };
+		};
+
+		const started: string[] = [];
+		const gates = new Map([
+			["r1", deferred()],
+			["r2", deferred()],
+		]);
+		const allReadsStarted = deferred();
+		const steering = { role: "user", content: "stop before edit", timestamp: 2 } as const;
+		const pendingSteering: Message[] = [];
+		const contexts: Message[][] = [];
+		const editExecutions: string[] = [];
+
+		const readTool: RuntimeToolDefinition<ReturnType<typeof typedSchema>> = {
+			...typedTool(async (value) => {
+				started.push(value);
+				if (started.includes("r1") && started.includes("r2")) {
+					allReadsStarted.resolve();
+				}
+				await gates.get(value)?.promise;
+			}, "read_like"),
+			concurrency: "readonly-parallel",
+		};
+		const editTool = typedTool((value) => {
+			editExecutions.push(value);
+		}, "edit_like");
+
+		const run = runAgentTurn({
+			...request([]),
+			resolveTools: async () => [readTool, editTool],
+			resolveModelCall: scriptedResolver(
+				[
+					successResponse(
+						assistant(
+							[
+								toolCall("call-r1", "read_like", { value: "r1" }),
+								toolCall("call-r2", "read_like", { value: "r2" }),
+								toolCall("call-edit", "edit_like", { value: "e1" }),
+							],
+							"toolUse",
+						),
+					),
+					successResponse(assistant([{ type: "text", text: "steered" }])),
+				],
+				(context) => contexts.push([...context.messages]),
+			),
+			takeSteeringMessages: async () => pendingSteering.splice(0),
+		});
+
+		// 如果按串行执行，r1 未 resolve 前 r2 永远不会启动，此处必定超时失败。
+		await within(allReadsStarted.promise, 100);
+		expect(started).toEqual(["r1", "r2"]);
+		expect(editExecutions).toEqual([]);
+
+		// 模拟 r2 先于 r1 完成，并在读批期间收到用户插话，要求跳过紧随其后的串行写工具。
+		pendingSteering.push(steering);
+		gates.get("r2")?.resolve();
+		gates.get("r1")?.resolve();
+
+		const result = await within(run.result, 200);
+		expect(result).toMatchObject({ status: "completed", modelCalls: 2, toolCalls: 3 });
+		expect(editExecutions).toEqual([]);
+		expect(contexts[1]?.slice(-4)).toMatchObject([
+			{ role: "toolResult", toolCallId: "call-r1", isError: false, content: [{ type: "text", text: "r1" }] },
+			{ role: "toolResult", toolCallId: "call-r2", isError: false, content: [{ type: "text", text: "r2" }] },
+			{
+				role: "toolResult",
+				toolCallId: "call-edit",
+				isError: true,
+				content: [{ type: "text", text: "Skipped due to queued user message." }],
+			},
+			steering,
+		]);
+	});
+
+	it("enforces serial barriers between readonly-parallel batches and caps batch concurrency at 6", async () => {
+		let inFlight = 0;
+		let peakInFlight = 0;
+		const timeline: string[] = [];
+		const firstWaveReady = (() => {
+			let resolve!: () => void;
+			const promise = new Promise<void>((res) => {
+				resolve = res;
+			});
+			return { promise, resolve };
+		})();
+		const releaseFirstWave = (() => {
+			let resolve!: () => void;
+			const promise = new Promise<void>((res) => {
+				resolve = res;
+			});
+			return { promise, resolve };
+		})();
+
+		const readTool: RuntimeToolDefinition<ReturnType<typeof typedSchema>> = {
+			...typedTool(async (value) => {
+				inFlight += 1;
+				peakInFlight = Math.max(peakInFlight, inFlight);
+				timeline.push(`start:${value}`);
+				if (value.startsWith("w1-")) {
+					if (inFlight === 6) firstWaveReady.resolve();
+					await releaseFirstWave.promise;
+				}
+				timeline.push(`end:${value}`);
+				inFlight -= 1;
+			}, "read_like"),
+			concurrency: "readonly-parallel",
+		};
+		const writeTool = typedTool((value) => {
+			expect(inFlight).toBe(0);
+			timeline.push(`serial:${value}`);
+		}, "write_like");
+
+		const calls: ToolCall[] = [
+			...Array.from({ length: 7 }, (_, i) => toolCall(`r-${i}`, "read_like", { value: `w1-${i}` })),
+			toolCall("w-0", "write_like", { value: "edit" }),
+			toolCall("r-after", "read_like", { value: "after" }),
+		];
+		const contexts: Message[][] = [];
+
+		const run = runAgentTurn({
+			...request([]),
+			limits: { ...DEFAULT_LIMITS, maxToolCalls: 20 },
+			resolveTools: async () => [readTool, writeTool],
+			resolveModelCall: scriptedResolver(
+				[
+					successResponse(assistant(calls, "toolUse")),
+					successResponse(assistant([{ type: "text", text: "done" }])),
+				],
+				(context) => contexts.push([...context.messages]),
+			),
+		});
+
+		await within(firstWaveReady.promise, 100);
+		// 前 6 个同时进入窗口，第 7 个排队等待窗口结束。
+		expect(inFlight).toBe(6);
+		releaseFirstWave.resolve();
+
+		const result = await within(run.result, 200);
+		expect(result).toMatchObject({ status: "completed", modelCalls: 2, toolCalls: 9 });
+		expect(peakInFlight).toBe(6);
+		const serialAt = timeline.indexOf("serial:edit");
+		expect(serialAt).toBeGreaterThan(timeline.indexOf("end:w1-6"));
+		expect(timeline.indexOf("start:after")).toBeGreaterThan(serialAt);
+		expect(contexts[1]?.slice(-9).map((m) => (m.role === "toolResult" ? m.toolCallId : ""))).toEqual(
+			calls.map((c) => c.id),
+		);
+	});
+
 	it("takes continuation input only after a natural stop", async () => {
 		const continuation = { role: "user", content: "continue", timestamp: 2 } as const;
 		const continuationBatches: Message[][] = [[continuation], []];

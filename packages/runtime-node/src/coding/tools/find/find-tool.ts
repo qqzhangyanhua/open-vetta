@@ -72,6 +72,7 @@ export function createFindTool(cwd: string, options: FindToolOptions = {}): Runt
 		label: "find",
 		description: FIND_TOOL_DESCRIPTION,
 		inputSchema: FindToolInputSchema,
+		concurrency: "readonly-parallel",
 		async execute(request) {
 			if (request.signal.aborted) throw new Error("Operation aborted");
 			const searchPath = resolveExistingPath(request.input.path ?? ".", cwd, pathHost);

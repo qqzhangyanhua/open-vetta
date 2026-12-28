@@ -43,6 +43,7 @@ function createCodingAgentKnowledgeListTagsTool(
 		label: "KB List Tags",
 		description: CODING_AGENT_KNOWLEDGE_LIST_TAGS_TOOL_DESCRIPTION,
 		inputSchema: CodingAgentKnowledgeListTagsToolInputSchema,
+		concurrency: "readonly-parallel",
 		async execute() {
 			const tags = await options.operations.listAvailableTags();
 			const listing =

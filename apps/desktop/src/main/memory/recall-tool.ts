@@ -83,6 +83,7 @@ export function createRecallTool(snapshot: RecallSnapshot): RuntimeToolDefinitio
 		description: RECALL_TOOL_DESCRIPTION,
 		inputSchema: RECALL_TOOL_INPUT_SCHEMA,
 		validateInput: validateRecallInput,
+		concurrency: "readonly-parallel",
 		async execute({ input }) {
 			const hits = snapshot.search(input);
 			return {

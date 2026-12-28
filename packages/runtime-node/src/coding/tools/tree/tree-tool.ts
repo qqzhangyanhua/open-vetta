@@ -95,6 +95,7 @@ export function createTreeTool(cwd: string, options: TreeToolOptions = {}): Runt
 		label: "dir_tree",
 		description: TREE_TOOL_DESCRIPTION,
 		inputSchema: TreeToolInputSchema,
+		concurrency: "readonly-parallel",
 		async execute(request) {
 			if (request.signal.aborted) throw new Error("Operation aborted");
 			const searchPath = resolveExistingPath(request.input.path ?? ".", cwd, pathHost);
