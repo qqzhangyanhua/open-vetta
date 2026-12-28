@@ -64,6 +64,7 @@ export type {
 	CodingAgentRuntimeToolAccess,
 } from "./contracts/index.js";
 
+import { withFallbackModelRouting } from "./model-fallback-routing.js";
 import {
 	type CodingAgentObservationRuntime,
 	createChildCodingAgentObservationOptions,
@@ -248,10 +249,14 @@ async function assembleCodingAgentRuntimeComposition(
 			}),
 		},
 		engine: {
-			streamFn: withModelResolvedPerCall(
-				withConfiguredTransport(options.streamFn, options.runtimeHostModelSettings),
-				options.resolveModelForCall,
-			),
+			streamFn: withFallbackModelRouting({
+				streamFn: withModelResolvedPerCall(
+					withConfiguredTransport(options.streamFn, options.runtimeHostModelSettings),
+					options.resolveModelForCall,
+				),
+				modelRegistry: options.modelRegistry,
+				runtimeHostModelSettings: options.runtimeHostModelSettings,
+			}),
 			tracer: options.tracer,
 			tracing: options.tracing,
 		},

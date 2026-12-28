@@ -329,6 +329,10 @@ export class DesktopRuntimeBackendPool implements RuntimeHostSessionBackend {
 					runtimeSettings.reload();
 					return runtimeSettings.getTransport();
 				},
+				getFallbackModels: () => {
+					runtimeSettings.reload();
+					return runtimeSettings.getFallbackModels();
+				},
 			},
 		});
 		return { composition, mcpKey, usesUnavailableModel: availableModel === undefined, liveAssemblies: 0 };

@@ -95,6 +95,8 @@ export interface SettingsDocument {
 	images?: ImageSettings;
 	personalization?: PersonalizationSettings;
 	enabledModels?: string[];
+	/** Ordered fallback model patterns (e.g. `["openai/gpt-4.1"]`) tried on retryable pre-output failures. */
+	fallbackModels?: string[];
 	doubleEscapeAction?: "fork" | "tree" | "none";
 	thinkingBudgets?: ThinkingBudgetsSettings;
 	editorPaddingX?: number;

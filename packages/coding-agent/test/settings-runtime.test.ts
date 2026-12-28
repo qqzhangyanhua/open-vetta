@@ -289,4 +289,20 @@ describe("SettingsRuntime", () => {
 			expect(savedSettings.theme).toBe("light");
 		});
 	});
+
+	describe("fallbackModels", () => {
+		it("loads, persists, and reloads fallbackModels from settings", async () => {
+			const settingsPath = join(agentDir, "settings.json");
+			writeFileSync(settingsPath, JSON.stringify({ fallbackModels: ["anthropic/claude-sonnet", "openai/gpt-4.1"] }));
+
+			const manager = createFileSettingsRuntime(projectDir, agentDir);
+			expect(manager.getFallbackModels()).toEqual(["anthropic/claude-sonnet", "openai/gpt-4.1"]);
+
+			manager.setFallbackModels(["openai/gpt-4.1"]);
+			await manager.flush();
+
+			const savedSettings = JSON.parse(readFileSync(settingsPath, "utf-8"));
+			expect(savedSettings.fallbackModels).toEqual(["openai/gpt-4.1"]);
+		});
+	});
 });

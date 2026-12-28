@@ -114,6 +114,7 @@ export const SettingsDocumentSchema = Type.Object(
 			),
 		),
 		enabledModels: Type.Optional(StringArraySchema),
+		fallbackModels: Type.Optional(StringArraySchema),
 		doubleEscapeAction: Type.Optional(Type.Union([Type.Literal("fork"), Type.Literal("tree"), Type.Literal("none")])),
 		thinkingBudgets: Type.Optional(
 			Type.Object(

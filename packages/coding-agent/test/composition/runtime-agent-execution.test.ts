@@ -2,9 +2,12 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+	AI_ERROR_CODES,
+	AIError,
 	type Api,
 	type AssistantMessage,
 	AssistantMessageEventStream,
+	getAIErrorDetails,
 	type Model,
 	type SimpleStreamOptions,
 	type Transport,
@@ -225,6 +228,163 @@ describe("Coding Agent Runtime Agent production composition", () => {
 		} finally {
 			await composition.dispose();
 			await other.dispose();
+		}
+	});
+
+	it("routes retryable primary model failures to configured fallbackModels with target-provider credentials and cooldown", async () => {
+		const runtime = new RuntimeAgentRuntime();
+		runtimes.push(runtime);
+		publishCodingAgentExecutionRuntimeDefinition(runtime);
+		const conversationDir = await mkdtemp(join(tmpdir(), "coding-agent-runtime-fallback-"));
+		directories.push(conversationDir);
+
+		const backupModel: Model<Api> = {
+			...MODEL,
+			id: "backup-model",
+			name: "Backup Model",
+			provider: "backup-provider",
+			baseUrl: "https://backup.test",
+		};
+		const observedCalls: Array<{
+			readonly modelId: string;
+			readonly provider: string;
+			readonly apiKey?: string;
+			readonly gatewayUrl?: string;
+		}> = [];
+
+		const composition = await createCodingAgentRuntimeComposition({
+			conversationDir,
+			modelRegistry: {
+				refresh() {},
+				getAvailable: () => [MODEL, backupModel],
+				find: (provider, modelId) => {
+					if (provider === MODEL.provider && modelId === MODEL.id) return MODEL;
+					if (provider === backupModel.provider && modelId === backupModel.id) return backupModel;
+					return undefined;
+				},
+				getApiKey: async (target) =>
+					target.provider === backupModel.provider ? "backup-api-key" : "primary-api-key",
+				setServerToken() {},
+				loadRemoteModels: async () => undefined,
+			},
+			initialModel: MODEL,
+			initialThinkingLevel: "off",
+			enableSubagents: false,
+			activation: { mode: "explicit", toolNames: [] },
+			agentRuntime: { runtime },
+			runtimeHostModelSettings: {
+				getTransport: () => "sse",
+				getFallbackModels: () => ["backup-provider/backup-model"],
+			},
+			resolveModelForCall: (target) => ({
+				...target,
+				gatewayUrl: `http://127.0.0.1:4099/gw/${target.provider}`,
+			}),
+			streamFn: (target, _context, options) => {
+				observedCalls.push({
+					modelId: target.id,
+					provider: target.provider,
+					apiKey: options?.apiKey,
+					gatewayUrl: target.gatewayUrl,
+				});
+				if (target.id === MODEL.id) {
+					const stream = new AssistantMessageEventStream();
+					const failure = new AIError(AI_ERROR_CODES.RATE_LIMITED, "429 rate limited", {
+						retryable: true,
+						retryAfterMs: 60_000,
+					});
+					const errorMessage: AssistantMessage = {
+						role: "assistant",
+						content: [],
+						api: target.api,
+						provider: target.provider,
+						model: target.id,
+						usage: {
+							input: 0,
+							output: 0,
+							cacheRead: 0,
+							cacheWrite: 0,
+							totalTokens: 0,
+							cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+						},
+						stopReason: "error",
+						errorMessage: "429 rate limited",
+						timestamp: 1,
+					};
+					queueMicrotask(() => {
+						stream.push({ type: "start", partial: errorMessage });
+						stream.push({
+							type: "error",
+							reason: "error",
+							error: errorMessage,
+							failure: getAIErrorDetails(failure),
+						});
+					});
+					return stream;
+				}
+				const stream = new AssistantMessageEventStream();
+				const reply: AssistantMessage = {
+					role: "assistant",
+					content: [{ type: "text", text: "recovered-from-backup" }],
+					api: target.api,
+					provider: target.provider,
+					model: target.id,
+					usage: {
+						input: 1,
+						output: 1,
+						cacheRead: 0,
+						cacheWrite: 0,
+						totalTokens: 2,
+						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+					},
+					stopReason: "stop",
+					timestamp: 2,
+				};
+				queueMicrotask(() => {
+					stream.push({ type: "start", partial: reply });
+					stream.push({ type: "text_start", contentIndex: 0, partial: reply });
+					stream.push({ type: "done", reason: "stop", message: reply });
+				});
+				return stream;
+			},
+		});
+
+		try {
+			const session = await composition.createSession({ sessionId: "fallback-session" });
+			try {
+				const firstTurn = await session.prompt({ text: "first turn" });
+				expect(firstTurn.status).toBe("completed");
+				expect(JSON.stringify(session.readMessages())).toContain("recovered-from-backup");
+
+				// Second turn runs within the 60s retryAfterMs cooldown -> skips primary immediately
+				const secondTurn = await session.prompt({ text: "second turn" });
+				expect(secondTurn.status).toBe("completed");
+
+				expect(observedCalls).toEqual([
+					{
+						modelId: MODEL.id,
+						provider: MODEL.provider,
+						apiKey: "primary-api-key",
+						gatewayUrl: `http://127.0.0.1:4099/gw/${MODEL.provider}`,
+					},
+					{
+						modelId: backupModel.id,
+						provider: backupModel.provider,
+						apiKey: "backup-api-key",
+						gatewayUrl: `http://127.0.0.1:4099/gw/${backupModel.provider}`,
+					},
+					{
+						modelId: backupModel.id,
+						provider: backupModel.provider,
+						apiKey: "backup-api-key",
+						gatewayUrl: `http://127.0.0.1:4099/gw/${backupModel.provider}`,
+					},
+				]);
+			} finally {
+				await session.dispose();
+			}
+		} finally {
+			await composition.dispose();
 		}
 	});
 

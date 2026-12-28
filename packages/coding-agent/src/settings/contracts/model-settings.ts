@@ -13,4 +13,6 @@ export interface ModelSettingsPort {
 	getThinkingBudgets(): ThinkingBudgetsSettings | undefined;
 	getEnabledModels(): string[] | undefined;
 	setEnabledModels(patterns: string[] | undefined): void;
+	getFallbackModels(): string[] | undefined;
+	setFallbackModels(patterns: string[] | undefined): void;
 }

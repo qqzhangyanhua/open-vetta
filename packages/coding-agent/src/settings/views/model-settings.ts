@@ -16,5 +16,7 @@ export function createModelSettingsView(state: SettingsStatePort): ModelSettings
 		getThinkingBudgets: () => state.read().thinkingBudgets,
 		getEnabledModels: () => state.read().enabledModels,
 		setEnabledModels: (enabledModels) => state.patchGlobal({ enabledModels }),
+		getFallbackModels: () => state.read().fallbackModels,
+		setFallbackModels: (fallbackModels) => state.patchGlobal({ fallbackModels }),
 	};
 }

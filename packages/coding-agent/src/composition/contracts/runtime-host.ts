@@ -7,7 +7,8 @@ export interface CodingAgentRuntimeHostRetrySettings {
 	setRetryEnabled(enabled: boolean): void;
 }
 
-/** 每次模型请求动态读取 transport，设置修改后无需重建 Session。 */
+/** 每次模型请求动态读取 transport 与备用模型列表，设置修改后无需重建 Session。 */
 export interface CodingAgentRuntimeHostModelSettings {
 	getTransport(): Transport;
+	getFallbackModels?(): readonly string[] | undefined;
 }

@@ -904,6 +904,40 @@ describe("DesktopRuntimeBackendPool", () => {
 		});
 	});
 
+	it("hot-reloads fallbackModels from settings.json without rebuilding the active session", async () => {
+		const cwd = await temporaryDirectory("desktop-runtime-fallback-settings-");
+		const isolatedAgentDir = await temporaryDirectory("desktop-runtime-fallback-agent-");
+		const settingsPath = join(isolatedAgentDir, "settings.json");
+		await writeFile(settingsPath, JSON.stringify({ fallbackModels: ["backup/backup-a"] }), "utf-8");
+
+		let capturedSettings: CodingAgentRuntimeCompositionOptions["runtimeHostModelSettings"];
+		const pool = new DesktopRuntimeBackendPool({
+			compositionDefaults: {
+				modelRegistry: modelRegistry(),
+				initialModel: MODEL,
+				initialThinkingLevel: "off",
+				resolveSystemPromptOptions: resolveTestSystemPromptOptions,
+			},
+			createComposition: async (options) => {
+				capturedSettings = options.runtimeHostModelSettings;
+				return await createCodingAgentRuntimeComposition(options);
+			},
+		});
+		const runtime = new RuntimeHost({ sessionBackend: pool, getDefaultExecutionMode: () => "full-access" });
+		pools.push(pool);
+		runtimes.push(runtime);
+
+		await runtime.createSession({ cwd, agentDir: isolatedAgentDir, model: MODEL, scenario: "batch" });
+		expect(capturedSettings?.getFallbackModels?.()).toEqual(["backup/backup-a"]);
+
+		await writeFile(
+			settingsPath,
+			JSON.stringify({ fallbackModels: ["backup/backup-b", "backup/backup-a"] }),
+			"utf-8",
+		);
+		expect(capturedSettings?.getFallbackModels?.()).toEqual(["backup/backup-b", "backup/backup-a"]);
+	});
+
 	function createPool(): DesktopRuntimeBackendPool {
 		return new DesktopRuntimeBackendPool({
 			compositionDefaults: {
