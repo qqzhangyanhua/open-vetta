@@ -3,6 +3,12 @@ import type { JSX } from "react";
 import { settingRowDividerClass } from "../settings/SettingChrome";
 import { SegmentedControl } from "../shared/SegmentedControl";
 import { SessionStatusIcon } from "../sidebar/SessionStatusIcon";
+import {
+	SESSION_OVERVIEW_COLUMN as COLUMN,
+	SessionOverviewEmpty as Empty,
+	SessionOverviewLoading as Loading,
+	SessionOverviewLoadingMore as LoadingMore,
+} from "./SessionOverviewChrome";
 
 export type SessionOverviewRowStatus = "running" | "waiting" | "unread";
 
@@ -59,8 +65,6 @@ export interface SessionOverviewPageViewProps {
 	readonly pendingCount: number;
 	readonly onOpenSession: (path: string) => void;
 }
-
-const COLUMN = "mx-auto w-full max-w-4xl px-8";
 
 const STATUS_TONE: Readonly<Record<SessionOverviewRowStatus, string>> = {
 	waiting: "text-amber-600 dark:text-amber-400",
@@ -188,36 +192,5 @@ function RowStatusIcon({ status }: { readonly status: SessionOverviewRowStatus }
 				<SessionStatusIcon active={false} running={status === "running"} waiting={status === "waiting"} scheduled={false} />
 			)}
 		</span>
-	);
-}
-
-function Loading({ text }: { readonly text: string }): JSX.Element {
-	return (
-		<div role="status" className="flex flex-1 flex-col items-center justify-center gap-3 py-16 text-center">
-			<span
-				aria-hidden="true"
-				className="icon-[solar--refresh-linear] size-5 animate-spin text-muted-foreground/60 motion-reduce:animate-none"
-			/>
-			<p className="text-[12px] text-muted-foreground/70">{text}</p>
-		</div>
-	);
-}
-
-function LoadingMore({ text }: { readonly text: string }): JSX.Element {
-	return (
-		<p role="status" className="flex items-center gap-1.5 px-1 text-[11px] text-muted-foreground/60">
-			<span aria-hidden="true" className="icon-[solar--refresh-linear] size-3 animate-spin motion-reduce:animate-none" />
-			{text}
-		</p>
-	);
-}
-
-function Empty({ title, hint }: { readonly title: string; readonly hint: string }): JSX.Element {
-	return (
-		<div className="flex flex-1 flex-col items-center justify-center gap-3 py-16 text-center">
-			<span aria-hidden="true" className="icon-[solar--chat-round-line-linear] size-9 text-muted-foreground/40" />
-			<p className="text-[14px] font-medium text-foreground">{title}</p>
-			<p className="max-w-xs text-[12px] text-muted-foreground/60">{hint}</p>
-		</div>
 	);
 }
