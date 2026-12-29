@@ -172,7 +172,9 @@
 			"emptyTagTitle": "该标签下暂无会话",
 			"emptyTagDescription": "可以从会话右键菜单为它打上这个标签",
 			"emptyClawDescription": "通过微信、飞书等渠道与 Claw 对话后，记录会出现在这里",
-			"emptyExternalDescription": "最近 30 天里在 Grok 中产生的会话会出现在这里"
+			"emptyExternalDescription": "最近 30 天里在 Grok 中产生的会话会出现在这里",
+			"noActive": "没有进行中的对话",
+			"showCompleted": "查看已完成"
 		},
 		"archived": {
 			"title": "已归档"

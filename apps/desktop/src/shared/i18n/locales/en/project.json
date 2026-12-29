@@ -172,7 +172,9 @@
 			"emptyTagTitle": "No conversations with this tag",
 			"emptyTagDescription": "Tag a conversation from its context menu",
 			"emptyClawDescription": "Chat with Claw via WeChat, Feishu, and other channels to see records here",
-			"emptyExternalDescription": "Grok sessions from the last 30 days will appear here"
+			"emptyExternalDescription": "Grok sessions from the last 30 days will appear here",
+			"noActive": "No conversations in progress",
+			"showCompleted": "See completed"
 		},
 		"archived": {
 			"title": "Archived"
