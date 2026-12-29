@@ -1713,14 +1713,17 @@ export function registerSessionIpc(webContents: WebContents): SessionIpcHandle {
 		sessionId: string,
 		subscriptionId: string,
 	): { listener: (runtimeEvent: SessionEvent) => void; dispose: () => void } => {
-		const sender = createToolCallDeltaCoalescer((event) => {
-			// 渲染进程崩溃后 webContents 短暂处于"frame 已 disposed"状态——
-			// runtime 这边 agent 还在跑，每个事件都尝试 send 就会刷屏
-			// "Render frame was disposed before WebFrameMain could be accessed"。
-			// 此处提前 bail，避免把事件 buffer 灌进死掉的渲染端。
-			if (webContents.isDestroyed()) return;
-			webContents.send(CHANNELS.EVENT, subscriptionId, event);
-		});
+		const sender = createToolCallDeltaCoalescer(
+			(event) => {
+				// 渲染进程崩溃后 webContents 短暂处于"frame 已 disposed"状态——
+				// runtime 这边 agent 还在跑，每个事件都尝试 send 就会刷屏
+				// "Render frame was disposed before WebFrameMain could be accessed"。
+				// 此处提前 bail，避免把事件 buffer 灌进死掉的渲染端。
+				if (webContents.isDestroyed()) return;
+				webContents.send(CHANNELS.EVENT, subscriptionId, event);
+			},
+			{ textDeltaIntervalMs: 32 },
+		);
 		const listener = (runtimeEvent: SessionEvent): void => {
 			// Debug mode: intercept events for request history recording
 			try {
@@ -1894,13 +1897,25 @@ export function registerSessionIpc(webContents: WebContents): SessionIpcHandle {
 	};
 	webContents.on("did-start-navigation", onDidStartNavigation);
 
+	// ----- read-only viewer (no lock) -----------------------------------
+	// One viewer per subscription id so the renderer can open/close many concurrent
+	// viewers (e.g. several workflow transcripts) without leaking watchers.
+	const viewerSubs = new Map<string, SessionHistoryViewer>();
+	let viewerSeq = 0;
+
 	const onRenderGone = (): void => {
-		sessionLog.warn(`render-process-gone; clearing ${subscriptionMap.size} subscription(s)`);
+		sessionLog.warn(
+			`render-process-gone; clearing ${subscriptionMap.size} subscription(s) and ${viewerSubs.size} viewer(s)`,
+		);
 		pluginToolRendererHost.markUnavailable();
 		for (const unsubscribe of subscriptionMap.values()) {
 			unsubscribe();
 		}
 		subscriptionMap.clear();
+		for (const viewer of viewerSubs.values()) {
+			viewer.close();
+		}
+		viewerSubs.clear();
 		for (const resolve of questionMap.values()) {
 			resolve(CANCELLED_QUESTION);
 		}
@@ -1927,12 +1942,6 @@ export function registerSessionIpc(webContents: WebContents): SessionIpcHandle {
 		pluginSystemPromptMap.clear();
 	};
 	webContents.on("render-process-gone", onRenderGone);
-
-	// ----- read-only viewer (no lock) -----------------------------------
-	// One viewer per subscription id so the renderer can open/close many concurrent
-	// viewers (e.g. several workflow transcripts) without leaking watchers.
-	const viewerSubs = new Map<string, SessionHistoryViewer>();
-	let viewerSeq = 0;
 
 	ipcMain.handle(CHANNELS.VIEWER_OPEN, async (_event, path: unknown) => {
 		assertNonEmptyString(path, "path");
@@ -1975,15 +1984,26 @@ export function registerSessionIpc(webContents: WebContents): SessionIpcHandle {
 		assertNonEmptyString(path, "path");
 		viewerSeq += 1;
 		const subscriptionId = `viewer-${viewerSeq}`;
+		let sendChain: Promise<void> = Promise.resolve();
 		const viewer = await openSessionHistoryViewer(resolve(path), {
 			read: (sessionPath) => getRuntime().readSessionHistoryFromFile(sessionPath),
 			watch: (sessionPath, onChange) => watch(sessionPath, { persistent: false }, onChange),
 			send: (patch) => {
-				if (!webContents.isDestroyed()) webContents.send(CHANNELS.VIEWER_EVENT, subscriptionId, patch);
+				sendChain = sendChain.then(async () => {
+					if (webContents.isDestroyed() || !viewerSubs.has(subscriptionId)) return;
+					const slimPatch = { ...patch, entries: await externalizeHistoryImagesForIpc(patch.entries) };
+					if (!webContents.isDestroyed() && viewerSubs.has(subscriptionId)) {
+						webContents.send(CHANNELS.VIEWER_EVENT, subscriptionId, slimPatch);
+					}
+				});
 			},
 		});
 		viewerSubs.set(subscriptionId, viewer);
-		return { subscriptionId, initial: viewer.initial };
+		const initial = {
+			...viewer.initial,
+			entries: await externalizeHistoryImagesForIpc(viewer.initial.entries),
+		};
+		return { subscriptionId, initial };
 	});
 
 	ipcMain.handle(CHANNELS.VIEWER_UNSUBSCRIBE, (_event, subscriptionId: unknown) => {

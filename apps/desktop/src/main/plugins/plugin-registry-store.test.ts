@@ -57,6 +57,22 @@ describe("PluginRegistryStore", () => {
 			expect(new PluginRegistryStore(path, join(directory, "plugins")).read()).toEqual({});
 		});
 	});
+
+	it("caches unchanged reads with isolated clones and invalidates on write", () => {
+		withDirectory((directory) => {
+			const path = join(directory, "plugins-manifest.json");
+			const store = new PluginRegistryStore(path, join(directory, "plugins"));
+			store.write({ demo: plugin({ version: "1.0.0", activeVersion: "1.0.0" }) });
+
+			const first = store.read();
+			first.demo.enabled = false;
+			const second = store.read();
+			expect(second.demo.enabled).toBe(true);
+
+			store.write({ demo: plugin({ version: "2.0.0", activeVersion: "2.0.0" }) });
+			expect(store.read().demo.activeVersion).toBe("2.0.0");
+		});
+	});
 });
 
 describe("SystemPluginPreferenceStore", () => {

@@ -181,10 +181,41 @@ export function createExternalInvocationService(deps: {
 	sessionsDirectory?(agentId: string): string | null;
 }): ExternalInvocationService {
 	const listeners = new Map<string, Set<(event: ExternalInvocationEvent) => void>>();
+	const MAX_SAVED_OUTPUT_ENTRIES = 8;
+	const MAX_SAVED_OUTPUT_BYTES = 16 * 1024 * 1024;
 	const savedOutput = new Map<
 		string,
-		{ sessionId: string; invocationId: string; head: string; tail: string; discardedBytes: number }
+		{ sessionId: string; invocationId: string; head: string; tail: string; discardedBytes: number; bytes: number }
 	>();
+	let savedOutputBytes = 0;
+
+	function deleteSavedOutput(invocationId: string): void {
+		const existing = savedOutput.get(invocationId);
+		if (!existing) return;
+		savedOutput.delete(invocationId);
+		savedOutputBytes = Math.max(0, savedOutputBytes - existing.bytes);
+	}
+
+	function recordSavedOutput(entry: {
+		sessionId: string;
+		invocationId: string;
+		head: string;
+		tail: string;
+		discardedBytes: number;
+	}): void {
+		deleteSavedOutput(entry.invocationId);
+		const bytes = entry.head.length + entry.tail.length;
+		savedOutput.set(entry.invocationId, { ...entry, bytes });
+		savedOutputBytes += bytes;
+		while (
+			savedOutput.size > MAX_SAVED_OUTPUT_ENTRIES ||
+			(savedOutput.size > 1 && savedOutputBytes > MAX_SAVED_OUTPUT_BYTES)
+		) {
+			const oldest = savedOutput.keys().next().value as string | undefined;
+			if (!oldest) break;
+			deleteSavedOutput(oldest);
+		}
+	}
 	const activeCaptures = new Map<string, ActiveCaptureState>();
 	const flushDebounceMs = deps.outputFlushDebounceMs ?? DEFAULT_OUTPUT_FLUSH_DEBOUNCE_MS;
 	const processes = new Map<string, ExternalInvocationProcess>();
@@ -364,13 +395,13 @@ export function createExternalInvocationService(deps: {
 			while (active.dirty && !active.deleted) {
 				active.dirty = false;
 				const snapshot = active.capture.snapshot();
-				const parts = active.capture.parts();
+				const stats = active.capture.stats();
 				try {
 					await writeFile(active.outputPath, snapshot.body);
 					if (active.deleted) return;
 					await writeFile(
 						`${active.outputPath}.meta.json`,
-						JSON.stringify({ discardedBytes: parts.discardedBytes, headBytes: parts.headBytes }),
+						JSON.stringify({ discardedBytes: stats.discardedBytes, headBytes: stats.headBytes }),
 					);
 				} catch {
 					return;
@@ -404,7 +435,7 @@ export function createExternalInvocationService(deps: {
 			active.timer = undefined;
 		}
 		const parts = active.capture.parts();
-		savedOutput.set(active.invocationId, {
+		recordSavedOutput({
 			sessionId: active.sessionId,
 			invocationId: active.invocationId,
 			...parts,
@@ -773,7 +804,7 @@ export function createExternalInvocationService(deps: {
 				referencedPathsOf.delete(id);
 				initialSizeOf.delete(id);
 				entryChains.delete(id);
-				savedOutput.delete(id);
+				deleteSavedOutput(id);
 				statusEvents.delete(id);
 			}
 			if (inFlightWrites.length > 0) await Promise.allSettled(inFlightWrites);

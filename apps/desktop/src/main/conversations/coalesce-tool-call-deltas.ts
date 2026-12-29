@@ -1,8 +1,11 @@
 import type { AssistantSessionEvent, SessionEvent } from "@vetta/runtime-core";
 
 type ToolCallDeltaEvent = Extract<AssistantSessionEvent, { type: "toolcall_delta" }>;
+type TextDeltaEvent = Extract<AssistantSessionEvent, { type: "text_delta" }>;
+type ThinkingDeltaEvent = Extract<AssistantSessionEvent, { type: "thinking_delta" }>;
+type AssistantDeltaEvent = ToolCallDeltaEvent | TextDeltaEvent | ThinkingDeltaEvent;
 type ToolUpdateEvent = Extract<Exclude<SessionEvent, { readonly channel: "assistant" }>, { type: "tool.update" }>;
-type CoalescableEvent = ToolCallDeltaEvent | ToolUpdateEvent;
+type CoalescableEvent = AssistantDeltaEvent | ToolUpdateEvent;
 
 export interface ToolCallDeltaCoalescer {
 	push(event: SessionEvent): void;
@@ -12,6 +15,8 @@ export interface ToolCallDeltaCoalescer {
 
 export interface ToolCallDeltaCoalescerOptions {
 	readonly intervalMs?: number;
+	/** Optional coalescing window for `text_delta` / `thinking_delta`; 0 disables text coalescing. */
+	readonly textDeltaIntervalMs?: number;
 	readonly setTimer?: (callback: () => void, ms: number) => unknown;
 	readonly clearTimer?: (handle: unknown) => void;
 }
@@ -23,26 +28,36 @@ function isToolCallDelta(event: SessionEvent): event is ToolCallDeltaEvent {
 	return event.channel === "assistant" && event.type === "toolcall_delta";
 }
 
+function isTextOrThinkingDelta(event: SessionEvent): event is TextDeltaEvent | ThinkingDeltaEvent {
+	return event.channel === "assistant" && (event.type === "text_delta" || event.type === "thinking_delta");
+}
+
 function isToolUpdate(event: SessionEvent): event is ToolUpdateEvent {
 	return event.channel !== "assistant" && event.type === "tool.update";
 }
 
-function sameToolCall(a: ToolCallDeltaEvent, b: ToolCallDeltaEvent): boolean {
-	return a.turnId === b.turnId && a.modelCallIndex === b.modelCallIndex && a.contentIndex === b.contentIndex;
+function sameAssistantBlock(a: AssistantDeltaEvent, b: AssistantDeltaEvent): boolean {
+	return (
+		a.type === b.type &&
+		a.turnId === b.turnId &&
+		a.modelCallIndex === b.modelCallIndex &&
+		a.contentIndex === b.contentIndex
+	);
 }
 
 /**
  * Each tool-call delta carries the arguments parsed so far and each `tool.update` carries
  * the latest partial output snapshot, so only the newest event of a burst matters to the
  * renderer. Sending every chunk causes quadratic structured-clone work on the main thread.
- * Bursts of one call are held for at most `intervalMs`; any other event flushes the held
- * event first so ordering is unchanged.
+ * Bursts of one call (and optionally `text_delta`/`thinking_delta`) are held for at most
+ * the configured interval; any other event flushes the held event first so ordering is unchanged.
  */
 export function createToolCallDeltaCoalescer(
 	send: (event: SessionEvent) => void,
 	options: ToolCallDeltaCoalescerOptions = {},
 ): ToolCallDeltaCoalescer {
 	const intervalMs = options.intervalMs ?? TOOL_CALL_DELTA_INTERVAL_MS;
+	const textDeltaIntervalMs = options.textDeltaIntervalMs ?? 0;
 	const setTimer = options.setTimer ?? ((callback, ms) => setTimeout(callback, ms));
 	const clearTimer = options.clearTimer ?? ((handle) => clearTimeout(handle as ReturnType<typeof setTimeout>));
 	let pending: CoalescableEvent | null = null;
@@ -64,13 +79,23 @@ export function createToolCallDeltaCoalescer(
 	return {
 		push(event) {
 			if (isToolCallDelta(event)) {
-				if (pending && isToolCallDelta(pending) && sameToolCall(pending, event)) {
+				if (pending && isToolCallDelta(pending) && sameAssistantBlock(pending, event)) {
 					pending = { ...event, delta: `${pending.delta}${event.delta}` };
 					return;
 				}
 				flush();
 				pending = event;
 				timer = setTimer(flush, intervalMs);
+				return;
+			}
+			if (textDeltaIntervalMs > 0 && isTextOrThinkingDelta(event)) {
+				if (pending && isTextOrThinkingDelta(pending) && sameAssistantBlock(pending, event)) {
+					pending = { ...event, delta: `${pending.delta}${event.delta}` };
+					return;
+				}
+				flush();
+				pending = event;
+				timer = setTimer(flush, textDeltaIntervalMs);
 				return;
 			}
 			if (isToolUpdate(event)) {

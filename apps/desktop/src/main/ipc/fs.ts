@@ -432,6 +432,65 @@ export function registerFsIpc(): () => void {
 	const watchers = new Map<string, { watcher: FSWatcher; count: number }>();
 	const debounceTimers = new Map<string, ReturnType<typeof setTimeout>>();
 	const remoteWatchers = activeRemoteWatchers;
+	const senderWatchCounts = new Map<
+		number,
+		{ readonly local: Map<string, number>; readonly remote: Map<string, number> }
+	>();
+
+	function releaseLocalWatch(resolved: string, times = 1): void {
+		const entry = watchers.get(resolved);
+		if (!entry) return;
+		entry.count -= times;
+		if (entry.count <= 0) {
+			entry.watcher.close();
+			watchers.delete(resolved);
+			const timer = debounceTimers.get(resolved);
+			if (timer) {
+				clearTimeout(timer);
+				debounceTimers.delete(resolved);
+			}
+		}
+	}
+
+	function releaseRemoteWatch(dirPath: string, times = 1): void {
+		const remote = remoteWatchers.get(dirPath);
+		if (!remote) return;
+		remote.count -= times;
+		if (remote.count <= 0) {
+			remote.stop();
+			remoteWatchers.delete(dirPath);
+		}
+	}
+
+	function trackSenderWatch(sender: Electron.WebContents, kind: "local" | "remote", key: string): void {
+		const senderId = sender.id;
+		let tracked = senderWatchCounts.get(senderId);
+		if (!tracked) {
+			tracked = { local: new Map(), remote: new Map() };
+			senderWatchCounts.set(senderId, tracked);
+			const releaseAll = (): void => {
+				const current = senderWatchCounts.get(senderId);
+				if (!current) return;
+				senderWatchCounts.delete(senderId);
+				for (const [path, count] of current.local) releaseLocalWatch(path, count);
+				for (const [uri, count] of current.remote) releaseRemoteWatch(uri, count);
+			};
+			// Reclaim watchers when renderer hibernates (`forcefullyCrashRenderer` -> `render-process-gone`) or closes.
+			sender.on("render-process-gone", releaseAll);
+			sender.once("destroyed", releaseAll);
+		}
+		const bucket = tracked[kind];
+		bucket.set(key, (bucket.get(key) ?? 0) + 1);
+	}
+
+	function untrackSenderWatch(senderId: number, kind: "local" | "remote", key: string): void {
+		const tracked = senderWatchCounts.get(senderId);
+		if (!tracked) return;
+		const bucket = tracked[kind];
+		const count = bucket.get(key) ?? 0;
+		if (count <= 1) bucket.delete(key);
+		else bucket.set(key, count - 1);
+	}
 
 	function broadcastDirChanged(dirPath: string): void {
 		for (const win of BrowserWindow.getAllWindows()) {
@@ -439,17 +498,19 @@ export function registerFsIpc(): () => void {
 		}
 	}
 
-	ipcMain.handle(CHANNELS.WATCH_DIR, async (_event, dirPath: unknown) => {
+	ipcMain.handle(CHANNELS.WATCH_DIR, async (event, dirPath: unknown) => {
 		assertNonEmptyString(dirPath, "dirPath");
 		if (isSshProjectUri(dirPath)) {
 			const existingRemote = remoteWatchers.get(dirPath);
 			if (existingRemote) {
 				existingRemote.count++;
+				trackSenderWatch(event.sender, "remote", dirPath);
 				return;
 			}
 			try {
 				const stop = watchRemoteDirectory(dirPath, () => broadcastDirChanged(dirPath));
 				remoteWatchers.set(dirPath, { stop, count: 1 });
+				trackSenderWatch(event.sender, "remote", dirPath);
 			} catch {
 				// 与本机分支一致：监听不上不算错误，文件树仍可手动刷新。
 			}
@@ -459,6 +520,7 @@ export function registerFsIpc(): () => void {
 		const existing = watchers.get(resolved);
 		if (existing) {
 			existing.count++;
+			trackSenderWatch(event.sender, "local", resolved);
 			return;
 		}
 		try {
@@ -480,35 +542,22 @@ export function registerFsIpc(): () => void {
 				watcher.close();
 			});
 			watchers.set(resolved, { watcher, count: 1 });
+			trackSenderWatch(event.sender, "local", resolved);
 		} catch {
 			// Ignore errors (directory may not exist or no permission)
 		}
 	});
 
-	ipcMain.handle(CHANNELS.UNWATCH_DIR, async (_event, dirPath: unknown) => {
+	ipcMain.handle(CHANNELS.UNWATCH_DIR, async (event, dirPath: unknown) => {
 		assertNonEmptyString(dirPath, "dirPath");
 		if (isSshProjectUri(dirPath)) {
-			const remote = remoteWatchers.get(dirPath);
-			if (remote && --remote.count <= 0) {
-				remote.stop();
-				remoteWatchers.delete(dirPath);
-			}
+			untrackSenderWatch(event.sender.id, "remote", dirPath);
+			releaseRemoteWatch(dirPath);
 			return;
 		}
 		const resolved = resolve(dirPath);
-		const entry = watchers.get(resolved);
-		if (entry) {
-			entry.count--;
-			if (entry.count <= 0) {
-				entry.watcher.close();
-				watchers.delete(resolved);
-				const timer = debounceTimers.get(resolved);
-				if (timer) {
-					clearTimeout(timer);
-					debounceTimers.delete(resolved);
-				}
-			}
-		}
+		untrackSenderWatch(event.sender.id, "local", resolved);
+		releaseLocalWatch(resolved);
 	});
 
 	ipcMain.handle(CHANNELS.CONFIG_GET, async (): Promise<DesktopConfigSnapshot> => {

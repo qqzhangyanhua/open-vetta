@@ -29,3 +29,51 @@ describe("extractPlainExternalOutput", () => {
 		expect(capped).toContain("FINAL_SUMMARY");
 	});
 });
+
+describe("ExternalInvocationOutputCapture ring buffer", () => {
+	it("matches exact head/tail slicing across small chunks, multiple wrap-arounds, and oversized chunks", () => {
+		const limit = 21; // headLen=10, tailCap=11
+		const capture = new ExternalInvocationOutputCapture(limit);
+		const chunks = [
+			"0123",
+			"456789",
+			"abcdefgh",
+			"ijk", // exactly full (21 bytes, discarded = 0)
+			"LMNOP", // first wrap into ring
+			"QRSTUVWX", // wrap again
+			"yz", // partial wrap
+			"0123456789ABCDEFGH", // chunk larger than tailCap
+			"__END",
+		];
+		const full = chunks.join("");
+		for (const chunk of chunks) capture.push(chunk);
+
+		const expectedHead = full.slice(0, 10);
+		const expectedTail = full.slice(-11);
+		const expectedDiscarded = full.length - limit;
+
+		expect(capture.stats()).toEqual({ discardedBytes: expectedDiscarded, headBytes: 10 });
+		expect(capture.parts()).toEqual({
+			head: expectedHead,
+			tail: expectedTail,
+			discardedBytes: expectedDiscarded,
+			headBytes: 10,
+		});
+		const snap = capture.snapshot();
+		expect(snap.discardedBytes).toBe(expectedDiscarded);
+		expect(snap.body.toString("utf8")).toBe(expectedHead + expectedTail);
+	});
+
+	it("reports exact stats before truncation and handles zero limit safely", () => {
+		const capture = new ExternalInvocationOutputCapture(16);
+		capture.push("hello ");
+		capture.push("world");
+		expect(capture.stats()).toEqual({ discardedBytes: 0, headBytes: 11 });
+		expect(capture.parts()).toEqual({ head: "hello world", tail: "", discardedBytes: 0, headBytes: 11 });
+
+		const zero = new ExternalInvocationOutputCapture(0);
+		zero.push("ignored");
+		expect(zero.stats()).toEqual({ discardedBytes: 7, headBytes: 0 });
+		expect(zero.snapshot().body.length).toBe(0);
+	});
+});

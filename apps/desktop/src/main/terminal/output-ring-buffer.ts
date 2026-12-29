@@ -10,6 +10,7 @@
  */
 export class OutputRingBuffer {
 	private chunks: string[] = [];
+	private head = 0;
 	private size = 0;
 	private truncated = false;
 
@@ -19,16 +20,23 @@ export class OutputRingBuffer {
 		if (!chunk) return;
 		this.chunks.push(chunk);
 		this.size += chunk.length;
-		while (this.size > this.limit && this.chunks.length > 1) {
-			const dropped = this.chunks.shift();
-			this.size -= dropped?.length ?? 0;
+		while (this.size > this.limit && this.chunks.length - this.head > 1) {
+			const dropped = this.chunks[this.head]!;
+			this.chunks[this.head] = "";
+			this.head += 1;
+			this.size -= dropped.length;
 			this.truncated = true;
+		}
+		if (this.head >= 64 && this.head * 2 >= this.chunks.length) {
+			this.chunks = this.chunks.slice(this.head);
+			this.head = 0;
 		}
 	}
 
 	/** 补发用的完整尾部内容。 */
 	read(): string {
-		return this.chunks.join("");
+		if (this.head === 0) return this.chunks.join("");
+		return this.chunks.slice(this.head).join("");
 	}
 
 	/** 是否已经丢过内容；补发时据此提示用户前面有省略。 */
@@ -42,6 +50,7 @@ export class OutputRingBuffer {
 
 	clear(): void {
 		this.chunks = [];
+		this.head = 0;
 		this.size = 0;
 		this.truncated = false;
 	}

@@ -122,9 +122,14 @@ function useOutline(host: HTMLElement | null, radius: (height: number) => number
 		measure();
 		const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
 		resize?.observe(host);
-		// 翻转改 data-side，重新定位改尖角外层的 style。
+		// 翻转改 host 的 data-side，重新定位改尖角外层的 style；不启用 subtree: true，
+		// 避免气泡内部动画或滚动列表改写内联样式时反复触发强制同步回流。
 		const placed = new MutationObserver(measure);
-		placed.observe(host, { attributes: true, subtree: true, attributeFilter: ["data-side", "style"] });
+		placed.observe(host, { attributes: true, attributeFilter: ["data-side"] });
+		const arrowWrapper = host.querySelector<HTMLElement>("[data-slot=bubble-arrow]")?.parentElement;
+		if (arrowWrapper && arrowWrapper !== host) {
+			placed.observe(arrowWrapper, { attributes: true, attributeFilter: ["style"] });
+		}
 		return () => {
 			resize?.disconnect();
 			placed.disconnect();

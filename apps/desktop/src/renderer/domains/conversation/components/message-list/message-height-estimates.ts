@@ -262,13 +262,28 @@ function measurementKey(scope: string | null | undefined, item: ChatConversation
 	return `${scope ?? "pending"}\u001f${conversationItemRenderKey(item)}\u001f${itemRevision(item, earlier)}`;
 }
 
+let measuredHeightCacheVersion = 0;
+
+interface EstimateMemo {
+	readonly scope: string | null | undefined;
+	readonly version: number;
+	readonly lastUserIndex: number;
+	readonly items: readonly ChatConversationItem[];
+	readonly heights: number[];
+}
+
+let lastEstimateMemo: EstimateMemo | null = null;
+
 function cacheMeasuredHeight(key: string, height: number): void {
+	const existing = measuredHeightCache.get(key);
 	measuredHeightCache.delete(key);
 	measuredHeightCache.set(key, height);
+	if (existing !== height) measuredHeightCacheVersion += 1;
 	while (measuredHeightCache.size > MAX_CACHED_MEASUREMENTS) {
 		const oldestKey = measuredHeightCache.keys().next().value;
 		if (oldestKey === undefined) break;
 		measuredHeightCache.delete(oldestKey);
+		measuredHeightCacheVersion += 1;
 	}
 }
 
@@ -277,10 +292,36 @@ export function buildMessageHeightEstimates(
 	scope: string | null | undefined,
 ): number[] {
 	const lastUserIndex = lastUserMessageIndex(items);
-	return items.map((item, index) => {
+	const prev = lastEstimateMemo;
+	if (
+		prev &&
+		prev.scope === scope &&
+		prev.version === measuredHeightCacheVersion &&
+		prev.lastUserIndex === lastUserIndex &&
+		prev.items.length > 0 &&
+		items.length >= prev.items.length
+	) {
+		// Fast path during streaming: reuse already-computed heights for all unchanged prefix items.
+		const heights = new Array<number>(items.length);
+		for (let index = 0; index < items.length; index += 1) {
+			const item = items[index]!;
+			if (index < prev.items.length && prev.items[index] === item) {
+				heights[index] = prev.heights[index]!;
+			} else {
+				const earlier = index < lastUserIndex;
+				heights[index] =
+					measuredHeightCache.get(measurementKey(scope, item, earlier)) ?? inferMessageItemHeight(item, earlier);
+			}
+		}
+		lastEstimateMemo = { scope, version: measuredHeightCacheVersion, lastUserIndex, items, heights };
+		return heights;
+	}
+	const heights = items.map((item, index) => {
 		const earlier = index < lastUserIndex;
 		return measuredHeightCache.get(measurementKey(scope, item, earlier)) ?? inferMessageItemHeight(item, earlier);
 	});
+	lastEstimateMemo = { scope, version: measuredHeightCacheVersion, lastUserIndex, items, heights };
+	return heights;
 }
 
 export function createMessageItemSizeRecorder(

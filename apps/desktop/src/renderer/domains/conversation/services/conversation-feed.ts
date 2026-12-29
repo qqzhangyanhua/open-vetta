@@ -105,7 +105,7 @@ export function reduceConversationFeed(
 			return attachFeed(state, action.items, action.revision, action.runningTurnId);
 		case "runtime.events": {
 			let next = state;
-			for (const event of action.events) next = applyRuntimeEvent(next, event);
+			for (const event of coalesceBatchStreamDeltas(action.events)) next = applyRuntimeEvent(next, event);
 			return next;
 		}
 		case "turn.pending":
@@ -798,4 +798,36 @@ function messageText(
 ): string {
 	if (typeof content === "string") return content;
 	return content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("");
+}
+
+/**
+ * Merges adjacent assistant stream delta events for the same `(type, turnId, modelCallIndex, contentIndex)`
+ * inside a 100ms UI flush batch so `reduceConversationFeed` performs O(1) item updates instead of O(K*M).
+ */
+function coalesceBatchStreamDeltas(events: readonly SessionEvent[]): readonly SessionEvent[] {
+	if (events.length <= 1) return events;
+	const merged: SessionEvent[] = [];
+	for (let index = 0; index < events.length; index += 1) {
+		const event = events[index]!;
+		const prev = merged.length > 0 ? merged[merged.length - 1] : undefined;
+		if (
+			prev &&
+			prev.channel === "assistant" &&
+			event.channel === "assistant" &&
+			prev.type === event.type &&
+			(event.type === "text_delta" || event.type === "thinking_delta" || event.type === "toolcall_delta") &&
+			prev.type === event.type &&
+			prev.turnId === event.turnId &&
+			prev.modelCallIndex === event.modelCallIndex &&
+			prev.contentIndex === event.contentIndex
+		) {
+			merged[merged.length - 1] = {
+				...event,
+				delta: `${(prev as Extract<typeof event, { readonly delta: string }>).delta}${event.delta}`,
+			};
+			continue;
+		}
+		merged.push(event);
+	}
+	return merged;
 }

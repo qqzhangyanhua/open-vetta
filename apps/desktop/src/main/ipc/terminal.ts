@@ -72,16 +72,69 @@ const MAX_WRITE_LENGTH = 1024 * 1024;
 /** 快照上报的上限；主进程还会再按字节截断一次。 */
 const MAX_SNAPSHOT_LENGTH = 4 * 1024 * 1024;
 
+const TERMINAL_DATA_COALESCE_MS = 12;
+const TERMINAL_DATA_COALESCE_MAX_BYTES = 32 * 1024;
+
 function attachSubscription(sender: WebContents, terminalId: string): void {
 	const session = terminalService().get(terminalId);
 	if (!session) return;
+	// Leading-edge + burst coalescing: the first chunk sends immediately (0ms typing latency),
+	// while high-throughput bursts (build/test logs) are joined into ~12ms / 32KB frames.
+	let pendingChunks: string[] = [];
+	let pendingLength = 0;
+	let flushTimer: ReturnType<typeof setTimeout> | undefined;
+
+	const flushPending = (): void => {
+		if (flushTimer !== undefined) {
+			clearTimeout(flushTimer);
+			flushTimer = undefined;
+		}
+		if (pendingChunks.length === 0) return;
+		const data = pendingChunks.length === 1 ? pendingChunks[0]! : pendingChunks.join("");
+		pendingChunks = [];
+		pendingLength = 0;
+		if (!sender.isDestroyed()) {
+			sender.send(TERMINAL_CHANNELS.EVENT, { terminalId, event: { kind: "data", data } });
+		}
+	};
+
 	const unsubscribe = session.subscribe((event) => {
 		if (sender.isDestroyed()) return;
-		sender.send(TERMINAL_CHANNELS.EVENT, { terminalId, event });
+		if (event.kind === "data") {
+			if (flushTimer === undefined && pendingChunks.length === 0) {
+				sender.send(TERMINAL_CHANNELS.EVENT, { terminalId, event });
+				flushTimer = setTimeout(flushPending, TERMINAL_DATA_COALESCE_MS);
+				flushTimer.unref?.();
+				return;
+			}
+			pendingChunks.push(event.data);
+			pendingLength += event.data.length;
+			if (pendingLength >= TERMINAL_DATA_COALESCE_MAX_BYTES) {
+				flushPending();
+			} else if (flushTimer === undefined) {
+				flushTimer = setTimeout(flushPending, TERMINAL_DATA_COALESCE_MS);
+				flushTimer.unref?.();
+			}
+			return;
+		}
+		flushPending();
+		if (!sender.isDestroyed()) {
+			sender.send(TERMINAL_CHANNELS.EVENT, { terminalId, event });
+		}
 	});
+	const cleanup = (): void => {
+		if (flushTimer !== undefined) {
+			clearTimeout(flushTimer);
+			flushTimer = undefined;
+		}
+		pendingChunks = [];
+		pendingLength = 0;
+		unsubscribe();
+	};
 	// 会话随 owner 一起回收；这里只解绑事件转发，避免往已销毁的帧里灌数据。
-	sender.once("destroyed", unsubscribe);
-	sender.once("did-navigate", unsubscribe);
+	sender.once("destroyed", cleanup);
+	sender.once("did-navigate", cleanup);
+	sender.once("render-process-gone", cleanup);
 }
 
 export function registerTerminalIpc(): () => void {

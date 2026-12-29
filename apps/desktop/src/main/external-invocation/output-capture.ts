@@ -10,36 +10,127 @@ export interface CapturedExternalOutput {
  * 未超出时正文就是全部输出。
  */
 export class ExternalInvocationOutputCapture {
-	private head = Buffer.alloc(0);
-	private tail = Buffer.alloc(0);
+	private readonly headChunks: Buffer[] = [];
+	private headBytes = 0;
+	private readonly tailChunks: Buffer[] = [];
+	private tailBytes = 0;
+	private tailRing: Buffer | null = null;
+	private tailWritePos = 0;
 	private discardedBytes = 0;
 	private readonly headLen: number;
+	private readonly tailCap: number;
 
-	constructor(private readonly limit = EXTERNAL_INVOCATION_OUTPUT_LIMIT_BYTES) {
+	constructor(limit = EXTERNAL_INVOCATION_OUTPUT_LIMIT_BYTES) {
 		this.headLen = Math.floor(limit / 2);
+		this.tailCap = Math.max(0, limit - this.headLen);
 	}
 
 	push(chunk: string | Uint8Array): void {
 		let rest = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
 		if (rest.length === 0) return;
-		if (this.head.length < this.headLen) {
-			const need = this.headLen - this.head.length;
-			const take = rest.subarray(0, need);
-			this.head = Buffer.concat([this.head, take]);
-			rest = rest.subarray(take.length);
+		if (this.headBytes < this.headLen) {
+			const need = this.headLen - this.headBytes;
+			const take = rest.length <= need ? rest : rest.subarray(0, need);
+			this.headChunks.push(take);
+			this.headBytes += take.length;
+			rest = rest.length <= need ? Buffer.alloc(0) : rest.subarray(take.length);
 		}
 		if (rest.length === 0) return;
-		this.tail = Buffer.concat([this.tail, rest]);
-		const overflow = this.head.length + this.tail.length - this.limit;
-		if (overflow > 0) {
-			this.tail = this.tail.subarray(overflow);
-			this.discardedBytes += overflow;
+		if (this.tailCap === 0) {
+			this.discardedBytes += rest.length;
+			return;
 		}
+		if (this.tailRing === null) {
+			if (this.tailBytes + rest.length <= this.tailCap) {
+				this.tailChunks.push(rest);
+				this.tailBytes += rest.length;
+				return;
+			}
+			// Transition once to a fixed-size ring buffer so subsequent writes stay O(chunk.length).
+			const ring = Buffer.allocUnsafe(this.tailCap);
+			const total = this.tailBytes + rest.length;
+			const overflow = total - this.tailCap;
+			this.discardedBytes += overflow;
+			if (rest.length >= this.tailCap) {
+				rest.copy(ring, 0, rest.length - this.tailCap, rest.length);
+			} else {
+				let skip = overflow;
+				let writeOffset = 0;
+				for (const part of this.tailChunks) {
+					if (skip >= part.length) {
+						skip -= part.length;
+						continue;
+					}
+					part.copy(ring, writeOffset, skip, part.length);
+					writeOffset += part.length - skip;
+					skip = 0;
+				}
+				rest.copy(ring, writeOffset, 0, rest.length);
+			}
+			this.tailChunks.length = 0;
+			this.tailRing = ring;
+			this.tailBytes = this.tailCap;
+			this.tailWritePos = 0;
+			return;
+		}
+		this.discardedBytes += rest.length;
+		if (rest.length >= this.tailCap) {
+			rest.copy(this.tailRing, 0, rest.length - this.tailCap, rest.length);
+			this.tailWritePos = 0;
+			return;
+		}
+		const first = Math.min(rest.length, this.tailCap - this.tailWritePos);
+		rest.copy(this.tailRing, this.tailWritePos, 0, first);
+		if (first < rest.length) {
+			rest.copy(this.tailRing, 0, first, rest.length);
+		}
+		this.tailWritePos = (this.tailWritePos + rest.length) % this.tailCap;
+	}
+
+	/** O(1) metadata read for periodic disk flush without decoding or concatenating buffers. */
+	stats(): { readonly discardedBytes: number; readonly headBytes: number } {
+		return {
+			discardedBytes: this.discardedBytes,
+			headBytes: this.discardedBytes === 0 ? this.headBytes + this.tailBytes : this.headBytes,
+		};
+	}
+
+	private materializeHead(): Buffer {
+		if (this.headChunks.length === 0) return Buffer.alloc(0);
+		if (this.headChunks.length === 1) return this.headChunks[0]!;
+		const merged = Buffer.concat(this.headChunks, this.headBytes);
+		this.headChunks.length = 0;
+		this.headChunks.push(merged);
+		return merged;
+	}
+
+	private materializeTail(): Buffer {
+		if (this.tailRing !== null) {
+			if (this.tailWritePos === 0) return Buffer.from(this.tailRing);
+			const out = Buffer.allocUnsafe(this.tailCap);
+			const rightLen = this.tailCap - this.tailWritePos;
+			this.tailRing.copy(out, 0, this.tailWritePos, this.tailCap);
+			this.tailRing.copy(out, rightLen, 0, this.tailWritePos);
+			return out;
+		}
+		if (this.tailChunks.length === 0) return Buffer.alloc(0);
+		if (this.tailChunks.length === 1) return this.tailChunks[0]!;
+		const merged = Buffer.concat(this.tailChunks, this.tailBytes);
+		this.tailChunks.length = 0;
+		this.tailChunks.push(merged);
+		return merged;
 	}
 
 	snapshot(): CapturedExternalOutput {
+		const head = this.materializeHead();
+		const tail = this.materializeTail();
 		return {
-			body: Buffer.concat([this.head, this.tail]),
+			body:
+				tail.length === 0
+					? head
+					: head.length === 0
+						? tail
+						: Buffer.concat([head, tail], head.length + tail.length),
 			discardedBytes: this.discardedBytes,
 		};
 	}
@@ -47,7 +138,7 @@ export class ExternalInvocationOutputCapture {
 	/** 截断时把头尾拆开，方便回放时在中间插入说明。未截断时正文全在 head。 */
 	parts(): { head: string; tail: string; discardedBytes: number; headBytes: number } {
 		if (this.discardedBytes === 0) {
-			const body = Buffer.concat([this.head, this.tail]);
+			const body = this.snapshot().body;
 			return {
 				head: body.toString("utf8"),
 				tail: "",
@@ -55,11 +146,13 @@ export class ExternalInvocationOutputCapture {
 				headBytes: body.length,
 			};
 		}
+		const head = this.materializeHead();
+		const tail = this.materializeTail();
 		return {
-			head: this.head.toString("utf8"),
-			tail: this.tail.toString("utf8"),
+			head: head.toString("utf8"),
+			tail: tail.toString("utf8"),
 			discardedBytes: this.discardedBytes,
-			headBytes: this.head.length,
+			headBytes: head.length,
 		};
 	}
 }

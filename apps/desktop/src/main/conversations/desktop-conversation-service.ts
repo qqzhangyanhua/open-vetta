@@ -136,8 +136,14 @@ function findLastAssistantMessage(
 	return null;
 }
 
+const MAX_SESSION_ACCESS_CACHE_ENTRIES = 2_000;
+
 export class DesktopConversationService {
 	private readonly autoTitleScheduledSessions = new Set<string>();
+	private readonly sessionAccessCache = new Map<
+		string,
+		{ readonly modifiedAt: number; readonly access: DesktopSessionHistoryInfo["access"] }
+	>();
 
 	constructor(
 		private readonly runtime: RuntimeHost,
@@ -362,9 +368,26 @@ export class DesktopConversationService {
 		return Promise.all(
 			sessions.map(async (session) => ({
 				...session,
-				access: (await this.runtime.resolveSessionAccess(session.path)) ?? UNAVAILABLE_RUNTIME_SESSION_ACCESS,
+				access: await this.resolveCachedSessionAccess(session.path, session.modifiedAt),
 			})),
 		);
+	}
+
+	private async resolveCachedSessionAccess(
+		path: string,
+		modifiedAt: number,
+	): Promise<DesktopSessionHistoryInfo["access"]> {
+		const cached = this.sessionAccessCache.get(path);
+		if (cached && cached.modifiedAt === modifiedAt) {
+			return cached.access;
+		}
+		const access = (await this.runtime.resolveSessionAccess(path)) ?? UNAVAILABLE_RUNTIME_SESSION_ACCESS;
+		if (this.sessionAccessCache.size >= MAX_SESSION_ACCESS_CACHE_ENTRIES && !this.sessionAccessCache.has(path)) {
+			const oldest = this.sessionAccessCache.keys().next().value;
+			if (oldest !== undefined) this.sessionAccessCache.delete(oldest);
+		}
+		this.sessionAccessCache.set(path, { modifiedAt, access });
+		return access;
 	}
 
 	/**

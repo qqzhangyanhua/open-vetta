@@ -1,7 +1,7 @@
 import { cn } from "@vetta-org/ui/utils";
 import { Slot } from "radix-ui";
 import type { ComponentPropsWithoutRef, JSX, ReactNode, Ref } from "react";
-import { forwardRef } from "react";
+import { forwardRef, useCallback, useRef } from "react";
 import { createPortal } from "react-dom";
 import {
 	type FollowOutput,
@@ -93,6 +93,17 @@ export function MessageFeedVirtualList<T>({
 	...hostProps
 }: MessageFeedVirtualListProps<T>): JSX.Element {
 	useMessageFeedContext("MessageFeed.VirtualList");
+	// Keep Virtuoso's reactive cell callbacks referentially stable across streaming renders
+	// so updating the tail item does not force Virtuoso to reconcile every visible row.
+	const renderItemRef = useRef(children);
+	renderItemRef.current = children;
+	const getKeyRef = useRef(getKey);
+	getKeyRef.current = getKey;
+	const itemContent = useCallback((index: number, item: T) => renderItemRef.current(item, index), []);
+	const computeItemKey = useCallback(
+		(index: number, item: T) => (getKeyRef.current ? getKeyRef.current(item, index) : index),
+		[],
+	);
 	// Virtuoso only accepts the first source that seeds an empty size tree. Forwarding both
 	// makes the uniform default win before per-item estimates can describe tall message rows.
 	const initialSizeProps =
@@ -107,8 +118,8 @@ export function MessageFeedVirtualList<T>({
 			ref={virtuosoRef}
 			data={items}
 			skipAnimationFrameInResizeObserver
-			itemContent={(index, item) => children(item, index)}
-			{...(getKey ? { computeItemKey: (index: number, item: T) => getKey(item, index) } : {})}
+			itemContent={itemContent}
+			{...(getKey ? { computeItemKey } : {})}
 			{...(scrollerRef ? { scrollerRef } : {})}
 			{...(atBottomStateChange ? { atBottomStateChange } : {})}
 			{...(totalListHeightChanged ? { totalListHeightChanged } : {})}

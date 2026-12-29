@@ -18,7 +18,7 @@ interface HighlighterLike {
 }
 
 const THEMES = ["github-light-default", "github-dark-default"] as const;
-const DEFAULT_MAX_LANGUAGES = 8;
+const DEFAULT_MAX_LANGUAGES = 24;
 const DEFAULT_IDLE_DISPOSE_MS = 60_000;
 
 const createDefaultHighlighter: NonNullable<BoundedShikiHighlighterOptions["create"]> = async (options) =>

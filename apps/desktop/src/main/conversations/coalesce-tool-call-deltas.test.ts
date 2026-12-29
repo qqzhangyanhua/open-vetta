@@ -129,4 +129,28 @@ describe("createToolCallDeltaCoalescer", () => {
 		coalescer.push(toolEnd("c2"));
 		expect(sent.map((e) => e.eventId)).toEqual(["u-chunk-3", "u-chunk-4", "u-other-1", "end-c2"]);
 	});
+
+	it("coalesces text_delta bursts when textDeltaIntervalMs is enabled and flushes before boundaries", () => {
+		const sent: SessionEvent[] = [];
+		const timers: Array<() => void> = [];
+		const coalescer = createToolCallDeltaCoalescer((e) => sent.push(e), {
+			textDeltaIntervalMs: 32,
+			setTimer: (callback) => {
+				timers.push(callback);
+				return timers.length;
+			},
+			clearTimer: () => {},
+		});
+
+		coalescer.push(event("text_delta", "hel"));
+		coalescer.push(event("text_delta", "lo "));
+		coalescer.push(event("text_delta", "world"));
+		expect(sent).toEqual([]);
+		timers[0]?.();
+		expect(deltas(sent)).toEqual(["text_delta:hello world"]);
+
+		coalescer.push(event("text_delta", "next"));
+		coalescer.push(event("toolcall_end", ""));
+		expect(deltas(sent)).toEqual(["text_delta:hello world", "text_delta:next", "toolcall_end"]);
+	});
 });

@@ -246,15 +246,17 @@ export function useFileTree(cwdOverride?: string | null) {
 		}
 
 		watchedDirsRef.current = dirsToWatch;
+	}, [rootCwd, expandedDirs]);
 
+	// Cleanup all directory watchers only when the hook unmounts
+	useEffect(() => {
 		return () => {
-			// Cleanup on unmount: unwatch all
 			for (const dir of watchedDirsRef.current) {
 				void window.vetta.fs.unwatchDir(dir);
 			}
 			watchedDirsRef.current = new Set();
 		};
-	}, [rootCwd, expandedDirs]);
+	}, []);
 
 	// Subscribe to dir-changed events from main process
 	useEffect(() => {

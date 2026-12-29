@@ -142,11 +142,16 @@ export function registerExternalInvocationIpc(): ExternalInvocationIpcHandle {
 			},
 			{ replayOutput: false },
 		);
-		subscriptions.set(key, { count: 1, unsubscribe });
-		event.sender.once("destroyed", () => {
-			unsubscribe();
+		const cleanup = (): void => {
+			if (subscriptions.get(key)?.unsubscribe !== cleanup) return;
 			subscriptions.delete(key);
-		});
+			unsubscribe();
+			event.sender.removeListener("render-process-gone", cleanup);
+			event.sender.removeListener("destroyed", cleanup);
+		};
+		subscriptions.set(key, { count: 1, unsubscribe: cleanup });
+		event.sender.once("render-process-gone", cleanup);
+		event.sender.once("destroyed", cleanup);
 		await ledger?.retry(sessionId);
 	});
 	ipcMain.handle(EXTERNAL_INVOCATION_CHANNELS.detach, (event, sessionId: unknown) => {
@@ -165,11 +170,16 @@ export function registerExternalInvocationIpc(): ExternalInvocationIpcHandle {
 		const unsubscribe = externalInvocationService().subscribeRunning((sessionIds) => {
 			if (!event.sender.isDestroyed()) event.sender.send(EXTERNAL_INVOCATION_CHANNELS.running, sessionIds);
 		});
-		runningWatches.set(senderId, unsubscribe);
-		event.sender.once("destroyed", () => {
-			unsubscribe();
+		const cleanup = (): void => {
+			if (runningWatches.get(senderId) !== cleanup) return;
 			runningWatches.delete(senderId);
-		});
+			unsubscribe();
+			event.sender.removeListener("render-process-gone", cleanup);
+			event.sender.removeListener("destroyed", cleanup);
+		};
+		runningWatches.set(senderId, cleanup);
+		event.sender.once("render-process-gone", cleanup);
+		event.sender.once("destroyed", cleanup);
 	});
 	ipcMain.handle(EXTERNAL_INVOCATION_CHANNELS.writeInput, (_event, invocationId: unknown, data: unknown) => {
 		if (typeof invocationId !== "string" || invocationId.length === 0) {
