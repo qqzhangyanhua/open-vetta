@@ -1,8 +1,16 @@
 import { Button } from "@shared/components/ui/button";
-import type { BottomPanelLeaf as BottomPanelLeafState, BottomPanelSessionState } from "@shared/store/atoms";
+import {
+	type BottomPanelLeaf as BottomPanelLeafState,
+	type BottomPanelSessionState,
+	collectBottomPanelLeaves,
+	collectBottomPanelTabs,
+	isFinishedExternalInvocation,
+} from "@shared/store/atoms";
 import { BottomPanelTabStripView } from "@vetta-org/theme-ui/bottom-panel";
+import { ContextMenuView } from "@vetta-org/theme-ui/shared";
 import { useAtomValue } from "jotai";
-import type { JSX } from "react";
+import { type JSX, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { TERMINAL_PANEL_ID } from "../builtins/terminal-panel";
 import { BottomPanelInstanceHost } from "../registry/BottomPanelInstanceHost";
@@ -10,6 +18,8 @@ import { bottomPanelMetaMapAtom } from "../registry/instance-atoms";
 import { resolveBottomPanelTabs } from "../registry/resolve-bottom-panel-tabs";
 import type { BottomPanelComponentDefinition } from "../registry/types";
 import { BottomPanelAddMenu } from "./BottomPanelAddMenu";
+import { BottomPanelCloseMenu } from "./BottomPanelCloseMenu";
+import { buildBottomPanelCloseMenuItems } from "./build-close-menu-items";
 
 export interface BottomPanelLeafProps {
 	readonly leaf: BottomPanelLeafState;
@@ -17,11 +27,17 @@ export interface BottomPanelLeafProps {
 	readonly definitions: readonly BottomPanelComponentDefinition[];
 	readonly scopeKey: string;
 	readonly cwd: string | null;
-	readonly focused: boolean;
+	/** 是否承载面板级按钮（全屏 / 收起），固定给右上角分屏避免切换焦点时按钮跳动。 */
+	readonly showPanelActions: boolean;
 	readonly panelCollapsed: boolean;
 	readonly canSplit: boolean;
 	readonly onSelectTab: (tabId: string) => void;
 	readonly onCloseTab: (tabId: string) => void;
+	readonly onCloseLeaf: (leafId: string) => void;
+	readonly onCloseOtherTabs: (leafId: string, keepTabId: string) => void;
+	readonly onCloseOtherLeaves: (keepLeafId: string) => void;
+	readonly onCloseFinishedTabs: () => void;
+	readonly onCloseAllTabs: () => void;
 	readonly onOpenComponent: (definition: BottomPanelComponentDefinition, leafId: string) => void;
 	readonly onSplit: (leafId: string, direction: "row" | "column") => void;
 	readonly onCollapse: () => void;
@@ -43,11 +59,16 @@ export function BottomPanelLeaf({
 	definitions,
 	scopeKey,
 	cwd,
-	focused,
+	showPanelActions,
 	panelCollapsed,
 	canSplit,
 	onSelectTab,
 	onCloseTab,
+	onCloseLeaf,
+	onCloseOtherTabs,
+	onCloseOtherLeaves,
+	onCloseFinishedTabs,
+	onCloseAllTabs,
 	onOpenComponent,
 	onSplit,
 	onCollapse,
@@ -60,6 +81,103 @@ export function BottomPanelLeaf({
 	const metaById = useAtomValue(bottomPanelMetaMapAtom);
 	const resolved = resolveBottomPanelTabs({ tabs: leaf.tabs, definitions, metaById });
 	const terminalAvailable = definitions.some((definition) => definition.id === TERMINAL_PANEL_ID);
+	const [contextMenu, setContextMenu] = useState<{
+		readonly tabId: string;
+		readonly x: number;
+		readonly y: number;
+	} | null>(null);
+
+	const leaves = useMemo(() => collectBottomPanelLeaves(state.root), [state.root]);
+	const allTabs = useMemo(() => collectBottomPanelTabs(state.root), [state.root]);
+	const finishedCount = useMemo(() => allTabs.filter(isFinishedExternalInvocation).length, [allTabs]);
+	const leafCount = leaves.length;
+	const totalTabCount = allTabs.length;
+	const activeTabId = leaf.activeTabId ?? leaf.tabs[0]?.tabId ?? null;
+
+	const closeMenuLabels = useMemo(
+		() => ({
+			closeTab: t("bottomPanel.closeMenu.closeTab"),
+			closeOtherTabs: t("bottomPanel.closeMenu.closeOtherTabs"),
+			closePane: t("bottomPanel.closeMenu.closePane"),
+			closeOtherPanes: t("bottomPanel.closeMenu.closeOtherPanes"),
+			closeFinished: (count: number) => t("bottomPanel.closeMenu.closeFinished", { count }),
+			closeAll: t("bottomPanel.closeMenu.closeAll"),
+		}),
+		[t],
+	);
+
+	const toolbarMenuItems = useMemo(
+		() =>
+			totalTabCount > 1
+				? buildBottomPanelCloseMenuItems({
+						targetTabId: activeTabId,
+						leafTabCount: leaf.tabs.length,
+						leafCount,
+						totalTabCount,
+						finishedCount,
+						labels: closeMenuLabels,
+						onCloseTab,
+						onCloseOtherTabs: (keepTabId) => onCloseOtherTabs(leaf.id, keepTabId),
+						onClosePane: () => onCloseLeaf(leaf.id),
+						onCloseOtherPanes: () => onCloseOtherLeaves(leaf.id),
+						onCloseFinished: onCloseFinishedTabs,
+						onCloseAll: onCloseAllTabs,
+					})
+				: [],
+		[
+			activeTabId,
+			closeMenuLabels,
+			finishedCount,
+			leaf.id,
+			leaf.tabs.length,
+			leafCount,
+			onCloseAllTabs,
+			onCloseFinishedTabs,
+			onCloseLeaf,
+			onCloseOtherLeaves,
+			onCloseOtherTabs,
+			onCloseTab,
+			totalTabCount,
+		],
+	);
+
+	const validContextMenu =
+		contextMenu && leaf.tabs.some((tab) => tab.tabId === contextMenu.tabId) ? contextMenu : null;
+
+	const contextMenuItems = useMemo(
+		() =>
+			validContextMenu
+				? buildBottomPanelCloseMenuItems({
+						targetTabId: validContextMenu.tabId,
+						leafTabCount: leaf.tabs.length,
+						leafCount,
+						totalTabCount,
+						finishedCount,
+						labels: closeMenuLabels,
+						onCloseTab,
+						onCloseOtherTabs: (keepTabId) => onCloseOtherTabs(leaf.id, keepTabId),
+						onClosePane: () => onCloseLeaf(leaf.id),
+						onCloseOtherPanes: () => onCloseOtherLeaves(leaf.id),
+						onCloseFinished: onCloseFinishedTabs,
+						onCloseAll: onCloseAllTabs,
+					})
+				: [],
+		[
+			closeMenuLabels,
+			finishedCount,
+			leaf.id,
+			leaf.tabs.length,
+			leafCount,
+			onCloseAllTabs,
+			onCloseFinishedTabs,
+			onCloseLeaf,
+			onCloseOtherLeaves,
+			onCloseOtherTabs,
+			onCloseTab,
+			totalTabCount,
+			validContextMenu,
+		],
+	);
 
 	return (
 		<div
@@ -72,6 +190,10 @@ export function BottomPanelLeaf({
 				activeTabId={leaf.activeTabId}
 				onSelect={onSelectTab}
 				onClose={onCloseTab}
+				onTabContextMenu={(tabId, point) => {
+					onFocus(leaf.id);
+					setContextMenu({ tabId, x: point.x, y: point.y });
+				}}
 				labels={{ tablist: t("bottomPanel.tablist"), close: t("bottomPanel.closeTab") }}
 				actions={
 					<>
@@ -80,24 +202,6 @@ export function BottomPanelLeaf({
 							state={state}
 							onPick={(definition) => onOpenComponent(definition, leaf.id)}
 						/>
-						{onToggleFill ? (
-							<Button
-								variant="ghost"
-								size="icon-xs"
-								aria-label={filled ? t("bottomPanel.actions.exitFill") : t("bottomPanel.actions.fill")}
-								title={filled ? t("bottomPanel.actions.exitFill") : t("bottomPanel.actions.fill")}
-								onClick={onToggleFill}
-							>
-								<span
-									aria-hidden
-									className={
-										filled
-											? "icon-[solar--minimize-square-linear] h-3.5 w-3.5"
-											: "icon-[solar--maximize-square-linear] h-3.5 w-3.5"
-									}
-								/>
-							</Button>
-						) : null}
 						<Button
 							variant="ghost"
 							size="icon-xs"
@@ -118,7 +222,28 @@ export function BottomPanelLeaf({
 						>
 							<span aria-hidden className="icon-[solar--layers-minimalistic-linear] h-3.5 w-3.5" />
 						</Button>
-						{focused && !hideCollapse ? (
+						{toolbarMenuItems.length > 0 ? (
+							<BottomPanelCloseMenu items={toolbarMenuItems} label={t("bottomPanel.actions.more")} />
+						) : null}
+						{showPanelActions && onToggleFill ? (
+							<Button
+								variant="ghost"
+								size="icon-xs"
+								aria-label={filled ? t("bottomPanel.actions.exitFill") : t("bottomPanel.actions.fill")}
+								title={filled ? t("bottomPanel.actions.exitFill") : t("bottomPanel.actions.fill")}
+								onClick={onToggleFill}
+							>
+								<span
+									aria-hidden
+									className={
+										filled
+											? "icon-[solar--minimize-square-linear] h-3.5 w-3.5"
+											: "icon-[solar--maximize-square-linear] h-3.5 w-3.5"
+									}
+								/>
+							</Button>
+						) : null}
+						{showPanelActions && !hideCollapse ? (
 							<Button
 								variant="ghost"
 								size="icon-xs"
@@ -154,6 +279,17 @@ export function BottomPanelLeaf({
 					);
 				})}
 			</div>
+			{validContextMenu && contextMenuItems.length > 0
+				? createPortal(
+						<ContextMenuView
+							items={contextMenuItems}
+							x={validContextMenu.x}
+							y={validContextMenu.y}
+							onClose={() => setContextMenu(null)}
+						/>,
+						document.body,
+					)
+				: null}
 		</div>
 	);
 }

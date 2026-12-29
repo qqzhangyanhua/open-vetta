@@ -60,3 +60,82 @@ export async function resolveCloseDecision({
 	if (decision === false) return { kind: "cancel" };
 	return { kind: "confirm", confirm: decision };
 }
+
+export type BatchCloseOutcome =
+	| { readonly kind: "noop" }
+	| { readonly kind: "close"; readonly tabIds: readonly string[] }
+	| {
+			readonly kind: "confirm";
+			readonly tabIds: readonly string[];
+			readonly guardedTabIds: readonly string[];
+			readonly confirm: BottomPanelCloseConfirm;
+	  };
+
+export interface ResolveBatchCloseDecisionInput {
+	readonly tabIds: readonly string[];
+	readonly guards: ReadonlyMap<string, BottomPanelWillClose>;
+	readonly reason: BottomPanelCloseReason;
+	readonly fallbackConfirm: BottomPanelCloseConfirm;
+	readonly formatBatchConfirm: (counts: {
+		readonly totalCount: number;
+		readonly guardedCount: number;
+	}) => BottomPanelCloseConfirm;
+	readonly timeoutMs?: number;
+	readonly delay?: (ms: number) => Promise<void>;
+}
+
+/**
+ * 批量关闭裁决：并行询问所有目标标签的守卫，将需要确认的项合并成一次确认，
+ * 避免一次批量关闭连弹多个对话框。只剩单个标签时沿用它自己的确认文案。
+ */
+export async function resolveBatchCloseDecision({
+	tabIds,
+	guards,
+	reason,
+	fallbackConfirm,
+	formatBatchConfirm,
+	timeoutMs,
+	delay,
+}: ResolveBatchCloseDecisionInput): Promise<BatchCloseOutcome> {
+	const uniqueIds = Array.from(new Set(tabIds));
+	if (uniqueIds.length === 0) return { kind: "noop" };
+
+	const outcomes = await Promise.all(
+		uniqueIds.map(async (tabId) => ({
+			tabId,
+			outcome: await resolveCloseDecision({
+				guard: guards.get(tabId),
+				tabId,
+				reason,
+				fallbackConfirm,
+				timeoutMs,
+				delay,
+			}),
+		})),
+	);
+
+	const closableIds: string[] = [];
+	const guarded: Array<{ readonly tabId: string; readonly confirm: BottomPanelCloseConfirm }> = [];
+	for (const entry of outcomes) {
+		if (entry.outcome.kind === "cancel") continue;
+		closableIds.push(entry.tabId);
+		if (entry.outcome.kind === "confirm") {
+			guarded.push({ tabId: entry.tabId, confirm: entry.outcome.confirm });
+		}
+	}
+
+	if (closableIds.length === 0) return { kind: "noop" };
+	if (guarded.length === 0) return { kind: "close", tabIds: closableIds };
+
+	const singleGuarded = closableIds.length === 1 && guarded.length === 1 ? guarded[0] : undefined;
+	const confirm = singleGuarded
+		? singleGuarded.confirm
+		: formatBatchConfirm({ totalCount: closableIds.length, guardedCount: guarded.length });
+
+	return {
+		kind: "confirm",
+		tabIds: closableIds,
+		guardedTabIds: guarded.map((entry) => entry.tabId),
+		confirm,
+	};
+}

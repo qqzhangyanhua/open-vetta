@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
 	bottomPanelStateAtomFamily,
 	collectBottomPanelLeaves,
+	collectBottomPanelTabs,
 	confirmDialogAtom,
 	dispatchBottomPanelAtomFamily,
+	EXTERNAL_INVOCATION_COMPONENT_ID,
 	pluginBottomPanelsAtom,
 	type RegisteredBottomPanel,
 } from "@shared/store/atoms";
@@ -18,6 +20,17 @@ import { BottomPanelHost } from "./BottomPanelHost";
 
 vi.mock("react-i18next", () => ({
 	useTranslation: () => ({ t: (key: string) => key, i18n: { exists: () => true } }),
+}));
+
+vi.mock("../builtins/external-invocation-terminal-pool", () => ({
+	attachExternalInvocationTerminal: () => ({
+		clear: () => undefined,
+		refit: () => undefined,
+		focus: () => undefined,
+		update: () => undefined,
+		detach: () => undefined,
+	}),
+	releaseExternalInvocationTerminal: () => undefined,
 }));
 
 /**
@@ -282,5 +295,131 @@ describe("底部面板：常见使用流程", () => {
 
 		await user.click(screen.getByRole("button", { name: "externalInvocation.backToChat" }));
 		expect(store.get(bottomPanelStateAtomFamily(SCOPE.key)).filled).toBe(false);
+	});
+
+	it("多分屏下支持中键关闭、右上角固定面板操作、一键关闭其他分屏与右键关闭标签", async () => {
+		const { user, store } = setup();
+		await user.click(screen.getByRole("button", { name: "toggle-bottom-panel" }));
+		await addFromEmptyState(user);
+
+		// 单标签时无多余「更多操作」按钮，且全屏/收起按钮各只有一个。
+		expect(screen.queryByRole("button", { name: "bottomPanel.actions.more" })).toBeNull();
+		expect(screen.getAllByRole("button", { name: "bottomPanel.actions.fill" })).toHaveLength(1);
+
+		// 连续向右分屏出 3 个分屏格子。
+		await user.click(screen.getAllByRole("button", { name: "bottomPanel.actions.splitRight" })[0]!);
+		await user.click(screen.getAllByRole("button", { name: "bottomPanel.actions.splitRight" })[1]!);
+		expect(leafCount(store)).toBe(3);
+
+		// 面板级按钮（全屏 / 收起）只挂在右上角格子，不在每个分屏重复占用宽度。
+		expect(screen.getAllByRole("button", { name: "bottomPanel.actions.fill" })).toHaveLength(1);
+		expect(screen.getAllByRole("button", { name: "bottomPanel.actions.collapse" })).toHaveLength(1);
+
+		// 中键点击第 3 个分屏标签可直接关闭该分屏。
+		const thirdTab = screen.getAllByRole("tab")[2]!;
+		fireEvent(
+			thirdTab.parentElement!,
+			new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 }),
+		);
+		await waitFor(() => expect(leafCount(store)).toBe(2));
+
+		// 在第 1 个分屏点「更多操作」→「关闭其他分屏」，一步收拢回单格。
+		await user.click(screen.getAllByRole("button", { name: "bottomPanel.actions.more" })[0]!);
+		await user.click(await screen.findByRole("menuitem", { name: "bottomPanel.closeMenu.closeOtherPanes" }));
+		await waitFor(() => expect(leafCount(store)).toBe(1));
+
+		// 在单格内再加一个标签，右键第二个标签触发「关闭其他标签」。
+		await addFromMenu(user);
+		expect(screen.getAllByRole("tab")).toHaveLength(2);
+		fireEvent.contextMenu(screen.getAllByRole("tab")[1]!.parentElement!, { clientX: 80, clientY: 40 });
+		await user.click(await screen.findByRole("menuitem", { name: "bottomPanel.closeMenu.closeOtherTabs" }));
+		await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
+	});
+
+	it("多外部调用分屏下可一键「关闭已结束」保留运行中调用，且「关闭全部」合并为单次确认并只停止运行中调用", async () => {
+		const stoppedIds: string[] = [];
+		Object.assign(window, {
+			vetta: {
+				terminal: { capabilities: async () => ({ localPty: false, unavailableReason: "no pty in test" }) },
+				externalInvocations: {
+					stop: async (invocationId: string) => {
+						stoppedIds.push(invocationId);
+					},
+				},
+			},
+		});
+
+		const { user, store } = setup();
+		// 模拟截图场景：1 个运行中 Grok + 2 个已结束（含无载荷历史空分屏）外部调用分屏。
+		act(() => {
+			store.set(dispatchBottomPanelAtomFamily(SCOPE.key), {
+				type: "open-external-invocation",
+				tabId: "grok-live",
+				newLeafId: "leaf-grok",
+				payload: {
+					invocationId: "grok-live",
+					status: "running",
+					agentId: "grok",
+					agentLabel: "Grok",
+					projectLabel: "open-vetta",
+					sessionId: "rt-1",
+				},
+			});
+			store.set(dispatchBottomPanelAtomFamily(SCOPE.key), {
+				type: "split-leaf",
+				leafId: "leaf-grok",
+				direction: "row",
+				newLeafId: "leaf-dead-1",
+				newGroupId: "group-1",
+				content: { kind: "new-tab", tabId: "dead-1", componentId: EXTERNAL_INVOCATION_COMPONENT_ID },
+			});
+			store.set(dispatchBottomPanelAtomFamily(SCOPE.key), {
+				type: "split-leaf",
+				leafId: "leaf-dead-1",
+				direction: "column",
+				newLeafId: "leaf-dead-2",
+				newGroupId: "group-2",
+				content: { kind: "new-tab", tabId: "dead-2", componentId: EXTERNAL_INVOCATION_COMPONENT_ID },
+			});
+		});
+
+		expect(leafCount(store)).toBe(3);
+
+		// 点「更多操作」→「关闭已结束」：直接清掉 2 个已结束分屏，不弹确认，也不影响运行中的 Grok。
+		const moreButtons = await screen.findAllByRole("button", { name: "bottomPanel.actions.more" });
+		await user.click(moreButtons[0]!);
+		await user.click(await screen.findByRole("menuitem", { name: "bottomPanel.closeMenu.closeFinished" }));
+
+		await waitFor(() =>
+			expect(collectBottomPanelTabs(store.get(bottomPanelStateAtomFamily(SCOPE.key)).root).map((t) => t.tabId)).toEqual([
+				"grok-live",
+			]),
+		);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(stoppedIds).toEqual([]);
+
+		// 再加一个空分屏后点「关闭全部」：合并弹一次确认，确认后关闭全部且只 stop 运行中的 grok-live。
+		act(() => {
+			store.set(dispatchBottomPanelAtomFamily(SCOPE.key), {
+				type: "split-leaf",
+				leafId: "leaf-grok",
+				direction: "row",
+				newLeafId: "leaf-dead-3",
+				newGroupId: "group-3",
+				content: { kind: "new-tab", tabId: "dead-3", componentId: EXTERNAL_INVOCATION_COMPONENT_ID },
+			});
+		});
+		await waitFor(() => expect(leafCount(store)).toBe(2));
+
+		const moreButtonsAfterSplit = await screen.findAllByRole("button", { name: "bottomPanel.actions.more" });
+		await user.click(moreButtonsAfterSplit[0]!);
+		await user.click(await screen.findByRole("menuitem", { name: "bottomPanel.closeMenu.closeAll" }));
+
+		const dialog = await screen.findByRole("dialog", { name: "bottomPanel.closeBatchConfirm.title" });
+		expect(dialog).not.toBeNull();
+		await user.click(screen.getByRole("button", { name: "bottomPanel.closeBatchConfirm.confirm" }));
+
+		await waitFor(() => expect(store.get(bottomPanelStateAtomFamily(SCOPE.key)).root).toBeNull());
+		expect(stoppedIds).toEqual(["grok-live"]);
 	});
 });

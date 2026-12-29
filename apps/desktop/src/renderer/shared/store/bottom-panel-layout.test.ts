@@ -10,11 +10,14 @@ import {
 	type BottomPanelSessionState,
 	canSplitBottomPanel,
 	collectBottomPanelLeaves,
+	collectBottomPanelTabs,
 	emptyBottomPanelState,
 	findBottomPanelTab,
 	isDefaultBottomPanelState,
+	isFinishedExternalInvocation,
 	latestBottomPanelTabOf,
 	reduceBottomPanel,
+	topRightBottomPanelLeafId,
 } from "./bottom-panel-layout";
 
 function run(state: BottomPanelSessionState, ...actions: BottomPanelAction[]): BottomPanelSessionState {
@@ -574,5 +577,71 @@ describe("外部调用实例", () => {
 			createIfMissing: false,
 		});
 		expect(afterStop.root).toBeNull();
+	});
+
+	it("缺少运行载荷的外部调用标签视为已结束，运行中、终端与插件不误判", () => {
+		expect(isFinishedExternalInvocation({ tabId: "e-empty", componentId: "external-invocation" })).toBe(true);
+		expect(
+			isFinishedExternalInvocation({
+				tabId: "e-done",
+				componentId: "external-invocation",
+				payload: { invocationId: "e-done", status: "finished" },
+			}),
+		).toBe(true);
+		expect(
+			isFinishedExternalInvocation({
+				tabId: "e-run",
+				componentId: "external-invocation",
+				payload: { invocationId: "e-run", status: "running" },
+			}),
+		).toBe(false);
+		expect(isFinishedExternalInvocation({ tabId: "t1", componentId: "terminal" })).toBe(false);
+	});
+});
+
+describe("批量关闭与右上角面板动作位", () => {
+	it("close-tabs 一次移除多个分屏中的标签并塌缩空分支，保留未选中的分屏", () => {
+		const multi = run(
+			emptyBottomPanelState(),
+			openExternal("grok-1", "running"),
+			{
+				type: "split-leaf",
+				leafId: "leaf-grok-1",
+				direction: "row",
+				newLeafId: "leaf-2",
+				newGroupId: "g-row",
+				content: { kind: "new-tab", tabId: "dead-1", componentId: "external-invocation" },
+			},
+			{
+				type: "split-leaf",
+				leafId: "leaf-2",
+				direction: "column",
+				newLeafId: "leaf-3",
+				newGroupId: "g-col",
+				content: { kind: "new-tab", tabId: "dead-2", componentId: "external-invocation" },
+			},
+		);
+
+		expect(collectBottomPanelLeaves(multi.root)).toHaveLength(3);
+		expect(topRightBottomPanelLeafId(multi.root)).toBe("leaf-2");
+
+		const cleaned = reduceBottomPanel(multi, { type: "close-tabs", tabIds: ["dead-1", "dead-2"] });
+
+		expect(collectBottomPanelLeaves(cleaned.root)).toHaveLength(1);
+		expect(collectBottomPanelTabs(cleaned.root).map((tab) => tab.tabId)).toEqual(["grok-1"]);
+		expect(cleaned.activeLeafId).toBe("leaf-grok-1");
+		expect(cleaned.collapsed).toBe(false);
+	});
+
+	it("close-tabs 关完所有标签后自动收起并退出全屏，无命中时返回原状态引用", () => {
+		const state = run(withTwoTabs(), { type: "set-filled", filled: true });
+		expect(reduceBottomPanel(state, { type: "close-tabs", tabIds: ["missing"] })).toBe(state);
+		expect(reduceBottomPanel(state, { type: "close-tabs", tabIds: [] })).toBe(state);
+
+		const closed = reduceBottomPanel(state, { type: "close-tabs", tabIds: ["a", "b"] });
+		expect(closed.root).toBeNull();
+		expect(closed.collapsed).toBe(true);
+		expect(closed.filled).toBe(false);
+		expect(closed.lastActiveTabIds).toBeUndefined();
 	});
 });

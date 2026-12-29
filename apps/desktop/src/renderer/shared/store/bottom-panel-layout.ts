@@ -136,6 +136,7 @@ export type BottomPanelAction =
 			readonly payload?: unknown;
 	  }
 	| { readonly type: "close-tab"; readonly tabId: string }
+	| { readonly type: "close-tabs"; readonly tabIds: readonly string[] }
 	| { readonly type: "activate-tab"; readonly tabId: string }
 	| { readonly type: "focus-leaf"; readonly leafId: string }
 	| {
@@ -179,6 +180,18 @@ export function collectBottomPanelLeaves(node: BottomPanelNode | null): BottomPa
 	if (!node) return [];
 	if (node.kind === "leaf") return [node];
 	return node.children.flatMap(collectBottomPanelLeaves);
+}
+
+export function collectBottomPanelTabs(node: BottomPanelNode | null): BottomPanelTabState[] {
+	return collectBottomPanelLeaves(node).flatMap((leaf) => leaf.tabs);
+}
+
+/** 布局树里位于右上角的格子：面板级按钮（全屏 / 收起）固定挂在这里，切换焦点时不跳动。 */
+export function topRightBottomPanelLeafId(node: BottomPanelNode | null): string | null {
+	if (!node) return null;
+	if (node.kind === "leaf") return node.id;
+	const child = node.direction === "row" ? node.children[node.children.length - 1] : node.children[0];
+	return topRightBottomPanelLeafId(child ?? null);
 }
 
 export function findBottomPanelTab(
@@ -410,15 +423,14 @@ function tabCount(node: BottomPanelNode | null): number {
 	return collectBottomPanelLeaves(node).reduce((sum, leaf) => sum + leaf.tabs.length, 0);
 }
 
-function isFinishedExternalInvocation(tab: BottomPanelTabState): boolean {
+/** 判断是否为已结束（非运行中）的外部调用标签，包含缺少载荷的历史空分屏标签。 */
+export function isFinishedExternalInvocation(tab: BottomPanelTabState): boolean {
 	if (tab.componentId !== EXTERNAL_INVOCATION_COMPONENT_ID) return false;
 	const payload = tab.payload;
-	return (
-		typeof payload === "object" &&
-		payload !== null &&
-		"status" in payload &&
-		(payload as ExternalInvocationPanelPayload).status === "finished"
-	);
+	if (typeof payload !== "object" || payload === null || !("status" in payload)) {
+		return true;
+	}
+	return (payload as ExternalInvocationPanelPayload).status !== "running";
 }
 
 function externalInvocationPayload(tab: BottomPanelTabState): ExternalInvocationPanelPayload | null {
@@ -541,6 +553,23 @@ function reduceBottomPanelLayout(state: BottomPanelSessionState, action: BottomP
 				collapsed: node === null ? true : state.collapsed,
 				filled: node === null ? false : state.filled,
 				activeLeafId: resolveActiveLeafId(node, state.activeLeafId),
+			};
+		}
+
+		case "close-tabs": {
+			if (!state.root || action.tabIds.length === 0) return state;
+			const targetIds = new Set(action.tabIds);
+			const root = mapTabs(state.root, (tabs) => {
+				const next = tabs.filter((tab) => !targetIds.has(tab.tabId));
+				return next.length === tabs.length ? tabs : next;
+			});
+			if (root === state.root) return state;
+			return {
+				...state,
+				root,
+				collapsed: root === null ? true : state.collapsed,
+				filled: root === null ? false : state.filled,
+				activeLeafId: resolveActiveLeafId(root, state.activeLeafId),
 			};
 		}
 

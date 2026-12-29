@@ -3,7 +3,7 @@ import { ExternalAgentMark } from "@shared/components/external-agent-mark/Extern
 import { ResizeHandle } from "@shared/components/ResizeHandle";
 import { Button } from "@shared/components/ui/button";
 import { cn } from "@shared/lib/utils";
-import { activityPanelOpenAtom, collectBottomPanelLeaves } from "@shared/store/atoms";
+import { activityPanelOpenAtom, collectBottomPanelLeaves, topRightBottomPanelLeafId } from "@shared/store/atoms";
 import { rememberExternalRecipient } from "@shared/store/external-recipient";
 import { BottomPanelEmptyPicker, BottomPanelEmptyState, BottomPanelFrame } from "@vetta-org/theme-ui/bottom-panel";
 import { useAtomValue } from "jotai";
@@ -58,6 +58,7 @@ export const BottomPanelHost = memo(function BottomPanelHost({
 	// 藏起来后容器尺寸是 0，终端里的 fit 有下限保护，不会算出 0 行。
 	if (!fill && collapsed && !root) return null;
 	const leaves = root ? collectBottomPanelLeaves(root) : [];
+	const topRightLeafId = topRightBottomPanelLeafId(root);
 	const emptyPicker = (
 		<BottomPanelEmptyPicker
 			label={t("bottomPanel.empty.pickerLabel")}
@@ -184,11 +185,16 @@ export const BottomPanelHost = memo(function BottomPanelHost({
 								state={state}
 								definitions={definitions}
 								cwd={cwd}
-								focused={state.activeLeafId === leaf.id}
+								showPanelActions={topRightLeafId === leaf.id}
 								panelCollapsed={state.collapsed}
 								canSplit={canSplit}
 								onSelectTab={tabs.activateTab}
 								onCloseTab={tabs.closeTab}
+								onCloseLeaf={tabs.closeLeaf}
+								onCloseOtherTabs={tabs.closeOtherTabsInLeaf}
+								onCloseOtherLeaves={tabs.closeOtherLeaves}
+								onCloseFinishedTabs={tabs.closeFinishedTabs}
+								onCloseAllTabs={tabs.closeAllTabs}
 								onOpenComponent={tabs.openComponent}
 								onSplit={tabs.splitLeaf}
 								onCollapse={() => setCollapsed(true)}

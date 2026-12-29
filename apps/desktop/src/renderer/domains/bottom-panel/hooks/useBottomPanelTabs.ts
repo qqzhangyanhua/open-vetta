@@ -3,19 +3,21 @@ import {
 	type BottomPanelSplitDirection,
 	bottomPanelStateAtomFamily,
 	collectBottomPanelLeaves,
+	collectBottomPanelTabs,
 	confirmDialogAtom,
 	dispatchBottomPanelAtomFamily,
 	EXTERNAL_INVOCATION_COMPONENT_ID,
 	type ExternalInvocationPanelPayload,
 	findBottomPanelTab,
+	isFinishedExternalInvocation,
 } from "@shared/store/atoms";
-import { useAtomValue, useSetAtom } from "jotai";
+import { useAtomValue, useSetAtom, useStore } from "jotai";
 import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { releaseExternalInvocationTerminal } from "../builtins/external-invocation-terminal-pool";
 import { bottomPanelCloseGuardsAtom } from "../registry/instance-atoms";
 import { canOpenBottomPanelComponent } from "../registry/resolve-bottom-panel-tabs";
-import { resolveCloseDecision } from "../registry/resolve-close-decision";
+import { resolveBatchCloseDecision } from "../registry/resolve-close-decision";
 import type { BottomPanelCloseReason, BottomPanelComponentDefinition } from "../registry/types";
 
 function newId(prefix: string): string {
@@ -27,6 +29,11 @@ export interface BottomPanelTabActions {
 	activateTab(tabId: string): void;
 	focusLeaf(leafId: string): void;
 	closeTab(tabId: string, reason?: BottomPanelCloseReason): void;
+	closeLeaf(leafId: string): void;
+	closeOtherTabsInLeaf(leafId: string, keepTabId: string): void;
+	closeOtherLeaves(keepLeafId: string): void;
+	closeFinishedTabs(): void;
+	closeAllTabs(): void;
 	splitLeaf(leafId: string, direction: BottomPanelSplitDirection): void;
 	moveTab(tabId: string, targetLeafId: string, targetIndex: number): void;
 }
@@ -42,8 +49,8 @@ export function useBottomPanelTabs(
 	definitions: readonly BottomPanelComponentDefinition[],
 ): BottomPanelTabActions {
 	const { t } = useTranslation("chat");
+	const store = useStore();
 	const state = useAtomValue(bottomPanelStateAtomFamily(scopeKey));
-	const guards = useAtomValue(bottomPanelCloseGuardsAtom);
 	const dispatch = useSetAtom(dispatchBottomPanelAtomFamily(scopeKey));
 	const setConfirmDialog = useSetAtom(confirmDialogAtom);
 
@@ -61,28 +68,59 @@ export function useBottomPanelTabs(
 		[state, dispatch],
 	);
 
-	const closeTab = useCallback(
-		(tabId: string, reason: BottomPanelCloseReason = "user-close-tab") => {
+	const commitCloseTabs = useCallback(
+		(tabIds: readonly string[], stopGuardedIds?: ReadonlySet<string>) => {
+			if (tabIds.length === 0) return;
+			const currentRoot = store.get(bottomPanelStateAtomFamily(scopeKey)).root;
+			const foundTabs = tabIds
+				.map((tabId) => findBottomPanelTab(currentRoot, tabId)?.tab)
+				.filter((tab): tab is NonNullable<typeof tab> => tab !== undefined);
+
+			if (tabIds.length === 1 && tabIds[0]) {
+				dispatch({ type: "close-tab", tabId: tabIds[0] });
+			} else {
+				dispatch({ type: "close-tabs", tabIds });
+			}
+
+			for (const tab of foundTabs) {
+				if (tab.componentId !== EXTERNAL_INVOCATION_COMPONENT_ID) continue;
+				releaseExternalInvocationTerminal(tab.tabId);
+				if (stopGuardedIds?.has(tab.tabId)) {
+					const payload = tab.payload as ExternalInvocationPanelPayload | undefined;
+					void window.vetta?.externalInvocations?.stop(payload?.invocationId ?? tab.tabId);
+				}
+			}
+		},
+		[dispatch, scopeKey, store],
+	);
+
+	const closeTabs = useCallback(
+		(tabIds: readonly string[], reason: BottomPanelCloseReason = "user-close-tab") => {
+			if (tabIds.length === 0) return;
 			void (async () => {
-				const outcome = await resolveCloseDecision({
-					guard: guards.get(tabId),
-					tabId,
+				const guards = store.get(bottomPanelCloseGuardsAtom);
+				const outcome = await resolveBatchCloseDecision({
+					tabIds,
+					guards,
 					reason,
 					fallbackConfirm: {
 						title: t("bottomPanel.closeConfirm.title"),
 						message: t("bottomPanel.closeConfirm.message"),
 						confirmLabel: t("bottomPanel.closeConfirm.confirm"),
 					},
+					formatBatchConfirm: ({ totalCount, guardedCount }) => ({
+						title: t("bottomPanel.closeBatchConfirm.title", { count: totalCount }),
+						message: t("bottomPanel.closeBatchConfirm.message", { running: guardedCount }),
+						confirmLabel: t("bottomPanel.closeBatchConfirm.confirm"),
+						destructive: true,
+					}),
 				});
-				if (outcome.kind === "cancel") return;
+				if (outcome.kind === "noop") return;
 				if (outcome.kind === "close") {
-					const tab = findBottomPanelTab(state.root, tabId);
-					dispatch({ type: "close-tab", tabId });
-					if (tab?.tab.componentId === EXTERNAL_INVOCATION_COMPONENT_ID) {
-						releaseExternalInvocationTerminal(tabId);
-					}
+					commitCloseTabs(outcome.tabIds);
 					return;
 				}
+				const guardedSet = new Set(outcome.guardedTabIds);
 				setConfirmDialog({
 					title: outcome.confirm.title,
 					message: outcome.confirm.message,
@@ -91,20 +129,67 @@ export function useBottomPanelTabs(
 					variant: outcome.confirm.destructive ? "danger" : "default",
 					onConfirm: () => {
 						setConfirmDialog(null);
-						const tab = findBottomPanelTab(state.root, tabId);
-						dispatch({ type: "close-tab", tabId });
-						if (tab?.tab.componentId === EXTERNAL_INVOCATION_COMPONENT_ID) {
-							releaseExternalInvocationTerminal(tabId);
-							const payload = tab.tab.payload as ExternalInvocationPanelPayload | undefined;
-							void window.vetta?.externalInvocations?.stop(payload?.invocationId ?? tabId);
-						}
+						commitCloseTabs(outcome.tabIds, guardedSet);
 					},
 					onCancel: () => setConfirmDialog(null),
 				});
 			})();
 		},
-		[guards, dispatch, setConfirmDialog, state.root, t],
+		[commitCloseTabs, setConfirmDialog, store, t],
 	);
+
+	const closeTab = useCallback(
+		(tabId: string, reason: BottomPanelCloseReason = "user-close-tab") => {
+			closeTabs([tabId], reason);
+		},
+		[closeTabs],
+	);
+
+	const closeLeaf = useCallback(
+		(leafId: string) => {
+			const leaf = collectBottomPanelLeaves(store.get(bottomPanelStateAtomFamily(scopeKey)).root).find(
+				(entry) => entry.id === leafId,
+			);
+			if (!leaf) return;
+			closeTabs(leaf.tabs.map((tab) => tab.tabId));
+		},
+		[closeTabs, scopeKey, store],
+	);
+
+	const closeOtherTabsInLeaf = useCallback(
+		(leafId: string, keepTabId: string) => {
+			const leaf = collectBottomPanelLeaves(store.get(bottomPanelStateAtomFamily(scopeKey)).root).find(
+				(entry) => entry.id === leafId,
+			);
+			if (!leaf) return;
+			closeTabs(leaf.tabs.filter((tab) => tab.tabId !== keepTabId).map((tab) => tab.tabId));
+		},
+		[closeTabs, scopeKey, store],
+	);
+
+	const closeOtherLeaves = useCallback(
+		(keepLeafId: string) => {
+			const leaves = collectBottomPanelLeaves(store.get(bottomPanelStateAtomFamily(scopeKey)).root);
+			const targetIds = leaves
+				.filter((leaf) => leaf.id !== keepLeafId)
+				.flatMap((leaf) => leaf.tabs.map((tab) => tab.tabId));
+			closeTabs(targetIds);
+		},
+		[closeTabs, scopeKey, store],
+	);
+
+	const closeFinishedTabs = useCallback(() => {
+		const tabs = collectBottomPanelTabs(store.get(bottomPanelStateAtomFamily(scopeKey)).root);
+		closeTabs(tabs.filter(isFinishedExternalInvocation).map((tab) => tab.tabId));
+	}, [closeTabs, scopeKey, store]);
+
+	const closeAllTabs = useCallback(() => {
+		const tabs = collectBottomPanelTabs(store.get(bottomPanelStateAtomFamily(scopeKey)).root);
+		closeTabs(
+			tabs.map((tab) => tab.tabId),
+			"user-close-panel",
+		);
+	}, [closeTabs, scopeKey, store]);
 
 	/**
 	 * 分屏：格子里有多个 tab 就把当前那个搬过去（用户多半想并排看这两个）；
@@ -145,6 +230,11 @@ export function useBottomPanelTabs(
 		activateTab: useCallback((tabId: string) => dispatch({ type: "activate-tab", tabId }), [dispatch]),
 		focusLeaf: useCallback((leafId: string) => dispatch({ type: "focus-leaf", leafId }), [dispatch]),
 		closeTab,
+		closeLeaf,
+		closeOtherTabsInLeaf,
+		closeOtherLeaves,
+		closeFinishedTabs,
+		closeAllTabs,
 		splitLeaf,
 		moveTab: useCallback(
 			(tabId: string, targetLeafId: string, targetIndex: number) =>

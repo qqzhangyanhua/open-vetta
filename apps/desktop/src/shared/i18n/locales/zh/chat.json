@@ -453,7 +453,16 @@
 			"splitRight": "向右分屏",
 			"splitDown": "向下分屏",
 			"splitLimit": "分屏数量已达上限",
+			"more": "更多操作",
 			"collapse": "收起底部面板"
+		},
+		"closeMenu": {
+			"closeTab": "关闭标签",
+			"closeOtherTabs": "关闭其他标签",
+			"closePane": "关闭当前分屏",
+			"closeOtherPanes": "关闭其他分屏",
+			"closeFinished": "关闭已结束 ({{count}})",
+			"closeAll": "关闭全部"
 		},
 		"addMenu": {
 			"builtinGroup": "内置",
@@ -464,6 +473,11 @@
 			"title": "关闭这个面板？",
 			"message": "关闭后面板里正在进行的工作会中断。",
 			"confirm": "关闭"
+		},
+		"closeBatchConfirm": {
+			"title": "关闭这 {{count}} 个面板？",
+			"message": "其中 {{running}} 个面板还有正在进行的工作，关闭后会停止它们。",
+			"confirm": "全部关闭"
 		},
 		"terminal": {
 			"title": "终端",

@@ -454,7 +454,16 @@
 			"splitRight": "Split right",
 			"splitDown": "Split down",
 			"splitLimit": "Split limit reached",
+			"more": "More actions",
 			"collapse": "Collapse bottom panel"
+		},
+		"closeMenu": {
+			"closeTab": "Close tab",
+			"closeOtherTabs": "Close other tabs",
+			"closePane": "Close pane",
+			"closeOtherPanes": "Close other panes",
+			"closeFinished": "Close finished ({{count}})",
+			"closeAll": "Close all"
 		},
 		"addMenu": {
 			"builtinGroup": "Built-in",
@@ -465,6 +474,11 @@
 			"title": "Close this panel?",
 			"message": "Work in progress inside the panel will be interrupted.",
 			"confirm": "Close"
+		},
+		"closeBatchConfirm": {
+			"title": "Close {{count}} panels?",
+			"message": "{{running}} of them still have active work that will be stopped.",
+			"confirm": "Close all"
 		},
 		"terminal": {
 			"title": "Terminal",
