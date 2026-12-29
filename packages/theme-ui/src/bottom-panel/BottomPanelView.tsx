@@ -62,6 +62,8 @@ export interface BottomPanelTabStripViewProps {
 	readonly activeTabId: string | null;
 	readonly onSelect: (tabId: string) => void;
 	readonly onClose: (tabId: string) => void;
+	/** 右键点击某个标签时触发，供宿主打开上下文菜单。 */
+	readonly onTabContextMenu?: (tabId: string, point: { readonly x: number; readonly y: number }) => void;
 	readonly labels: BottomPanelTabStripLabels;
 	/** 右侧工具区（新建 / 分屏 / 收起），由消费方组装具体按钮。 */
 	readonly actions?: ReactNode;
@@ -73,6 +75,7 @@ export function BottomPanelTabStripView({
 	activeTabId,
 	onSelect,
 	onClose,
+	onTabContextMenu,
 	labels,
 	actions,
 	className,
@@ -84,12 +87,40 @@ export function BottomPanelTabStripView({
 			<div role="tablist" aria-label={labels.tablist} className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
 				{tabs.map((tab) => {
 					const selected = tab.tabId === activeTabId;
+					const closable = tab.closable !== false;
 					return (
 						<div
 							role="presentation"
 							key={tab.tabId}
+							onMouseDown={
+								closable
+									? (event) => {
+											if (event.button === 1) event.preventDefault();
+										}
+									: undefined
+							}
+							onAuxClick={
+								closable
+									? (event) => {
+											if (event.button === 1) {
+												event.preventDefault();
+												onClose(tab.tabId);
+											}
+										}
+									: undefined
+							}
+							onContextMenu={
+								onTabContextMenu
+									? (event) => {
+											event.preventDefault();
+											onTabContextMenu(tab.tabId, { x: event.clientX, y: event.clientY });
+										}
+									: undefined
+							}
 							className={cn(
-								"group flex shrink-0 items-center rounded-lg transition-colors",
+								// 不再写死 shrink-0：窄分屏下先截断标题文字，保证右侧关闭键始终留在可视区域内。
+								"group flex max-w-full items-center rounded-lg transition-colors",
+								tabs.length === 1 ? "min-w-0" : "min-w-[min(88px,100%)]",
 								selected ? "bg-accent/60" : "hover:bg-accent/40",
 							)}
 						>
@@ -97,26 +128,39 @@ export function BottomPanelTabStripView({
 								type="button"
 								role="tab"
 								aria-selected={selected}
+								title={tab.label}
 								onClick={() => onSelect(tab.tabId)}
-								className="flex min-w-0 items-center gap-1.5 rounded-lg px-2 py-1 text-[12px]"
+								className={cn(
+									"flex min-w-0 flex-1 items-center gap-1.5 rounded-lg py-1 text-[12px]",
+									closable ? "pl-2 pr-1" : "px-2",
+								)}
 							>
 								<TabIcon icon={tab.icon} />
 								<span
-									className={cn("max-w-[160px] truncate", selected ? "text-foreground" : "text-muted-foreground")}
+									className={cn(
+										"min-w-0 max-w-[160px] truncate",
+										selected ? "text-foreground" : "text-muted-foreground",
+									)}
 								>
 									{tab.label}
 								</span>
 							</button>
-							{tab.closable === false ? null : (
+							{closable ? (
 								<button
 									type="button"
+									title={labels.close}
 									aria-label={`${labels.close}: ${tab.label}`}
 									onClick={() => onClose(tab.tabId)}
-									className="mr-1 flex h-4 w-4 items-center justify-center rounded-md text-muted-foreground/60 opacity-0 transition-opacity hover:bg-accent hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100"
+									className={cn(
+										"mr-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md transition-[color,background-color,opacity] hover:bg-accent hover:text-foreground focus-visible:opacity-100",
+										selected
+											? "text-muted-foreground opacity-100"
+											: "text-muted-foreground/70 opacity-50 group-hover:opacity-100",
+									)}
 								>
-									<span aria-hidden className="icon-[solar--close-circle-linear] h-3 w-3" />
+									<span aria-hidden className="icon-[solar--close-linear] h-3 w-3" />
 								</button>
-							)}
+							) : null}
 						</div>
 					);
 				})}
