@@ -1,14 +1,11 @@
 import type { DefaultConversationFilter, Project } from "@shared/store/atoms";
 import { cn } from "@shared/lib/utils";
-import { useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
-import { useTranslation } from "react-i18next";
 import { DefaultConversationSectionView } from "@vetta-org/theme-ui/project/DefaultConversationSectionView";
-import { Button } from "@vetta-org/ui/button";
 import { DefaultConversationFilterSelect } from "../../filters/DefaultConversationFilterSelect";
 import { useDefaultConversationSectionModel } from "../../../../hooks/useDefaultConversationSectionModel";
 import { useSidebarScopedSessions } from "../../../../hooks/useSidebarScopedSessions";
-import { DefaultSessionList } from "./DefaultSessionList";
+import { DefaultCompletedSessions, DefaultSessionList } from "./DefaultSessionList";
 import type { SidebarConversationInfo } from "../../../../services/sidebar-conversation-projection";
 import type { SidebarConversationOrigin } from "../../../../services/sidebar-flat-conversations";
 
@@ -22,6 +19,8 @@ interface DefaultConversationSectionProps {
 	onNewSession: (cwd: string) => void;
 	onRenameSession: (cwd: string, sessionPath: string, name: string) => void;
 	onSelectSession: (cwd: string, session: SidebarConversationInfo) => void;
+	/** 只读查看一条会话，不启动它：「已完成」里点一行。 */
+	onViewSession: (cwd: string, session: SidebarConversationInfo) => void;
 	project: Project;
 	/** 平铺展示时混入的项目会话来源；按项目分组时缺省。 */
 	projectOrigins?: ReadonlyMap<string, SidebarConversationOrigin>;
@@ -45,14 +44,13 @@ export function DefaultConversationSection(
 		onNewSession: props.onNewSession,
 	});
 	const isEmpty = !props.sessionsLoading && props.sessions.length === 0;
-	// Claw 与外部工具是只读来源，用户专门切过去翻，不按进行中收窄。
-	const { sessions, activeOnly } = useSidebarScopedSessions(
+	// Claw 与外部工具是只读来源，用户专门切过去翻，不把跑完的收起来。
+	const scoped = useSidebarScopedSessions(
 		props.sessions,
-		props.activeSessionPath,
 		props.defaultConversationFilter !== "claw" && props.defaultConversationFilter !== "external",
 	);
-	// 对话都收起来了：说清是没有进行中的，不是对话没了。
-	const noActive = activeOnly && !props.sessionsLoading && sessions.length === 0 && props.sessions.length > 0;
+	const listClassName = cn("project-list-containment -mx-1.5 px-1.5", props.listClassName);
+	const cwd = props.sessionsCwd || props.project.cwd;
 	return (
 		<DefaultConversationSectionView
 			actionsAlwaysVisible={isEmpty && model.showNewSession}
@@ -61,47 +59,40 @@ export function DefaultConversationSection(
 			headerActions={props.headerActions}
 			labels={model.labels}
 			list={
-				noActive ? (
-					<NoActiveConversations />
-				) : (
+				<>
 					<DefaultSessionList
 						activeSessionPath={props.activeSessionPath}
-						className={cn("project-list-containment -mx-1.5 px-1.5", props.listClassName)}
-						cwd={props.sessionsCwd || props.project.cwd}
+						className={listClassName}
+						cwd={cwd}
 						filter={props.defaultConversationFilter}
 						onNewSession={model.actions.newSession}
 						projectOrigins={props.projectOrigins}
 						scrollParent={props.scrollParent}
 						onRenameSession={props.onRenameSession}
 						onSelectSession={props.onSelectSession}
-						sessions={sessions}
+						sessions={scoped.sessions}
 						loading={props.sessionsLoading}
 					/>
-				)
+					{!props.sessionsLoading && scoped.completed.length > 0 ? (
+						<DefaultCompletedSessions
+							activeSessionPath={props.activeSessionPath}
+							className={listClassName}
+							cwd={cwd}
+							filter={props.defaultConversationFilter}
+							projectOrigins={props.projectOrigins}
+							scrollParent={props.scrollParent}
+							onRenameSession={props.onRenameSession}
+							onSelectSession={props.onSelectSession}
+							onViewSession={props.onViewSession}
+							sessions={scoped.completed}
+						/>
+					) : null}
+				</>
 			}
 			onMoreClick={model.actions.openMoreMenu}
 			onNewSession={model.actions.newSession}
 			onOpenContextMenu={model.actions.openContextMenu}
 			showNewSession={model.showNewSession}
 		/>
-	);
-}
-
-/** 跑完看过的对话收在会话总览「已完成」里；「对话」没有自己的页面，从这里指过去。 */
-function NoActiveConversations(): JSX.Element {
-	const { t } = useTranslation("project");
-	const navigate = useNavigate();
-	return (
-		<div className="flex items-center gap-1 py-1 pl-2.5 pr-1 text-[12px] text-muted-foreground">
-			<span className="min-w-0 flex-1 truncate">{t("sidebar.defaultConversation.noActive")}</span>
-			<Button
-				type="button"
-				variant="ghost"
-				size="xs"
-				onClick={() => void navigate({ to: "/sessions", search: { view: "completed" } })}
-			>
-				{t("sidebar.defaultConversation.showCompleted")}
-			</Button>
-		</div>
 	);
 }

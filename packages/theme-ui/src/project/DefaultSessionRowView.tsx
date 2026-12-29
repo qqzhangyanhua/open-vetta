@@ -1,5 +1,5 @@
 import { cn } from "@vetta-org/ui/utils";
-import { memo, type JSX } from "react";
+import { memo, type JSX, type ReactNode } from "react";
 import { AvatarStackView } from "../shared/AvatarStackView";
 import { SessionStatusIcon } from "../sidebar/SessionStatusIcon";
 import { ConversationTagDotsView } from "./ConversationTagDotsView";
@@ -47,6 +47,8 @@ export interface DefaultSessionRowViewProps {
 	groupExpanded?: boolean;
 	/** 会话组展开后的组员行，缩进一级。 */
 	nested?: boolean;
+	/** 行尾、「更多」之前的操作，如「已完成」里的「恢复」；重命名时不显示。 */
+	children?: ReactNode;
 }
 
 /** memo：理由同 SessionRowView——切换会话只改两行，其余行 props 未变。 */
@@ -75,6 +77,7 @@ export const DefaultSessionRowView = memo(function DefaultSessionRowView({
 	groupExpanded,
 	nested = false,
 	tagColors,
+	children,
 }: DefaultSessionRowViewProps): JSX.Element {
 	const title = renaming ? undefined : titleExtra ? `${label}\n${titleExtra}` : label;
 	// 标签色点让位于「等你处理 / 正在运行 / 已排期」这类瞬时状态——它们是需要立刻读到的信号，
@@ -177,6 +180,7 @@ export const DefaultSessionRowView = memo(function DefaultSessionRowView({
 					</div>
 				)}
 			</button>
+			{renaming ? null : children}
 			{showMore ? (
 				<SessionRowMoreButton
 					className="rounded-r-md"

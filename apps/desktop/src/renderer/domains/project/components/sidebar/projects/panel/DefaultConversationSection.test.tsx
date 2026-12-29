@@ -4,7 +4,7 @@ import type { SidebarConversationInfo } from "../../../../services/sidebar-conve
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createStore, Provider } from "jotai";
-import type { JSX, ReactNode } from "react";
+import type { ComponentProps, JSX, ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 // 只关心 section 往会话列表交出的 cwd，其余视图与筛选器都替换成最小替身。
@@ -25,12 +25,27 @@ vi.mock("./DefaultSessionList", () => ({
 			{props.sessions.map((session) => session.id).join(",")}
 		</div>
 	),
+	// 点一下替身等于在「已完成」里逐条点开，看 section 把只读查看交给了谁。
+	DefaultCompletedSessions: (props: {
+		cwd: string;
+		onViewSession: (cwd: string, session: SidebarConversationInfo) => void;
+		sessions: SidebarConversationInfo[];
+	}): JSX.Element => (
+		<button
+			type="button"
+			data-testid="completed-list"
+			data-cwd={props.cwd}
+			onClick={() => {
+				for (const session of props.sessions) props.onViewSession(props.cwd, session);
+			}}
+		>
+			{props.sessions.map((session) => session.id).join(",")}
+		</button>
+	),
 }));
 vi.mock("react-i18next", () => ({
 	useTranslation: () => ({ t: (key: string) => key, i18n: { language: "zh" } }),
 }));
-const navigate = vi.hoisted(() => vi.fn());
-vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
 
 const { DefaultConversationSection } = await import("./DefaultConversationSection.js");
 
@@ -63,6 +78,7 @@ function renderSection(
 	filter: "conversation" | "claw" | "external",
 	store = scopedStore("all"),
 	sessions: SidebarConversationInfo[] = [{ ...CLAW_SESSION, kind: "conversation" }],
+	overrides: Partial<ComponentProps<typeof DefaultConversationSection>> = {},
 ): void {
 	render(
 		<Provider store={store}>
@@ -72,17 +88,20 @@ function renderSection(
 				onNewSession={() => {}}
 				onRenameSession={() => {}}
 				onSelectSession={() => {}}
+				onViewSession={() => {}}
 				project={DEFAULT_PROJECT}
 				scrollParent={null}
 				sessions={sessions}
 				sessionsCwd={sessionsCwd}
 				sessionsLoading={false}
+				{...overrides}
 			/>
 		</Provider>,
 	);
 }
 
 const sessionList = (): HTMLElement => screen.getByTestId("session-list");
+const completedList = (): HTMLElement => screen.getByTestId("completed-list");
 
 describe("DefaultConversationSection", () => {
 	afterEach(() => {
@@ -115,39 +134,39 @@ describe("DefaultConversationSection", () => {
 		expect(sessionList().dataset.cwd).toBe(DEFAULT_PROJECT.cwd);
 	});
 
-	it("只看进行中时收窄普通对话，Claw 与外部工具这类只读来源照常全部列出", () => {
-		const store = createStore();
-		store.set(sidebarSessionViewAtom, { scope: "active" });
+	it("只看进行中时把跑完的对话收进「已完成」，Claw 与外部工具这类只读来源照常全部列出", () => {
+		const store = scopedStore("active");
 
 		renderSection(DEFAULT_PROJECT.cwd, "conversation", store);
-		expect(screen.queryByTestId("session-list")).toBeNull();
+		expect(sessionList().textContent).toBe("");
+		expect(completedList().textContent).toBe("claw-1");
 		cleanup();
 		renderSection(IM_CWD, "claw", store);
 		expect(sessionList().textContent).toBe("claw-1");
+		expect(screen.queryByTestId("completed-list")).toBeNull();
 		cleanup();
 		renderSection("/Users/ada/.grok/sessions", "external", store);
 		expect(sessionList().textContent).toBe("claw-1");
+		expect(screen.queryByTestId("completed-list")).toBeNull();
 		cleanup();
 		store.set(sidebarSessionViewAtom, { scope: "all" });
 		renderSection(DEFAULT_PROJECT.cwd, "conversation", store);
 		expect(sessionList().textContent).toBe("claw-1");
-		localStorage.removeItem("vetta-sidebar-session-view");
+		expect(screen.queryByTestId("completed-list")).toBeNull();
 	});
 
-	it("只看进行中把对话全收起来时说明没有进行中的，并指去会话总览的「已完成」", async () => {
+	it("「已完成」与列表用同一个 cwd，点一行交给只读查看；会话还在加载时不出现", async () => {
 		const user = userEvent.setup();
-		const store = scopedStore("active");
-		navigate.mockReset();
-
-		renderSection(DEFAULT_PROJECT.cwd, "conversation", store);
-		expect(screen.getByText("sidebar.defaultConversation.noActive")).toBeTruthy();
-		await user.click(screen.getByRole("button", { name: "sidebar.defaultConversation.showCompleted" }));
-		expect(navigate.mock.calls).toEqual([[{ to: "/sessions", search: { view: "completed" } }]]);
+		const viewed: string[][] = [];
+		renderSection("", "conversation", scopedStore("active"), undefined, {
+			onViewSession: (cwd, session) => viewed.push([cwd, session.path]),
+		});
+		expect(completedList().dataset.cwd).toBe(DEFAULT_PROJECT.cwd);
+		await user.click(completedList());
+		expect(viewed).toEqual([[DEFAULT_PROJECT.cwd, CLAW_SESSION.path]]);
 		cleanup();
 
-		// 一条对话都没有时不是「没有进行中的」，照常交给列表（引导卡片另有地方放）。
-		renderSection(DEFAULT_PROJECT.cwd, "conversation", store, []);
-		expect(screen.queryByText("sidebar.defaultConversation.noActive")).toBeNull();
-		expect(sessionList().textContent).toBe("");
+		renderSection(DEFAULT_PROJECT.cwd, "conversation", scopedStore("active"), undefined, { sessionsLoading: true });
+		expect(screen.queryByTestId("completed-list")).toBeNull();
 	});
 });

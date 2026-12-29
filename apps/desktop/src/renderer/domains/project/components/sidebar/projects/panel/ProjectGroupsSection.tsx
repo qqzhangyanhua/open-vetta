@@ -27,6 +27,7 @@ export function ProjectGroupsSection({
 					onNavigateProject={model.actions.navigateProject}
 					onNewSession={model.actions.batchNewSession}
 					onSelectSession={model.actions.selectSession}
+					onViewSession={model.actions.viewSession}
 					onRenameSession={model.actions.renameSession}
 				/>
 			))}
@@ -45,6 +46,7 @@ export function ProjectGroupsSection({
 						onNavigateProject={model.actions.navigateProject}
 						onNewSession={model.actions.batchNewSession}
 						onSelectSession={model.actions.selectBatchSession}
+						onViewSession={model.actions.viewSession}
 						onRenameSession={model.actions.renameSession}
 					/>
 				))}

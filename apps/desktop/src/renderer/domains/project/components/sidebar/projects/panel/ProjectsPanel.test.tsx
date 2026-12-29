@@ -505,9 +505,10 @@ describe("ProjectsPanel session view settings", () => {
 		expect(["Waiting chat", "Unread chat", "Pinned chat"].map((name) => row(name) !== null)).toEqual([true, true, true]);
 		expect(row("Idle chat")).toBeNull();
 
-		// 跑完又不是正在看、也没留下未读的会话，离开侧栏。
+		// 跑完又不是正在看、也没留下未读的会话，收进底部默认收起的「已完成」。
 		act(() => store.set(runningSessionPathsAtom, new Set()));
 		await waitFor(() => expect(row("Running chat")).toBeNull());
+		expect(screen.getByRole("button", { name: "Completed 2", expanded: false })).toBeDefined();
 
 		chooseViewOption(screen.getByRole("button", { name: "View options" }), "Show", "All sessions");
 		expect(await screen.findByRole("button", { name: "Idle chat" })).toBeDefined();
@@ -515,13 +516,14 @@ describe("ProjectsPanel session view settings", () => {
 		expect(JSON.parse(localStorage.getItem(VIEW_STORAGE_KEY) as string)).toMatchObject({ scope: "all" });
 	});
 
-	it("says so in an expanded project with nothing in progress, and lists the chat once it starts running", async () => {
+	it("folds an expanded project's finished chats under Completed, and lists the chat once it starts running", async () => {
 		const projectPath = "/test/normal-project/session.jsonl";
 		const { store } = renderPanel();
 		act(() => {
 			store.set(sidebarSessionViewAtom, { scope: "active" });
+			// 「对话」里没有会话，页面上只有项目这一个「已完成」。
 			store.set(sessionsMapAtom, new Map([
-				...store.get(sessionsMapAtom),
+				[DEFAULT_CWD, []],
 				["/test/normal-project", [
 					{ id: "proj", path: projectPath, cwd: "/test/normal-project", firstMessage: "Project thread", modifiedAt: 1 },
 				]],
@@ -529,12 +531,14 @@ describe("ProjectsPanel session view settings", () => {
 			store.set(expandedProjectsAtom, new Set(["/test/normal-project"]));
 		});
 
-		expect(await screen.findByText("No sessions in progress")).toBeDefined();
-		expect(screen.queryByRole("button", { name: "Project thread" })).toBeNull();
+		fireEvent.click(await screen.findByRole("button", { name: "Completed 1", expanded: false }));
+		expect(await screen.findByRole("button", { name: "Project thread" })).toBeDefined();
+		// 收起来的不算没有会话。
+		expect(screen.queryByText("No sessions")).toBeNull();
 
 		act(() => store.set(runningSessionPathsAtom, new Set([projectPath])));
-		expect(await screen.findByRole("button", { name: "Project thread" })).toBeDefined();
-		expect(screen.queryByText("No sessions in progress")).toBeNull();
+		await waitFor(() => expect(screen.queryByRole("button", { name: /^Completed/ })).toBeNull());
+		expect(screen.getByRole("button", { name: "Project thread" })).toBeDefined();
 	});
 });
 

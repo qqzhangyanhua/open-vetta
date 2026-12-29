@@ -1,11 +1,14 @@
 import type { Project } from "@shared/store/atoms";
+import { ProjectSessionsView, SessionFoldTrigger, SessionRowResumeButton } from "@vetta-org/theme-ui/project";
 import { ProjectGroupView } from "@vetta-org/theme-ui/project/ProjectGroupView";
 import { SessionRowView } from "@vetta-org/theme-ui/project/SessionRowView";
-import { memo, useCallback } from "react";
+import { memo, useCallback, useId } from "react";
+import { useTranslation } from "react-i18next";
 import {
 	type ProjectGroupSessionView,
 	useProjectGroupModel,
 } from "../../../hooks/useProjectGroupModel";
+import { useSidebarCompletedFold } from "../../../hooks/useSidebarCompletedFold";
 import { useSidebarScopedSessions } from "../../../hooks/useSidebarScopedSessions";
 import type { SidebarConversationInfo } from "../../../services/sidebar-conversation-projection";
 
@@ -15,15 +18,22 @@ const ProjectSessionRow = memo(function ProjectSessionRow({
 	onOpenContextMenu,
 	onRename,
 	onRenameDone,
+	onResume,
 	onSelect,
 	onToggleGroup,
+	resumeDescription,
+	resumeLabel,
 }: {
 	item: ProjectGroupSessionView;
 	onOpenContextMenu: (event: React.MouseEvent, session: SidebarConversationInfo) => void;
 	onRename: (session: SidebarConversationInfo, name: string) => void;
 	onRenameDone: () => void;
+	/** 「已完成」里的行才有「恢复」；`resumeDescription` 缺省表示这条接不上。 */
+	onResume?: (session: SidebarConversationInfo) => void;
 	onSelect: (session: SidebarConversationInfo) => void;
 	onToggleGroup: (taskId: string) => void;
+	resumeDescription?: string;
+	resumeLabel?: string;
 }): JSX.Element {
 	const { session, groupTaskId } = item;
 	const handleContextMenu = useCallback(
@@ -36,6 +46,7 @@ const ProjectSessionRow = memo(function ProjectSessionRow({
 		() => (groupTaskId ? onToggleGroup(groupTaskId) : onSelect(session)),
 		[groupTaskId, onSelect, onToggleGroup, session],
 	);
+	const handleResume = useCallback(() => onResume?.(session), [onResume, session]);
 
 	return (
 		<SessionRowView
@@ -55,7 +66,11 @@ const ProjectSessionRow = memo(function ProjectSessionRow({
 			onRename={handleRename}
 			onRenameDone={onRenameDone}
 			onSelect={handleSelect}
-		/>
+		>
+			{resumeLabel && resumeDescription && onResume && !groupTaskId ? (
+				<SessionRowResumeButton description={resumeDescription} label={resumeLabel} onResume={handleResume} />
+			) : null}
+		</SessionRowView>
 	);
 });
 
@@ -72,12 +87,15 @@ interface ProjectGroupProps {
 	onNavigateProject: (cwd: string) => void;
 	onNewSession: (cwd: string) => void;
 	onSelectSession: (cwd: string, session: SidebarConversationInfo) => void;
+	/** 只读查看一条会话，不启动它：「已完成」里点一行。 */
+	onViewSession: (cwd: string, session: SidebarConversationInfo) => void;
 	onRenameSession: (cwd: string, sessionPath: string, name: string) => void;
 }
 
 export const ProjectGroup = memo(function ProjectGroup(props: ProjectGroupProps): JSX.Element {
-	const scoped = useSidebarScopedSessions(props.sessions, props.activeSessionPath);
-	const model = useProjectGroupModel({ ...props, activeOnly: scoped.activeOnly, sessions: scoped.sessions });
+	const scoped = useSidebarScopedSessions(props.sessions);
+	const model = useProjectGroupModel({ ...props, sessions: scoped.sessions });
+	const hasCompleted = scoped.completed.length > 0;
 
 	return (
 		<ProjectGroupView
@@ -99,9 +117,9 @@ export const ProjectGroup = memo(function ProjectGroup(props: ProjectGroupProps)
 				remote: model.remote,
 			}}
 			emptySessions={
-				<p className="px-2.5 py-1.5 pl-[36px] text-[12px] text-muted-foreground">
-					{model.noSessionsLabel}
-				</p>
+				hasCompleted ? null : (
+					<p className="px-2.5 py-1.5 pl-[36px] text-[12px] text-muted-foreground">{model.noSessionsLabel}</p>
+				)
 			}
 			sessions={{
 				expanded: model.expanded,
@@ -124,6 +142,64 @@ export const ProjectGroup = memo(function ProjectGroup(props: ProjectGroupProps)
 					/>
 				),
 			}}
-		/>
+		>
+			{hasCompleted ? <ProjectCompletedSessions {...props} sessions={scoped.completed} /> : null}
+		</ProjectGroupView>
 	);
 });
+
+/** 项目组底部的「已完成」：点一行只读查看，悬停「恢复」交给它归属的 Agent 接着做。 */
+function ProjectCompletedSessions(props: ProjectGroupProps): JSX.Element {
+	const { t } = useTranslation("project");
+	const contentId = useId();
+	const fold = useSidebarCompletedFold(props.project.cwd, props.sessions, props.activeSessionPath);
+	// 折叠里的行与上面同一套排序、会话组与「展开更多」，所以再用一份分组模型：展开跟着折叠，点一行改成只读查看。
+	const model = useProjectGroupModel({ ...props, isExpanded: fold.open, onSelectSession: props.onViewSession });
+	const { onSelectSession, project } = props;
+	const { resume } = fold;
+	const resumeSession = useCallback(
+		(session: SidebarConversationInfo) => resume(session, () => onSelectSession(project.cwd, session)),
+		[onSelectSession, project.cwd, resume],
+	);
+
+	return (
+		<div className="mt-px">
+			<SessionFoldTrigger
+				className="rounded-lg pl-[36px]"
+				contentId={contentId}
+				count={props.sessions.length}
+				label={t("sidebar.completed.title")}
+				open={fold.open}
+				onOpenChange={fold.setOpen}
+			/>
+			<div id={contentId}>
+				{fold.open ? (
+					<ProjectSessionsView
+						empty={null}
+						expanded
+						hasMore={model.hasMoreSessions}
+						labels={model.showMoreLabels}
+						onToggleShowAll={model.actions.toggleShowAll}
+						scrollParent={props.scrollParent}
+						sessions={model.sessionViews}
+						showAll={model.showAllSessions}
+						renderSession={(session) => (
+							<ProjectSessionRow
+								key={session.key}
+								item={session}
+								onOpenContextMenu={model.actions.openSessionContextMenu}
+								onRename={model.actions.renameSession}
+								onRenameDone={model.actions.renameDone}
+								onResume={resumeSession}
+								onSelect={model.actions.selectSession}
+								onToggleGroup={model.actions.toggleGroup}
+								resumeDescription={fold.resumeDescriptions.get(session.path)}
+								resumeLabel={fold.resumeLabel}
+							/>
+						)}
+					/>
+				) : null}
+			</div>
+		</div>
+	);
+}

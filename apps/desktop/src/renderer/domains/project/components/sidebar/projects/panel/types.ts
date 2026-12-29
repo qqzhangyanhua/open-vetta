@@ -68,5 +68,7 @@ export interface ProjectsPanelModel {
 		renameSession(cwd: string, sessionPath: string, name: string): void;
 		selectBatchSession(cwd: string, session: SidebarConversationInfo): void;
 		selectSession(cwd: string, session: SidebarConversationInfo): void;
+		/** 只读查看一条会话，不启动它：侧栏「已完成」里点一行。 */
+		viewSession(cwd: string, session: SidebarConversationInfo): void;
 	};
 }

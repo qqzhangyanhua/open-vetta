@@ -259,6 +259,15 @@ export function useProjectsPanelModel({
 		[openSessionByTarget],
 	);
 
+	// 「已完成」里点一行：能恢复的也只读查看，不启动；连历史都读不了的与普通点击一样不响应。
+	const viewSidebarSession = useCallback(
+		(cwd: string, session: SidebarConversationInfo) => {
+			if (resolveSessionOpenTarget(sessionsMapRef.current.get(cwd), session.path) === "unavailable") return;
+			viewSession(cwd, session.path);
+		},
+		[viewSession],
+	);
+
 	const selectBatchSession = useCallback(
 		(_cwd: string, session: SidebarConversationInfo) => {
 			const task = visibleBatchProjects
@@ -679,6 +688,7 @@ export function useProjectsPanelModel({
 			renameSession: renamePanelSession,
 			selectBatchSession,
 			selectSession: selectSidebarSession,
+			viewSession: viewSidebarSession,
 		},
 	};
 }

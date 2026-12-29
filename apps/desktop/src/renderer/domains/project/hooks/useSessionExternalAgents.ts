@@ -2,13 +2,17 @@ import { useEffect, useState } from "react";
 import type { SessionExternalAgent } from "../services/completed-sessions";
 
 /**
- * 按 Vetta 会话 id 查它最近一次外部调用交给了哪个 Agent；还没读到时为 null。
+ * 按 Vetta 会话 id 查它最近一次外部调用交给了哪个 Agent；还没读到或 `enabled` 为 false 时为 null。
  * `refreshKey` 变了就重读：一轮刚跑完，归属可能换了 Agent。
  */
-export function useSessionExternalAgents(refreshKey: string): ReadonlyMap<string, SessionExternalAgent> | null {
+export function useSessionExternalAgents(
+	refreshKey: string,
+	enabled = true,
+): ReadonlyMap<string, SessionExternalAgent> | null {
 	const [agents, setAgents] = useState<ReadonlyMap<string, SessionExternalAgent> | null>(null);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: refetch trigger, not a request input
 	useEffect(() => {
+		if (!enabled) return;
 		const load = window.vetta?.externalInvocations?.sessionAgents;
 		if (!load) {
 			setAgents(new Map());
@@ -27,6 +31,6 @@ export function useSessionExternalAgents(refreshKey: string): ReadonlyMap<string
 		return () => {
 			cancelled = true;
 		};
-	}, [refreshKey]);
-	return agents;
+	}, [enabled, refreshKey]);
+	return enabled ? agents : null;
 }

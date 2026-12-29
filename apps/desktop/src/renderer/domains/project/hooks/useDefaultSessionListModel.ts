@@ -352,6 +352,8 @@ export function useDefaultSessionListModel({
 			...emptyLabels,
 		},
 		sessions: allViews,
+		/** 按标签筛过后的会话条数；自动化会话组按组员逐条计。 */
+		sessionCount: taggedSessions.length,
 		showAll,
 		totalCount: ordering.all.length,
 		visibleSessions: visibleViews,

@@ -354,6 +354,9 @@ export const removeArchivedSessionsAtom = atom(null, (get, set, paths: Iterable<
 /** 侧栏「已归档」区段展开状态：每次启动默认收起，避免占空间。 */
 export const sidebarArchivedOpenAtom = atom<boolean>(false);
 
+/** 侧栏哪些分组底部的「已完成」展开着（按分组的 cwd）：每次启动都收起。 */
+export const sidebarCompletedOpenAtom = atom<ReadonlySet<string>>(new Set<string>());
+
 /** 旧版本把置顶存在 localStorage；首次同步时交给主进程，之后删掉。 */
 const LEGACY_SIDEBAR_SESSION_PINS_STORAGE_KEY = "vetta-sidebar-session-pins";
 

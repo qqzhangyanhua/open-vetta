@@ -323,4 +323,28 @@ describe("useProjectsPanelModel.selectSession", () => {
 		expect(onOpenSession).toHaveBeenCalledTimes(1);
 		expect(onOpenSession).toHaveBeenCalledWith(cwd, "s2");
 	});
+
+	it("viewSession 把能恢复的会话也只读打开，不启动它；连历史都读不了的不响应", async () => {
+		const cwd = "/repo/a";
+		const resumable = makeSession("s1", cwd);
+		const locked: SessionInfo = {
+			...makeSession("s2", cwd),
+			access: { readHistory: false, resume: false, rename: false, delete: false },
+		};
+		useProjectsMock.mockReturnValue(projectsState(new Map([[cwd, [resumable, locked]]])));
+		const onOpenSession = vi.fn().mockResolvedValue(undefined);
+		const { result } = renderHook(() => useProjectsPanelModel({ onOpenSession }));
+
+		await act(async () => {
+			result.current.actions.viewSession(cwd, { ...resumable, kind: "conversation" });
+			await Promise.resolve();
+		});
+		await act(async () => {
+			result.current.actions.viewSession(cwd, { ...locked, kind: "conversation" });
+			await Promise.resolve();
+		});
+
+		expect(navigateSpy.mock.calls).toEqual([[{ to: "/viewer/$path", params: { path: encodeURIComponent("s1") } }]]);
+		expect(onOpenSession.mock.calls).toEqual([]);
+	});
 });

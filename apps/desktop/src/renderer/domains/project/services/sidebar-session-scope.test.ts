@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import type { SessionActivity } from "@shared/store/session-activity-atoms";
 import { describe, expect, it } from "vitest";
-import { filterActiveSidebarSessions } from "./sidebar-session-scope";
+import { partitionActiveSidebarSessions } from "./sidebar-session-scope";
 
 const session = (path: string) => ({ path });
+const paths = (sessions: readonly { path: string }[]) => sessions.map(({ path }) => path);
 
 const IDLE_ACTIVITY: SessionActivity = {
 	runningPaths: new Set(),
@@ -11,8 +12,8 @@ const IDLE_ACTIVITY: SessionActivity = {
 	attentionPaths: new Set(),
 };
 
-describe("filterActiveSidebarSessions", () => {
-	it("keeps sessions that are running, waiting for the user or finished unseen, and drops the rest", () => {
+describe("partitionActiveSidebarSessions", () => {
+	it("keeps sessions that are running, waiting for the user or finished unseen, and folds the rest", () => {
 		const activity: SessionActivity = {
 			runningPaths: new Set(["/running"]),
 			waitingPaths: new Map([
@@ -23,27 +24,36 @@ describe("filterActiveSidebarSessions", () => {
 		};
 		const sessions = ["/idle", "/running", "/waiting", "/answered", "/unread"].map(session);
 
-		const kept = filterActiveSidebarSessions(sessions, activity, { selectedPath: "", pinnedPaths: new Map() });
+		const { active, completed } = partitionActiveSidebarSessions(sessions, activity, {
+			openPath: "",
+			pinnedPaths: new Map(),
+		});
 
-		expect(kept.map(({ path }) => path)).toEqual(["/running", "/waiting", "/unread"]);
+		expect(paths(active)).toEqual(["/running", "/waiting", "/unread"]);
+		expect(paths(completed)).toEqual(["/idle", "/answered"]);
 	});
 
-	it("keeps the session being viewed and pinned sessions even when nothing is in progress", () => {
+	it("keeps the session open in the chat and pinned sessions even when nothing is in progress", () => {
 		const sessions = ["/idle", "/open", "/pinned"].map(session);
 
-		const kept = filterActiveSidebarSessions(sessions, IDLE_ACTIVITY, {
-			selectedPath: "/open",
+		const { active, completed } = partitionActiveSidebarSessions(sessions, IDLE_ACTIVITY, {
+			openPath: "/open",
 			pinnedPaths: new Map([["/pinned", 1]]),
 		});
 
-		expect(kept.map(({ path }) => path)).toEqual(["/open", "/pinned"]);
+		expect(paths(active)).toEqual(["/open", "/pinned"]);
+		expect(paths(completed)).toEqual(["/idle"]);
 	});
 
 	it("returns the same array when every session stays", () => {
 		const sessions = ["/open"].map(session);
 
-		expect(
-			filterActiveSidebarSessions(sessions, IDLE_ACTIVITY, { selectedPath: "/open", pinnedPaths: new Map() }),
-		).toBe(sessions);
+		const { active, completed } = partitionActiveSidebarSessions(sessions, IDLE_ACTIVITY, {
+			openPath: "/open",
+			pinnedPaths: new Map(),
+		});
+
+		expect(active).toBe(sessions);
+		expect(completed).toEqual([]);
 	});
 });

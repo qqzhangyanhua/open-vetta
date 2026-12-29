@@ -80,6 +80,7 @@ export function ProjectsPanel(props: ProjectsPanelProps): JSX.Element {
 					onNewSession={model.actions.defaultNewSession}
 					onRenameSession={model.actions.renameSession}
 					onSelectSession={model.actions.defaultSelectSession}
+					onViewSession={model.actions.viewSession}
 				/>
 				{showStartCard && <ProjectsPanelEmptyState onNewConversation={newConversation} />}
 			</>

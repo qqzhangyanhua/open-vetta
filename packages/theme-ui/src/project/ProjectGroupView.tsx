@@ -8,15 +8,18 @@ import {
 
 export interface ProjectGroupViewProps<T extends { key: string }> {
 	projectRow: ProjectRowViewProps;
-	sessions: Omit<ProjectSessionsViewProps<T>, "empty">;
+	sessions: Omit<ProjectSessionsViewProps<T>, "empty" | "children">;
 	/** Empty sessions label node. */
 	emptySessions: ReactNode;
+	/** 会话列表之后、随列表一起显隐的内容，如分组底部的「已完成」。 */
+	children?: ReactNode;
 }
 
 export function ProjectGroupView<T extends { key: string }>({
 	projectRow,
 	sessions,
 	emptySessions,
+	children,
 }: ProjectGroupViewProps<T>): JSX.Element {
 	const projectRowRef = useRef<HTMLDivElement>(null);
 	useExpandedProjectAutoScroll({
@@ -31,7 +34,9 @@ export function ProjectGroupView<T extends { key: string }>({
 	return (
 		<div className="project-group-contain mb-1">
 			<ProjectRowView {...projectRow} loading={sessions.loading} onInteract={handleProjectInteract} rowRef={projectRowRef} />
-			<ProjectSessionsView {...sessions} empty={emptySessions} />
+			<ProjectSessionsView {...sessions} empty={emptySessions}>
+				{children}
+			</ProjectSessionsView>
 		</div>
 	);
 }

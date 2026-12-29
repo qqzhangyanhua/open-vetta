@@ -1,5 +1,5 @@
 import { cn } from "@vetta-org/ui/utils";
-import { memo, type JSX } from "react";
+import { memo, type JSX, type ReactNode } from "react";
 import { SessionStatusIcon } from "../sidebar/SessionStatusIcon";
 import { AvatarStackView } from "../shared/AvatarStackView";
 import { IMMEDIATE_SESSION_SELECTION_STYLE } from "./session-row-transition";
@@ -38,6 +38,8 @@ export interface SessionRowViewProps {
 	groupExpanded?: boolean;
 	/** 会话组展开后的组员行，缩进一级。 */
 	nested?: boolean;
+	/** 行尾、「更多」之前的操作，如「已完成」里的「恢复」；重命名时不显示。 */
+	children?: ReactNode;
 }
 
 /**
@@ -65,6 +67,7 @@ export const SessionRowView = memo(function SessionRowView({
 	groupCount,
 	groupExpanded,
 	nested = false,
+	children,
 }: SessionRowViewProps): JSX.Element {
 	const title = renaming ? undefined : titleExtra ? `${label}\n${titleExtra}` : label;
 	const showMore = !renaming && groupCount === undefined;
@@ -154,6 +157,7 @@ export const SessionRowView = memo(function SessionRowView({
 					</>
 				)}
 			</button>
+			{renaming ? null : children}
 			{showMore ? (
 				<SessionRowMoreButton
 					className="rounded-r-lg"

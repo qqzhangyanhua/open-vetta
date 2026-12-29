@@ -144,7 +144,6 @@
 		"projects": {
 			"title": "Projects",
 			"noSessions": "No sessions",
-			"noActiveSessions": "No sessions in progress",
 			"collapseSessions": "Collapse sessions",
 			"expandMore": "Show more ({{count}})",
 			"scrollToTop": "Scroll to top",
@@ -172,12 +171,15 @@
 			"emptyTagTitle": "No conversations with this tag",
 			"emptyTagDescription": "Tag a conversation from its context menu",
 			"emptyClawDescription": "Chat with Claw via WeChat, Feishu, and other channels to see records here",
-			"emptyExternalDescription": "Grok sessions from the last 30 days will appear here",
-			"noActive": "No conversations in progress",
-			"showCompleted": "See completed"
+			"emptyExternalDescription": "Grok sessions from the last 30 days will appear here"
 		},
 		"archived": {
 			"title": "Archived"
+		},
+		"completed": {
+			"title": "Completed",
+			"resume": "Resume",
+			"resumeWith": "Resume “{{title}}” with {{agent}}"
 		},
 		"session": {
 			"forkedTooltip": "Forked from another session"

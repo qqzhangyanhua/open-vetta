@@ -26,6 +26,8 @@ export interface ProjectSessionsViewProps<T extends ProjectSessionsViewItem> {
 	sessions: readonly T[];
 	showAll: boolean;
 	renderSession: (session: T) => ReactNode;
+	/** 列表之后、随列表一起显隐的内容，如分组底部的「已完成」。 */
+	children?: ReactNode;
 }
 
 export function ProjectSessionsView<T extends ProjectSessionsViewItem>({
@@ -39,6 +41,7 @@ export function ProjectSessionsView<T extends ProjectSessionsViewItem>({
 	sessions,
 	showAll,
 	renderSession,
+	children,
 }: ProjectSessionsViewProps<T>): JSX.Element {
 	const useVirtual = showAll && sessions.length > 0 && scrollParent != null;
 	const virtuosoRef = useRef<VirtuosoHandle>(null);
@@ -67,6 +70,7 @@ export function ProjectSessionsView<T extends ProjectSessionsViewItem>({
 						sessions.map((session) => renderSession(session))
 					)}
 					{hasMore && <ShowMoreSessionsButton labels={labels} onClick={onToggleShowAll} showAll={showAll} />}
+					{children}
 				</div>
 			)}
 		</div>

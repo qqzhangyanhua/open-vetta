@@ -144,7 +144,6 @@
 		"projects": {
 			"title": "项目",
 			"noSessions": "暂无会话",
-			"noActiveSessions": "没有进行中的会话",
 			"collapseSessions": "折叠会话",
 			"expandMore": "展开更多（{{count}}）",
 			"scrollToTop": "滚动到顶部",
@@ -172,12 +171,15 @@
 			"emptyTagTitle": "该标签下暂无会话",
 			"emptyTagDescription": "可以从会话右键菜单为它打上这个标签",
 			"emptyClawDescription": "通过微信、飞书等渠道与 Claw 对话后，记录会出现在这里",
-			"emptyExternalDescription": "最近 30 天里在 Grok 中产生的会话会出现在这里",
-			"noActive": "没有进行中的对话",
-			"showCompleted": "查看已完成"
+			"emptyExternalDescription": "最近 30 天里在 Grok 中产生的会话会出现在这里"
 		},
 		"archived": {
 			"title": "已归档"
+		},
+		"completed": {
+			"title": "已完成",
+			"resume": "恢复",
+			"resumeWith": "用 {{agent}} 恢复「{{title}}」"
 		},
 		"session": {
 			"forkedTooltip": "由其他会话分叉而来"

@@ -89,6 +89,8 @@ export type {
 	SessionContextMenuViewProps,
 } from "./SessionContextMenuView";
 export { SessionContextMenuView } from "./SessionContextMenuView";
+export type { SessionFoldTriggerProps } from "./SessionFoldTrigger";
+export { SessionFoldTrigger } from "./SessionFoldTrigger";
 export type { SessionOverviewTab, SessionOverviewTabsView } from "./SessionOverviewChrome";
 export type {
 	SessionOverviewCountsView,
@@ -104,6 +106,8 @@ export type { SessionRenameInputViewProps } from "./SessionRenameInputView";
 export { SessionRenameInputView } from "./SessionRenameInputView";
 export type { SessionRowMoreButtonProps } from "./SessionRowMoreButton";
 export { SessionRowMoreButton } from "./SessionRowMoreButton";
+export type { SessionRowResumeButtonProps } from "./SessionRowResumeButton";
+export { SessionRowResumeButton } from "./SessionRowResumeButton";
 export type { SessionRowViewProps } from "./SessionRowView";
 export { SessionRowView } from "./SessionRowView";
 export type { SidebarProjectsSectionViewProps } from "./SidebarProjectsSectionView";
