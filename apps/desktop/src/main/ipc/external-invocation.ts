@@ -2,8 +2,11 @@ import { constants } from "node:fs";
 import { access } from "node:fs/promises";
 import { join } from "node:path";
 import { getAgentDir } from "@vetta/coding-agent/config";
+import { CODING_AGENT_SESSION_TITLE_GENERATE } from "@vetta/coding-agent/session-extensions";
 import { EXTERNAL_INVOCATION_CUSTOM_TYPE } from "@vetta/runtime-core/conversation";
 import { ipcMain } from "electron";
+import { emitConversationListChanged } from "../conversations/conversation-list-events.js";
+import { readSessionCwdFromHeader, resolveSessionListCwd } from "../conversations/session-paths.js";
 import {
 	createCachedExternalAgentDetector,
 	detectExternalAgentsOnPathAsync,
@@ -12,10 +15,18 @@ import { createExternalInvocationEntryLedger } from "../external-invocation/entr
 import { findExternalAgentAdapter } from "../external-invocation/grok-adapter.js";
 import { parseExternalInvocationStart } from "../external-invocation/parse-start.js";
 import { createExternalInvocationService, type ExternalInvocationService } from "../external-invocation/service.js";
+import {
+	createExternalInvocationSessionNaming,
+	type ExternalInvocationSessionNaming,
+} from "../external-invocation/session-naming.js";
+import { locateExternalSessionTitleAsync } from "../external-sessions/external-agent-session-title.js";
 import { detectExternalSessionDirectory } from "../external-sessions/grok-session-locator.js";
 import { resolveLoginShellPathAsync } from "../fix-path.js";
+import { getAppLogger } from "../logger.js";
 import { getSharedRuntime } from "../runtime.js";
 import { createLocalPtyBackendFactory } from "../terminal/local-pty-backend.js";
+
+const log = getAppLogger("external-invocation");
 
 export const EXTERNAL_INVOCATION_CHANNELS = {
 	listAgents: "external-invocation:list-agents",
@@ -35,14 +46,62 @@ export const EXTERNAL_INVOCATION_CHANNELS = {
 
 let service: ExternalInvocationService | undefined;
 let ledger: ReturnType<typeof createExternalInvocationEntryLedger> | undefined;
+let sessionNaming: ExternalInvocationSessionNaming | undefined;
+
+function resolveExternalSessionsDirectory(agentId: string): string | null {
+	const adapter = findExternalAgentAdapter(agentId);
+	if (
+		adapter?.id !== "grok" &&
+		adapter?.id !== "omp" &&
+		adapter?.id !== "cursor-agent" &&
+		adapter?.id !== "claude-code" &&
+		adapter?.id !== "codex"
+	) {
+		return null;
+	}
+	return detectExternalSessionDirectory(adapter.id) ?? null;
+}
 
 export function externalInvocationService(): ExternalInvocationService {
 	if (!service) {
 		const processes = createLocalPtyBackendFactory();
+		const naming = createExternalInvocationSessionNaming({
+			getSessionPath: (sessionId) => getSharedRuntime().getSessionPath(sessionId),
+			getSessionName: (sessionId) => getSharedRuntime().getSessionName(sessionId),
+			hasMessages: (sessionId) => {
+				try {
+					return getSharedRuntime().getMessages(sessionId).length > 0;
+				} catch {
+					return false;
+				}
+			},
+			readSessionCwd: readSessionCwdFromHeader,
+			resolveListCwd: resolveSessionListCwd,
+			generateTitle: (sessionId, userText) =>
+				getSharedRuntime().invokeSessionExtension(sessionId, CODING_AGENT_SESSION_TITLE_GENERATE, {
+					userText,
+					assistantText: "",
+				}),
+			renameSessionById: (sessionId, name) => getSharedRuntime().renameSessionById(sessionId, name),
+			emitListChanged: emitConversationListChanged,
+			locateExternalTitle: async (input) => {
+				const sessionsRoot = resolveExternalSessionsDirectory(input.agentId);
+				if (!sessionsRoot) return null;
+				return locateExternalSessionTitleAsync({ ...input, sessionsRoot });
+			},
+			onWarn: (message, error) => log.warn(message, error),
+		});
+		sessionNaming = naming;
 		ledger = createExternalInvocationEntryLedger(
 			join(getAgentDir(), "external-invocations", "ledger.jsonl"),
-			(entry) =>
-				getSharedRuntime().appendSessionMetadataEntry(entry.sessionId, EXTERNAL_INVOCATION_CUSTOM_TYPE, entry.data),
+			async (entry) => {
+				await getSharedRuntime().appendSessionMetadataEntry(
+					entry.sessionId,
+					EXTERNAL_INVOCATION_CUSTOM_TYPE,
+					entry.data,
+				);
+				naming.onPersisted(entry.sessionId, entry.data.cwd);
+			},
 		);
 		service = createExternalInvocationService({
 			processes: {
@@ -67,19 +126,11 @@ export function externalInvocationService(): ExternalInvocationService {
 			artifactDirectory: (sessionId) => join(getAgentDir(), "external-invocations", sessionId),
 			clock: { now: () => Date.now() },
 			ids: { next: () => crypto.randomUUID() },
-			sessionsDirectory: (agentId) => {
-				const adapter = findExternalAgentAdapter(agentId);
-				if (
-					adapter?.id !== "grok" &&
-					adapter?.id !== "omp" &&
-					adapter?.id !== "cursor-agent" &&
-					adapter?.id !== "claude-code" &&
-					adapter?.id !== "codex"
-				) {
-					return null;
-				}
-				return detectExternalSessionDirectory(adapter.id) ?? null;
-			},
+			sessionsDirectory: resolveExternalSessionsDirectory,
+			onStarted: (notice) => naming.onStarted(notice),
+			onInput: (notice) => naming.onInput(notice),
+			onExited: (notice) => naming.onExited(notice),
+			onSessionDeleted: (sessionId) => naming.forgetSession(sessionId),
 		});
 	}
 	return service;
@@ -221,6 +272,7 @@ export function registerExternalInvocationIpc(): ExternalInvocationIpcHandle {
 		return externalInvocationService().readOutput(sessionId, invocationId);
 	});
 	const teardown = (): void => {
+		sessionNaming?.dispose();
 		for (const subscription of subscriptions.values()) subscription.unsubscribe();
 		subscriptions.clear();
 		for (const unsubscribe of runningWatches.values()) unsubscribe();

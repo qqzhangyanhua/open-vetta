@@ -6,6 +6,7 @@ export type ExternalInvocationInterruptReason = "user" | "app-exit" | "cancelled
 export interface ExternalInvocationRecord {
 	readonly invocationId: string;
 	readonly agentId: string;
+	readonly agentLabel?: string;
 	readonly prompt: string;
 	readonly status: ExternalInvocationStatus;
 	readonly exitCode: number | null;
@@ -18,6 +19,8 @@ export function parseExternalInvocationRecord(data: unknown): ExternalInvocation
 	if (!isRecord(data)) return undefined;
 	const invocationId = data.invocationId;
 	const agentId = data.agentId;
+	const agentLabel =
+		typeof data.agentLabel === "string" && data.agentLabel.trim().length > 0 ? data.agentLabel.trim() : undefined;
 	const prompt = data.prompt;
 	const status = data.status;
 	if (typeof invocationId !== "string" || invocationId.length === 0) return undefined;
@@ -41,6 +44,7 @@ export function parseExternalInvocationRecord(data: unknown): ExternalInvocation
 	return {
 		invocationId,
 		agentId,
+		...(agentLabel ? { agentLabel } : {}),
 		prompt,
 		status,
 		exitCode: typeof exitCode === "number" ? exitCode : null,

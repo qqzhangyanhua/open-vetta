@@ -900,8 +900,9 @@ export function useSessionOpener(): SessionOpenerController {
 					const firstUser = getDefaultStore()
 						.get(chatMessagesAtom)
 						.find((message) => message.kind === "user");
-					const firstMessage =
-						(firstUser?.text ?? "").trim().slice(0, 80) || i18n.t("chat:session.emptyMessageLabel");
+					const firstMessage = firstUser
+						? (firstUser.text ?? "").trim().slice(0, 80) || i18n.t("chat:session.emptyMessageLabel")
+						: "";
 					ensureLocalSession(bucketCwd, {
 						id: sessionId,
 						path: cachedKey,

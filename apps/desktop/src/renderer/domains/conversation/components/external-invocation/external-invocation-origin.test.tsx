@@ -9,6 +9,7 @@ import {
 	findBottomPanelTab,
 	openSessionFnRef,
 	sessionContextMenuAtom,
+	sessionDisplayLabel,
 	sessionsMapAtom,
 } from "@shared/store/atoms";
 import { clearExternalInvocationOrigins } from "@shared/store/external-invocation-origins";
@@ -158,8 +159,10 @@ afterEach(() => {
 describe("penguin-initiated external history", () => {
 	it("marks rows started by penguin, offers a jump back, and shows a resume capsule in that session", async () => {
 		const user = userEvent.setup();
-		const openSession = vi.fn(async () => undefined);
-		openSessionFnRef.current = openSession;
+		const openCalls: Array<{ cwd?: string; sessionPath?: string }> = [];
+		openSessionFnRef.current = async (cwd?: string, sessionPath?: string) => {
+			openCalls.push({ cwd, sessionPath });
+		};
 		const client: ExternalInvocationClient = {
 			listAgents: async () => [{ id: "grok", label: "Grok" }],
 			start: async () => ({ invocationId: "inv-1" }),
@@ -205,7 +208,7 @@ describe("penguin-initiated external history", () => {
 		if (!started) throw new Error("missing row");
 		await user.click(within(started).getByRole("button", { name: "更多" }));
 		await user.click(await screen.findByRole("menuitem", { name: "打开发起它的会话" }));
-		expect(openSession).toHaveBeenCalledWith("/work", DRAFT);
+		expect(openCalls).toEqual([{ cwd: "/work", sessionPath: DRAFT }]);
 
 		await user.click(within(started).getByRole("button", { name: "更多" }));
 		await waitFor(() => {
@@ -216,16 +219,16 @@ describe("penguin-initiated external history", () => {
 		const store = (await import("jotai")).getDefaultStore();
 		store.set(activeSessionAtom, { cwd: "/work", sessionPath: DRAFT, runtimeId: "vetta-1" });
 		window.location.hash = "#/";
-		openSession.mockClear();
+		openCalls.length = 0;
 		await user.click(screen.getByRole("menuitem", { name: "在当前会话里用 Grok 续跑" }));
 		expect(screen.getByText("续跑：Fix the login bug")).toBeTruthy();
-		expect(openSession).not.toHaveBeenCalled();
+		expect(openCalls).toEqual([]);
 		await waitFor(() => expect(screen.getByLabelText("发给").textContent).toContain("Grok"));
 
 		window.location.hash = "#/viewer/grok";
 		await user.click(within(started).getByRole("button", { name: "更多" }));
 		await user.click(await screen.findByRole("menuitem", { name: "在当前会话里用 Grok 续跑" }));
-		expect(openSession).toHaveBeenCalledWith("/work", DRAFT);
+		expect(openCalls).toEqual([{ cwd: "/work", sessionPath: DRAFT }]);
 		window.location.hash = "";
 
 		originDropped = true;
@@ -241,16 +244,25 @@ describe("penguin-initiated external history", () => {
 		const user = userEvent.setup();
 		const store = getDefaultStore();
 		store.set(activeInputDraftKeyAtom, null);
-		const start = vi.fn(async () => ({ invocationId: "inv-resume" }));
-		const openSession = vi.fn(
-			async (
-				_cwd?: string,
-				_draft?: string,
-				_mode?: string,
-				_options?: { onPromptReady?: (sessionId: string) => void },
-			) => undefined,
-		);
-		openSessionFnRef.current = openSession;
+		const startedRequests: unknown[] = [];
+		const start = async (request: unknown) => {
+			startedRequests.push(request);
+			return { invocationId: "inv-resume" };
+		};
+		const openedCalls: Array<{
+			cwd?: string;
+			draft?: string;
+			mode?: string;
+			options?: { navigateBeforeCreate?: boolean; onPromptReady?: (sessionId: string) => void };
+		}> = [];
+		openSessionFnRef.current = async (
+			cwd?: string,
+			draft?: string,
+			mode?: string,
+			options?: { navigateBeforeCreate?: boolean; onPromptReady?: (sessionId: string) => void },
+		) => {
+			openedCalls.push({ cwd, draft, mode, options });
+		};
 		Object.defineProperty(window, "vetta", {
 			configurable: true,
 			value: {
@@ -289,14 +301,16 @@ describe("penguin-initiated external history", () => {
 			expect(item.getAttribute("aria-disabled")).not.toBe("true");
 		});
 		await user.click(item);
-		expect(start).not.toHaveBeenCalled();
-		expect(openSession).toHaveBeenCalledWith(
-			"/work/other",
-			undefined,
-			undefined,
-			expect.objectContaining({ navigateBeforeCreate: true }),
-		);
-		const options = openSession.mock.calls[0]?.[3];
+		expect(startedRequests).toEqual([]);
+		expect(openedCalls).toEqual([
+			{
+				cwd: "/work/other",
+				draft: undefined,
+				mode: undefined,
+				options: expect.objectContaining({ navigateBeforeCreate: true }),
+			},
+		]);
+		const options = openedCalls[0]?.options;
 		if (!options) throw new Error("missing openSession options");
 		store.set(activeSessionAtom, {
 			cwd: "/work/other",
@@ -305,15 +319,22 @@ describe("penguin-initiated external history", () => {
 		});
 		options.onPromptReady?.("rt-new");
 		await waitFor(() =>
-			expect(start).toHaveBeenCalledWith({
-				sessionId: "rt-new",
-				cwd: "/work/other",
-				prompt: "",
-				agentId: "grok",
-				newSession: false,
-				historyResume: { externalSessionId: "sess-9", cwd: "/work/other" },
-			}),
+			expect(startedRequests).toEqual([
+				{
+					sessionId: "rt-new",
+					cwd: "/work/other",
+					prompt: "",
+					agentId: "grok",
+					newSession: false,
+					historyResume: { externalSessionId: "sess-9", cwd: "/work/other", title: "Fix the login bug" },
+				},
+			]),
 		);
+		const created = (store.get(sessionsMapAtom).get("/work/other") ?? []).find(
+			(item) => item.path === "/sessions/new.jsonl",
+		);
+		expect(created).toBeDefined();
+		expect(sessionDisplayLabel(created!)).toBe("Fix the login bug");
 		const panel = store.get(bottomPanelStateAtomFamily("/sessions/new.jsonl"));
 		expect(panel.filled).toBe(true);
 		expect(findBottomPanelTab(panel.root, "inv-resume")?.tab.payload).toMatchObject({

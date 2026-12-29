@@ -41,6 +41,7 @@ export interface ExternalInvocationEntry {
 export interface ExternalInvocationEntryData {
 	readonly invocationId: string;
 	readonly agentId: string;
+	readonly agentLabel?: string;
 	readonly prompt: string;
 	readonly cwd: string;
 	readonly status: "queued" | "running" | "completed" | "failed" | "interrupted";
@@ -129,7 +130,7 @@ export interface ExternalInvocationService {
 		referencedPaths?: readonly string[];
 		externalSessionId?: string | null;
 		newSession?: boolean;
-		historyResume?: { readonly externalSessionId: string; readonly cwd: string };
+		historyResume?: { readonly externalSessionId: string; readonly cwd: string; readonly title?: string };
 		cols?: number;
 		rows?: number;
 	}): Promise<{ invocationId: string }>;
@@ -179,6 +180,33 @@ export function createExternalInvocationService(deps: {
 	outputLimitBytes?: number;
 	outputFlushDebounceMs?: number;
 	sessionsDirectory?(agentId: string): string | null;
+	onStarted?(notice: {
+		readonly sessionId: string;
+		readonly invocationId: string;
+		readonly agentId: string;
+		readonly agentLabel: string;
+		readonly prompt: string;
+		readonly cwd: string;
+		readonly startedAt: string;
+		readonly historyResumeTitle?: string;
+	}): void;
+	onInput?(notice: {
+		readonly sessionId: string;
+		readonly invocationId: string;
+		readonly agentId: string;
+		readonly cwd: string;
+		readonly startedAt: string;
+		readonly data: string;
+	}): void;
+	onExited?(notice: {
+		readonly sessionId: string;
+		readonly invocationId: string;
+		readonly agentId: string;
+		readonly cwd: string;
+		readonly startedAt: string;
+		readonly externalSessionId: string | null;
+	}): void;
+	onSessionDeleted?(sessionId: string): void;
 }): ExternalInvocationService {
 	const listeners = new Map<string, Set<(event: ExternalInvocationEvent) => void>>();
 	const MAX_SAVED_OUTPUT_ENTRIES = 8;
@@ -592,6 +620,14 @@ export function createExternalInvocationService(deps: {
 					});
 				}
 				release(invocationId, externalSessionId);
+				deps.onExited?.({
+					sessionId: current.sessionId,
+					invocationId,
+					agentId: data.agentId,
+					cwd: data.cwd,
+					startedAt: data.startedAt,
+					externalSessionId,
+				});
 			};
 			void appendForInvocation(invocationId, {
 				sessionId: current.sessionId,
@@ -688,7 +724,20 @@ export function createExternalInvocationService(deps: {
 			return () => runningListeners.delete(listener);
 		},
 		writeInput(invocationId, data) {
-			processes.get(invocationId)?.write(data);
+			const proc = processes.get(invocationId);
+			if (!proc) return;
+			proc.write(data);
+			const current = open.get(invocationId);
+			if (current) {
+				deps.onInput?.({
+					sessionId: current.sessionId,
+					invocationId,
+					agentId: current.data.agentId,
+					cwd: current.data.cwd,
+					startedAt: current.data.startedAt,
+					data,
+				});
+			}
 		},
 		resize(invocationId, cols, rows) {
 			if (cols < 2 || rows < 2) return;
@@ -770,6 +819,14 @@ export function createExternalInvocationService(deps: {
 				message,
 			});
 			release(invocationId, externalSessionId);
+			deps.onExited?.({
+				sessionId: current.sessionId,
+				invocationId,
+				agentId: current.data.agentId,
+				cwd: current.data.cwd,
+				startedAt: current.data.startedAt,
+				externalSessionId,
+			});
 		},
 		async deleteSession(sessionId) {
 			const locks = new Set<string>();
@@ -814,6 +871,7 @@ export function createExternalInvocationService(deps: {
 				else queues.delete(lock);
 			}
 			deps.entries.forget(sessionId);
+			deps.onSessionDeleted?.(sessionId);
 			rmSync(deps.artifactDirectory(sessionId), { recursive: true, force: true });
 			notifyRunning();
 			for (const lock of locks) pump(lock);
@@ -909,6 +967,7 @@ export function createExternalInvocationService(deps: {
 			const base = {
 				invocationId,
 				agentId: adapter.id,
+				agentLabel: adapter.label,
 				prompt: request.prompt,
 				cwd,
 				outputPath,
@@ -930,6 +989,16 @@ export function createExternalInvocationService(deps: {
 			if (request.cols !== undefined || request.rows !== undefined) {
 				initialSizeOf.set(invocationId, { cols: request.cols, rows: request.rows });
 			}
+			deps.onStarted?.({
+				sessionId: request.sessionId,
+				invocationId,
+				agentId: adapter.id,
+				agentLabel: adapter.label,
+				prompt: request.prompt,
+				cwd,
+				startedAt,
+				...(history?.title ? { historyResumeTitle: history.title } : {}),
+			});
 			const initialEntry: ExternalInvocationEntry = {
 				sessionId: request.sessionId,
 				entryId: deps.ids.next(),

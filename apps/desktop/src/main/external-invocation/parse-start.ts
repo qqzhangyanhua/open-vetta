@@ -6,7 +6,7 @@ export function parseExternalInvocationStart(value: unknown): {
 	referencedPaths: readonly string[];
 	externalSessionId: string | null;
 	newSession: boolean;
-	historyResume?: { externalSessionId: string; cwd: string };
+	historyResume?: { externalSessionId: string; cwd: string; title?: string };
 	cols?: number;
 	rows?: number;
 } {
@@ -48,12 +48,17 @@ function parseOptionalDimension(value: unknown): number | undefined {
 	return rounded;
 }
 
-function parseHistoryResume(value: unknown): { externalSessionId: string; cwd: string } | undefined {
+function parseHistoryResume(value: unknown): { externalSessionId: string; cwd: string; title?: string } | undefined {
 	if (typeof value !== "object" || value === null) return undefined;
 	const input = value as Record<string, unknown>;
 	if (typeof input.externalSessionId !== "string" || input.externalSessionId.length === 0) return undefined;
 	if (typeof input.cwd !== "string" || input.cwd.length === 0) return undefined;
-	return { externalSessionId: input.externalSessionId, cwd: input.cwd };
+	const title = typeof input.title === "string" && input.title.trim().length > 0 ? input.title.trim() : undefined;
+	return {
+		externalSessionId: input.externalSessionId,
+		cwd: input.cwd,
+		...(title ? { title } : {}),
+	};
 }
 
 function requireString(value: unknown, field: string): string {

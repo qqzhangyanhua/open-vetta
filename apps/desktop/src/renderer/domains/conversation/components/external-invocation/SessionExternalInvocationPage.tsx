@@ -1,12 +1,18 @@
+import { getDefaultStore } from "jotai";
 import { useEffect, useRef, useState, useSyncExternalStore, type JSX, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { reloadExternalInvocationOrigins } from "@shared/hooks/useExternalInvocationOrigins";
 import {
+	activeSessionAtom,
 	type CachedExternalAgentItem,
+	conversationBucketCwd,
+	defaultConversationCwdAtom,
 	estimateExternalTerminalSize,
 	getCachedExternalAgents,
 	readCachedExternalAgents,
+	sessionsMapAtom,
 	showToast,
+	upsertLocalSession,
 } from "@shared/store/atoms";
 import {
 	clearExternalHistoryResume,
@@ -63,7 +69,7 @@ export interface ExternalInvocationClient {
 		referencedPaths?: readonly string[];
 		externalSessionId?: string | null;
 		newSession?: boolean;
-		historyResume?: { readonly externalSessionId: string; readonly cwd: string };
+		historyResume?: { readonly externalSessionId: string; readonly cwd: string; readonly title?: string };
 		cols?: number;
 		rows?: number;
 	}): Promise<{ invocationId: string }>;
@@ -310,6 +316,26 @@ export function SessionExternalInvocationPage({
 					if (text.length > 0) onPromptChange(text);
 					return;
 				}
+				const store = getDefaultStore();
+				const active = store.get(activeSessionAtom);
+				const sessionPath = active?.runtimeId === target.sessionId ? active.sessionPath : "";
+				const sessionCwd = active?.runtimeId === target.sessionId ? active.cwd : target.cwd;
+				const optimisticLabel =
+					text.replace(/\s+/g, " ").trim().slice(0, 80) ||
+					bound?.title.replace(/\s+/g, " ").trim().slice(0, 80) ||
+					agentLabel;
+				if (sessionPath && optimisticLabel) {
+					const bucketCwd = conversationBucketCwd(sessionCwd, store.get(defaultConversationCwdAtom));
+					store.set(sessionsMapAtom, (prev) =>
+						upsertLocalSession(prev, bucketCwd, {
+							id: target.sessionId,
+							path: sessionPath,
+							cwd: sessionCwd,
+							firstMessage: optimisticLabel,
+							modifiedAt: Date.now(),
+						}),
+					);
+				}
 				const size = estimateExternalTerminalSize();
 				const started = await client.start({
 					sessionId: target.sessionId,
@@ -319,7 +345,15 @@ export function SessionExternalInvocationPage({
 					referencedPaths,
 					externalSessionId: bound?.externalSessionId ?? resumeId,
 					newSession: startNew,
-					...(bound ? { historyResume: { externalSessionId: bound.externalSessionId, cwd: bound.cwd } } : {}),
+					...(bound
+						? {
+								historyResume: {
+									externalSessionId: bound.externalSessionId,
+									cwd: bound.cwd,
+									...(text.length === 0 && bound.title.trim() ? { title: bound.title.trim() } : {}),
+								},
+							}
+						: {}),
 					...(size ? { cols: size.cols, rows: size.rows } : {}),
 				});
 				// 新会话页要先建会话再跳走，running 事件的订阅经常接不上。终端在 start 返回时就打开。

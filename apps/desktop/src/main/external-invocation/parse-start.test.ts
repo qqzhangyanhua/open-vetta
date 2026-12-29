@@ -29,4 +29,28 @@ describe("parse external invocation start", () => {
 		expect(ignored.cols).toBeUndefined();
 		expect(ignored.rows).toBeUndefined();
 	});
+
+	it("preserves optional historyResume.title when non-empty and omits blank titles", () => {
+		expect(
+			parseExternalInvocationStart({
+				...base,
+				prompt: "",
+				historyResume: { externalSessionId: "sess-9", cwd: "/work/app", title: "  Fix login  " },
+			}).historyResume,
+		).toEqual({
+			externalSessionId: "sess-9",
+			cwd: "/work/app",
+			title: "Fix login",
+		});
+		expect(
+			parseExternalInvocationStart({
+				...base,
+				prompt: "",
+				historyResume: { externalSessionId: "sess-9", cwd: "/work/app", title: "   " },
+			}).historyResume,
+		).toEqual({
+			externalSessionId: "sess-9",
+			cwd: "/work/app",
+		});
+	});
 });

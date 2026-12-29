@@ -534,6 +534,14 @@ export class RuntimeHostSessionOperations {
 		return this.requireSession(sessionId).historyController.forkSession(entryId);
 	}
 
+	getSessionName(sessionId: string): string | undefined {
+		try {
+			return this.requireSession(sessionId).metadataController?.readName();
+		} catch {
+			return undefined;
+		}
+	}
+
 	renameSessionById(sessionId: string, name: string): Promise<void> {
 		return this.requireSession(sessionId).historyController.setName(name);
 	}

@@ -161,6 +161,53 @@ export const NO_MESSAGES_SENTINEL = "(no messages)";
 /** 既无用户命名、也无首条消息时的展示名。 */
 export const UNNAMED_SESSION_LABEL = "未命名会话";
 
+/** firstMessage 是否可直接当展示名（排除空串与 coding-agent 占位）。 */
+export function isUsableFirstMessage(text: string | undefined): boolean {
+	const t = (text ?? "").trim();
+	return t.length > 0 && t !== NO_MESSAGES_SENTINEL;
+}
+
+/**
+ * 乐观插入或补齐本地 sessionsMap 中的会话条目：
+ * - 不存在：插入（用于首条消息或外部 Agent 启动时，JSONL 尚未落盘或尚未重拉列表）。
+ * - 已存在但 name/firstMessage 仍是空或 "(no messages)"：用 info 补齐，避免侧栏/标题停在「未命名会话」。
+ * - 已有真实 name/firstMessage 时仅推进 modifiedAt，不覆盖已有标题。
+ */
+export function upsertLocalSession(
+	prev: Map<string, SessionInfo[]>,
+	cwd: string,
+	info: SessionInfo,
+): Map<string, SessionInfo[]> {
+	const sessions = prev.get(cwd) ?? [];
+	const idx = sessions.findIndex((s) => s.path === info.path);
+	if (idx < 0) {
+		const next = new Map(prev);
+		next.set(cwd, [...sessions, info]);
+		return next;
+	}
+	const existing = sessions[idx];
+	const patchFirst = !isUsableFirstMessage(existing.firstMessage) && isUsableFirstMessage(info.firstMessage);
+	const patchName = !existing.name && !!info.name;
+	if (!patchFirst && !patchName) {
+		if (info.modifiedAt <= existing.modifiedAt) return prev;
+		const updated = sessions.slice();
+		updated[idx] = { ...existing, modifiedAt: info.modifiedAt };
+		const next = new Map(prev);
+		next.set(cwd, updated);
+		return next;
+	}
+	const updated = sessions.slice();
+	updated[idx] = {
+		...existing,
+		firstMessage: patchFirst ? info.firstMessage : existing.firstMessage,
+		name: patchName ? info.name : existing.name,
+		modifiedAt: Math.max(existing.modifiedAt, info.modifiedAt),
+	};
+	const next = new Map(prev);
+	next.set(cwd, updated);
+	return next;
+}
+
 /**
  * 会话在侧边栏 / 标题栏的展示名：优先用户命名，其次首条消息文本；
  * 两者皆空（或仅为 coding-agent 占位串）时回退到「未命名会话」。

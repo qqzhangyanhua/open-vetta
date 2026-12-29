@@ -173,6 +173,37 @@ describe("DesktopConversationService session access", () => {
 		expect(runtime.invokeSessionExtension).not.toHaveBeenCalled();
 	});
 
+	it("does not overwrite an existing session name when auto-titling", async () => {
+		let subscribeCount = 0;
+		const titleRequests: unknown[] = [];
+		const renameCalls: Array<{ id: string; name: string }> = [];
+		const runtime = {
+			getMessages: () => [],
+			getSessionName: () => "外部会话已有标题",
+			getSessionPath: () => "C:/sessions/session-1.conversation.jsonl",
+			subscribe: () => {
+				subscribeCount += 1;
+				return () => {};
+			},
+			prompt: async () => ({ status: "completed" as const }),
+			invokeSessionExtension: async (_id: string, _token: unknown, input: unknown) => {
+				titleRequests.push(input);
+				return "不应覆盖";
+			},
+			renameSessionById: async (id: string, name: string) => {
+				renameCalls.push({ id, name });
+			},
+		} as unknown as RuntimeHost;
+		const service = new DesktopConversationService(runtime);
+
+		await expect(
+			service.promptInteractiveSession("session-1", { text: "First penguin prompt" }, "C:/workspace"),
+		).resolves.toEqual({ status: "completed" });
+		expect(subscribeCount).toBe(0);
+		expect(titleRequests).toEqual([]);
+		expect(renameCalls).toEqual([]);
+	});
+
 	it("adds host capabilities to listed sessions", async () => {
 		const cwd = await createTemporaryRoot();
 		const sessionPath = join(cwd, "session.jsonl");

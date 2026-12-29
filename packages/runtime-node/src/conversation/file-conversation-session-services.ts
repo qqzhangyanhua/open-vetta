@@ -402,8 +402,22 @@ async function readSessionHistoryInfo(
 		const text = extractMessageText(message.content);
 		return text ? [{ role: message.role, text }] : [];
 	});
-	const firstMessage = messageTexts.find(({ role }) => role === "user")?.text ?? "(no messages)";
-	const lastMessagePreview = messageTexts.at(-1)?.text.slice(0, LAST_MESSAGE_PREVIEW_LENGTH);
+	const externalInvocations = history.flatMap((entry) => (entry.type === "external_invocation" ? [entry] : []));
+	const externalInvocationPrompts = externalInvocations.flatMap((entry) => {
+		const normalized = normalizeMessageText(entry.prompt);
+		return normalized ? [normalized] : [];
+	});
+	const externalInvocationFallback = externalInvocations
+		.map((entry) => normalizeMessageText(entry.agentLabel ?? entry.agentId))
+		.find((label): label is string => label !== undefined);
+	const firstMessage =
+		messageTexts.find(({ role }) => role === "user")?.text ??
+		externalInvocationPrompts[0] ??
+		externalInvocationFallback ??
+		"(no messages)";
+	const lastMessagePreview =
+		messageTexts.at(-1)?.text.slice(0, LAST_MESSAGE_PREVIEW_LENGTH) ??
+		externalInvocationPrompts.at(-1)?.slice(0, LAST_MESSAGE_PREVIEW_LENGTH);
 	// File mtime is a storage implementation detail: importing/resuming an existing
 	// conversation may rewrite or recover the JSONL without any new user activity.
 	// Use the already validated history projection so previews, branches and activity
@@ -412,7 +426,16 @@ async function readSessionHistoryInfo(
 		if (!Number.isFinite(message.timestamp) || message.timestamp <= 0) return latest;
 		return Math.max(latest ?? 0, message.timestamp);
 	}, undefined);
-	const modifiedAt = lastMessageActivityAt ?? fileModifiedAt;
+	const lastExternalActivityAt = externalInvocations.reduce<number | undefined>((latest, entry) => {
+		const timestamp = Date.parse(entry.timestamp);
+		if (!Number.isFinite(timestamp) || timestamp <= 0) return latest;
+		return Math.max(latest ?? 0, timestamp);
+	}, undefined);
+	const lastActivityAt =
+		lastMessageActivityAt !== undefined && lastExternalActivityAt !== undefined
+			? Math.max(lastMessageActivityAt, lastExternalActivityAt)
+			: (lastMessageActivityAt ?? lastExternalActivityAt);
+	const modifiedAt = lastActivityAt ?? fileModifiedAt;
 	const importedFrom = readImportedFrom(document);
 	return {
 		id: header.sessionId,

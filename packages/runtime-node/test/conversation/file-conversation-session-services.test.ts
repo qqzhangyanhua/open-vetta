@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { appendFile, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { diffHistory } from "@vetta/runtime-core/conversation";
+import { diffHistory, EXTERNAL_INVOCATION_CUSTOM_TYPE } from "@vetta/runtime-core/conversation";
 import type { MessageAppendedEvent, TurnCompletedEvent, TurnStartedEvent } from "@vetta/runtime-core/kernel";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -398,6 +398,122 @@ describe("Greenfield runtime session services", () => {
 
 		await catalog.deleteSessionArtifacts(sessionPath);
 		expect(existsSync(sessionPath)).toBe(false);
+	});
+
+	it("derives firstMessage and activity time from external invocation prompts when no Vetta messages exist", async () => {
+		const rootDir = await createTemporaryRoot();
+		const cwd = join(rootDir, "workspace");
+		const repository = new FileConversationRepository({ rootDir });
+		await repository.create({ sessionId: "ext-prompted", createdAt: 10, cwd });
+		await repository.execute("ext-prompted", null, {
+			type: "custom.append",
+			entryId: "ext-1",
+			customType: EXTERNAL_INVOCATION_CUSTOM_TYPE,
+			timestamp: "2026-09-24T06:00:05.000Z",
+			data: {
+				invocationId: "inv-1",
+				agentId: "claude-code",
+				agentLabel: "Claude Code",
+				prompt: "帮我排查登录超时的问题",
+				status: "running",
+				exitCode: null,
+				failureReason: null,
+				discardedBytes: 0,
+			},
+		});
+		const sessionPath = repository.resolveConversationPath("ext-prompted");
+		await repository.close();
+		const touchedAt = new Date("2030-01-01T00:00:00.000Z");
+		await utimes(sessionPath, touchedAt, touchedAt);
+
+		const catalog = new FileConversationRuntimeSessionCatalog();
+		const [session] = await catalog.listSessions(cwd, rootDir);
+
+		expect(session).toMatchObject({
+			id: "ext-prompted",
+			firstMessage: "帮我排查登录超时的问题",
+			lastMessagePreview: "帮我排查登录超时的问题",
+			modifiedAt: Date.parse("2026-09-24T06:00:05.000Z"),
+		});
+	});
+
+	it("falls back to external agent label (or agentId) when an external terminal session has an empty prompt", async () => {
+		const rootDir = await createTemporaryRoot();
+		const cwd = join(rootDir, "workspace");
+		const repository = new FileConversationRepository({ rootDir });
+		await repository.create({ sessionId: "ext-labeled", createdAt: 10, cwd });
+		await repository.execute("ext-labeled", null, {
+			type: "custom.append",
+			entryId: "ext-1",
+			customType: EXTERNAL_INVOCATION_CUSTOM_TYPE,
+			timestamp: "2026-09-24T06:01:00.000Z",
+			data: {
+				invocationId: "inv-1",
+				agentId: "claude-code",
+				agentLabel: "Claude Code",
+				prompt: "",
+				status: "running",
+				exitCode: null,
+				failureReason: null,
+				discardedBytes: 0,
+			},
+		});
+		await repository.create({ sessionId: "ext-legacy", createdAt: 20, cwd });
+		await repository.execute("ext-legacy", null, {
+			type: "custom.append",
+			entryId: "ext-2",
+			customType: EXTERNAL_INVOCATION_CUSTOM_TYPE,
+			timestamp: "2026-09-24T06:02:00.000Z",
+			data: {
+				invocationId: "inv-2",
+				agentId: "codex",
+				prompt: "",
+				status: "running",
+				exitCode: null,
+				failureReason: null,
+				discardedBytes: 0,
+			},
+		});
+		await repository.close();
+
+		const catalog = new FileConversationRuntimeSessionCatalog();
+		const sessions = await catalog.listSessions(cwd, rootDir);
+		const byId = new Map(sessions.map((item) => [item.id, item]));
+
+		expect(byId.get("ext-labeled")?.firstMessage).toBe("Claude Code");
+		expect(byId.get("ext-legacy")?.firstMessage).toBe("codex");
+	});
+
+	it("prefers a Vetta user message over external invocation fallback when both exist", async () => {
+		const rootDir = await createTemporaryRoot();
+		const cwd = join(rootDir, "workspace");
+		const repository = new FileConversationRepository({ rootDir });
+		await repository.create({ sessionId: "ext-then-user", createdAt: 10, cwd });
+		await repository.execute("ext-then-user", null, {
+			type: "custom.append",
+			entryId: "ext-1",
+			customType: EXTERNAL_INVOCATION_CUSTOM_TYPE,
+			timestamp: "2026-09-24T06:00:01.000Z",
+			data: {
+				invocationId: "inv-1",
+				agentId: "claude-code",
+				agentLabel: "Claude Code",
+				prompt: "",
+				status: "running",
+				exitCode: null,
+				failureReason: null,
+				discardedBytes: 0,
+			},
+		});
+		await repository.append("ext-then-user", 0, [
+			started("ext-then-user", 200),
+			userMessage("ext-then-user", "再帮我总结一下改动", 210),
+			completed("ext-then-user", 220),
+		]);
+		await repository.close();
+
+		const [session] = await new FileConversationRuntimeSessionCatalog().listSessions(cwd, rootDir);
+		expect(session?.firstMessage).toBe("再帮我总结一下改动");
 	});
 });
 

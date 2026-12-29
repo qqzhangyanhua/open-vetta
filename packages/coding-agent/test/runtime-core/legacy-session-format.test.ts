@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { UserMessage } from "@vetta/ai";
+import { EXTERNAL_INVOCATION_CUSTOM_TYPE } from "@vetta/runtime-core/conversation";
 import { createNodeLegacySessionHost } from "@vetta/runtime-node/host";
 import { afterEach, describe, expect, it } from "vitest";
 import { LegacyRuntimeSessionCatalog } from "../../src/sessions/legacy/catalog.js";
@@ -68,6 +69,52 @@ describe("Legacy session format boundary", () => {
 		const third = host.acquireLease(sessionPath);
 		expect(third.kind).toBe("acquired");
 		if (third.kind === "acquired") third.lease.release();
+	});
+
+	it("derives firstMessage from external invocation custom entries when no user messages exist", async () => {
+		const directory = createTemporaryDirectory(temporaryDirectories);
+		const sessionPath = join(directory, "legacy-ext.jsonl");
+		writeFileSync(
+			sessionPath,
+			`${[
+				{
+					type: "session",
+					version: 3,
+					id: "legacy-ext",
+					timestamp: "2026-01-01T00:00:00.000Z",
+					cwd: "C:\\workspace",
+				},
+				{
+					type: "custom",
+					id: "ext-1",
+					parentId: null,
+					timestamp: "2026-01-01T00:00:05.000Z",
+					customType: EXTERNAL_INVOCATION_CUSTOM_TYPE,
+					data: {
+						invocationId: "inv-1",
+						agentId: "claude-code",
+						agentLabel: "Claude Code",
+						prompt: "修一下打包脚本",
+						status: "running",
+						exitCode: null,
+						failureReason: null,
+						discardedBytes: 0,
+					},
+				},
+			]
+				.map((record) => JSON.stringify(record))
+				.join("\n")}\n`,
+		);
+
+		const host = createNodeLegacySessionHost({ defaultCwd: directory, sessionsDirectory: directory });
+		const catalog = new LegacyRuntimeSessionCatalog(host);
+		const [session] = await catalog.listSessions("C:\\workspace", directory);
+		expect(session).toMatchObject({
+			id: "legacy-ext",
+			firstMessage: "修一下打包脚本",
+			lastMessagePreview: "修一下打包脚本",
+			modifiedAt: Date.parse("2026-01-01T00:00:05.000Z"),
+		});
 	});
 });
 

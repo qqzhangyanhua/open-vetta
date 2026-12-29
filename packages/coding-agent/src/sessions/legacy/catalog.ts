@@ -1,4 +1,5 @@
 import type { ProjectInfo, RuntimeSessionCatalog, SessionHistoryInfo } from "@vetta/runtime-core";
+import { EXTERNAL_INVOCATION_CUSTOM_TYPE, parseExternalInvocationRecord } from "@vetta/runtime-core/conversation";
 import type { CodingAgentSessionEntry } from "../contracts/session-entry.js";
 import { parseCodingAgentLegacySessionDocument } from "./document.js";
 import { isLegacySessionHeader } from "./header-reader.js";
@@ -109,7 +110,12 @@ export class LegacyRuntimeSessionCatalog implements RuntimeSessionCatalog {
 			const modifiedAt = await this.host.statModifiedAt(sessionPath);
 			const messages = document.entries.flatMap((entry) => readConversationMessage(entry));
 			const textMessages = messages.filter(({ text }) => text.length > 0);
-			const firstMessage = textMessages.find(({ role }) => role === "user")?.text ?? "(no messages)";
+			const externalInvocations = readExternalInvocations(document.entries);
+			const firstMessage =
+				textMessages.find(({ role }) => role === "user")?.text ??
+				externalInvocations.firstPrompt ??
+				externalInvocations.fallbackLabel ??
+				"(no messages)";
 			const lastMessage = textMessages.at(-1);
 			const createdAt = readTimestamp(document.header.timestamp);
 			return {
@@ -118,9 +124,10 @@ export class LegacyRuntimeSessionCatalog implements RuntimeSessionCatalog {
 				cwd: document.header.cwd,
 				name: readSessionName(document.entries),
 				firstMessage,
-				modifiedAt: readLastActivityTime(messages) ?? createdAt ?? modifiedAt,
+				modifiedAt: readLastActivityTime(messages, externalInvocations.lastTimestamp) ?? createdAt ?? modifiedAt,
 				...(createdAt === undefined ? {} : { createdAt }),
-				lastMessagePreview: lastMessage?.text.trim().slice(0, 120) ?? "",
+				lastMessagePreview:
+					lastMessage?.text.trim().slice(0, 120) ?? externalInvocations.lastPrompt?.slice(0, 120) ?? "",
 				parentSessionPath: document.header.parentSession,
 				parentEntryId: document.header.parentEntryId,
 			};
@@ -180,8 +187,42 @@ function readSessionName(entries: readonly CodingAgentSessionEntry[]): string | 
 	return undefined;
 }
 
-function readLastActivityTime(messages: readonly LegacyConversationMessage[]): number | undefined {
-	let lastActivityTime: number | undefined;
+function readExternalInvocations(entries: readonly CodingAgentSessionEntry[]): {
+	readonly firstPrompt?: string;
+	readonly lastPrompt?: string;
+	readonly fallbackLabel?: string;
+	readonly lastTimestamp?: number;
+} {
+	let firstPrompt: string | undefined;
+	let lastPrompt: string | undefined;
+	let fallbackLabel: string | undefined;
+	let lastTimestamp: number | undefined;
+	for (const entry of entries) {
+		if (entry.type !== "custom" || entry.customType !== EXTERNAL_INVOCATION_CUSTOM_TYPE) continue;
+		const record = parseExternalInvocationRecord(entry.data);
+		if (!record) continue;
+		const prompt = record.prompt.replace(/\s+/g, " ").trim();
+		if (prompt) {
+			if (!firstPrompt) firstPrompt = prompt;
+			lastPrompt = prompt;
+		}
+		if (!fallbackLabel) {
+			const label = (record.agentLabel ?? record.agentId).replace(/\s+/g, " ").trim();
+			if (label) fallbackLabel = label;
+		}
+		const timestamp = readTimestamp(entry.timestamp);
+		if (timestamp !== undefined && timestamp > 0) {
+			lastTimestamp = Math.max(lastTimestamp ?? 0, timestamp);
+		}
+	}
+	return { firstPrompt, lastPrompt, fallbackLabel, lastTimestamp };
+}
+
+function readLastActivityTime(
+	messages: readonly LegacyConversationMessage[],
+	externalLastTimestamp?: number,
+): number | undefined {
+	let lastActivityTime = externalLastTimestamp;
 	for (const message of messages) {
 		if (message.timestamp === undefined) continue;
 		lastActivityTime = Math.max(lastActivityTime ?? 0, message.timestamp);

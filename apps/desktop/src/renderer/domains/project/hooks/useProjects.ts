@@ -5,7 +5,7 @@ import {
 	defaultConversationCwdAtom,
 	defaultImConversationCwdAtom,
 	expandedProjectsAtom,
-	NO_MESSAGES_SENTINEL,
+	isUsableFirstMessage,
 	type Project,
 	type ProjectType,
 	persistCachedProjects,
@@ -19,17 +19,12 @@ import {
 	scheduledSessionPathsAtom,
 	sessionLoadingCwdsAtom,
 	sessionsMapAtom,
+	upsertLocalSession,
 } from "@shared/store/atoms";
 import { forgetRemovedSessionReferences } from "@shared/store/session-reference-cleanup";
 import { assignSpace, selectSpace, spaceOf, spacesAtom } from "@shared/store/spaces";
 import { useAtomValue, useSetAtom, useStore } from "jotai";
 import { useCallback, useEffect, useRef } from "react";
-
-/** firstMessage 是否可直接当展示名（排除空串与 coding-agent 占位）。 */
-function isUsableFirstMessage(text: string | undefined): boolean {
-	const t = (text ?? "").trim();
-	return t.length > 0 && t !== NO_MESSAGES_SENTINEL;
-}
 
 // Module-level flag so auto-expand only happens once per app session
 let didAutoExpand = false;
@@ -440,37 +435,7 @@ export function useProjectActions() {
 	 */
 	const ensureLocalSession = useCallback(
 		(cwd: string, info: SessionInfo) => {
-			setSessionsMap((prev) => {
-				const sessions = prev.get(cwd) ?? [];
-				const idx = sessions.findIndex((s) => s.path === info.path);
-				if (idx < 0) {
-					const next = new Map(prev);
-					next.set(cwd, [...sessions, info]);
-					return next;
-				}
-				const existing = sessions[idx];
-				const patchFirst = !isUsableFirstMessage(existing.firstMessage) && isUsableFirstMessage(info.firstMessage);
-				const patchName = !existing.name && !!info.name;
-				if (!patchFirst && !patchName) {
-					// 仍刷新 modifiedAt，让侧栏排序贴近「刚发过消息」。
-					if (info.modifiedAt <= existing.modifiedAt) return prev;
-					const updated = sessions.slice();
-					updated[idx] = { ...existing, modifiedAt: info.modifiedAt };
-					const next = new Map(prev);
-					next.set(cwd, updated);
-					return next;
-				}
-				const updated = sessions.slice();
-				updated[idx] = {
-					...existing,
-					firstMessage: patchFirst ? info.firstMessage : existing.firstMessage,
-					name: patchName ? info.name : existing.name,
-					modifiedAt: Math.max(existing.modifiedAt, info.modifiedAt),
-				};
-				const next = new Map(prev);
-				next.set(cwd, updated);
-				return next;
-			});
+			setSessionsMap((prev) => upsertLocalSession(prev, cwd, info));
 		},
 		[setSessionsMap],
 	);

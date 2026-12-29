@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
@@ -126,6 +127,60 @@ function readGrokSummaries(root: string): ReturnType<typeof findGrokSummaryHeade
 		}
 	}
 	return headers;
+}
+
+/** 异步定位 Grok 本次运行写出的会话标题，跳过早于 startedAt 的旧文件，不阻塞主进程。 */
+export async function locateGrokSessionTitleAsync(input: {
+	readonly sessionsRoot: string;
+	readonly cwd: string;
+	readonly startedAt: number;
+	readonly externalSessionId?: string | null;
+	readonly maxLength?: number;
+}): Promise<string | null> {
+	const cutoff = input.startedAt - 2_000;
+	const maxLength = input.maxLength ?? 80;
+	const workspaces = await readdir(input.sessionsRoot, { withFileTypes: true }).catch(() => []);
+	const candidates: Array<{ id: string; cwd: string; lastActiveAt: number; title: string }> = [];
+	for (const workspace of workspaces) {
+		if (!workspace.isDirectory()) continue;
+		const workspaceDir = join(input.sessionsRoot, workspace.name);
+		const sessions = await readdir(workspaceDir, { withFileTypes: true }).catch(() => []);
+		for (const session of sessions) {
+			if (!session.isDirectory()) continue;
+			const file = join(workspaceDir, session.name, GROK_SUMMARY_SIDECAR_NAME);
+			const matchesExactId = Boolean(input.externalSessionId && session.name === input.externalSessionId);
+			if (!matchesExactId) {
+				const info = await stat(file).catch(() => null);
+				if (!info || info.mtimeMs < cutoff) continue;
+			}
+			const text = await readFile(file, "utf8").catch(() => null);
+			if (!text) continue;
+			const header = findGrokSummaryHeader(text);
+			if (header.kind !== "ok") continue;
+			const title = header.summary.title.replace(/\s+/g, " ").trim().slice(0, maxLength);
+			if (!title) continue;
+			candidates.push({
+				id: header.summary.id,
+				cwd: header.summary.cwd,
+				lastActiveAt: header.summary.lastActiveAt,
+				title,
+			});
+		}
+	}
+	if (input.externalSessionId) {
+		const exact = candidates.find((candidate) => candidate.id === input.externalSessionId);
+		if (exact) return exact.title;
+	}
+	const want = normalizePath(input.cwd);
+	let best: { title: string; lastActiveAt: number } | null = null;
+	for (const candidate of candidates) {
+		if (normalizePath(candidate.cwd) !== want) continue;
+		if (candidate.lastActiveAt < cutoff) continue;
+		if (!best || candidate.lastActiveAt >= best.lastActiveAt) {
+			best = { title: candidate.title, lastActiveAt: candidate.lastActiveAt };
+		}
+	}
+	return best?.title ?? null;
 }
 
 function normalizePath(path: string): string {

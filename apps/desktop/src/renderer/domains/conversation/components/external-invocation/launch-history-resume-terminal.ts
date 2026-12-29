@@ -1,7 +1,16 @@
 import { i18n } from "@shared/i18n";
-import { estimateExternalTerminalSize, openSessionFnRef } from "@shared/store/atoms";
+import {
+	activeSessionAtom,
+	conversationBucketCwd,
+	defaultConversationCwdAtom,
+	estimateExternalTerminalSize,
+	openSessionFnRef,
+	sessionsMapAtom,
+	upsertLocalSession,
+} from "@shared/store/atoms";
 import type { ExternalHistoryResume } from "@shared/store/external-history-resume";
 import { showToast } from "@shared/store/toast-atoms";
+import { getDefaultStore } from "jotai";
 import { openLiveExternalInvocation } from "./open-external-invocation-tab";
 
 let opening = false;
@@ -48,6 +57,21 @@ async function startResumeTerminal(
 		return;
 	}
 	try {
+		const resumeTitle = resume.title.replace(/\s+/g, " ").trim();
+		const store = getDefaultStore();
+		const active = store.get(activeSessionAtom);
+		if (active?.runtimeId === sessionId && active.sessionPath) {
+			const bucketCwd = conversationBucketCwd(active.cwd, store.get(defaultConversationCwdAtom));
+			store.set(sessionsMapAtom, (prev) =>
+				upsertLocalSession(prev, bucketCwd, {
+					id: sessionId,
+					path: active.sessionPath,
+					cwd: active.cwd,
+					firstMessage: resumeTitle.slice(0, 80) || agentLabel,
+					modifiedAt: Date.now(),
+				}),
+			);
+		}
 		const size = estimateExternalTerminalSize();
 		const started = await client.start({
 			sessionId,
@@ -55,7 +79,11 @@ async function startResumeTerminal(
 			prompt: "",
 			agentId: resume.agentId,
 			newSession: false,
-			historyResume: { externalSessionId: resume.externalSessionId, cwd: resume.cwd },
+			historyResume: {
+				externalSessionId: resume.externalSessionId,
+				cwd: resume.cwd,
+				...(resumeTitle ? { title: resumeTitle } : {}),
+			},
 			...(size ? { cols: size.cols, rows: size.rows } : {}),
 		});
 		openLiveExternalInvocation({

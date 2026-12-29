@@ -791,6 +791,64 @@ describe("external invocation service", () => {
 		expect(lateEvents.filter((event) => event.type === "output").map((event) => event.chunk)).toEqual(["live-only"]);
 		unsub();
 	});
+
+	it("records agentLabel on entries and notifies session naming hooks on start, input, exit, and delete", async () => {
+		const entries: ExternalInvocationEntry[] = [];
+		const procs: FakeProcess[] = [];
+		const startedNotices: Array<{ agentLabel: string; prompt: string; historyResumeTitle?: string }> = [];
+		const inputNotices: Array<{ data: string }> = [];
+		const exitedNotices: Array<{ invocationId: string }> = [];
+		const deletedSessions: string[] = [];
+		const directory = mkdtempSync(join(tmpdir(), "vetta-ext-hooks-"));
+		const recordedDir = mkdtempSync(join(tmpdir(), "vetta-ext-hooks-cwd-"));
+		const service = createExternalInvocationService({
+			processes: {
+				async start() {
+					const proc = new FakeProcess();
+					procs.push(proc);
+					return proc;
+				},
+			},
+			entries: {
+				append(entry) {
+					entries.push(entry);
+				},
+				list: () => entries,
+				forget() {},
+			},
+			artifactDirectory: (sessionId) => join(directory, sessionId),
+			clock: { now: () => Date.parse("2026-09-24T06:00:00.000Z") },
+			ids: { next: () => `id-${entries.length}` },
+			onStarted: (notice) => startedNotices.push(notice),
+			onInput: (notice) => inputNotices.push(notice),
+			onExited: (notice) => exitedNotices.push(notice),
+			onSessionDeleted: (sessionId) => deletedSessions.push(sessionId),
+		});
+
+		const { invocationId } = await service.start({
+			sessionId: "session-hooks",
+			cwd: recordedDir,
+			prompt: "",
+			agentId: "claude-code",
+			historyResume: { externalSessionId: "cc-1", cwd: recordedDir, title: "Continue refactor" },
+		});
+		expect(entries[0]?.data.agentLabel).toBe("Claude Code");
+		expect(startedNotices).toEqual([
+			expect.objectContaining({ agentLabel: "Claude Code", prompt: "", historyResumeTitle: "Continue refactor" }),
+		]);
+
+		service.writeInput(invocationId, "hello\r");
+		expect(inputNotices).toEqual([expect.objectContaining({ data: "hello\r" })]);
+
+		procs[0]?.emitExit(0);
+		await viWait();
+		expect(exitedNotices).toEqual([expect.objectContaining({ invocationId })]);
+
+		await service.deleteSession("session-hooks");
+		expect(deletedSessions).toEqual(["session-hooks"]);
+		rmSync(directory, { recursive: true, force: true });
+		rmSync(recordedDir, { recursive: true, force: true });
+	});
 });
 
 async function viWait(): Promise<void> {

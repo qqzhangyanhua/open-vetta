@@ -449,6 +449,7 @@ export class DesktopConversationService {
 		const shouldSchedule =
 			prompt.text.trim().length > 0 &&
 			this.runtime.getMessages(session.sessionId).length === 0 &&
+			!this.runtime.getSessionName?.(session.sessionId)?.trim() &&
 			!this.autoTitleScheduledSessions.has(session.sessionId);
 		let autoTitleStarted = false;
 		let unsubscribe: (() => void) | undefined;
@@ -467,6 +468,7 @@ export class DesktopConversationService {
 					})
 					.then(async (name) => {
 						if (!name || !session.sessionPath || !session.listCwd) return;
+						if (this.runtime.getSessionName?.(session.sessionId)?.trim()) return;
 						await this.runtime.renameSessionById(session.sessionId, name);
 						emitConversationListChanged({
 							cwd: session.listCwd,

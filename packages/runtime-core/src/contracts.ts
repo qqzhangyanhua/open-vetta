@@ -540,6 +540,7 @@ export type HistoryEntry =
 			type: "external_invocation";
 			invocationId: string;
 			agentId: string;
+			agentLabel?: string;
 			prompt: string;
 			status: "queued" | "running" | "completed" | "failed" | "interrupted";
 			exitCode: number | null;
@@ -649,6 +650,7 @@ export interface SessionFacade {
 	deleteSession(sessionPath: string): Promise<void>;
 	renameSession(sessionPath: string, name: string): Promise<void>;
 	getSessionPath(sessionId: string): string | undefined;
+	getSessionName?(sessionId: string): string | undefined;
 	renameSessionById(sessionId: string, name: string): Promise<void>;
 	disposeSession(sessionId: string): Promise<void>;
 	disposeAllSessions(): Promise<void>;

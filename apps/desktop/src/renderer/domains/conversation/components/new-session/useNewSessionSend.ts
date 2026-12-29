@@ -156,6 +156,8 @@ export function useNewSessionSend(options: NewSessionSendOptions): {
 				};
 				void openSession(targetCwd, undefined, executionMode, {
 					navigateBeforeCreate: true,
+					...(draftKey ? { newSessionDraftKey: draftKey } : {}),
+					...(targetCwd === defaultConversationCwd && spaceId ? { newConversationSpace: spaceId } : {}),
 					onPromptReady: (sessionId) => {
 						const active = getDefaultStore().get(activeSessionAtom);
 						finish(active ? { sessionId: active.runtimeId, cwd: active.cwd } : { sessionId, cwd: targetCwd });
@@ -168,7 +170,7 @@ export function useNewSessionSend(options: NewSessionSendOptions): {
 		} finally {
 			sendingRef.current = false;
 		}
-	}, [cwd, executionMode, openSession, prepareCwd]);
+	}, [cwd, defaultConversationCwd, draftKey, executionMode, openSession, prepareCwd, spaceId]);
 
 	const startGoal = useCallback<StartNewSessionGoal>(
 		async (objective) => {

@@ -26,7 +26,7 @@ export interface DesktopExternalInvocationsApi {
 		referencedPaths?: readonly string[];
 		externalSessionId?: string | null;
 		newSession?: boolean;
-		historyResume?: { readonly externalSessionId: string; readonly cwd: string };
+		historyResume?: { readonly externalSessionId: string; readonly cwd: string; readonly title?: string };
 		cols?: number;
 		rows?: number;
 	}): Promise<{ invocationId: string }>;

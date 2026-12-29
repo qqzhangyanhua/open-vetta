@@ -1,16 +1,19 @@
 import {
 	activeSessionAtom,
+	conversationBucketCwd,
 	defaultConversationCwdAtom,
 	dispatchBottomPanelAtomFamily,
 	estimateExternalTerminalSize,
 	formatExternalProjectLabel,
 	getCachedExternalAgents,
 	readCachedExternalAgents,
+	sessionsMapAtom,
 	showToast,
+	upsertLocalSession,
 } from "@shared/store/atoms";
 import { rememberExternalRecipient } from "@shared/store/external-recipient";
 import { isSshProjectUri } from "@vetta/ssh-transport/project-uri";
-import { useAtomValue, useSetAtom } from "jotai";
+import { getDefaultStore, useAtomValue, useSetAtom } from "jotai";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useBottomPanelScopeKey } from "../registry/instance-context";
@@ -96,6 +99,18 @@ export function useExternalAgentMenuItems(explicitScopeKey?: string, enabled = t
 					const client = window.vetta?.externalInvocations;
 					if (!client || startingAgentsRef.current.has(agent.id)) return;
 					startingAgentsRef.current.add(agent.id);
+					if (session.sessionPath) {
+						const bucketCwd = conversationBucketCwd(session.cwd, defaultConversationCwd);
+						getDefaultStore().set(sessionsMapAtom, (prev) =>
+							upsertLocalSession(prev, bucketCwd, {
+								id: session.runtimeId,
+								path: session.sessionPath,
+								cwd: session.cwd,
+								firstMessage: label,
+								modifiedAt: Date.now(),
+							}),
+						);
+					}
 					const size = estimateExternalTerminalSize();
 					void client
 						.start({

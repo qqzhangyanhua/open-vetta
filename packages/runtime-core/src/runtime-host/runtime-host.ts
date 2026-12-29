@@ -680,6 +680,10 @@ export class RuntimeHost implements SessionFacade {
 		return this.sessionOperations.getSessionPath(sessionId);
 	}
 
+	getSessionName(sessionId: string): string | undefined {
+		return this.sessionOperations.getSessionName(sessionId);
+	}
+
 	async renameSessionById(sessionId: string, name: string): Promise<void> {
 		// We already hold the live AgentSession — rename through it directly so
 		// we never open a second SessionManager (and second lock) on the file.
