@@ -57,7 +57,7 @@ export interface CompletedSessionsPageViewProps {
 
 /**
  * 会话总览的「已完成」：跑完并看过的会话，最近活动的在前，可按 Agent 筛选。
- * 点一行打开查看，「恢复」交给它归属的 Agent 接着做。
+ * 点一行只读查看、不启动会话，「恢复」交给它归属的 Agent 接着做。
  */
 export function CompletedSessionsPageView({
 	labels,

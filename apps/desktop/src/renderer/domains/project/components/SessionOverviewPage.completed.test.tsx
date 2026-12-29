@@ -170,17 +170,18 @@ describe("SessionOverviewPage completed tab", () => {
 		expect(rows()).toEqual([expect.stringMatching(/^Fix login/), expect.stringMatching(/^Old grok run/)]);
 	});
 
-	it("opens Vetta sessions where they live and external records read-only", async () => {
+	it("views a session read-only without starting it, Vetta sessions and external records alike", async () => {
 		const user = userEvent.setup();
 		renderPage(loadedStore());
 
 		await user.click(await screen.findByRole("button", { name: /^Plan trip/ }));
-		expect(opened).toEqual([["/w/chat", "/s/c1.jsonl", undefined]]);
-
 		await user.click(screen.getByRole("button", { name: /^Old grok run/ }));
+
 		expect(navigate.mock.calls).toEqual([
+			[{ to: "/viewer/$path", params: { path: encodeURIComponent("/s/c1.jsonl") } }],
 			[{ to: "/viewer/$path", params: { path: encodeURIComponent(`${EXTERNAL_DIRECTORY}/grok-9.jsonl`) } }],
 		]);
+		expect(opened).toEqual([]);
 	});
 
 	it("resumes each session with the agent it belongs to", async () => {

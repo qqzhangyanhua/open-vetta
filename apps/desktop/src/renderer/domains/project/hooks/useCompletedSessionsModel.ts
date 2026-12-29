@@ -1,4 +1,8 @@
-import { type OpenSessionResultDeps, openSessionResult } from "@domains/command-menu/lib/open-session-result";
+import {
+	type OpenSessionResultDeps,
+	openSessionResult,
+	viewSessionResult,
+} from "@domains/command-menu/lib/open-session-result";
 import { findSidebarSessions } from "@domains/command-menu/lib/sidebar-sessions";
 import { pathBasename } from "@shared/lib/utils";
 import {
@@ -30,7 +34,7 @@ const PAGE_SIZE = 50;
 
 /**
  * 会话总览「已完成」：按最近活动列出，可按 Agent 筛选，一次显示一页。
- * 点一行打开查看；「恢复」交给它归属的 Agent 接着做（见 completedSessionResume）。
+ * 点一行只读查看、不启动会话；「恢复」交给它归属的 Agent 接着做（见 completedSessionResume）。
  */
 export function useCompletedSessionsModel(
 	onOpenSession: OpenSessionResultDeps["onOpenSession"],
@@ -90,8 +94,8 @@ export function useCompletedSessionsModel(
 
 	const entryAt = useCallback((path: string) => visible.find((entry) => entry.session.path === path), [visible]);
 	const openEntry = useCallback(
-		(entry: CompletedSession) => {
-			// 外部工具记录不属于哪个工作空间，直接进只读查看；Vetta 会话与 ⌘T、进行中同一套落点。
+		(entry: CompletedSession, readOnly: boolean) => {
+			// 外部工具记录不属于哪个工作空间，只能进只读查看；Vetta 会话与 ⌘T、进行中同一套落点。
 			if (entry.session.origin) {
 				void navigate({ to: "/viewer/$path", params: { path: encodeURIComponent(entry.session.path) } });
 				return;
@@ -102,21 +106,23 @@ export function useCompletedSessionsModel(
 				defaultConversationCwd: store.get(defaultConversationCwdAtom),
 				imConversationCwd: store.get(defaultImConversationCwdAtom),
 			}).get(entry.session.path);
-			if (result) openSessionResult(result, { navigate, store, onOpenSession });
+			if (!result) return;
+			if (readOnly) viewSessionResult(result, { navigate, store });
+			else openSessionResult(result, { navigate, store, onOpenSession });
 		},
 		[navigate, onOpenSession, store],
 	);
-	const open = useCallback(
+	const view = useCallback(
 		(path: string) => {
 			const entry = entryAt(path);
-			if (entry) openEntry(entry);
+			if (entry) openEntry(entry, true);
 		},
 		[entryAt, openEntry],
 	);
 	const resume = useCallback(
 		(path: string) => {
 			const entry = entryAt(path);
-			if (entry) resumeWithAgent(entry, () => openEntry(entry));
+			if (entry) resumeWithAgent(entry, () => openEntry(entry, false));
 		},
 		[entryAt, openEntry, resumeWithAgent],
 	);
@@ -144,7 +150,7 @@ export function useCompletedSessionsModel(
 		hasMore: visible.length > limit,
 		onShowMore: showMore,
 		loading,
-		onOpenSession: open,
+		onOpenSession: view,
 		onResumeSession: resume,
 	};
 }
