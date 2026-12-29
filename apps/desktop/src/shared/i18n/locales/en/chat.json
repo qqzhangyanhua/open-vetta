@@ -727,7 +727,6 @@
 		"backToChat": "Back to chat",
 		"starting": "Starting {{agent}}…",
 		"startFailed": "Failed to start {{agent}}. Check that it is installed and runnable.",
-		"stop": "Stop",
 		"restart": "Restart",
 		"resumeRun": "Resume",
 		"imageRejected": "{{agent}} does not accept images",

@@ -113,17 +113,11 @@ beforeEach(async () => {
 afterEach(() => cleanup());
 
 describe("ExternalInvocationSurface", () => {
-	it("sanitizes legacy UUID project labels, shows starting indicator until first output, and supports stop", async () => {
-		const user = userEvent.setup();
-		const stoppedIds: string[] = [];
+	it("sanitizes legacy UUID project labels, shows starting indicator until first output, and omits the stop button while running", async () => {
 		Object.defineProperty(window, "vetta", {
 			configurable: true,
 			value: {
-				externalInvocations: {
-					stop: async (invocationId: string) => {
-						stoppedIds.push(invocationId);
-					},
-				},
+				externalInvocations: {},
 			},
 		});
 		const metaCalls: Array<Partial<BottomPanelTabMeta> | null> = [];
@@ -157,9 +151,8 @@ describe("ExternalInvocationSurface", () => {
 		expect(screen.queryByRole("status")).toBeNull();
 		expect(screen.getByText("运行中")).toBeTruthy();
 
-		// 点击停止按钮通知主进程停止当前调用。
-		await user.click(screen.getByRole("button", { name: "停止" }));
-		expect(stoppedIds).toEqual(["inv-codex"]);
+		// 运行中不提供「停止」按钮，由用户自行关闭标签或退出终端进程。
+		expect(screen.queryByRole("button", { name: "停止" })).toBeNull();
 	});
 
 	it("shows failure badge with exit code on failed full-screen runs and restarts cleanly on click", async () => {

@@ -726,7 +726,6 @@
 		"backToChat": "返回对话",
 		"starting": "正在启动 {{agent}}…",
 		"startFailed": "启动 {{agent}} 失败，请确认命令已安装并可运行",
-		"stop": "停止",
 		"restart": "重新启动",
 		"resumeRun": "继续运行",
 		"imageRejected": "{{agent}} 不接收图片",

@@ -132,11 +132,6 @@ export function ExternalInvocationSurface(): JSX.Element {
 		return () => cancelAnimationFrame(frame);
 	}, [fill, handle.active, status]);
 
-	const handleStop = (): void => {
-		if (!invocationId || status !== "running") return;
-		void window.vetta?.externalInvocations?.stop(invocationId);
-	};
-
 	const handleRestart = (): void => {
 		const api = window.vetta?.externalInvocations;
 		const cwd = handle.cwd;
@@ -225,35 +220,28 @@ export function ExternalInvocationSurface(): JSX.Element {
 						{statusBadgeText}
 					</span>
 				</div>
-				<div className="flex shrink-0 items-center gap-1">
-					{status === "running" ? (
-						<Button variant="ghost" size="xs" onClick={handleStop}>
-							<span aria-hidden className="icon-[solar--stop-circle-linear] h-3.5 w-3.5" />
-							{t("externalInvocation.stop")}
-						</Button>
-					) : (
-						<>
-							{canRestart ? (
-								<Button variant="ghost" size="xs" disabled={restarting} onClick={handleRestart}>
-									<span
-										aria-hidden
-										className={cn(
-											"h-3.5 w-3.5",
-											restarting
-												? "icon-[solar--refresh-linear] animate-spin"
-												: "icon-[solar--restart-linear]",
-										)}
-									/>
-									{externalSessionId ? t("externalInvocation.resumeRun") : t("externalInvocation.restart")}
-								</Button>
-							) : null}
-							<Button variant="ghost" size="xs" onClick={() => attachedRef.current?.clear()}>
-								<span aria-hidden className="icon-[solar--trash-bin-minimalistic-linear] h-3.5 w-3.5" />
-								{t("externalInvocation.clear")}
+				{status !== "running" ? (
+					<div className="flex shrink-0 items-center gap-1">
+						{canRestart ? (
+							<Button variant="ghost" size="xs" disabled={restarting} onClick={handleRestart}>
+								<span
+									aria-hidden
+									className={cn(
+										"h-3.5 w-3.5",
+										restarting
+											? "icon-[solar--refresh-linear] animate-spin"
+											: "icon-[solar--restart-linear]",
+									)}
+								/>
+								{externalSessionId ? t("externalInvocation.resumeRun") : t("externalInvocation.restart")}
 							</Button>
-						</>
-					)}
-				</div>
+						) : null}
+						<Button variant="ghost" size="xs" onClick={() => attachedRef.current?.clear()}>
+							<span aria-hidden className="icon-[solar--trash-bin-minimalistic-linear] h-3.5 w-3.5" />
+							{t("externalInvocation.clear")}
+						</Button>
+					</div>
+				) : null}
 			</div>
 			<div className="relative flex min-h-0 flex-1 flex-col">
 				<div ref={containerRef} className="min-h-0 flex-1 px-2.5 py-1.5" />
