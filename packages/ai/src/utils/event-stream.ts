@@ -22,7 +22,8 @@ export class EventStreamEndedWithoutResultError extends AIStreamProtocolError {
 
 // Generic event stream class for async iteration
 export class EventStream<T, R = T> implements AsyncIterable<T> {
-	private queue: T[] = [];
+	private queue: (T | undefined)[] = [];
+	private queueHead = 0;
 	private waiting: EventStreamWaiter<T>[] = [];
 	private done = false;
 	private failed = false;
@@ -108,8 +109,18 @@ export class EventStream<T, R = T> implements AsyncIterable<T> {
 
 	async *[Symbol.asyncIterator](): AsyncIterator<T> {
 		while (true) {
-			if (this.queue.length > 0) {
-				yield this.queue.shift()!;
+			if (this.queueHead < this.queue.length) {
+				const item = this.queue[this.queueHead] as T;
+				this.queue[this.queueHead] = undefined;
+				this.queueHead += 1;
+				if (this.queueHead === this.queue.length) {
+					this.queue.length = 0;
+					this.queueHead = 0;
+				} else if (this.queueHead >= 64 && this.queueHead * 2 >= this.queue.length) {
+					this.queue = this.queue.slice(this.queueHead);
+					this.queueHead = 0;
+				}
+				yield item;
 			} else if (this.failed) {
 				throw this.failure;
 			} else if (this.done) {

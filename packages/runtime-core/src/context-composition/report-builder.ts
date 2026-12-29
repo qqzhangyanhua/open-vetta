@@ -5,6 +5,7 @@ import type {
 	ContextSectionUsage,
 	TokenEstimator,
 } from "./contracts.js";
+import { countUnicodeCodePoints } from "./heuristic-token-estimator.js";
 
 export async function buildContextCompositionReport(
 	input: BuildContextCompositionReportInput,
@@ -12,7 +13,7 @@ export async function buildContextCompositionReport(
 ): Promise<ContextCompositionReport> {
 	const sections = await Promise.all(
 		input.sections.map(async (section): Promise<ContextSectionUsage> => {
-			const characters = section.content === undefined ? undefined : Array.from(section.content).length;
+			const characters = section.content === undefined ? undefined : countUnicodeCodePoints(section.content);
 			const estimate =
 				section.content === undefined
 					? { tokens: null, method: "unknown" as const }
@@ -25,6 +26,7 @@ export async function buildContextCompositionReport(
 								source: section.source,
 							},
 							content: section.content,
+							characters,
 						});
 			return {
 				id: section.id,

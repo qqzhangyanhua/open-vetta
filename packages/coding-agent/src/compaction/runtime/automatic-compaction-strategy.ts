@@ -107,9 +107,8 @@ export class CodingAgentAutomaticCompactionStrategy {
 		const callMessages = overflow
 			? removeAssistantMessage(input.messages, input.triggeringAssistantMessage)
 			: [...input.messages];
-		const measuredMessages = reason === "turn_start" ? [...input.historyMessages] : callMessages;
-		const estimate = estimateContextTokens(measuredMessages);
-		const assembledTokens = estimateContextTokens(callMessages).tokens;
+		const estimate = estimateContextTokens(callMessages);
+		const assembledTokens = estimate.tokens;
 		this.options.recordEstimatedTokens(assembledTokens);
 		if (reason === "turn_start") return unchanged(callMessages, assembledTokens);
 		if (!model || !input.document || contextWindow <= 0 || !settings.enabled) {

@@ -2,9 +2,15 @@ import type { AssistantMessage, Message, UserMessage } from "@vetta/ai";
 import { describe, expect, it } from "vitest";
 import {
 	applyConversationDocumentCommand,
+	applyStoredEventToConversationDocument,
 	type ConversationDocument,
+	type ConversationDocumentReplayStep,
+	createEmptyConversationDocument,
+	replayConversationDocumentSteps,
 	resolveConversationUserTurnTip,
+	selectConversationDocumentEntries,
 	selectConversationDocumentMessages,
+	selectConversationDocumentModelMessages,
 } from "../../src/conversation/index.js";
 
 describe("ConversationDocument commands", () => {
@@ -222,6 +228,114 @@ describe("ConversationDocument commands", () => {
 
 		expect(resolveConversationUserTurnTip(doc, "user-1")).toBe("assistant-1");
 		expect(resolveConversationUserTurnTip(doc, "user-2")).toBe("assistant-2");
+	});
+
+	it("replays events and commands identically to sequential application and caches active branch reads", () => {
+		const initial = createEmptyConversationDocument({ sessionId: "session-replay", createdAt: 1 });
+		const steps: ConversationDocumentReplayStep[] = [
+			{
+				kind: "event",
+				sequence: 1,
+				event: { type: "turn.started", sessionId: "session-replay", turnId: "t1", snapshotId: "s1", timestamp: 1 },
+			},
+			{
+				kind: "event",
+				sequence: 2,
+				event: {
+					type: "message.appended",
+					sessionId: "session-replay",
+					turnId: "t1",
+					message: userMessage("hello"),
+					timestamp: 2,
+				},
+			},
+			{
+				kind: "event",
+				sequence: 3,
+				event: {
+					type: "message.appended",
+					sessionId: "session-replay",
+					turnId: "t1",
+					message: assistantMessage("world"),
+					timestamp: 3,
+				},
+			},
+			{
+				kind: "command",
+				revision: 3,
+				command: {
+					type: "custom.append",
+					entryId: "custom-1",
+					customType: "todo",
+					data: { count: 1 },
+					timestamp: new Date(4).toISOString(),
+				},
+			},
+			{
+				kind: "command",
+				revision: 4,
+				command: { type: "session.name.set", name: "  named  " },
+			},
+			{
+				kind: "command",
+				revision: 5,
+				command: {
+					type: "entry.label.set",
+					entryId: "label-1",
+					targetId: "event-2",
+					label: "bookmark",
+					timestamp: new Date(5).toISOString(),
+				},
+			},
+			{
+				kind: "event",
+				sequence: 4,
+				event: {
+					type: "turn.failed",
+					sessionId: "session-replay",
+					turnId: "t1",
+					error: {
+						code: "runtime_error",
+						message: "boom",
+						retryable: false,
+					},
+					timestamp: 6,
+				},
+			},
+			{
+				kind: "event",
+				sequence: 5,
+				event: {
+					type: "context.compacted",
+					sessionId: "session-replay",
+					turnId: "t2",
+					record: {
+						summary: "summary",
+						summaryMessage: userMessage("[summary]"),
+						firstKeptEntryId: "event-3",
+						tokensBefore: 100,
+						reason: "threshold",
+					},
+					timestamp: 7,
+				},
+			},
+		];
+
+		let sequential = initial;
+		for (const step of steps) {
+			if (step.kind === "event") {
+				sequential = applyStoredEventToConversationDocument(sequential, step.event, step.sequence, step.reference);
+			} else {
+				const result = applyConversationDocumentCommand(sequential, step.command, step.revision);
+				expect(result.changed).toBe(true);
+				sequential = result.document;
+			}
+		}
+
+		const replayed = replayConversationDocumentSteps(initial, steps);
+		expect(replayed).toEqual(sequential);
+		expect(selectConversationDocumentEntries(replayed)).toBe(selectConversationDocumentEntries(replayed));
+		expect(selectConversationDocumentModelMessages(replayed)).toBe(selectConversationDocumentModelMessages(replayed));
 	});
 });
 

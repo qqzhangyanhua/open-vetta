@@ -204,4 +204,36 @@ describe("context composition report", () => {
 	it("uses stable structured serialization", () => {
 		expect(stableJsonStringify({ z: 1, a: { d: 2, b: 1 } })).toBe('{"a":{"b":1,"d":2},"z":1}');
 	});
+
+	it("counts Unicode code points identically to Array.from without splitting surrogate pairs", async () => {
+		const sample = "a中😀🎉\uD83D\uDC68\u200D\uD83D\uDCBB\uD800x\uDC00";
+		const expectedCharacters = Array.from(sample).length;
+		const estimator = new HeuristicTokenEstimator({ charactersPerToken: 4 });
+		const report = await buildContextCompositionReport(
+			{
+				callId: "call-unicode",
+				snapshotId: "snapshot-unicode",
+				createdAt: 1,
+				model,
+				sections: [
+					instructionSection({
+						id: "instruction:unicode",
+						source: { owner: "core", id: "unicode" },
+						content: sample,
+					}),
+				],
+			},
+			estimator,
+		);
+
+		expect(report.sections[0]?.characters).toBe(expectedCharacters);
+		expect(report.sections[0]?.estimatedTokens).toBe(Math.ceil(expectedCharacters / 4));
+		expect(
+			estimator.estimate({
+				model,
+				section: { id: "standalone", kind: "instruction", source: { owner: "core", id: "standalone" } },
+				content: sample,
+			}).tokens,
+		).toBe(Math.ceil(expectedCharacters / 4));
+	});
 });

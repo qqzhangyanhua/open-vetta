@@ -265,6 +265,53 @@ describe("prompt cache fingerprint compatibility", () => {
 			changedSegments: [],
 		});
 	});
+
+	it("matches fresh uncached hashes across multi-turn reuse and detects in-place block edits", () => {
+		const tools: Context["tools"] = [
+			{ name: "read", description: "Read", parameters: Type.Object({ path: Type.String() }) },
+		];
+		const sharedMessages: Context["messages"] = [
+			{ role: "user", content: "turn 1", timestamp: 1 },
+			assistantMessage(),
+			{ role: "user", content: "turn 2", timestamp: 3 },
+		];
+		// Prime WeakMap + prefix stream cache.
+		const cachedTurn1 = createPromptCacheDiagnostics({
+			systemPrompt: "sys",
+			messages: sharedMessages,
+			tools,
+		});
+		const nextAssistant = assistantMessage();
+		nextAssistant.usage.promptCache = cachedTurn1;
+		sharedMessages.push(nextAssistant, { role: "user", content: "turn 3", timestamp: 5 });
+
+		const cachedTurn2 = createPromptCacheDiagnostics({
+			systemPrompt: "sys",
+			messages: sharedMessages,
+			tools,
+		});
+		const clonedMessages = structuredClone(sharedMessages);
+		const clonedTools = structuredClone(tools);
+		const uncachedTurn2 = createPromptCacheDiagnostics({
+			systemPrompt: "sys",
+			messages: clonedMessages,
+			tools: clonedTools,
+		});
+		expect(cachedTurn2).toEqual(uncachedTurn2);
+
+		// Mutate an existing message block in-place and confirm the cache invalidates cleanly.
+		const firstAssistant = sharedMessages[1] as AssistantMessage;
+		const textBlock = firstAssistant.content[0];
+		if (textBlock?.type !== "text") throw new Error("Expected text block");
+		textBlock.text = "mutated response";
+		const afterMutation = createPromptCacheDiagnostics({
+			systemPrompt: "sys",
+			messages: sharedMessages,
+			tools,
+		});
+		expect(afterMutation.requestMessagesHash).not.toBe(cachedTurn2.requestMessagesHash);
+		expect(afterMutation.changedSegments).toContain("messages");
+	});
 });
 
 function context(): Context {

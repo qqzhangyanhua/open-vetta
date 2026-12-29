@@ -53,6 +53,7 @@ export interface TreeOperations {
 	readonly runFd: (
 		fdPath: string,
 		args: readonly string[],
+		signal?: AbortSignal,
 	) => Promise<{ readonly status: number | null; readonly stdout: string; readonly stderr: string }>;
 }
 
@@ -69,15 +70,16 @@ export interface TreeToolOptions {
 const defaultTreeOperations: TreeOperations = {
 	exists: existsSync,
 	stat: statSync,
-	runFd: (fdPath, args) => runFdWith(spawnLocalToolProcess, fdPath, args),
+	runFd: (fdPath, args, signal) => runFdWith(spawnLocalToolProcess, fdPath, args, signal),
 };
 
 async function runFdWith(
 	spawnProcess: ToolProcessSpawner,
 	fdPath: string,
 	args: readonly string[],
+	signal?: AbortSignal,
 ): Promise<{ readonly status: number | null; readonly stdout: string; readonly stderr: string }> {
-	const result = await collectToolProcess(spawnProcess, fdPath, args);
+	const result = await collectToolProcess(spawnProcess, fdPath, args, signal);
 	return { status: result.code, stdout: result.stdout, stderr: result.stderr };
 }
 
@@ -87,7 +89,7 @@ export function createTreeTool(cwd: string, options: TreeToolOptions = {}): Runt
 	const operations: TreeOperations =
 		options.operations ??
 		(spawnProcess
-			? { ...defaultTreeOperations, runFd: (fdPath, args) => runFdWith(spawnProcess, fdPath, args) }
+			? { ...defaultTreeOperations, runFd: (fdPath, args, signal) => runFdWith(spawnProcess, fdPath, args, signal) }
 			: defaultTreeOperations);
 	const fdPath = options.fdPath ?? "fd";
 	return {
@@ -112,17 +114,20 @@ export function createTreeTool(cwd: string, options: TreeToolOptions = {}): Runt
 			const resolvedFdPath = options.executableResolver ? await options.executableResolver.resolve("fd") : fdPath;
 			if (!resolvedFdPath) throw new Error("fd is not available and could not be downloaded");
 
-			const directoryResult = await operations.runFd(
-				resolvedFdPath,
-				buildFdArgs("dir", searchPath, maxDepth, scanLimit, includeHidden, ignore),
-			);
+			const dirArgs = buildFdArgs("dir", searchPath, maxDepth, scanLimit, includeHidden, ignore);
+			const [directoryResult, fileResult] = includeFiles
+				? await Promise.all([
+						operations.runFd(resolvedFdPath, dirArgs, request.signal),
+						operations.runFd(
+							resolvedFdPath,
+							buildFdArgs("file", searchPath, maxDepth, scanLimit, includeHidden, ignore),
+							request.signal,
+						),
+					])
+				: [await operations.runFd(resolvedFdPath, dirArgs, request.signal), undefined];
 			assertSuccessfulScan(directoryResult);
 			let filePaths: string[] = [];
-			if (includeFiles) {
-				const fileResult = await operations.runFd(
-					resolvedFdPath,
-					buildFdArgs("file", searchPath, maxDepth, scanLimit, includeHidden, ignore),
-				);
+			if (fileResult) {
 				assertSuccessfulScan(fileResult);
 				filePaths = parseFdOutput(fileResult.stdout, searchPath, pathHost.path);
 			}

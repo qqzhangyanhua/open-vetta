@@ -14,10 +14,28 @@ const indexedEvent = (type: string, properties: Record<string, TSchema>) =>
 		{ additionalProperties: true },
 	);
 
-const outputItemEventSchema = (type: "response.output_item.added" | "response.output_item.done") =>
-	indexedEvent(type, { item: typedObject });
+const outputItemEventSchemas = {
+	"response.output_item.added": indexedEvent("response.output_item.added", { item: typedObject }),
+	"response.output_item.done": indexedEvent("response.output_item.done", { item: typedObject }),
+} as const;
 
-const deltaEventSchema = (type: string) => indexedEvent(type, { delta: Type.String() });
+const reasoningSummaryPartEventSchemas = {
+	"response.reasoning_summary_part.added": indexedEvent("response.reasoning_summary_part.added", {
+		part: typedObject,
+	}),
+	"response.reasoning_summary_part.done": indexedEvent("response.reasoning_summary_part.done", { part: typedObject }),
+} as const;
+
+const deltaEventSchemas = {
+	"response.reasoning_summary_text.delta": indexedEvent("response.reasoning_summary_text.delta", {
+		delta: Type.String(),
+	}),
+	"response.output_text.delta": indexedEvent("response.output_text.delta", { delta: Type.String() }),
+	"response.refusal.delta": indexedEvent("response.refusal.delta", { delta: Type.String() }),
+	"response.function_call_arguments.delta": indexedEvent("response.function_call_arguments.delta", {
+		delta: Type.String(),
+	}),
+} as const;
 
 const contentPartEventSchema = Type.Object(
 	{
@@ -68,6 +86,11 @@ const terminalResponseSchema = (type: "response.completed" | "response.incomplet
 		},
 		{ additionalProperties: true },
 	);
+
+const terminalResponseSchemas = {
+	"response.completed": terminalResponseSchema("response.completed"),
+	"response.incomplete": terminalResponseSchema("response.incomplete"),
+} as const;
 
 const errorEventSchema = Type.Object(
 	{
@@ -132,7 +155,7 @@ export function validateResponsesStreamEvent(value: unknown, provider: Provider)
 	switch (event.type) {
 		case "response.output_item.added":
 		case "response.output_item.done": {
-			const validated = validateWirePayload(outputItemEventSchema(event.type), value, {
+			const validated = validateWirePayload(outputItemEventSchemas[event.type], value, {
 				provider,
 				payloadType: event.type,
 			});
@@ -141,7 +164,7 @@ export function validateResponsesStreamEvent(value: unknown, provider: Provider)
 		}
 		case "response.reasoning_summary_part.added":
 		case "response.reasoning_summary_part.done":
-			validateWirePayload(indexedEvent(event.type, { part: typedObject }), value, {
+			validateWirePayload(reasoningSummaryPartEventSchemas[event.type], value, {
 				provider,
 				payloadType: event.type,
 			});
@@ -150,7 +173,7 @@ export function validateResponsesStreamEvent(value: unknown, provider: Provider)
 		case "response.output_text.delta":
 		case "response.refusal.delta":
 		case "response.function_call_arguments.delta":
-			validateWirePayload(deltaEventSchema(event.type), value, { provider, payloadType: event.type });
+			validateWirePayload(deltaEventSchemas[event.type], value, { provider, payloadType: event.type });
 			break;
 		case "response.content_part.added": {
 			const validated = validateWirePayload(contentPartEventSchema, value, {
@@ -165,7 +188,7 @@ export function validateResponsesStreamEvent(value: unknown, provider: Provider)
 			break;
 		case "response.completed":
 		case "response.incomplete":
-			validateWirePayload(terminalResponseSchema(event.type), value, { provider, payloadType: event.type });
+			validateWirePayload(terminalResponseSchemas[event.type], value, { provider, payloadType: event.type });
 			break;
 		case "error":
 			validateWirePayload(errorEventSchema, value, { provider, payloadType: event.type });

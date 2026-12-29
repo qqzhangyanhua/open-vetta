@@ -1,6 +1,21 @@
 import { type Static, type TSchema, Type } from "@sinclair/typebox";
+import { type TypeCheck, TypeCompiler } from "@sinclair/typebox/compiler";
 import { Value } from "@sinclair/typebox/value";
 import type { StoredSessionEvent } from "@vetta/runtime-core/kernel";
+
+function createLazyCheck<T extends TSchema>(schema: T): (value: unknown) => boolean {
+	let compiled: TypeCheck<T> | null | undefined;
+	return (value: unknown): boolean => {
+		if (compiled === undefined) {
+			try {
+				compiled = TypeCompiler.Compile(schema);
+			} catch {
+				compiled = null;
+			}
+		}
+		return compiled ? compiled.Check(value) : Value.Check(schema, value);
+	};
+}
 
 export const LEGACY_CONVERSATION_SCHEMA_VERSION = 1;
 export const CONVERSATION_SCHEMA_VERSION = 2;
@@ -997,12 +1012,22 @@ export type ConversationContinuationSeedRecord = Static<typeof ConversationConti
 export type ConversationImportSeedRecord = Static<typeof ConversationImportSeedRecordSchema>;
 export type ConversationSnapshotRecord = Static<typeof ConversationSnapshotRecordSchema>;
 
+const checkConversationFileHeader = createLazyCheck(ConversationFileHeaderSchema);
+const checkConversationEventRecord = createLazyCheck(ConversationEventRecordSchema);
+const checkConversationDocumentOperationRecord = createLazyCheck(ConversationDocumentOperationRecordSchema);
+const checkConversationSeedRecord = createLazyCheck(ConversationSeedRecordSchema);
+const checkConversationContinuationSeedRecord = createLazyCheck(ConversationContinuationSeedRecordSchema);
+const checkConversationImportSeedRecord = createLazyCheck(ConversationImportSeedRecordSchema);
+const checkConversationDocumentCommand = createLazyCheck(ConversationDocumentCommandSchema);
+const checkConversationSnapshot = createLazyCheck(ConversationSnapshotSchema);
+const checkStoredSessionEvent = createLazyCheck(StoredSessionEventSchema);
+
 export function isConversationFileHeader(value: unknown): value is ReadConversationFileHeader {
-	return Value.Check(ConversationFileHeaderSchema, value);
+	return checkConversationFileHeader(value);
 }
 
 export function isConversationEventRecord(value: unknown): value is ReadConversationEventRecord {
-	return Value.Check(ConversationEventRecordSchema, value);
+	return checkConversationEventRecord(value);
 }
 
 /** Reads both current and historical records, normalizing extension-owned failure origins. */
@@ -1012,33 +1037,33 @@ export function readConversationEventRecord(value: unknown): NormalizedReadConve
 }
 
 export function isConversationDocumentOperationRecord(value: unknown): value is ConversationDocumentOperationRecord {
-	return Value.Check(ConversationDocumentOperationRecordSchema, value);
+	return checkConversationDocumentOperationRecord(value);
 }
 
 export function isConversationSeedRecord(value: unknown): value is ConversationSeedRecord {
-	return Value.Check(ConversationSeedRecordSchema, value);
+	return checkConversationSeedRecord(value);
 }
 
 export function isConversationContinuationSeedRecord(value: unknown): value is ConversationContinuationSeedRecord {
-	return Value.Check(ConversationContinuationSeedRecordSchema, value);
+	return checkConversationContinuationSeedRecord(value);
 }
 
 export function isConversationImportSeedRecord(value: unknown): value is ConversationImportSeedRecord {
-	return Value.Check(ConversationImportSeedRecordSchema, value);
+	return checkConversationImportSeedRecord(value);
 }
 
 export function isConversationDocumentCommand(
 	value: unknown,
 ): value is Static<typeof ConversationDocumentCommandSchema> {
-	return Value.Check(ConversationDocumentCommandSchema, value);
+	return checkConversationDocumentCommand(value);
 }
 
 export function isConversationSnapshot(value: unknown): value is Static<typeof ConversationSnapshotSchema> {
-	return Value.Check(ConversationSnapshotSchema, value);
+	return checkConversationSnapshot(value);
 }
 
 export function isStoredSessionEvent(value: unknown): value is Static<typeof StoredSessionEventSchema> {
-	return Value.Check(StoredSessionEventSchema, value);
+	return checkStoredSessionEvent(value);
 }
 
 function normalizeReadStoredSessionEvent(event: Static<typeof ReadStoredSessionEventSchema>): StoredSessionEvent {

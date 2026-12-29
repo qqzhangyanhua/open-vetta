@@ -296,8 +296,7 @@ export function applyStoredEventToConversationDocument(
 		throw new Error(`Conversation document parent does not exist: ${entryReference.parentId}`);
 	}
 	if (isPersistentCompactionEvent(event)) {
-		const activeBranchIds = new Set(selectBranchIds(document));
-		if (!activeBranchIds.has(event.record.firstKeptEntryId)) {
+		if (!isEntryOnActiveBranch(document, event.record.firstKeptEntryId)) {
 			throw new Error(`Compaction first kept entry is not on the active branch: ${event.record.firstKeptEntryId}`);
 		}
 		return {
@@ -371,23 +370,22 @@ export function applyStoredEventToConversationDocument(
 	};
 }
 
-type PersistentCompactionEvent = Extract<StoredSessionEvent, { readonly type: "context.compacted" }> & {
+export type PersistentCompactionEvent = Extract<StoredSessionEvent, { readonly type: "context.compacted" }> & {
 	readonly record: ContextCompactionRecord;
 };
 
-function isPersistentCompactionEvent(event: StoredSessionEvent): event is PersistentCompactionEvent {
+export function isPersistentCompactionEvent(event: StoredSessionEvent): event is PersistentCompactionEvent {
 	return event.type === "context.compacted" && "firstKeptEntryId" in event.record;
 }
 
-function selectBranchIds(document: ConversationDocument): readonly string[] {
-	const byId = new Map(document.entries.map((entry) => [entry.id, entry]));
-	const ids: string[] = [];
-	let current = document.activeLeafId ? byId.get(document.activeLeafId) : undefined;
-	while (current) {
-		ids.unshift(current.id);
-		current = current.parentId ? byId.get(current.parentId) : undefined;
+function isEntryOnActiveBranch(document: ConversationDocument, targetId: string): boolean {
+	if (!document.activeLeafId) return false;
+	const byId = new Map<string, ConversationDocumentEntry>();
+	for (let index = 0; index < document.entries.length; index += 1) {
+		const entry = document.entries[index];
+		if (entry) byId.set(entry.id, entry);
 	}
-	return ids;
+	return isAncestorOrSelf(byId, targetId, document.activeLeafId);
 }
 
 function isAncestorOrSelf(

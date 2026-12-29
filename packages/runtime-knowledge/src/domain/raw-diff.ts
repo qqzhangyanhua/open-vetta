@@ -76,36 +76,61 @@ export function diffRaws(prior: ManifestEntry[], current: RawFile[]): RawsDiff {
 	const livePrior = prior.filter((p) => p.orphaned_at == null);
 
 	const remainingPrior = new Map<string, ManifestEntry>();
+	const byPathAndHash = new Map<string, ManifestEntry[]>();
+	const byHash = new Map<string, ManifestEntry[]>();
+	const byPath = new Map<string, ManifestEntry[]>();
+
+	const pushBucket = (map: Map<string, ManifestEntry[]>, key: string, entry: ManifestEntry): void => {
+		let bucket = map.get(key);
+		if (!bucket) {
+			bucket = [];
+			map.set(key, bucket);
+		}
+		bucket.push(entry);
+	};
+
 	for (const p of livePrior) {
 		remainingPrior.set(p.id, p);
+		pushBucket(byPathAndHash, `${p.source_path}\0${p.source_hash}`, p);
+		pushBucket(byHash, p.source_hash, p);
+		pushBucket(byPath, p.source_path, p);
 	}
-	const matchedCurrent = new Set<number>();
 
-	const diff: RawsDiff = { added: [], moved: [], changed: [], deleted: [] };
-
-	const findPrior = (predicate: (p: ManifestEntry) => boolean): ManifestEntry | undefined => {
-		for (const p of remainingPrior.values()) {
-			if (predicate(p)) return p;
+	const cursors = new WeakMap<ManifestEntry[], number>();
+	const takeAvailable = (map: Map<string, ManifestEntry[]>, key: string): ManifestEntry | undefined => {
+		const bucket = map.get(key);
+		if (!bucket) return undefined;
+		let index = cursors.get(bucket) ?? 0;
+		while (index < bucket.length) {
+			const candidate = bucket[index]!;
+			index += 1;
+			if (remainingPrior.has(candidate.id)) {
+				cursors.set(bucket, index);
+				remainingPrior.delete(candidate.id);
+				return candidate;
+			}
 		}
+		cursors.set(bucket, index);
 		return undefined;
 	};
 
+	const matchedCurrent = new Uint8Array(current.length);
+	const diff: RawsDiff = { added: [], moved: [], changed: [], deleted: [] };
+
 	// Pass 1: exact（同 path 同 hash）→ 未变
-	current.forEach((c, i) => {
-		const p = findPrior((p) => p.source_path === c.source_path && p.source_hash === c.source_hash);
-		if (p) {
-			remainingPrior.delete(p.id);
-			matchedCurrent.add(i);
-		}
-	});
+	for (let i = 0; i < current.length; i += 1) {
+		const c = current[i]!;
+		const p = takeAvailable(byPathAndHash, `${c.source_path}\0${c.source_hash}`);
+		if (p) matchedCurrent[i] = 1;
+	}
 
 	// Pass 2: moved（同 hash 换 path）
-	current.forEach((c, i) => {
-		if (matchedCurrent.has(i)) return;
-		const p = findPrior((p) => p.source_hash === c.source_hash);
+	for (let i = 0; i < current.length; i += 1) {
+		if (matchedCurrent[i] === 1) continue;
+		const c = current[i]!;
+		const p = takeAvailable(byHash, c.source_hash);
 		if (p) {
-			remainingPrior.delete(p.id);
-			matchedCurrent.add(i);
+			matchedCurrent[i] = 1;
 			diff.moved.push({
 				type: "moved",
 				id: p.id,
@@ -115,15 +140,15 @@ export function diffRaws(prior: ManifestEntry[], current: RawFile[]): RawsDiff {
 				source_hash: c.source_hash,
 			});
 		}
-	});
+	}
 
 	// Pass 3: changed（同 path 换 hash）
-	current.forEach((c, i) => {
-		if (matchedCurrent.has(i)) return;
-		const p = findPrior((p) => p.source_path === c.source_path);
+	for (let i = 0; i < current.length; i += 1) {
+		if (matchedCurrent[i] === 1) continue;
+		const c = current[i]!;
+		const p = takeAvailable(byPath, c.source_path);
 		if (p) {
-			remainingPrior.delete(p.id);
-			matchedCurrent.add(i);
+			matchedCurrent[i] = 1;
 			diff.changed.push({
 				type: "changed",
 				id: p.id,
@@ -133,13 +158,13 @@ export function diffRaws(prior: ManifestEntry[], current: RawFile[]): RawsDiff {
 				source: c.source,
 			});
 		}
-	});
+	}
 
 	// Pass 4: 剩余 current → added
-	current.forEach((c, i) => {
-		if (matchedCurrent.has(i)) return;
-		diff.added.push({ type: "added", raw: c });
-	});
+	for (let i = 0; i < current.length; i += 1) {
+		if (matchedCurrent[i] === 1) continue;
+		diff.added.push({ type: "added", raw: current[i]! });
+	}
 
 	// Pass 5: 剩余 livePrior → deleted（标孤儿）
 	for (const p of remainingPrior.values()) {

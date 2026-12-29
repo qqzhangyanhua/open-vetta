@@ -462,7 +462,8 @@ export class FileConversationRepository
 	}
 
 	private async readConversation(sessionId: string): Promise<StoredConversation> {
-		return conversationFromFile(sessionId, await this.readConversationFile(sessionId));
+		const parsed = await this.readParsed(sessionId);
+		return conversationFromFile(sessionId, parsed.file, parsed.document());
 	}
 
 	private async readConversationFile(sessionId: string): Promise<ParsedConversationFile> {

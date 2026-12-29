@@ -177,6 +177,7 @@ export function createMcpRuntimeTool(
 			mcpTool.description?.trim() ||
 			`External MCP tool "${mcpTool.name}" from server "${serverName}". The server did not provide a capability description. Use only when the user explicitly refers to this tool or its input schema clearly matches the requested operation; do not infer behavior from the server name alone.`,
 		inputSchema: convertMcpJsonSchemaToTypeBox(mcpTool.inputSchema),
+		...(mcpTool.annotations?.readOnlyHint === true ? { concurrency: "readonly-parallel" as const } : {}),
 		execute: (request) =>
 			executeMcpToolCall(client, mcpTool, omitNullOptionalProperties(request.input, mcpTool.inputSchema), {
 				resultPolicy: options.resultPolicy,

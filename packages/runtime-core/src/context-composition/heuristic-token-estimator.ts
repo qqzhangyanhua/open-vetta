@@ -1,5 +1,22 @@
 import type { TokenEstimate, TokenEstimateRequest, TokenEstimator } from "./contracts.js";
 
+/** Zero-allocation Unicode code point count, matching `Array.from(text).length` for all UTF-16 strings. */
+export function countUnicodeCodePoints(text: string): number {
+	const len = text.length;
+	let count = len;
+	for (let index = 0; index < len; index += 1) {
+		const code = text.charCodeAt(index);
+		if (code >= 0xd800 && code <= 0xdbff && index + 1 < len) {
+			const next = text.charCodeAt(index + 1);
+			if (next >= 0xdc00 && next <= 0xdfff) {
+				count -= 1;
+				index += 1;
+			}
+		}
+	}
+	return count;
+}
+
 export interface HeuristicTokenEstimatorOptions {
 	readonly charactersPerToken?: number;
 	readonly tokenizerId?: string;
@@ -18,8 +35,9 @@ export class HeuristicTokenEstimator implements TokenEstimator {
 	}
 
 	estimate(request: TokenEstimateRequest): TokenEstimate {
+		const characters = request.characters ?? countUnicodeCodePoints(request.content);
 		return {
-			tokens: Math.ceil(Array.from(request.content).length / this.#charactersPerToken),
+			tokens: Math.ceil(characters / this.#charactersPerToken),
 			method: "heuristic",
 			tokenizerId: this.#tokenizerId,
 		};

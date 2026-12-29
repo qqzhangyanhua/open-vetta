@@ -38,6 +38,38 @@ describe("MemoryJournalWriter", () => {
 		const journal = new MemoryJournalWriter(storage);
 		expect(() => journal.appendRollover("ignored", "summary")).not.toThrow();
 	});
+
+	it("probes exists() at most once and never reads existing journal bodies", () => {
+		let content = "# Work log — 2026-08-05\n\n";
+		let readCalls = 0;
+		let existsCalls = 0;
+		const storage = {
+			read: () => {
+				readCalls += 1;
+				return content;
+			},
+			exists: () => {
+				existsCalls += 1;
+				return true;
+			},
+			replace: (next: string) => {
+				content = next;
+			},
+			append: (chunk: string) => {
+				content += chunk;
+			},
+		};
+		const journal = new MemoryJournalWriter(storage, { now: () => new Date(2026, 7, 5, 9, 7) });
+		journal.appendTurn("ignored", assistantMessage("first reply", "stop"));
+		journal.appendTurn("ignored", assistantMessage("second reply", "stop"));
+		journal.appendRollover("ignored", "rollover summary");
+
+		expect(readCalls).toBe(0);
+		expect(existsCalls).toBe(1);
+		expect(content).toContain("first reply");
+		expect(content).toContain("second reply");
+		expect(content).toContain("## Rollover @ 09:07");
+	});
 });
 
 function assistantMessage(text: string, stopReason: AssistantMessage["stopReason"]): AssistantMessage {

@@ -1,14 +1,14 @@
 import {
-	applyConversationDocumentCommand,
-	applyStoredEventToConversationDocument,
 	assertConversationDocumentGraph,
 	type ConversationDocument,
 	type ConversationDocumentEntry,
 	type ConversationDocumentEntryReference,
+	type ConversationDocumentReplayStep,
 	conversationDocumentEntryPersistence,
 	createEmptyConversationDocument,
 	createSeededConversationDocument,
 	nativeConversationEntryId,
+	replayConversationDocumentSteps,
 	selectConversationDocumentModelMessages,
 } from "@vetta/runtime-core/conversation";
 import type { StoredConversation, StoredSessionEvent } from "@vetta/runtime-core/kernel";
@@ -61,7 +61,11 @@ export function parseConversationFile(text: string, sessionId: string): ParsedCo
 	let expectedEventSequence = 1;
 	for (let index = 0; index < body.length; index += 1) {
 		const record = body[index];
-		if (isConversationSeedRecord(record)) {
+		const recordType =
+			typeof record === "object" && record !== null
+				? (record as { readonly recordType?: unknown }).recordType
+				: undefined;
+		if (recordType === "conversation.seed" && isConversationSeedRecord(record)) {
 			if (
 				header.schemaVersion !== CONVERSATION_SCHEMA_VERSION ||
 				index !== 0 ||
@@ -80,7 +84,7 @@ export function parseConversationFile(text: string, sessionId: string): ParsedCo
 			}
 			continue;
 		}
-		if (isConversationContinuationSeedRecord(record)) {
+		if (recordType === "conversation.continuation.seed" && isConversationContinuationSeedRecord(record)) {
 			if (
 				header.schemaVersion !== CONVERSATION_SCHEMA_VERSION ||
 				index !== 0 ||
@@ -101,7 +105,7 @@ export function parseConversationFile(text: string, sessionId: string): ParsedCo
 			}
 			continue;
 		}
-		if (isConversationImportSeedRecord(record)) {
+		if (recordType === "conversation.import.seed" && isConversationImportSeedRecord(record)) {
 			if (
 				header.schemaVersion !== CONVERSATION_SCHEMA_VERSION ||
 				index !== 0 ||
@@ -120,7 +124,7 @@ export function parseConversationFile(text: string, sessionId: string): ParsedCo
 			}
 			continue;
 		}
-		if (isConversationDocumentOperationRecord(record)) {
+		if (recordType === "conversation.document.operation" && isConversationDocumentOperationRecord(record)) {
 			if (header.schemaVersion !== CONVERSATION_SCHEMA_VERSION) {
 				throw corruptConversation(sessionId, `document operation is not supported at line ${index + 2}`);
 			}
@@ -134,7 +138,7 @@ export function parseConversationFile(text: string, sessionId: string): ParsedCo
 			conversationRecords.push(record);
 			continue;
 		}
-		const eventRecord = readConversationEventRecord(record);
+		const eventRecord = recordType === "conversation.event" ? readConversationEventRecord(record) : undefined;
 		if (!eventRecord) {
 			throw corruptConversation(sessionId, `invalid conversation record at line ${index + 2}`);
 		}
@@ -148,7 +152,8 @@ export function parseConversationFile(text: string, sessionId: string): ParsedCo
 			);
 		}
 		expectedEventSequence += 1;
-		validateConversationEvent(sessionId, eventRecord.event);
+		// `readConversationEventRecord` already validated and normalized `event` against the schema.
+		assertEventSessionMatch(sessionId, eventRecord.event);
 		if (eventRecord.schemaVersion === CONVERSATION_SCHEMA_VERSION) {
 			const persistence = conversationDocumentEntryPersistence(eventRecord.event);
 			if ((eventRecord.documentEntry !== null) !== (persistence === "reference")) {
@@ -211,6 +216,10 @@ export function validateConversationEvent(sessionId: string, event: StoredSessio
 			`Stored${eventLabel} event for ${sessionId} does not match the schema${diagnostic}`,
 		);
 	}
+	assertEventSessionMatch(sessionId, event);
+}
+
+function assertEventSessionMatch(sessionId: string, event: StoredSessionEvent): void {
 	if (event.sessionId !== sessionId) {
 		throw new ConversationStorageError(
 			CONVERSATION_STORAGE_ERROR_CODES.INVALID_EVENT,
@@ -236,9 +245,12 @@ export function serializeConversationLine(
 	return `${JSON.stringify(value)}\n`;
 }
 
-export function conversationFromFile(sessionId: string, file: ParsedConversationFile): StoredConversation {
+export function conversationFromFile(
+	sessionId: string,
+	file: ParsedConversationFile,
+	document: ConversationDocument = documentFromFile(sessionId, file),
+): StoredConversation {
 	const events = file.eventRecords.map((record) => record.event);
-	const document = documentFromFile(sessionId, file);
 	return {
 		sessionId,
 		createdAt: file.header.createdAt,
@@ -294,17 +306,21 @@ export function parseAppendedConversationRecords(
 	const records: ConversationBodyRecord[] = [];
 	let nextEventSequence = expectedEventSequence;
 	for (const record of parseRecords(text, sessionId)) {
-		if (isConversationDocumentOperationRecord(record)) {
+		const recordType =
+			typeof record === "object" && record !== null
+				? (record as { readonly recordType?: unknown }).recordType
+				: undefined;
+		if (recordType === "conversation.document.operation" && isConversationDocumentOperationRecord(record)) {
 			if (header.schemaVersion !== CONVERSATION_SCHEMA_VERSION) return undefined;
 			records.push(record);
 			continue;
 		}
-		const eventRecord = readConversationEventRecord(record);
+		const eventRecord = recordType === "conversation.event" ? readConversationEventRecord(record) : undefined;
 		if (!eventRecord) return undefined;
 		if (eventRecord.schemaVersion !== header.schemaVersion || eventRecord.sequence !== nextEventSequence) {
 			return undefined;
 		}
-		validateConversationEvent(sessionId, eventRecord.event);
+		assertEventSessionMatch(sessionId, eventRecord.event);
 		if (
 			eventRecord.schemaVersion === CONVERSATION_SCHEMA_VERSION &&
 			(eventRecord.documentEntry !== null) !==
@@ -335,23 +351,24 @@ function replayConversationRecords(
 	initial: ConversationDocument,
 	records: readonly ConversationBodyRecord[],
 ): ConversationDocument {
-	let document = initial;
-	for (const record of records) {
-		if (record.recordType === "conversation.event") {
-			const reference = record.schemaVersion === CONVERSATION_SCHEMA_VERSION ? record.documentEntry : undefined;
-			document = applyStoredEventToConversationDocument(
-				document,
-				record.event,
-				record.sequence,
-				reference ?? undefined,
-			);
-			continue;
-		}
-		const result = applyConversationDocumentCommand(document, record.command, record.revision);
-		if (!result.changed) throw new Error(`Document operation ${record.revision} is a persisted no-op`);
-		document = result.document;
-	}
-	return document;
+	const steps: ConversationDocumentReplayStep[] = records.map((record) =>
+		record.recordType === "conversation.event"
+			? {
+					kind: "event",
+					event: record.event,
+					sequence: record.sequence,
+					reference:
+						record.schemaVersion === CONVERSATION_SCHEMA_VERSION
+							? (record.documentEntry ?? undefined)
+							: undefined,
+				}
+			: {
+					kind: "command",
+					command: record.command,
+					revision: record.revision,
+				},
+	);
+	return replayConversationDocumentSteps(initial, steps);
 }
 
 export function createDocumentEntryReference(

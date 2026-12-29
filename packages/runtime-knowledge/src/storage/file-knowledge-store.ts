@@ -6,7 +6,7 @@
  */
 
 import { createHash, randomUUID } from "node:crypto";
-import type { Dirent } from "node:fs";
+import { createReadStream, type Dirent } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { dirname, join, posix, relative, sep } from "node:path";
 import { parseWikiPage, serializeWikiPage } from "../domain/frontmatter.js";
@@ -49,24 +49,87 @@ export function generatePageId(): string {
 	return randomUUID();
 }
 
+const IO_CONCURRENCY = 16;
+const MAX_RAW_HASH_CACHE_ENTRIES = 20_000;
+
+interface CachedRawHash {
+	readonly ino: number;
+	readonly size: number;
+	readonly mtimeMs: number;
+	readonly hash: string;
+}
+
+const rawHashCache = new Map<string, CachedRawHash>();
+
+async function mapConcurrent<T, R>(
+	items: readonly T[],
+	concurrency: number,
+	worker: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+	if (items.length === 0) return [];
+	const results = new Array<R>(items.length);
+	let cursor = 0;
+	const count = Math.min(concurrency, items.length);
+	await Promise.all(
+		Array.from({ length: count }, async () => {
+			while (cursor < items.length) {
+				const index = cursor;
+				cursor += 1;
+				results[index] = await worker(items[index]!, index);
+			}
+		}),
+	);
+	return results;
+}
+
+async function hashFileStreaming(filePath: string): Promise<string> {
+	return new Promise<string>((resolveHash, rejectHash) => {
+		const hash = createHash("sha256");
+		const stream = createReadStream(filePath);
+		stream.on("data", (chunk) => hash.update(chunk));
+		stream.on("error", rejectHash);
+		stream.on("end", () => resolveHash(hash.digest("hex")));
+	});
+}
+
+async function hashRawFileCached(filePath: string): Promise<{ readonly hash: string; readonly size: number }> {
+	const before = await stat(filePath);
+	const cached = rawHashCache.get(filePath);
+	if (cached && cached.ino === before.ino && cached.size === before.size && cached.mtimeMs === before.mtimeMs) {
+		return { hash: cached.hash, size: cached.size };
+	}
+	const hash = await hashFileStreaming(filePath);
+	const after = await stat(filePath);
+	if (before.ino === after.ino && before.size === after.size && before.mtimeMs === after.mtimeMs) {
+		if (rawHashCache.size >= MAX_RAW_HASH_CACHE_ENTRIES && !rawHashCache.has(filePath)) {
+			const oldest = rawHashCache.keys().next().value;
+			if (oldest !== undefined) rawHashCache.delete(oldest);
+		}
+		rawHashCache.set(filePath, { ino: after.ino, size: after.size, mtimeMs: after.mtimeMs, hash });
+	}
+	return { hash, size: after.size };
+}
+
 // ---------- 目录遍历 ----------
 
 async function walkFiles(dir: string): Promise<string[]> {
-	const files: string[] = [];
 	let entries: Dirent[];
 	try {
 		entries = await readdir(dir, { withFileTypes: true });
 	} catch {
-		return files;
+		return [];
 	}
+	const files: string[] = [];
+	const subdirs: string[] = [];
 	for (const entry of entries) {
 		if (entry.name.startsWith(".")) continue;
 		const full = join(dir, entry.name);
-		if (entry.isDirectory()) {
-			files.push(...(await walkFiles(full)));
-		} else if (entry.isFile()) {
-			files.push(full);
-		}
+		if (entry.isDirectory()) subdirs.push(full);
+		else if (entry.isFile()) files.push(full);
+	}
+	if (subdirs.length > 0) {
+		const nested = await mapConcurrent(subdirs, IO_CONCURRENCY, (subdir) => walkFiles(subdir));
+		for (const list of nested) files.push(...list);
 	}
 	return files;
 }
@@ -76,17 +139,16 @@ const toPosix = (p: string): string => (sep === "/" ? p : p.split(sep).join(posi
 
 // ---------- raws 扫描 ----------
 
-/** 扫描 raws/<source>/**，对每个文件算内容 hash。 */
+/** 扫描 raws/<source>/**，对每个文件按 (ino, size, mtimeMs) 缓存并流式算内容 hash。 */
 export async function scanRaws(root: string): Promise<RawFile[]> {
 	const base = rawsDir(root);
 	const files = await walkFiles(base);
-	const result: RawFile[] = [];
-	for (const file of files) {
+	const result = await mapConcurrent(files, IO_CONCURRENCY, async (file): Promise<RawFile> => {
 		const rel = toPosix(relative(base, file));
 		const source = rel.split(posix.sep)[0] ?? "";
-		const content = await readFile(file);
-		result.push({ source, source_path: rel, source_hash: hashContent(content), size: content.length });
-	}
+		const { hash, size } = await hashRawFileCached(file);
+		return { source, source_path: rel, source_hash: hash, size };
+	});
 	result.sort((a, b) => a.source_path.localeCompare(b.source_path));
 	return result;
 }
@@ -108,18 +170,25 @@ export interface WikiScanResult {
 
 export async function scanWikiPages(root: string): Promise<WikiScanResult> {
 	const base = wikiDir(root);
-	const files = (await walkFiles(base)).filter((f) => f.endsWith(".md"));
+	const files = (await walkFiles(base)).filter((f) => f.endsWith(".md")).sort();
 	const pages: ScannedWikiPage[] = [];
 	const errors: Array<{ path: string; message: string }> = [];
-	for (const file of files) {
+	const scanned = await mapConcurrent(files, IO_CONCURRENCY, async (file) => {
 		const rel = toPosix(relative(base, file));
 		try {
 			const content = await readFile(file, "utf-8");
 			const parsed = parseWikiPage(content);
-			pages.push({ frontmatter: parsed.frontmatter, body: parsed.body, path: rel });
+			return { ok: true as const, page: { frontmatter: parsed.frontmatter, body: parsed.body, path: rel } };
 		} catch (err) {
-			errors.push({ path: rel, message: err instanceof Error ? err.message : String(err) });
+			return {
+				ok: false as const,
+				error: { path: rel, message: err instanceof Error ? err.message : String(err) },
+			};
 		}
+	});
+	for (const item of scanned) {
+		if (item.ok) pages.push(item.page);
+		else errors.push(item.error);
 	}
 	return { pages, errors };
 }
@@ -131,16 +200,15 @@ export async function scanWikiPages(root: string): Promise<WikiScanResult> {
 export async function computeWikiFingerprint(root: string): Promise<string> {
 	const base = wikiDir(root);
 	const files = (await walkFiles(base)).filter((f) => f.endsWith(".md")).sort();
-	const parts: string[] = [];
-	for (const file of files) {
+	const parts = await mapConcurrent(files, IO_CONCURRENCY, async (file) => {
 		const rel = toPosix(relative(base, file));
 		try {
 			const s = await stat(file);
-			parts.push(`${rel}:${Math.trunc(s.mtimeMs)}:${s.size}`);
+			return `${rel}:${Math.trunc(s.mtimeMs)}:${s.size}`;
 		} catch {
-			parts.push(`${rel}:missing`);
+			return `${rel}:missing`;
 		}
-	}
+	});
 	return hashContent(parts.join("\n"));
 }
 

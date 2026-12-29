@@ -60,6 +60,8 @@ export interface TokenEstimateRequest {
 	readonly model: ContextCompositionModel;
 	readonly section: Pick<ContextCompositionSectionInput, "id" | "kind" | "category" | "source">;
 	readonly content: string;
+	/** Optional precomputed Unicode code point count for `content`, matching `Array.from(content).length`. */
+	readonly characters?: number;
 }
 
 export interface TokenEstimate {

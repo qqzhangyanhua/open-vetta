@@ -16,6 +16,7 @@ export interface MemoryJournalOptions {
 
 export class MemoryJournalWriter implements MemoryJournal {
 	private readonly now: () => Date;
+	private headerEnsured = false;
 
 	constructor(
 		private readonly storage: MemoryTextStorage,
@@ -36,7 +37,7 @@ export class MemoryJournalWriter implements MemoryJournal {
 			const files = filesTouched(message);
 			if (!text && files.length === 0) return;
 			const { date, time } = dateParts(this.now());
-			ensureHeader(this.storage, date);
+			this.ensureHeader(date);
 			const truncated = text.length > MAX_LINE_TEXT ? `${text.slice(0, MAX_LINE_TEXT)}…` : text;
 			const filesPart = files.length > 0 ? ` — files: ${files.join(", ")}` : "";
 			this.storage.append(`- ${time} ${truncated}${filesPart}\n`);
@@ -50,11 +51,18 @@ export class MemoryJournalWriter implements MemoryJournal {
 			const body = summary.length > MAX_SECTION_CHARS ? `${summary.slice(0, MAX_SECTION_CHARS)}…` : summary;
 			if (!body.trim()) return;
 			const { date, time } = dateParts(this.now());
-			ensureHeader(this.storage, date);
+			this.ensureHeader(date);
 			this.storage.append(`\n## Rollover @ ${time}\n\n${body}\n`);
 		} catch {
 			// rollover 日志同样是 best-effort。
 		}
+	}
+
+	private ensureHeader(date: string): void {
+		if (this.headerEnsured) return;
+		const exists = this.storage.exists ? this.storage.exists() : this.storage.read() !== undefined;
+		if (!exists) this.storage.append(`# Work log — ${date}\n\n`);
+		this.headerEnsured = true;
 	}
 }
 
@@ -67,10 +75,6 @@ function dateParts(date: Date): { readonly date: string; readonly time: string }
 
 function pad2(value: number): string {
 	return value < 10 ? `0${value}` : String(value);
-}
-
-function ensureHeader(storage: MemoryTextStorage, date: string): void {
-	if (storage.read() === undefined) storage.append(`# Work log — ${date}\n\n`);
 }
 
 function collapse(text: string): string {

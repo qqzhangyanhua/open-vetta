@@ -12,7 +12,7 @@ import type {
 	ThinkingContent,
 	ToolCall,
 } from "../../types.js";
-import { parseStreamingJson, parseToolArgumentsStrict } from "../../utils/json-parse.js";
+import { parseStreamingJson, parseStreamingToolArguments, parseToolArgumentsStrict } from "../../utils/json-parse.js";
 
 type StreamBlock = TextContent | ThinkingContent | (ToolCall & { partialJson: string });
 
@@ -136,7 +136,7 @@ export class AnthropicEventReducer {
 				this.#fail("Received input_json_delta for a non-tool block", { protocolIndex: event.index });
 			}
 			block.partialJson += event.delta.partial_json;
-			block.arguments = parseStreamingJson(block.partialJson);
+			block.arguments = parseStreamingToolArguments(block, block.partialJson, event.delta.partial_json);
 			this.stream.push({
 				type: "toolcall_delta",
 				contentIndex,

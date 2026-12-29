@@ -1,4 +1,5 @@
 import type { Static, TSchema } from "@sinclair/typebox";
+import { type TypeCheck, TypeCompiler } from "@sinclair/typebox/compiler";
 import { Value } from "@sinclair/typebox/value";
 import { AI_ERROR_CODES, AIError, type Provider } from "../protocol/index.js";
 
@@ -7,12 +8,27 @@ export interface WireValidationContext {
 	readonly payloadType: string;
 }
 
+const compiledSchemaCache = new WeakMap<TSchema, TypeCheck<TSchema> | null>();
+
+function checkSchema(schema: TSchema, value: unknown): boolean {
+	let compiled = compiledSchemaCache.get(schema);
+	if (compiled === undefined) {
+		try {
+			compiled = TypeCompiler.Compile(schema);
+		} catch {
+			compiled = null;
+		}
+		compiledSchemaCache.set(schema, compiled);
+	}
+	return compiled ? compiled.Check(value) : Value.Check(schema, value);
+}
+
 export function validateWirePayload<TSchemaValue extends TSchema>(
 	schema: TSchemaValue,
 	value: unknown,
 	context: WireValidationContext,
 ): Static<TSchemaValue> {
-	if (Value.Check(schema, value)) return value as Static<TSchemaValue>;
+	if (checkSchema(schema, value)) return value as Static<TSchemaValue>;
 	const errors = [...Value.Errors(schema, value)].slice(0, 5).map((error) => ({
 		path: error.path || "/",
 		message: error.message,

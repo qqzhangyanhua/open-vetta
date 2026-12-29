@@ -185,9 +185,15 @@ function instructionsMatchContext(
 
 function findCurrentInputIndex(messages: readonly Message[], input: Message | undefined): number {
 	if (!input) return -1;
-	const inputKey = stableJsonStringify(input);
 	for (let index = messages.length - 1; index >= 0; index -= 1) {
-		if (stableJsonStringify(messages[index]) === inputKey) return index;
+		if (messages[index] === input) return index;
+	}
+	let inputKey: string | undefined;
+	for (let index = messages.length - 1; index >= 0; index -= 1) {
+		const candidate = messages[index];
+		if (!candidate || candidate.role !== input.role || candidate.timestamp !== input.timestamp) continue;
+		inputKey ??= stableJsonStringify(input);
+		if (stableJsonStringify(candidate) === inputKey) return index;
 	}
 	return -1;
 }

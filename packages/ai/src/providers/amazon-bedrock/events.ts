@@ -12,7 +12,7 @@ import { AIStreamProtocolError } from "../../protocol/index.js";
 import { MalformedToolCallTracker, TruncatedProviderStreamError } from "../../provider-kit/index.js";
 import type { LanguageModelStream } from "../../runtime/language-model-adapter.js";
 import type { AssistantMessage, Model, StopReason, TextContent, ThinkingContent, ToolCall } from "../../types.js";
-import { parseStreamingJson, parseToolArgumentsStrict } from "../../utils/json-parse.js";
+import { parseStreamingJson, parseStreamingToolArguments, parseToolArgumentsStrict } from "../../utils/json-parse.js";
 
 type BedrockStreamBlock = (TextContent | ThinkingContent | ToolCall) & { partialJson?: string };
 
@@ -157,7 +157,7 @@ export class BedrockEventReducer {
 			if (block.type !== "toolCall") this.#fail("Received tool delta for a non-tool block", { protocolIndex });
 			const value = delta.toolUse.input || "";
 			block.partialJson = (block.partialJson || "") + value;
-			block.arguments = parseStreamingJson(block.partialJson);
+			block.arguments = parseStreamingToolArguments(block, block.partialJson, value);
 			this.stream.push({ type: "toolcall_delta", contentIndex, delta: value, partial: this.output });
 		} else if (delta.reasoningContent) {
 			if (block.type !== "thinking") {

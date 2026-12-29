@@ -860,6 +860,7 @@ class RuntimeSessionEventSink implements EventSink {
 				await participant.onSessionEvent?.(event);
 			}
 		}
+		let refreshedContextState = false;
 		for (const mappedEvent of mapKernelEventToSessionEvents(event)) {
 			const enriched =
 				mappedEvent.type === "conversation.message.appended"
@@ -871,9 +872,14 @@ class RuntimeSessionEventSink implements EventSink {
 				continue;
 			}
 			this.notifyListeners(mapped);
-			if (mapped.channel !== "assistant") this.refreshContextState(mapped);
+			if (mapped.channel !== "assistant") {
+				this.refreshContextState(mapped);
+				refreshedContextState = true;
+			}
 		}
-		if (isStoredSessionEvent(event) || event.type === "conversation.continued") this.refreshContextState();
+		if (!refreshedContextState && (isStoredSessionEvent(event) || event.type === "conversation.continued")) {
+			this.refreshContextState();
+		}
 	}
 
 	subscribe(handler: (event: SessionEvent) => void): () => void {

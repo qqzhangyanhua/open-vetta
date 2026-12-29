@@ -29,8 +29,18 @@ export interface McpServerRuntimeToolSourceOptions {
 	readonly appHost?: McpAppExecutionHost;
 }
 
+interface CachedServerToolBindings {
+	readonly client: NonNullable<McpServerBinding["client"]>;
+	readonly generation: number;
+	readonly toolsRef: McpServerBinding["view"]["tools"];
+	readonly configRef: McpServerBinding["view"]["config"];
+	readonly bindings: readonly McpRuntimeToolBinding[];
+}
+
 /** Publishes ready Supervisor bindings directly as Runtime tools, without an AgentTool round-trip. */
 export class McpServerRuntimeToolSource implements McpRuntimeToolSource {
+	private readonly serverCache = new Map<string, CachedServerToolBindings>();
+
 	constructor(
 		private readonly servers: McpServerRuntimePort,
 		private readonly options: McpServerRuntimeToolSourceOptions = {},
@@ -42,13 +52,28 @@ export class McpServerRuntimeToolSource implements McpRuntimeToolSource {
 		await this.options.taskCoordinator?.recover(bindings);
 		const resultPolicy = this.options.resultPolicy ?? PRESERVE_MCP_TOOL_RESULT_POLICY;
 		const tools: McpRuntimeToolBinding[] = [];
+		const activeServerNames = new Set<string>();
 		for (const binding of bindings) {
 			const client = binding.client;
 			if (!client) continue;
+			const serverName = binding.view.name;
+			activeServerNames.add(serverName);
+			const cached = this.serverCache.get(serverName);
+			if (
+				cached &&
+				cached.client === client &&
+				cached.generation === binding.view.generation &&
+				cached.toolsRef === binding.view.tools &&
+				cached.configRef === binding.view.config
+			) {
+				tools.push(...cached.bindings);
+				continue;
+			}
+			const serverBindings: McpRuntimeToolBinding[] = [];
 			for (const mcpTool of binding.view.tools) {
 				if (!isMcpAppToolVisibleToModel(mcpTool)) continue;
 				const createTool = (boundClient: typeof client): RuntimeToolDefinition => {
-					const baseTool = createMcpRuntimeTool(mcpTool, boundClient, binding.view.name, {
+					const baseTool = createMcpRuntimeTool(mcpTool, boundClient, serverName, {
 						resultPolicy,
 						taskCoordinator: this.options.taskCoordinator,
 						appHost: this.options.appHost,
@@ -58,7 +83,7 @@ export class McpServerRuntimeToolSource implements McpRuntimeToolSource {
 					});
 					return this.options.decorateTool
 						? this.options.decorateTool(baseTool, {
-								serverName: binding.view.name,
+								serverName,
 								toolName: mcpTool.name,
 							})
 						: baseTool;
@@ -70,23 +95,35 @@ export class McpServerRuntimeToolSource implements McpRuntimeToolSource {
 						const lease = binding.acquireLease();
 						if (!lease.client) {
 							void lease.release();
-							throw new Error(`MCP server connection is unavailable: ${binding.view.name}`);
+							throw new Error(`MCP server connection is unavailable: ${serverName}`);
 						}
 						return { tool: createTool(lease.client), release: () => lease.release() };
 					},
 				};
-				tools.push(
+				serverBindings.push(
 					Object.freeze({
 						tool,
-						serverName: binding.view.name,
+						serverName,
 						fingerprint: JSON.stringify({
-							server: binding.view.name,
+							server: serverName,
 							generation: binding.view.generation,
 							tool: mcpTool,
 						}),
 					}),
 				);
 			}
+			const frozenServerBindings = Object.freeze(serverBindings);
+			this.serverCache.set(serverName, {
+				client,
+				generation: binding.view.generation,
+				toolsRef: binding.view.tools,
+				configRef: binding.view.config,
+				bindings: frozenServerBindings,
+			});
+			tools.push(...frozenServerBindings);
+		}
+		for (const serverName of this.serverCache.keys()) {
+			if (!activeServerNames.has(serverName)) this.serverCache.delete(serverName);
 		}
 		return Object.freeze({ tools: Object.freeze(tools) });
 	}

@@ -30,7 +30,7 @@ import type {
 	ThinkingContent,
 	ToolCall,
 } from "../../types.js";
-import { parseStreamingJson, parseToolArgumentsStrict } from "../../utils/json-parse.js";
+import { parseStreamingJson, parseStreamingToolArguments, parseToolArgumentsStrict } from "../../utils/json-parse.js";
 import { createLinkedAbortSignal } from "../../utils/linked-abort-signal.js";
 import { normalizeOpenAISdkError } from "../sdk-connection-errors.js";
 import { buildBaseOptions } from "../simple-options.js";
@@ -249,7 +249,7 @@ async function produceOpenAICompletions(
 					if (toolCall.function?.arguments) {
 						argumentsDelta = toolCall.function.arguments;
 						block.partialArgs = (block.partialArgs ?? "") + argumentsDelta;
-						block.arguments = parseStreamingJson(block.partialArgs);
+						block.arguments = parseStreamingToolArguments(block, block.partialArgs, argumentsDelta);
 					}
 					stream.push({
 						type: "toolcall_delta",

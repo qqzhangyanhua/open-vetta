@@ -460,12 +460,16 @@ function errnoCode(error: unknown): string | undefined {
 	return typeof code === "string" ? code : undefined;
 }
 
+const BINARY_SNIFF_BYTES = 8192;
+
 function isLikelyBinaryContent(buffer: Buffer): boolean {
 	if (buffer.length === 0) {
 		return false;
 	}
+	const sampleLength = Math.min(buffer.length, BINARY_SNIFF_BYTES);
 	let nonPrintable = 0;
-	for (const byte of buffer) {
+	for (let index = 0; index < sampleLength; index += 1) {
+		const byte = buffer[index]!;
 		if (byte === 0) {
 			return true;
 		}
@@ -473,7 +477,7 @@ function isLikelyBinaryContent(buffer: Buffer): boolean {
 			nonPrintable++;
 		}
 	}
-	return nonPrintable / buffer.length > 0.3;
+	return nonPrintable / sampleLength > 0.3;
 }
 
 function formatBinaryContentHint(hint: string | undefined): string {

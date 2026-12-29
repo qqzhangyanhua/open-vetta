@@ -18,7 +18,7 @@ import type {
 	ToolCall,
 	Usage,
 } from "../../types.js";
-import { parseStreamingJson, parseToolArgumentsStrict } from "../../utils/json-parse.js";
+import { parseStreamingJson, parseStreamingToolArguments, parseToolArgumentsStrict } from "../../utils/json-parse.js";
 import { validateResponsesStreamEvent } from "./response-schema.js";
 
 export interface OpenAIResponsesStreamOptions {
@@ -145,7 +145,7 @@ export async function processResponsesStream<TApi extends Api>(
 			state.partialJson += event.delta;
 			const block = output.content[state.blockIndex];
 			if (block?.type !== "toolCall") throw protocolError(model, "Tool call block state is inconsistent");
-			block.arguments = parseStreamingJson(state.partialJson);
+			block.arguments = parseStreamingToolArguments(block, state.partialJson, event.delta);
 			stream.push({
 				type: "toolcall_delta",
 				contentIndex: state.blockIndex,

@@ -9,6 +9,10 @@ export class NodeTextFileStorage {
 		return readFileSync(this.path, "utf8");
 	}
 
+	exists(): boolean {
+		return existsSync(this.path);
+	}
+
 	replace(content: string): void {
 		const temporaryPath = `${this.path}.tmp`;
 		writeFileSync(temporaryPath, content, "utf8");

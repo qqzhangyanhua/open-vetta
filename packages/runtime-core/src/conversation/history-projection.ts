@@ -56,12 +56,12 @@ export function projectConversationHistory(
 ): ConversationHistoryProjection {
 	const documentIndex = indexDocument(document);
 	const branch = selectBranch(documentIndex);
-	const allUserEntries = document.entries.filter(isVisibleUserMessageEntry);
 	const reused = previous ? reusableBranchPrefix(previous, document.entries, branch) : 0;
 	const history = previous && reused > 0 ? previous.history.slice(0, previous.historyEnds[reused - 1]) : [];
 	const historyEnds = previous && reused > 0 ? previous.historyEnds.slice(0, reused) : [];
+	const branchIndex = buildUserBranchIndex(document.entries, documentIndex.byId);
 	for (let index = reused; index < branch.length; index++) {
-		appendEntryHistory(history, branch[index] as ConversationDocumentEntry, documentIndex, allUserEntries);
+		appendEntryHistory(history, branch[index] as ConversationDocumentEntry, documentIndex, branchIndex);
 		historyEnds.push(history.length);
 	}
 	return { history, entries: document.entries, branch, historyEnds };
@@ -96,7 +96,12 @@ function reusableBranchPrefix(
 }
 
 function indexDocument(document: ConversationDocument): DocumentIndex {
-	return { byId: new Map(document.entries.map((entry) => [entry.id, entry])), leafId: document.activeLeafId };
+	const byId = new Map<string, ConversationDocumentEntry>();
+	for (let index = 0; index < document.entries.length; index += 1) {
+		const entry = document.entries[index];
+		if (entry) byId.set(entry.id, entry);
+	}
+	return { byId, leafId: document.activeLeafId };
 }
 
 interface DocumentIndex {
@@ -118,7 +123,7 @@ function appendEntryHistory(
 	history: HistoryEntry[],
 	entry: ConversationDocumentEntry,
 	{ byId }: DocumentIndex,
-	allUserEntries: readonly ConversationDocumentEntry[],
+	branchIndex: UserBranchIndex,
 ): void {
 	if (entry.type === "message") {
 		if (entry.origin?.kind === "continuation") return;
@@ -132,7 +137,7 @@ function appendEntryHistory(
 			message: entry.message,
 		};
 		if (entry.message.role === "user") {
-			const branchInfo = buildUserBranch(entry, byId, allUserEntries);
+			const branchInfo = buildUserBranch(entry, byId, branchIndex);
 			if (branchInfo) historyEntry.branch = branchInfo;
 		}
 		history.push(historyEntry);
@@ -228,14 +233,68 @@ function isAncestorOf(
 	return false;
 }
 
+interface UserBranchIndex {
+	readonly structuralParentByEntryId: ReadonlyMap<string, string | null>;
+	readonly usersByStructuralParent: ReadonlyMap<string | null, readonly ConversationDocumentEntry[]>;
+}
+
+function buildUserBranchIndex(
+	entries: readonly ConversationDocumentEntry[],
+	byId: ReadonlyMap<string, ConversationDocumentEntry>,
+): UserBranchIndex {
+	const memo = new Map<string, string | null>();
+	const resolveStructuralParent = (entry: ConversationDocumentEntry): string | null => {
+		const cached = memo.get(entry.id);
+		if (cached !== undefined) return cached;
+		const chain: string[] = [];
+		let currentId: string | null = entry.parentId;
+		let resolved: string | null = null;
+		while (currentId) {
+			const memoized = memo.get(currentId);
+			if (memoized !== undefined) {
+				const parent = byId.get(currentId);
+				resolved = !parent || !isTransparentTreeEntry(parent) ? currentId : memoized;
+				break;
+			}
+			const parent = byId.get(currentId);
+			if (!parent || !isTransparentTreeEntry(parent)) {
+				resolved = currentId;
+				break;
+			}
+			chain.push(currentId);
+			currentId = parent.parentId;
+		}
+		memo.set(entry.id, resolved);
+		for (const id of chain) memo.set(id, resolved);
+		return resolved;
+	};
+
+	const usersByStructuralParent = new Map<string | null, ConversationDocumentEntry[]>();
+	for (let index = 0; index < entries.length; index += 1) {
+		const candidate = entries[index];
+		if (!candidate || !isVisibleUserMessageEntry(candidate)) continue;
+		const parentId = resolveStructuralParent(candidate);
+		let group = usersByStructuralParent.get(parentId);
+		if (!group) {
+			group = [];
+			usersByStructuralParent.set(parentId, group);
+		}
+		group.push(candidate);
+	}
+	return { structuralParentByEntryId: memo, usersByStructuralParent };
+}
+
 function buildUserBranch(
 	entry: ConversationDocumentEntry,
 	byId: ReadonlyMap<string, ConversationDocumentEntry>,
-	allUserEntries: readonly ConversationDocumentEntry[],
+	branchIndex: UserBranchIndex,
 ): HistoryMessageBranch | undefined {
-	const parentId = structuralParentId(entry, byId);
-	const candidates = allUserEntries.filter((candidate) => structuralParentId(candidate, byId) === parentId);
-	if (candidates.length === 0) return undefined;
+	const parentId = branchIndex.structuralParentByEntryId.get(entry.id) ?? structuralParentId(entry, byId);
+	const candidates = branchIndex.usersByStructuralParent.get(parentId);
+	if (!candidates || candidates.length === 0) return undefined;
+	if (candidates.length === 1) {
+		return candidates[0]?.id === entry.id ? { siblings: [entry.id], index: 0 } : undefined;
+	}
 	const directSiblings = candidates.filter((candidate) => candidate.parentId === entry.parentId);
 	const versions =
 		directSiblings.length > 1

@@ -1,4 +1,5 @@
 import { statSync } from "node:fs";
+import { stat as statAsync } from "node:fs/promises";
 import { type Static, Type } from "@sinclair/typebox";
 import type { RuntimeToolDefinition, RuntimeToolResult } from "@vetta/runtime-core/kernel";
 import { Minimatch } from "minimatch";
@@ -110,13 +111,15 @@ function normalizeOutputPath(filePath: string, searchPath: string, path: ToolPat
  * ignore-respecting, recency-ordered candidate stream, and the pattern is matched here.
  * The remaining exclusive globs are safe — they can only remove entries, never resurrect them.
  */
-function buildRipgrepFilesArgs(searchPath: string): string[] {
-	// `--sortr=modified` puts the most recently touched files first, so a capped page is the
-	// part of the tree that is actually in play rather than an arbitrary traversal prefix.
+function buildRipgrepFilesArgs(searchPath: string, sortModifiedInRipgrep: boolean): string[] {
 	// `--null` keeps paths unambiguous when a file name contains a newline.
 	// `--no-require-git` keeps .gitignore authoritative outside a checkout too, which is what
 	// the previous hand-rolled matcher did and what callers searching a plain directory expect.
-	const args = ["--files", "--hidden", "--no-require-git", "--sortr=modified", "--null"];
+	// On local hosts we omit `--sortr=modified` so ripgrep keeps multi-threaded traversal and
+	// zero-stat directory walking, then concurrently stat only the matched subset below.
+	const args = ["--files", "--hidden", "--no-require-git"];
+	if (sortModifiedInRipgrep) args.push("--sortr=modified");
+	args.push("--null");
 	for (const directory of VCS_METADATA_DIRECTORIES) {
 		args.push("--glob", `!${directory}/`);
 	}
@@ -128,7 +131,8 @@ interface RipgrepFilesInput {
 	readonly args: readonly string[];
 	readonly rgPath: string;
 	readonly spawnProcess: ToolProcessSpawner;
-	readonly limit: number;
+	/** Positive cap stops ripgrep early when output is already pre-sorted; undefined collects all matches. */
+	readonly earlyStopLimit?: number;
 	readonly signal: AbortSignal;
 	/** Applied to each candidate path, already relative to the search root and posix-separated. */
 	readonly accepts: (relativePath: string) => boolean;
@@ -140,12 +144,6 @@ interface RipgrepFilesResult {
 	readonly limitReached: boolean;
 }
 
-/**
- * Runs `rg --files` and stops reading once one path past `limit` has arrived.
- *
- * Sorting happens inside ripgrep before the first byte is written, so the head of the stream
- * is already the final ordering — stopping early cannot change which paths would have won.
- */
 function runRipgrepFiles(input: RipgrepFilesInput): Promise<RipgrepFilesResult> {
 	return new Promise((resolve, reject) => {
 		const child = input.spawnProcess(input.rgPath, input.args);
@@ -178,7 +176,7 @@ function runRipgrepFiles(input: RipgrepFilesInput): Promise<RipgrepFilesResult> 
 			if (!input.accepts(relativePath)) return false;
 			paths.push(relativePath);
 			// One extra match proves the result was capped without needing the rest of the stream.
-			if (paths.length > input.limit) {
+			if (input.earlyStopLimit !== undefined && paths.length > input.earlyStopLimit) {
 				limitReached = true;
 				stopChild(true);
 				return true;
@@ -193,13 +191,17 @@ function runRipgrepFiles(input: RipgrepFilesInput): Promise<RipgrepFilesResult> 
 		child.stdout.on("data", (chunk: Buffer) => {
 			if (limitReached) return;
 			pending += chunk.toString("utf8");
-			let separator = pending.indexOf("\0");
+			let offset = 0;
+			let separator = pending.indexOf("\0", offset);
 			while (separator !== -1) {
-				const entry = pending.slice(0, separator);
-				pending = pending.slice(separator + 1);
-				if (entry.length > 0 && accept(entry)) return;
-				separator = pending.indexOf("\0");
+				if (separator > offset) {
+					const entry = pending.slice(offset, separator);
+					if (accept(entry)) return;
+				}
+				offset = separator + 1;
+				separator = pending.indexOf("\0", offset);
 			}
+			pending = offset === 0 ? pending : pending.slice(offset);
 		});
 		child.onError((error) => {
 			cleanup();
@@ -222,6 +224,38 @@ function runRipgrepFiles(input: RipgrepFilesInput): Promise<RipgrepFilesResult> 
 			settle(() => resolve({ paths, limitReached }));
 		});
 	});
+}
+
+const STAT_CONCURRENCY = 32;
+
+async function sortLocalMatchesByModifiedDesc(
+	relativePaths: readonly string[],
+	searchPath: string,
+	path: ToolPathSyntax,
+	signal: AbortSignal,
+): Promise<string[]> {
+	if (relativePaths.length <= 1) return [...relativePaths];
+	const unique = Array.from(new Set(relativePaths));
+	const mtimes = new Float64Array(unique.length);
+	let cursor = 0;
+	const workerCount = Math.min(STAT_CONCURRENCY, unique.length);
+	const workers = Array.from({ length: workerCount }, async () => {
+		while (cursor < unique.length) {
+			if (signal.aborted) throw new Error("Operation aborted");
+			const index = cursor;
+			cursor += 1;
+			try {
+				const stats = await statAsync(path.join(searchPath, unique[index]!));
+				mtimes[index] = stats.mtimeMs;
+			} catch {
+				mtimes[index] = 0;
+			}
+		}
+	});
+	await Promise.all(workers);
+	const order = Array.from({ length: unique.length }, (_, index) => index);
+	order.sort((left, right) => mtimes[right]! - mtimes[left]!);
+	return order.map((index) => unique[index]!);
 }
 
 export function createGlobTool(cwd: string, options: GlobToolOptions = {}): RuntimeToolDefinition<GlobToolInput> {
@@ -268,17 +302,44 @@ export function createGlobTool(cwd: string, options: GlobToolOptions = {}): Runt
 			if (!resolvedRgPath) {
 				throw new Error("ripgrep (rg) is not available and could not be downloaded");
 			}
-			const matcher = new Minimatch(pattern, { dot: true });
+			let walkRoot = searchPath;
+			let effectivePattern = pattern;
+			let relativePrefix = "";
+			if (!path.isAbsolute(pattern)) {
+				const extracted = extractGlobBaseDirectory(pattern, path);
+				if (extracted.baseDir && extracted.baseDir !== "." && !extracted.baseDir.split(/[\\/]/).includes("..")) {
+					const narrowed = path.join(searchPath, extracted.baseDir);
+					let narrowedIsDir = false;
+					try {
+						narrowedIsDir = await operations.isDirectory(narrowed);
+					} catch {
+						narrowedIsDir = false;
+					}
+					if (!narrowedIsDir) {
+						return formatResults([], searchPath, limit, start, false, path);
+					}
+					walkRoot = narrowed;
+					effectivePattern = extracted.relativePattern;
+					relativePrefix = `${extracted.baseDir.replaceAll("\\", "/").replace(/\/+$/, "")}/`;
+				}
+			}
+
+			const matcher = new Minimatch(effectivePattern, { dot: true });
+			const useLocalConcurrentStat = spawnProcess === spawnLocalToolProcess && customOps === undefined;
 			const { paths, limitReached } = await runRipgrepFiles({
-				args: buildRipgrepFilesArgs(searchPath),
+				args: buildRipgrepFilesArgs(walkRoot, !useLocalConcurrentStat),
 				rgPath: resolvedRgPath,
 				spawnProcess,
-				limit,
+				earlyStopLimit: useLocalConcurrentStat ? undefined : limit,
 				signal: request.signal,
 				accepts: (relativePath) => matcher.match(relativePath),
-				toRelativePath: (absolutePath) => normalizeOutputPath(absolutePath, searchPath, path),
+				toRelativePath: (absolutePath) => normalizeOutputPath(absolutePath, walkRoot, path),
 			});
-			return formatResults(paths, searchPath, limit, start, limitReached, path);
+			const sortedPaths = useLocalConcurrentStat
+				? await sortLocalMatchesByModifiedDesc(paths, walkRoot, path, request.signal)
+				: paths;
+			const finalPaths = relativePrefix ? sortedPaths.map((entry) => `${relativePrefix}${entry}`) : sortedPaths;
+			return formatResults(finalPaths, searchPath, limit, start, limitReached || finalPaths.length > limit, path);
 		},
 	};
 }
