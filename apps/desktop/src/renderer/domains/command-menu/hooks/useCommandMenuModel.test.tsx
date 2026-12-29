@@ -43,7 +43,7 @@ import { commandMenuOpenAtom, defaultConversationCwdAtom, projectsAtom, sessions
 import { attentionSessionPathsAtom } from "@shared/store/attention-sessions-atoms";
 import { pendingInteractionPathsAtom } from "@shared/store/pending-interactions-atoms";
 import { recentSessionVisitsAtom } from "@shared/store/recent-sessions-atoms";
-import { runningSessionPathsAtom } from "@shared/store/running-sessions-atoms";
+import { externalInvocationRunningSessionIdsAtom, runningSessionPathsAtom } from "@shared/store/running-sessions-atoms";
 import { INITIAL_SPACES, spacesAtom } from "@shared/store/spaces";
 import { useCommandMenuModel } from "./useCommandMenuModel";
 
@@ -92,6 +92,7 @@ beforeEach(() => {
 	sessionSearchState.loading = false;
 	sessionSearchCalls.length = 0;
 	store.set(runningSessionPathsAtom, new Set<string>());
+	store.set(externalInvocationRunningSessionIdsAtom, new Set<string>());
 	store.set(pendingInteractionPathsAtom, new Map<string, number>());
 	store.set(attentionSessionPathsAtom, new Set<string>());
 	store.set(recentSessionVisitsAtom, []);
@@ -375,6 +376,16 @@ it("shows watched sessions straight from the sidebar without searching", () => {
 	expect(sessionSearchCalls.at(-1)?.open).toBe(false);
 	expect(result.current.groups[0]).toMatchObject({ key: "recentSessions" });
 	expect(result.current.groups[0].items.map((item) => item.title)).toEqual(["Story"]);
+});
+
+it("lists a session as running while an external agent works in it", () => {
+	store.set(defaultConversationCwdAtom, "/chat");
+	store.set(sessionsMapAtom, new Map([["/chat", [{ id: "a", path: "/s/a.jsonl", cwd: "/chat/a", name: "Story", firstMessage: "", modifiedAt: 1 }]]]));
+	store.set(externalInvocationRunningSessionIdsAtom, new Set(["a"]));
+	const { result } = render();
+
+	expect(result.current.groups[0].key).toBe("activeSessions");
+	expect(result.current.groups[0].items.map((item) => [item.title, item.status])).toEqual([["Story", "running"]]);
 });
 
 it("does not search again for a session that a finished search could not find", () => {
