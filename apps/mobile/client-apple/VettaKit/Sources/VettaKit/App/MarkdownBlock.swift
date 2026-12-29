@@ -34,13 +34,15 @@ public enum MarkdownBlock: Equatable, Hashable, Sendable {
 		return cache
 	}()
 
-	public static func parse(_ text: String) -> [MarkdownBlock] {
+	public static func parse(_ text: String, cache: Bool = true) -> [MarkdownBlock] {
 		let key = text as NSString
-		if let cached = cache.object(forKey: key) {
+		if let cached = Self.cache.object(forKey: key) {
 			return cached.blocks
 		}
 		let parsed = parseUncached(text)
-		cache.setObject(CacheEntry(parsed), forKey: key)
+		if cache {
+			Self.cache.setObject(CacheEntry(parsed), forKey: key)
+		}
 		return parsed
 	}
 

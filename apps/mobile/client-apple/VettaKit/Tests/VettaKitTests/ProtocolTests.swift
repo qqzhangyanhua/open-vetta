@@ -262,3 +262,24 @@ enum Vectors {
 		#expect(journal.replay(after: 40) == nil)
 	}
 }
+
+@Suite struct JSONSerializationTests {
+	@Test func roundTripsControlCharactersEscapesAndUnicode() throws {
+		var controls = ""
+		for code in 0 ..< 0x20 {
+			controls.unicodeScalars.append(UnicodeScalar(code)!)
+		}
+		let payload: JSONValue = .object([
+			"plain": .string(String(repeating: "AbCd0123_-", count: 512)),
+			"empty": .string(""),
+			"escaped": .string(#"line1\n"quote"\slash"# + "\n\r\t\u{08}\u{0C}" + controls),
+			"unicode": .string("你好世界 🚀 café \"quoted\" \\end"),
+		])
+		let encoded = payload.serialized()
+		#expect(encoded.contains("\\u0000"))
+		#expect(encoded.contains("\\u001f"))
+		#expect(encoded.contains("\\b"))
+		#expect(encoded.contains("\\f"))
+		#expect(try JSONValue.parse(encoded) == payload)
+	}
+}

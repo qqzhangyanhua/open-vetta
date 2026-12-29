@@ -138,6 +138,7 @@ class DesktopLink(
     private var unansweredProbes = 0
     private var probeJob: Job? = null
     private var p2pJob: Job? = null
+    private var p2pFailures = 0
 
     /** The local-network or relay connection opened beside P2P for requests too large for it. */
     private var side: Candidate? = null
@@ -438,12 +439,15 @@ class DesktopLink(
                 try {
                     adopted = waitOnline(candidate, options.p2pTimeoutMs) && running && foreground && current == generation && active != null
                     if (adopted) {
+                        p2pFailures = 0
                         p2pJob = null
                         adopt(candidate)
                         return@launch
                     }
                     dispose(candidate)
-                    delay(options.p2pProbeIntervalMs)
+                    val delayMs = (options.p2pProbeIntervalMs * (1L shl minOf(p2pFailures, 4))).coerceAtMost(MAX_P2P_BACKOFF_MS)
+                    p2pFailures += 1
+                    delay(delayMs)
                     p2pJob = null
                     launchP2pProbe()
                 } finally {
@@ -455,6 +459,7 @@ class DesktopLink(
     private fun clearP2pProbe() {
         val job = p2pJob
         p2pJob = null
+        p2pFailures = 0
         job?.cancel()
     }
 
@@ -710,6 +715,7 @@ class DesktopLink(
         const val MAX_P2P_PAYLOAD_BYTES = 190_000
 
         private const val SIDE_IDLE_MS = 10_000L
+        private const val MAX_P2P_BACKOFF_MS = 300_000L
         private val USABLE = setOf(RemoteConnectionState.Online, RemoteConnectionState.Recovering)
         private const val INITIAL_BACKOFF_MS = 1_000L
         private const val UNRESPONSIVE = "unresponsive"

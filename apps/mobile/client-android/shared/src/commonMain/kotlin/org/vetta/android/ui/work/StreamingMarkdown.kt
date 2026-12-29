@@ -31,16 +31,25 @@ fun StreamingMarkdown(text: String, streaming: Boolean) {
             // A fresh reveal each time it wakes, so the idle gap is not spent all at once.
             var reveal: StreamReveal? = null
             var origin = 0L
+            var lastCommitNanos = 0L
             do {
                 val done =
                     withFrameNanos { now ->
                         val current = reveal ?: StreamReveal(shown, 0.0).also {
                             reveal = it
                             origin = now
+                            lastCommitNanos = now
                         }
                         current.advance((now - origin) / 1e9, latest)
-                        shown = current.shown
-                        !current.animating(latest)
+                        val finished = !current.animating(latest)
+                        // Throttle full Markdown AST reparses on long replies (~15 Hz instead of 60-120 Hz)
+                        // while always committing immediately on completion or short messages.
+                        val minIntervalNanos = if (latest > LONG_STREAM_THRESHOLD) LONG_REPARSE_INTERVAL_NANOS else 0L
+                        if (finished || minIntervalNanos == 0L || now - lastCommitNanos >= minIntervalNanos) {
+                            shown = current.shown
+                            lastCommitNanos = now
+                        }
+                        finished
                     }
             } while (!done)
         }
@@ -50,3 +59,5 @@ fun StreamingMarkdown(text: String, streaming: Boolean) {
 
 /** Characters of a reply still streaming that play out when the chat opens on it. */
 private const val LEAD_IN = 24
+private const val LONG_STREAM_THRESHOLD = 600
+private const val LONG_REPARSE_INTERVAL_NANOS = 66_000_000L

@@ -920,6 +920,51 @@ import Testing
 		#expect(liveBoxS1.historyGeneration == 2)
 		#expect(liveBoxS2.historyGeneration == 0)
 	}
+
+	@Test func coalescesSequencePersistenceDuringStreamingAndFlushesOnBackground() async throws {
+		let desktop = scriptedDesktop()
+		final class CountingStore: KeyValueStore {
+			private var values: [String: String] = [:]
+			var desktopWrites = 0
+			func get(_ key: String) -> String? { values[key] }
+			func set(_ key: String, _ value: String) {
+				if key == PairingStore.desktopsKey { desktopWrites += 1 }
+				values[key] = value
+			}
+			func remove(_ key: String) { values.removeValue(forKey: key) }
+		}
+		let settings = CountingStore()
+		let secrets = MemoryKeyValueStore()
+		let platform = AppPlatform(settings: settings, secrets: secrets, cache: MemorySessionCache(), createTransport: desktop.createTransport, deviceName: "Phone")
+		let model = AppModel(platform: platform)
+		model.start()
+		defer { model.unpair() }
+		let invite = PairingURI.build(RemotePairingInvite(pairingId: "pair-1234567890abcdef", mobileSecret: "secret-1234567890abcdef", desktopIdentityKey: desktop.identityKey, desktopName: "MacBook Pro", lanEndpoints: ["192.168.1.20:43117"]))
+		#expect(await model.pairWithCode(invite))
+		#expect(await eventually { model.online && !model.sessions.isEmpty })
+
+		let connection = try #require(desktop.onlineAcceptor())
+		let writesBefore = settings.desktopWrites
+		for index in 0 ..< 25 {
+			try connection.emitEvent(.sessionMessage, payload: ["kind": "assistant_delta", "text": .string("tok\(index) ")], sessionId: "s1")
+		}
+		#expect(await eventually { model.transcript("s1").items.count > 0 })
+		#expect(settings.desktopWrites - writesBefore <= 1, "streaming deltas must not persist PairingStore on every event")
+
+		let expectedSequence = desktop.journal.lastSequence
+		model.setActive(false)
+		let saved = PairingStore(settings: settings, secrets: secrets)
+		saved.load()
+		#expect(saved.getCurrent()?.lastEventSequence == expectedSequence, "backgrounding must flush the latest sequence immediately")
+	}
+
+	@Test func markdownUncachedParseMatchesCachedParse() {
+		let sample = "# Heading\n\nParagraph with `code`.\n\n- a\n- b\n\n```swift\nlet x = 1\n```"
+		let uncached = MarkdownBlock.parse(sample, cache: false)
+		let cached = MarkdownBlock.parse(sample, cache: true)
+		#expect(uncached == cached)
+		#expect(uncached.count == 4)
+	}
 }
 
 final class RecordingSignals: SessionSignals {

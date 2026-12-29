@@ -1,6 +1,8 @@
 package org.vetta.android.app
 
 import com.russhwolf.settings.Settings
+import io.ktor.client.HttpClient
+import io.ktor.client.plugins.websocket.WebSockets
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -12,6 +14,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import org.vetta.android.core.net.platformHttpClientEngine
 import org.vetta.android.core.nowEpochMs
 import org.vetta.android.data.remote.MemorySessionCache
 import org.vetta.android.data.remote.SessionCache
@@ -66,6 +69,10 @@ class AppContainer(
     }
 
     companion object {
+        private val sharedWebSocketClient: HttpClient by lazy {
+            HttpClient(platformHttpClientEngine()) { install(WebSockets) }
+        }
+
         fun createDefault(): AppContainer = AppContainer()
 
         /**
@@ -86,7 +93,9 @@ class AppContainer(
                 settings = Settings(),
                 secrets = secrets,
                 cache = cache,
-                createTransport = { url, pairingSecret -> KtorWebSocketRemoteTransport(url, pairingSecret, scope) },
+                createTransport = { url, pairingSecret ->
+                    KtorWebSocketRemoteTransport(url, pairingSecret, scope, client = sharedWebSocketClient)
+                },
                 createP2pTransport = createP2pTransport,
                 pluginViewsDir = pluginViewsDir,
                 deviceName = deviceName,

@@ -313,8 +313,9 @@ fun WorkGroupView(steps: List<WorkStep>, stage: WorkStage? = null, live: Boolean
             }
             activity is WorkStep.Tool -> {
                 val card = activity.card
-                val summary = summarizeArgs(card.args)
-                card.label ?: ToolArguments.text(card.args, "description") ?: if (summary.isEmpty()) card.toolName else "${card.toolName} · $summary"
+                val summary = remember(card.args) { summarizeArgs(card.args) }
+                val description = remember(card.args) { ToolArguments.text(card.args, "description") }
+                card.label ?: description ?: if (summary.isEmpty()) card.toolName else "${card.toolName} · $summary"
             }
             else -> stage?.title ?: stringResource(Res.string.chat_working)
         }
@@ -407,7 +408,7 @@ fun ThinkingBlock(text: String, live: Boolean) {
 fun ToolCardView(tool: ToolCard, note: String? = null, onRetry: (() -> Unit)? = null) {
     var open by rememberSaveable(tool.toolCallId) { mutableStateOf(false) }
     val colors = MaterialTheme.workColors
-    val summary = summarizeArgs(tool.args)
+    val summary = remember(tool.args) { summarizeArgs(tool.args) }
     val detail = tool.result ?: tool.args
     val (badge, tint) =
         when (tool.status) {

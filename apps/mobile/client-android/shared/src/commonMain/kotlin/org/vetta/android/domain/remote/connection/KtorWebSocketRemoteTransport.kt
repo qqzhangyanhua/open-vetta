@@ -39,11 +39,13 @@ class KtorWebSocketRemoteTransport(
     private val url: String,
     private val pairingSecret: String?,
     private val scope: CoroutineScope,
-    private val client: HttpClient = HttpClient(platformHttpClientEngine()) { install(WebSockets) },
+    client: HttpClient? = null,
     private val keepaliveIntervalMs: Long = SilenceWatch.KEEPALIVE_INTERVAL_MS,
     private val silenceTimeoutMs: Long = SilenceWatch.SILENCE_TIMEOUT_MS,
     private val now: () -> Long = monotonicClock(),
 ) : RemoteTransport {
+    private val ownsClient = client == null
+    private val client: HttpClient = client ?: HttpClient(platformHttpClientEngine()) { install(WebSockets) }
     private val incomingChannel = Channel<RemoteFrame>(Channel.UNLIMITED)
     private var session: DefaultClientWebSocketSession? = null
     private var readerJob: Job? = null
@@ -133,7 +135,7 @@ class KtorWebSocketRemoteTransport(
         readerJob = null
         session?.close()
         session = null
-        client.close()
+        if (ownsClient) client.close()
     }
 
     private companion object {

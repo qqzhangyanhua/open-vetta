@@ -504,7 +504,8 @@ struct StreamingMarkdown: View {
 			let scrolling = scrollActivity?.scrolling == true
 			// Holds still while the chat scrolls: laying the reply out again every frame took
 			// the main thread from the scroll, which stuttered. It catches up once it stops.
-			TimelineView(.animation(minimumInterval: 1.0 / 60, paused: scrolling || clock.idle && !clock.behind(target))) { context in
+			// Long replies throttle reveal cadence to 30Hz to halve repeated block diffing.
+			TimelineView(.animation(minimumInterval: target > 800 ? 1.0 / 30 : 1.0 / 60, paused: scrolling || clock.idle && !clock.behind(target))) { context in
 				let reveal = clock.advance(to: context.date.timeIntervalSinceReferenceDate, target: target)
 				// Once the reply is over and every character has faded in, it becomes selectable.
 				let settled = !live && !reveal.animating(toward: target)

@@ -39,6 +39,7 @@ object RemoteCrypto {
     private const val KEY_LENGTH = 32
     private const val NONCE_LENGTH = 24
     private const val INFO_PREFIX = "vetta-remote-v2"
+    private val BASE64_URL_REGEX = Regex("^[A-Za-z0-9_-]+$")
     private val secureRandom = SecureRandom()
 
     fun randomBytes(length: Int): ByteArray = ByteArray(length).also(secureRandom::nextBytes)
@@ -141,7 +142,7 @@ object RemoteCrypto {
         Base64.toBase64String(bytes).replace('+', '-').replace('/', '_').trimEnd('=')
 
     fun fromBase64Url(value: String): ByteArray {
-        if (value.isEmpty() || !value.matches(Regex("^[A-Za-z0-9_-]+$"))) {
+        if (value.isEmpty() || !BASE64_URL_REGEX.matches(value)) {
             throw RemoteProtocolException("value is not valid base64url")
         }
         val normalized = value.replace('-', '+').replace('_', '/')

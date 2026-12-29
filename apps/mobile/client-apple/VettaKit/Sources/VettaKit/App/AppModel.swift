@@ -134,6 +134,8 @@ public final class AppModel {
 	@ObservationIgnored private var unsubscribe: [() -> Void] = []
 	@ObservationIgnored private var transcriptBoxes: [String: TranscriptBox] = [:]
 	@ObservationIgnored private var transcriptSave: [String: Task<Void, Never>] = [:]
+	@ObservationIgnored private var unsavedSequence: (key: String, sequence: Int)?
+	@ObservationIgnored private var sequenceSave: Task<Void, Never>?
 	@ObservationIgnored private var active = true
 	/// The remote desktop page is open; the desktop captures only while it is and the app is in front.
 	@ObservationIgnored private var screenOpen = false
@@ -232,6 +234,7 @@ public final class AppModel {
 	public func setActive(_ value: Bool) {
 		let wasActive = active
 		active = value
+		if !value { saveProgress() }
 		manager?.setForeground(value)
 		if value, !wasActive { manager?.refresh() }
 		if screenOpen, value != wasActive { syncScreen() }
@@ -412,10 +415,7 @@ public final class AppModel {
 		let key = record.desktopIdentityKey
 		var options = ChannelManagerOptions(desktop: record, link: identity, createTransport: platform.createTransport)
 		options.onSequence = { [weak self] sequence in
-			self?.pairingStore.update(key) {
-				$0.lastEventSequence = sequence
-				$0.lastSeenAt = WallClock.nowMs()
-			}
+			self?.keepSequence(key: key, sequence: sequence)
 		}
 		options.onLanEndpoints = { [weak self] endpoints in
 			self?.pairingStore.update(key) { $0.lanEndpoints = endpoints }
@@ -442,7 +442,33 @@ public final class AppModel {
 		manager.start()
 	}
 
+	private static let sequenceSaveDelayMs: Double = 1_500
+
+	/// Coalesces frequent event sequence checkpoints during streaming so UserDefaults is not
+	/// rewritten on every token, while flushing immediately on backgrounding or detach.
+	private func keepSequence(key: String, sequence: Int) {
+		unsavedSequence = (key, sequence)
+		guard sequenceSave == nil else { return }
+		sequenceSave = schedule(after: Self.sequenceSaveDelayMs) { [weak self] in
+			self?.sequenceSave = nil
+			self?.saveProgress()
+		}
+	}
+
+	/// Persists any pending event sequence checkpoint immediately.
+	public func saveProgress() {
+		sequenceSave?.cancel()
+		sequenceSave = nil
+		guard let pending = unsavedSequence else { return }
+		unsavedSequence = nil
+		pairingStore.update(pending.key) {
+			$0.lastEventSequence = pending.sequence
+			$0.lastSeenAt = WallClock.nowMs()
+		}
+	}
+
 	private func followRelay(_ relay: String?) {
+		saveProgress()
 		guard let relay,
 		      let record = pairingStore.getCurrent(), record.desktopIdentityKey == desktopKey,
 		      record.relayBaseUrl != relay else { return }
@@ -455,6 +481,7 @@ public final class AppModel {
 	}
 
 	private func detachManager() {
+		saveProgress()
 		for off in unsubscribe { off() }
 		unsubscribe.removeAll()
 		manager?.stop()

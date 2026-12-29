@@ -28,9 +28,13 @@ interface SessionCache {
 
 object SessionCacheLimit {
     const val SESSIONS = 50
+    const val TRANSCRIPT_ITEMS = 80
 
     fun keepMostRecent(sessions: List<RemoteSessionSummary>): List<RemoteSessionSummary> =
         sessions.sortedByDescending { it.updatedAt }.take(SESSIONS)
+
+    fun keepLatestItems(items: List<TranscriptItem>): List<TranscriptItem> =
+        if (items.size <= TRANSCRIPT_ITEMS) items else items.takeLast(TRANSCRIPT_ITEMS)
 }
 
 class MemorySessionCache : SessionCache {
@@ -50,7 +54,7 @@ class MemorySessionCache : SessionCache {
 
     override fun saveTranscript(desktopKey: String, sessionId: String, items: List<TranscriptItem>) {
         if (sessions[desktopKey]?.any { it.id == sessionId } != true) return
-        transcripts.getOrPut(desktopKey) { mutableMapOf() }[sessionId] = items
+        transcripts.getOrPut(desktopKey) { mutableMapOf() }[sessionId] = SessionCacheLimit.keepLatestItems(items)
     }
 
     override fun clearDesktop(desktopKey: String) {
@@ -65,9 +69,13 @@ class MemorySessionCache : SessionCache {
  * leaves the cache empty rather than failing the app.
  */
 class SqliteSessionCache(driver: SQLiteDriver, path: String) : SessionCache {
+    private val sessionsCache = mutableMapOf<String, List<RemoteSessionSummary>>()
+    private val transcriptsCache = mutableMapOf<String, MutableMap<String, List<TranscriptItem>>>()
     private val db: SQLiteConnection? =
         runCatching {
             driver.open(path).also { connection ->
+                runCatching { connection.execSQL("PRAGMA journal_mode = WAL") }
+                runCatching { connection.execSQL("PRAGMA synchronous = NORMAL") }
                 connection.execSQL(
                     """
                     CREATE TABLE IF NOT EXISTS sessions (
@@ -93,13 +101,23 @@ class SqliteSessionCache(driver: SQLiteDriver, path: String) : SessionCache {
             }
         }.getOrNull()
 
-    override fun loadSessions(desktopKey: String): List<RemoteSessionSummary> =
-        query("SELECT payload FROM sessions WHERE desktop_key = ? ORDER BY updated_at DESC", desktopKey).mapNotNull {
-            runCatching { json.decodeFromString(RemoteSessionSummary.serializer(), it) }.getOrNull()
-        }
+    override fun loadSessions(desktopKey: String): List<RemoteSessionSummary> {
+        if (db == null) return emptyList()
+        sessionsCache[desktopKey]?.let { return it }
+        val loaded =
+            query("SELECT payload FROM sessions WHERE desktop_key = ? ORDER BY updated_at DESC", desktopKey).mapNotNull {
+                runCatching { json.decodeFromString(RemoteSessionSummary.serializer(), it) }.getOrNull()
+            }
+        sessionsCache[desktopKey] = loaded
+        return loaded
+    }
 
     override fun saveSessions(desktopKey: String, sessions: List<RemoteSessionSummary>) {
+        if (db == null) return
         val kept = SessionCacheLimit.keepMostRecent(sessions)
+        sessionsCache[desktopKey] = kept
+        val keepIds = kept.map { it.id }.toSet()
+        transcriptsCache[desktopKey]?.keys?.retainAll(keepIds)
         transaction {
             run("DELETE FROM sessions WHERE desktop_key = ?", desktopKey)
             for (session in kept) {
@@ -120,21 +138,40 @@ class SqliteSessionCache(driver: SQLiteDriver, path: String) : SessionCache {
     }
 
     override fun loadTranscript(desktopKey: String, sessionId: String): List<TranscriptItem>? {
+        if (db == null) return null
+        transcriptsCache[desktopKey]?.get(sessionId)?.let { return it }
         val payload = query("SELECT payload FROM transcripts WHERE desktop_key = ? AND session_id = ?", desktopKey, sessionId).firstOrNull()
-        return payload?.let { runCatching { json.decodeFromString(transcriptSerializer, it) }.getOrNull() }
+        val decoded = payload?.let { runCatching { json.decodeFromString(transcriptSerializer, it) }.getOrNull() }
+        if (decoded != null) {
+            transcriptsCache.getOrPut(desktopKey) { mutableMapOf() }[sessionId] = decoded
+        }
+        return decoded
     }
 
     override fun saveTranscript(desktopKey: String, sessionId: String, items: List<TranscriptItem>) {
-        if (query("SELECT session_id FROM sessions WHERE desktop_key = ? AND session_id = ?", desktopKey, sessionId).isEmpty()) return
+        if (db == null) return
+        val knownSessions = sessionsCache[desktopKey]
+        val exists =
+            if (knownSessions != null) {
+                knownSessions.any { it.id == sessionId }
+            } else {
+                query("SELECT session_id FROM sessions WHERE desktop_key = ? AND session_id = ?", desktopKey, sessionId).isNotEmpty()
+            }
+        if (!exists) return
+        val trimmed = SessionCacheLimit.keepLatestItems(items)
+        transcriptsCache.getOrPut(desktopKey) { mutableMapOf() }[sessionId] = trimmed
         run(
             "INSERT OR REPLACE INTO transcripts (desktop_key, session_id, payload) VALUES (?, ?, ?)",
             desktopKey,
             sessionId,
-            json.encodeToString(transcriptSerializer, items),
+            json.encodeToString(transcriptSerializer, trimmed),
         )
     }
 
     override fun clearDesktop(desktopKey: String) {
+        if (db == null) return
+        sessionsCache.remove(desktopKey)
+        transcriptsCache.remove(desktopKey)
         transaction {
             run("DELETE FROM sessions WHERE desktop_key = ?", desktopKey)
             run("DELETE FROM transcripts WHERE desktop_key = ?", desktopKey)
@@ -142,6 +179,8 @@ class SqliteSessionCache(driver: SQLiteDriver, path: String) : SessionCache {
     }
 
     fun close() {
+        sessionsCache.clear()
+        transcriptsCache.clear()
         db?.close()
     }
 

@@ -85,7 +85,7 @@ struct MarkdownView: View {
 					MarkdownBlockView(block: block)
 				}
 			} else {
-				ForEach(Array(RenderedBlock.render(MarkdownBlock.parse(text), fade: fade).enumerated()), id: \.offset) { _, block in
+				ForEach(Array(RenderedBlock.render(MarkdownBlock.parse(text, cache: false), fade: fade).enumerated()), id: \.offset) { _, block in
 					// While a reply fades in, only its last blocks change from frame to frame;
 					// the ones above are left alone instead of being laid out again every frame.
 					MarkdownBlockBox(block: block, selectable: false) { view(for: block) }
@@ -331,7 +331,7 @@ struct MarkdownView: View {
 
 	/// Inline Markdown with the design's inline-code and link treatments; the
 	/// chips behind them are drawn by `InlineChipRenderer` (see `text(_:)`).
-	static func inline(_ content: String) -> AttributedString {
+	static func inline(_ content: String, cache: Bool = true) -> AttributedString {
 		let key = content as NSString
 		if let cached = inlineCache.object(forKey: key) { return cached.value }
 		var attributed = (try? AttributedString(
@@ -360,7 +360,9 @@ struct MarkdownView: View {
 				attributed[run.range].foregroundColor = Theme.blue
 			}
 		}
-		inlineCache.setObject(InlineEntry(attributed), forKey: key)
+		if cache {
+			inlineCache.setObject(InlineEntry(attributed), forKey: key)
+		}
 		return attributed
 	}
 }
@@ -427,21 +429,30 @@ private enum RenderedBlock: Equatable {
 			tint(index ..< end, current)
 			return text
 		}
-		func item(_ source: String, number: Int = 0) -> Item {
-			let text = faded(MarkdownView.inline(source))
+		func item(_ source: String, number: Int = 0, cache: Bool) -> Item {
+			let text = faded(MarkdownView.inline(source, cache: cache))
 			// The marker belongs to the item's first character.
 			let markerOpacity = fade.map { distance - 1 < $0.span ? $0.opacity(distance - 1) : 1 } ?? 1
 			return Item(number: number, text: text, markerOpacity: markerOpacity)
 		}
 		var rendered: [RenderedBlock] = []
-		for block in blocks.reversed() {
+		rendered.reserveCapacity(blocks.count)
+		for (reverseIndex, block) in blocks.reversed().enumerated() {
+			// Skip caching only for the live streaming tail so 60fps prefixes do not evict settled history.
+			let cacheBlock = fade == nil || reverseIndex > 0
 			switch block {
-			case let .heading(level, content): rendered.append(.heading(level, faded(MarkdownView.inline(content))))
-			case let .paragraph(content): rendered.append(.paragraph(faded(MarkdownView.inline(content))))
-			case let .bullets(items): rendered.append(.bullets(items.reversed().map { item($0) }.reversed()))
-			case let .ordered(items): rendered.append(.ordered(items.reversed().map { item($0.text, number: $0.number) }.reversed()))
+			case let .heading(level, content): rendered.append(.heading(level, faded(MarkdownView.inline(content, cache: cacheBlock))))
+			case let .paragraph(content): rendered.append(.paragraph(faded(MarkdownView.inline(content, cache: cacheBlock))))
+			case let .bullets(items):
+				rendered.append(.bullets(items.reversed().enumerated().map { idx, text in
+					item(text, cache: cacheBlock || idx > 0)
+				}.reversed()))
+			case let .ordered(items):
+				rendered.append(.ordered(items.reversed().enumerated().map { idx, entry in
+					item(entry.text, number: entry.number, cache: cacheBlock || idx > 0)
+				}.reversed()))
 			case let .code(content): rendered.append(.code(faded(AttributedString(content))))
-			case let .quote(content): rendered.append(.quote(faded(MarkdownView.inline(content))))
+			case let .quote(content): rendered.append(.quote(faded(MarkdownView.inline(content, cache: cacheBlock))))
 			case .rule: rendered.append(.rule)
 			case let .table(header, rows):
 				distance += (header + rows.flatMap(\.self)).reduce(0) { $0 + $1.count }

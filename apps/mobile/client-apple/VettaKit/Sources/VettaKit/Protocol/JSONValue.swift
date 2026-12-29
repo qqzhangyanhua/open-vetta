@@ -123,24 +123,43 @@ extension JSONValue {
 		return "\(value)"
 	}
 
+	private static let hexDigits: [Character] = Array("0123456789abcdef")
+
 	private static func writeString(_ value: String, into output: inout String) {
+		let utf8 = value.utf8
+		output.reserveCapacity(output.utf8.count + utf8.count + 2)
 		output += "\""
-		for scalar in value.unicodeScalars {
-			switch scalar {
-			case "\"": output += "\\\""
-			case "\\": output += "\\\\"
-			case "\n": output += "\\n"
-			case "\r": output += "\\r"
-			case "\t": output += "\\t"
-			case "\u{08}": output += "\\b"
-			case "\u{0C}": output += "\\f"
-			default:
-				if scalar.value < 0x20 {
-					output += String(format: "\\u%04x", scalar.value)
-				} else {
-					output.unicodeScalars.append(scalar)
-				}
+		var runStart = utf8.startIndex
+		var index = runStart
+		while index < utf8.endIndex {
+			let byte = utf8[index]
+			if byte >= 0x20, byte != 0x22, byte != 0x5C {
+				utf8.formIndex(after: &index)
+				continue
 			}
+			if runStart < index {
+				output += value[runStart ..< index]
+			}
+			switch byte {
+			case 0x22: output += "\\\""
+			case 0x5C: output += "\\\\"
+			case 0x0A: output += "\\n"
+			case 0x0D: output += "\\r"
+			case 0x09: output += "\\t"
+			case 0x08: output += "\\b"
+			case 0x0C: output += "\\f"
+			default:
+				output += "\\u00"
+				output.append(hexDigits[Int(byte >> 4)])
+				output.append(hexDigits[Int(byte & 0x0F)])
+			}
+			utf8.formIndex(after: &index)
+			runStart = index
+		}
+		if runStart == utf8.startIndex {
+			output += value
+		} else if runStart < utf8.endIndex {
+			output += value[runStart ..< utf8.endIndex]
 		}
 		output += "\""
 	}
