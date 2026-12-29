@@ -12,6 +12,7 @@ vi.mock("./route-page-loaders", () => {
 		loadKnowledgeBasePage: page,
 		loadNewSessionPage: page,
 		loadPluginWorkspaceViewRoute: page,
+		loadSessionOverviewPage: page,
 		loadSettingsPage: page,
 	};
 });

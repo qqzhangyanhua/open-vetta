@@ -119,6 +119,7 @@
 			"newSession": "New Session",
 			"automation": "Automation",
 			"batchTasks": "Batch Tasks",
+			"sessionOverview": "Session Overview",
 			"knowledge": "Knowledge",
 			"skills": "Capabilities",
 			"plugins": "Plugins",
@@ -480,5 +481,20 @@
 		"hostInUse": "This host already has {{count}} project(s); binding here would disconnect them. Pick another host, or add this machine again separately for this project.",
 		"notOrphaned": "This project no longer needs rebinding. Try refreshing.",
 		"footnote": "The host takes over the identity recorded in the project. If you had chosen to remember a password, you may be asked for it once more."
+	},
+	"sessionOverview": {
+		"title": "Session Overview",
+		"subtitle": "Sessions that are running, waiting on you, or finished but not yet seen",
+		"stats": {
+			"active": "Active",
+			"running": "Working",
+			"waiting": "Needs you"
+		},
+		"allSources": "All",
+		"loading": "Loading sessions…",
+		"loadingMore_one": "Loading {{count}} more session…",
+		"loadingMore_other": "Loading {{count}} more sessions…",
+		"emptyTitle": "Nothing in progress right now",
+		"emptyHint": "Sessions show up here while they run, wait for your answer, or have finished but not been seen"
 	}
 }

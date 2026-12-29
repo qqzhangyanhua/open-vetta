@@ -19,6 +19,10 @@ export const loadBatchTasksPage = async () => ({
 	default: (await import("./domains/batch-tasks/components/BatchTasksPage")).BatchTasksPage,
 });
 
+export const loadSessionOverviewPage = async () => ({
+	default: (await import("./domains/project/components/SessionOverviewPage")).SessionOverviewPage,
+});
+
 export const loadKnowledgeBasePage = async () => ({
 	default: (await import("./domains/knowledge-base/components/KnowledgeBasePage")).KnowledgeBasePage,
 });

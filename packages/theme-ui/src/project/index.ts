@@ -83,6 +83,16 @@ export type {
 	SessionContextMenuViewProps,
 } from "./SessionContextMenuView";
 export { SessionContextMenuView } from "./SessionContextMenuView";
+export type {
+	SessionOverviewCountsView,
+	SessionOverviewFilterView,
+	SessionOverviewGroupView,
+	SessionOverviewPageViewLabels,
+	SessionOverviewPageViewProps,
+	SessionOverviewRowStatus,
+	SessionOverviewRowView,
+} from "./SessionOverviewPageView";
+export { SessionOverviewPageView } from "./SessionOverviewPageView";
 export type { SessionRenameInputViewProps } from "./SessionRenameInputView";
 export { SessionRenameInputView } from "./SessionRenameInputView";
 export type { SessionRowMoreButtonProps } from "./SessionRowMoreButton";

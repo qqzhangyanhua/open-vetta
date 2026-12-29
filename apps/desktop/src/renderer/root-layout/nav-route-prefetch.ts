@@ -6,6 +6,7 @@ import {
 	loadKnowledgeBasePage,
 	loadNewSessionPage,
 	loadPluginWorkspaceViewRoute,
+	loadSessionOverviewPage,
 	loadSettingsPage,
 } from "../route-page-loaders";
 
@@ -24,6 +25,8 @@ export function navItemPageLoader(item: SidebarNavItem): PageLoader | null {
 			return loadAutomationPage;
 		case "/batch-tasks":
 			return loadBatchTasksPage;
+		case "/sessions":
+			return loadSessionOverviewPage;
 		case "/knowledge":
 			return loadKnowledgeBasePage;
 		default:

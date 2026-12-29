@@ -12,6 +12,7 @@ import {
 	loadKnowledgeBasePage,
 	loadNewSessionPage,
 	loadPluginWorkspaceViewRoute,
+	loadSessionOverviewPage,
 	loadSettingsPage,
 } from "./route-page-loaders";
 import { RouteErrorPage } from "./shared/components/RouteErrorPage";
@@ -32,6 +33,7 @@ const SessionViewerPage = lazyRoutePage(async () => ({
 }));
 const AutomationPage = lazyRoutePage(loadAutomationPage);
 const BatchTasksPage = lazyRoutePage(loadBatchTasksPage);
+const SessionOverviewPage = lazyRoutePage(loadSessionOverviewPage);
 const AbilitiesPage = lazyRoutePage(loadAbilitiesPage);
 const SettingsPage = lazyRoutePage(loadSettingsPage);
 const ProjectDetailPage = lazyRoutePage(async () => ({
@@ -56,7 +58,7 @@ const indexRoute = createRoute({
 	component: ChatPage,
 });
 
-/** 设置 / 自动化 / 批量任务不显示切页骨架：pending 期间留空白，内容就绪后直出。 */
+/** 设置 / 自动化 / 批量任务 / 会话总览不显示切页骨架：pending 期间留空白，内容就绪后直出。 */
 const NoPendingComponent = (): null => null;
 
 const automationRoute = createRoute({
@@ -70,6 +72,13 @@ const batchTasksRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/batch-tasks",
 	component: BatchTasksPage,
+	pendingComponent: NoPendingComponent,
+});
+
+const sessionOverviewRoute = createRoute({
+	getParentRoute: () => rootRoute,
+	path: "/sessions",
+	component: SessionOverviewPage,
 	pendingComponent: NoPendingComponent,
 });
 
@@ -223,6 +232,7 @@ const routeTree = rootRoute.addChildren([
 	indexRoute,
 	automationRoute,
 	batchTasksRoute,
+	sessionOverviewRoute,
 	agentsRedirectRoute,
 	agentTeamsRedirectRoute,
 	knowledgeRoute,

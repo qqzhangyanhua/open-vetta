@@ -7,6 +7,7 @@ const loaders = vi.hoisted(() => ({
 	batch: vi.fn(async () => ({})),
 	knowledge: vi.fn(async () => ({})),
 	newSession: vi.fn(async () => ({})),
+	sessions: vi.fn(async () => ({})),
 	workspace: vi.fn(async () => ({})),
 	settings: vi.fn(async () => ({})),
 }));
@@ -18,6 +19,7 @@ vi.mock("../route-page-loaders", () => ({
 	loadKnowledgeBasePage: loaders.knowledge,
 	loadNewSessionPage: loaders.newSession,
 	loadPluginWorkspaceViewRoute: loaders.workspace,
+	loadSessionOverviewPage: loaders.sessions,
 	loadSettingsPage: loaders.settings,
 }));
 
@@ -53,6 +55,7 @@ describe("sidebar route code prefetch", () => {
 	it("does not prefetch unknown entries and maps legacy links to their destination", () => {
 		expect(navItemPageLoader(item({ path: "/skills" }))).toBe(loaders.abilities);
 		expect(navItemPageLoader(item({ path: "/plugins" }))).toBe(loaders.abilities);
+		expect(navItemPageLoader(item({ path: "/sessions" }))).toBe(loaders.sessions);
 		expect(navItemPageLoader(item({ path: "/agents" }))).toBeNull();
 		expect(navItemPageLoader(item({}))).toBeNull();
 	});

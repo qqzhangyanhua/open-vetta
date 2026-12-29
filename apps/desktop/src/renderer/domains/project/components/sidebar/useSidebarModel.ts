@@ -72,6 +72,12 @@ const BUILTIN_NAV_ITEMS = [
 	},
 	{
 		type: "route",
+		path: "/sessions" as const,
+		labelKey: "sidebar.nav.sessionOverview",
+		icon: "icon-[solar--pulse-2-linear]",
+	},
+	{
+		type: "route",
 		settingsTab: "models" as const,
 		labelKey: "sidebar.nav.modelSettings",
 		icon: "icon-[solar--cpu-bolt-linear]",
