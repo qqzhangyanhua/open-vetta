@@ -7,16 +7,12 @@ import { useShortcutScope } from "@shared/shortcuts";
 import {
 	commandMenuOpenAtom,
 	defaultConversationCwdAtom,
-	defaultImConversationCwdAtom,
 	pluginWorkspaceViewsAtom,
 	projectsAtom,
 	type SessionExecutionMode,
-	sessionsMapAtom,
 } from "@shared/store/atoms";
-import { attentionSessionPathsAtom } from "@shared/store/attention-sessions-atoms";
-import { pendingInteractionPathsAtom } from "@shared/store/pending-interactions-atoms";
 import { recentSessionVisitsAtom } from "@shared/store/recent-sessions-atoms";
-import { busySessionPathsAtom } from "@shared/store/running-sessions-atoms";
+import { resolveSessionStatus, sessionActivityAtom } from "@shared/store/session-activity-atoms";
 import type { SpaceItem } from "@shared/store/spaces";
 import { spaceOf, spacesAtom } from "@shared/store/spaces";
 import { useNavigate } from "@tanstack/react-router";
@@ -24,15 +20,14 @@ import type { CommandMenuGroupView, CommandMenuViewLabels } from "@vetta-org/the
 import { useAtom, useAtomValue, useStore } from "jotai";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { DesktopSessionSearchResult } from "@/shared/session-search";
 import { prefetchCommandMenuAction } from "../../../root-layout/nav-route-prefetch";
 import { usePluginTextResolver } from "../../plugins/runtime/plugin-i18n";
+import { useSessionResultsByPath } from "../../project/hooks/useSessionResultsByPath";
 import { useSessionSearch } from "../../project/hooks/useSessionSearch";
 import { buildCommandMenuGroups, type CommandMenuGroupLabels } from "../lib/build-groups";
 import { pickLatestOpenableSession } from "../lib/latest-session";
 import { tokenizeCommandMenuQuery } from "../lib/match";
 import { openSessionResult } from "../lib/open-session-result";
-import { findSidebarSessions } from "../lib/sidebar-sessions";
 import {
 	buildInstalledAbilityEntries,
 	buildMarketplaceEscapeEntry,
@@ -41,7 +36,6 @@ import {
 	buildSettingsEntries,
 	buildWorkspaceViewEntries,
 	type CommandMenuSourceLabels,
-	resolveSessionStatus,
 } from "../lib/sources";
 import type { CommandMenuAction, CommandMenuEntry } from "../types";
 
@@ -170,13 +164,8 @@ export function useCommandMenuModel({ onOpenSession }: UseCommandMenuModelArgs):
 	const { toggleKey, newSessionKey } = useCommandMenuShortcuts(open);
 	const defaultConversationCwd = useAtomValue(defaultConversationCwdAtom);
 	const hasQuery = Boolean(deferredQuery.trim());
-	const runningPaths = useAtomValue(busySessionPathsAtom);
-	const waitingPaths = useAtomValue(pendingInteractionPathsAtom);
-	const attentionPaths = useAtomValue(attentionSessionPathsAtom);
-	const activity = useMemo(
-		() => ({ runningPaths, waitingPaths, attentionPaths }),
-		[runningPaths, waitingPaths, attentionPaths],
-	);
+	const activity = useAtomValue(sessionActivityAtom);
+	const { runningPaths, waitingPaths, attentionPaths } = activity;
 	/**
 	 * 跑完未看的会话（「进行中」组里标为「刚完成」的那些）：「全部已读」只清它们。
 	 * 在跑 / 等回答的会话还要用户盯着，标已读也不会让它们离开「进行中」，所以不动。
@@ -222,63 +211,10 @@ export function useCommandMenuModel({ onOpenSession }: UseCommandMenuModelArgs):
 	);
 	const watchedPaths = useMemo(() => (watchedKey ? watchedKey.split("\n") : []), [watchedKey]);
 
-	/**
-	 * 关注会话的元数据优先取侧栏内存（零 IPC、标题实时）；侧栏里没有的（例如自动化 / IM 在没展开的项目里
-	 * 跑起来的会话）才去检索，检索到的结果缓存下来跨多次打开复用。
-	 * 每个路径在本次运行里最多检索一次：检索不到的（已删除、来源不在检索范围）记下来不再重试，
-	 * 否则它会永远「缺数据」，每次呼出都重新检索、闪一次骨架。
-	 */
-	const sidebarSessions = useAtomValue(sessionsMapAtom);
-	const imConversationCwd = useAtomValue(defaultImConversationCwdAtom);
-	const sidebarMeta = useMemo(
-		() =>
-			findSidebarSessions(watchedPaths, {
-				sessionsByBucket: sidebarSessions,
-				projects,
-				defaultConversationCwd,
-				imConversationCwd,
-			}),
-		[watchedPaths, sidebarSessions, projects, defaultConversationCwd, imConversationCwd],
-	);
-	const [searchedMeta, setSearchedMeta] = useState<ReadonlyMap<string, DesktopSessionSearchResult>>(() => new Map());
-	const searchedMetaRef = useRef(searchedMeta);
-	searchedMetaRef.current = searchedMeta;
-	const attemptedPathsRef = useRef(new Set<string>());
-	// 只在关注集合、侧栏数据变化或面板重新打开时计算缺口，而不是检索结果每合入一条就重算：
-	// 结果逐条流式到达，缺口若随之变化，就会不断取消、重开同一次检索。
-	const missingPaths = useMemo(() => {
-		if (!open) return undefined;
-		const missing = watchedPaths.filter(
-			(path) => !sidebarMeta.has(path) && !searchedMetaRef.current.has(path) && !attemptedPathsRef.current.has(path),
-		);
-		return missing.length > 0 ? missing : undefined;
-	}, [watchedPaths, sidebarMeta, open]);
-
 	const abilities = useInstalledAbilities(open && hasQuery);
-	// 会话是唯一的异步源：空查询时只为缓存里没有的关注会话发起。
-	const sessionSearch = useSessionSearch(open && (hasQuery || Boolean(missingPaths)), {
-		query: deferredQuery,
-		limit: hasQuery ? SESSION_RESULT_LIMIT : Math.max(SESSION_RESULT_LIMIT, missingPaths?.length ?? 0),
-		activePaths: hasQuery ? undefined : missingPaths,
-	});
-	// 一次为缺口发起的检索结束（loading 由真转假）后，把这批路径记为已尝试；检索不到的不再重试。
-	// 放在 effect 里而不是计算缺口的 memo 里：memo 必须是纯的（开发模式会执行两次）。
-	const searchWasLoadingRef = useRef(false);
-	useEffect(() => {
-		const finished = searchWasLoadingRef.current && !sessionSearch.loading;
-		searchWasLoadingRef.current = sessionSearch.loading;
-		if (finished && !hasQuery && missingPaths) {
-			for (const path of missingPaths) attemptedPathsRef.current.add(path);
-		}
-	}, [sessionSearch.loading, hasQuery, missingPaths]);
-	useEffect(() => {
-		if (sessionSearch.results.length === 0) return;
-		setSearchedMeta((previous) => {
-			const next = new Map(previous);
-			for (const result of sessionSearch.results) next.set(result.session.path, result);
-			return next;
-		});
-	}, [sessionSearch.results]);
+	// 会话是唯一的异步源：有查询词时全文检索；空查询时只为侧栏和缓存里都没有的关注会话发起。
+	const sessionSearch = useSessionSearch(open && hasQuery, { query: deferredQuery, limit: SESSION_RESULT_LIMIT });
+	const watched = useSessionResultsByPath(watchedPaths, open && !hasQuery);
 
 	const sourceLabels = useMemo<CommandMenuSourceLabels>(
 		() => ({
@@ -339,9 +275,9 @@ export function useCommandMenuModel({ onOpenSession }: UseCommandMenuModelArgs):
 	const sessionEntries = useMemo(() => {
 		const results = hasQuery
 			? sessionSearch.results.slice(0, SESSION_RESULT_LIMIT)
-			: watchedPaths.flatMap((path) => sidebarMeta.get(path) ?? searchedMeta.get(path) ?? []);
+			: watchedPaths.flatMap((path) => watched.results.get(path) ?? []);
 		return buildSessionEntries(results, sourceLabels, { activity, recentRank, asRecentGroup: !hasQuery });
-	}, [hasQuery, sessionSearch.results, watchedPaths, sidebarMeta, searchedMeta, sourceLabels, activity, recentRank]);
+	}, [hasQuery, sessionSearch.results, watchedPaths, watched.results, sourceLabels, activity, recentRank]);
 
 	const entries = useMemo<CommandMenuEntry[]>(() => {
 		if (!open) return [];
@@ -359,7 +295,7 @@ export function useCommandMenuModel({ onOpenSession }: UseCommandMenuModelArgs):
 
 	// 空查询只在有进行中的会话还没取到时才在「进行中」占骨架位；最近打开不占，取到了再出现即可。
 	const showActiveSkeleton =
-		!hasQuery && sessionSearch.loading && Boolean(missingPaths?.some((path) => resolveSessionStatus(path, activity)));
+		!hasQuery && Boolean(watched.pendingPaths?.some((path) => resolveSessionStatus(path, activity)));
 
 	const tokens = useMemo(() => tokenizeCommandMenuQuery(deferredQuery), [deferredQuery]);
 
