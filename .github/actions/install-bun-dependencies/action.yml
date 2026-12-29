@@ -4,5 +4,12 @@ description: Install the frozen workspace dependencies with bounded retries for 
 runs:
   using: composite
   steps:
+    - name: Cache Bun install store
+      uses: actions/cache@v4
+      with:
+        path: ~/.bun/install/cache
+        key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-bun-
     - shell: bash
       run: node scripts/quality/install-ci-dependencies.mjs

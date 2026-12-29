@@ -1,4 +1,3 @@
-import { cleanup } from "@testing-library/react";
 import { afterEach } from "vitest";
 
 /**
@@ -20,12 +19,14 @@ function createMemoryStorage(): Storage {
 	};
 }
 
-if (typeof window !== "undefined" && typeof globalThis.localStorage === "undefined") {
-	const storage = window.localStorage ?? createMemoryStorage();
-	Object.defineProperty(globalThis, "localStorage", { configurable: true, value: storage });
-	if (globalThis.window !== undefined && window.localStorage === undefined) {
-		Object.defineProperty(window, "localStorage", { configurable: true, value: storage });
+if (typeof window !== "undefined") {
+	if (typeof globalThis.localStorage === "undefined") {
+		const storage = window.localStorage ?? createMemoryStorage();
+		Object.defineProperty(globalThis, "localStorage", { configurable: true, value: storage });
+		if (globalThis.window !== undefined && window.localStorage === undefined) {
+			Object.defineProperty(window, "localStorage", { configurable: true, value: storage });
+		}
 	}
+	const { cleanup } = await import("@testing-library/react");
+	afterEach(() => cleanup());
 }
-
-afterEach(() => cleanup());

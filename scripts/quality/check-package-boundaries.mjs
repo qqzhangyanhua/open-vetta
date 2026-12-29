@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 import { evaluateBoundaryFile, evaluateBoundaryManifest, loadBoundaryDocument } from "./arch-engine/boundary-rules.mjs";
 import { evaluateBoundaryJob, mergeBoundaryItems, partitionBoundaryJobs } from "./arch-engine/boundary-scan.mjs";
-import { createAstCache } from "./arch-engine/cache.mjs";
+import { computeBoundaryRulesHash, createBoundaryResultCache, hashManifest } from "./arch-engine/result-cache.mjs";
 import { CheckViolation, fail, isDirectRun, ok, readText, rel, repoRoot, toPosix, walkFiles } from "./lib.mjs";
 
 const documentPath = join(repoRoot, "scripts/quality/rules/package-boundaries.yml");
@@ -207,8 +207,48 @@ export async function evaluateBoundaryFileJobs(jobs, options = {}) {
 async function scanBoundaries(selectedFiles = []) {
 	const spec = rules();
 	const { jobs, inline } = collectBoundaryScan(spec, selectedFiles);
-	const fileItems = await evaluateBoundaryFileJobs(jobs, { document: spec, cache: createAstCache() });
-	const { findings, scanned } = mergeBoundaryItems([...inline, ...fileItems]);
+	const rulesHash = computeBoundaryRulesHash([
+		documentPath,
+		fileURLToPath(new URL("./arch-engine/boundary-rules.mjs", import.meta.url)),
+		fileURLToPath(new URL("./arch-engine/ast-walker.mjs", import.meta.url)),
+	]);
+	const resultCache = createBoundaryResultCache({ rulesHash });
+	const manifestHashes = new WeakMap();
+	const manifestDigest = (manifest) => {
+		if (!manifest) return "";
+		let cached = manifestHashes.get(manifest);
+		if (cached === undefined) {
+			cached = hashManifest(manifest);
+			manifestHashes.set(manifest, cached);
+		}
+		return cached;
+	};
+
+	const cachedItems = [];
+	const missedJobs = [];
+	const missedMeta = new Map();
+	for (const job of jobs) {
+		const mHash = manifestDigest(job.manifest);
+		const hit = resultCache.lookup(job.file, mHash);
+		if (hit.hit) {
+			cachedItems.push({ index: job.index, scanned: 1, findings: hit.findings });
+		} else {
+			missedJobs.push(job);
+			missedMeta.set(job.index, { file: job.file, identity: hit.identity, manifestHash: mHash });
+		}
+	}
+
+	const evaluatedItems =
+		missedJobs.length > 0 ? await evaluateBoundaryFileJobs(missedJobs, { document: spec, cache: null }) : [];
+	for (const item of evaluatedItems) {
+		if (item.scanned === 1) {
+			const meta = missedMeta.get(item.index);
+			if (meta) resultCache.store(meta.file, meta.identity, meta.manifestHash, item.findings);
+		}
+	}
+	resultCache.save();
+
+	const { findings, scanned } = mergeBoundaryItems([...inline, ...cachedItems, ...evaluatedItems]);
 	const suffix = selectedFiles.length > 0 ? ", selected" : "";
 	if (findings.length === 0) {
 		ok(`[package-boundaries] ok (${scanned} file(s) scanned${suffix})`);

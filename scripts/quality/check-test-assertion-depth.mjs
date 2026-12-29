@@ -64,7 +64,9 @@ function collectFiles(selected) {
 					.filter((file) => TEST_FILE.test(file))
 					.map((file) => join(repoRoot, file))
 			: SOURCE_DIRECTORIES.flatMap((directory) =>
-					walkFiles(join(repoRoot, directory), { extensions: [...EXTENSIONS] }),
+					walkFiles(join(repoRoot, directory), { extensions: [...EXTENSIONS] }).filter((filePath) =>
+						TEST_FILE.test(rel(filePath)),
+					),
 				);
 	return paths.map((filePath) => {
 		try {

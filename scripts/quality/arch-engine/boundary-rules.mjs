@@ -998,19 +998,44 @@ function runTextGate(gate, ctx) {
 	}
 }
 
-function applyRule(rule, ast, specifiers, runtimeSpecifiers, ctx) {
+function walkNeedsAst(items, text) {
+	if (text.includes("\\u")) return true;
+	for (const item of items) {
+		if (item.kind !== "literalPattern" || !item.patterns || item.patterns.length === 0) return true;
+		for (const pattern of item.patterns) {
+			const unanchoredSource = pattern.source.replace(/^\^/, "").replace(/\$$/, "");
+			const probe = new RegExp(unanchoredSource, pattern.flags);
+			if (probe.test(text)) return true;
+		}
+	}
+	return false;
+}
+
+function textMayHaveImports(text) {
+	return text.includes("import") || text.includes("export") || text.includes("require");
+}
+
+function applyRule(rule, lazy, ctx) {
 	if (rule.whenNoFindings && ctx.findings.length > 0) return;
 	if (!pathInScope(rule.scope, ctx.path)) return;
 	const local = { ...ctx, rule };
 	if (rule.bannedPath) emit(local.findings, local.path, 1, rule, rule.report, local.vars);
 	if (rule.textIncludes) runTextIncludes(rule, local);
 	if (rule.textGate) runTextGate(rule.textGate, local);
-	if (rule.imports) runImports(rule.imports, specifiers, runtimeSpecifiers, local);
-	if (rule.walk) runWalk(rule.walk, ast, local);
-	if (rule.exportSurface) runExportSurface(rule.exportSurface, ast, local);
-	if (rule.interfaceMember) runInterfaceMember(rule.interfaceMember, ast, local.text, local);
-	if (rule.manifestImport) runManifestImport(rule.manifestImport, specifiers, local);
-	if (rule.phases) runPhases(rule.phases, ast, specifiers, runtimeSpecifiers, local);
+	if (rule.imports && textMayHaveImports(local.text)) {
+		runImports(rule.imports, lazy.specifiers(), lazy.runtimeSpecifiers(), local);
+	}
+	if (rule.walk && walkNeedsAst(rule.walk, local.text)) runWalk(rule.walk, lazy.ast(), local);
+	if (rule.exportSurface && local.text.includes("export")) runExportSurface(rule.exportSurface, lazy.ast(), local);
+	if (rule.interfaceMember && local.text.includes(rule.interfaceMember.interfaceName)) {
+		runInterfaceMember(rule.interfaceMember, lazy.ast(), local.text, local);
+	}
+	if (rule.manifestImport && local.manifest && textMayHaveImports(local.text)) {
+		runManifestImport(rule.manifestImport, lazy.specifiers(), local);
+	}
+	if (rule.phases) {
+		runPhases(rule.phases, lazy.ast(), lazy.specifiers(), lazy.runtimeSpecifiers(), local);
+	}
 }
 
 /**
@@ -1019,9 +1044,29 @@ function applyRule(rule, ast, specifiers, runtimeSpecifiers, ctx) {
  */
 export function evaluateBoundaryFile(document, filePath, text, options = {}) {
 	const path = toPosix(filePath);
-	const ast = options.cache?.astFor(path, text) ?? parseSource(path, text);
-	const specifiers = collectSpecifiers(ast, false);
-	const runtimeSpecifiers = collectSpecifiers(ast, true);
+	let cachedAst;
+	let cachedSpecifiers;
+	let cachedRuntimeSpecifiers;
+	const lazy = {
+		ast() {
+			if (cachedAst === undefined) {
+				cachedAst = options.cache?.astFor(path, text) ?? parseSource(path, text);
+			}
+			return cachedAst;
+		},
+		specifiers() {
+			if (cachedSpecifiers === undefined) {
+				cachedSpecifiers = collectSpecifiers(lazy.ast(), false);
+			}
+			return cachedSpecifiers;
+		},
+		runtimeSpecifiers() {
+			if (cachedRuntimeSpecifiers === undefined) {
+				cachedRuntimeSpecifiers = collectSpecifiers(lazy.ast(), true);
+			}
+			return cachedRuntimeSpecifiers;
+		},
+	};
 	const findings = [];
 	const ctx = {
 		path,
@@ -1030,7 +1075,7 @@ export function evaluateBoundaryFile(document, filePath, text, options = {}) {
 		manifest: options.manifest,
 		vars: { format: formatKind(path) },
 	};
-	for (const rule of document.rules) applyRule(rule, ast, specifiers, runtimeSpecifiers, ctx);
+	for (const rule of document.rules) applyRule(rule, lazy, ctx);
 	return findings;
 }
 

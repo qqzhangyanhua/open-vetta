@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -374,38 +374,90 @@ for (const { dep, dir } of externalDepInfos) {
 // them up via extraResources. This intentionally avoids shell-specific Makefile
 // logic so Windows packaging works the same way as POSIX hosts.
 
+function runCommandAsync(command, args, options) {
+	return new Promise((resolvePromise, rejectPromise) => {
+		const child = spawn(command, args, { ...options, stdio: "inherit" });
+		child.once("error", rejectPromise);
+		child.once("exit", (code, signal) => {
+			if (code === 0) {
+				resolvePromise();
+				return;
+			}
+			rejectPromise(
+				new Error(`Command failed (${command} ${args.join(" ")}): code=${code ?? "null"}, signal=${signal ?? "null"}`),
+			);
+		});
+	});
+}
+
 console.log("[prepare-pack] cross-building im-gateway sidecar...");
 rmSync(imGatewayDistDir, { recursive: true, force: true });
 mkdirSync(imGatewayDistDir, { recursive: true });
 
-for (const target of resolveImGatewayTargets()) {
-	const extension = target.os === "windows" ? ".exe" : "";
-	const outputPath = join(imGatewayDistDir, `im-gateway-${target.os}-${target.arch}${extension}`);
-	console.log(`  -> ${outputPath}`);
-	try {
-		execFileSync(process.platform === "win32" ? "go.exe" : "go", [
-			"build",
-			"-trimpath",
-			"-ldflags",
-			"-s -w -X main.version=dev",
-			"-o",
-			outputPath,
-			"./cmd/im-gateway",
-		], {
-			cwd: imGatewayDir,
-			env: {
-				...process.env,
-				CGO_ENABLED: "0",
-				GOARCH: target.arch,
-				GOOS: target.os,
-			},
-			stdio: "inherit",
-		});
-	} catch (err) {
-		console.error("[prepare-pack] im-gateway cross-build failed");
-		throw err;
-	}
-}
+const goCommand = process.platform === "win32" ? "go.exe" : "go";
+const imGatewayTargets = resolveImGatewayTargets();
+
+const sshHelperDir = join(projectRoot, "..", "ssh-helper");
+const SSH_HELPER_TARGETS = [
+	{ os: "linux", arch: "amd64" },
+	{ os: "linux", arch: "arm64" },
+	{ os: "darwin", arch: "amd64" },
+	{ os: "darwin", arch: "arm64" },
+];
+
+console.log("[prepare-pack] cross-building ssh-helper...");
+const stagedSshHelperDir = join(buildStageDir, "ssh-helper");
+rmSync(stagedSshHelperDir, { recursive: true, force: true });
+
+await Promise.all([
+	...imGatewayTargets.map(async (target) => {
+		const extension = target.os === "windows" ? ".exe" : "";
+		const outputPath = join(imGatewayDistDir, `im-gateway-${target.os}-${target.arch}${extension}`);
+		console.log(`  -> ${outputPath}`);
+		try {
+			await runCommandAsync(
+				goCommand,
+				["build", "-trimpath", "-ldflags", "-s -w -X main.version=dev", "-o", outputPath, "./cmd/im-gateway"],
+				{
+					cwd: imGatewayDir,
+					env: {
+						...process.env,
+						CGO_ENABLED: "0",
+						GOARCH: target.arch,
+						GOOS: target.os,
+					},
+				},
+			);
+		} catch (err) {
+			console.error("[prepare-pack] im-gateway cross-build failed");
+			throw err;
+		}
+	}),
+	...SSH_HELPER_TARGETS.map(async (target) => {
+		const outputDir = join(stagedSshHelperDir, `${target.os}-${target.arch}`);
+		const outputPath = join(outputDir, "vetta-ssh-helper");
+		mkdirSync(outputDir, { recursive: true });
+		console.log(`  -> ${outputPath}`);
+		try {
+			await runCommandAsync(
+				goCommand,
+				["build", "-trimpath", "-ldflags", "-s -w", "-o", outputPath, "./cmd/vetta-ssh-helper"],
+				{
+					cwd: sshHelperDir,
+					env: { ...process.env, CGO_ENABLED: "0", GOARCH: target.arch, GOOS: target.os },
+				},
+			);
+		} catch (err) {
+			console.error("[prepare-pack] ssh-helper cross-build failed");
+			throw err;
+		}
+		try {
+			chmodSync(outputPath, 0o755);
+		} catch {
+			// best effort on Windows / FAT; the desktop app chmods it again after upload
+		}
+	}),
+]);
 
 const stagedImGatewayDir = join(buildStageDir, "im-gateway");
 mkdirSync(stagedImGatewayDir, { recursive: true });
@@ -425,56 +477,6 @@ if (existsSync(imGatewayDistDir)) {
 	}
 } else {
 	throw new Error(`im-gateway dist dir not found after cross-build: ${imGatewayDistDir}`);
-}
-
-// =============================================================================
-// ssh-helper: remote-project helper binaries (extraResources) —— ADR-0124
-// =============================================================================
-//
-// The helper runs on the REMOTE host of an SSH project, so its targets have
-// nothing to do with the desktop platform being packaged: a Windows build of
-// the app still needs the linux/arm64 helper to upload. Every supported remote
-// platform therefore ships in every package (~3 MB each, static, CGO off).
-//
-// A missing helper is not fatal at runtime — remote projects fall back to plain
-// `ssh exec` — but a packaging run that silently ships without it would turn
-// "background tasks survive a disconnect" into a per-build lottery, so fail here.
-
-const sshHelperDir = join(projectRoot, "..", "ssh-helper");
-const SSH_HELPER_TARGETS = [
-	{ os: "linux", arch: "amd64" },
-	{ os: "linux", arch: "arm64" },
-	{ os: "darwin", arch: "amd64" },
-	{ os: "darwin", arch: "arm64" },
-];
-
-console.log("[prepare-pack] cross-building ssh-helper...");
-const stagedSshHelperDir = join(buildStageDir, "ssh-helper");
-rmSync(stagedSshHelperDir, { recursive: true, force: true });
-for (const target of SSH_HELPER_TARGETS) {
-	const outputDir = join(stagedSshHelperDir, `${target.os}-${target.arch}`);
-	const outputPath = join(outputDir, "vetta-ssh-helper");
-	mkdirSync(outputDir, { recursive: true });
-	console.log(`  -> ${outputPath}`);
-	try {
-		execFileSync(
-			process.platform === "win32" ? "go.exe" : "go",
-			["build", "-trimpath", "-ldflags", "-s -w", "-o", outputPath, "./cmd/vetta-ssh-helper"],
-			{
-				cwd: sshHelperDir,
-				env: { ...process.env, CGO_ENABLED: "0", GOARCH: target.arch, GOOS: target.os },
-				stdio: "inherit",
-			},
-		);
-	} catch (err) {
-		console.error("[prepare-pack] ssh-helper cross-build failed");
-		throw err;
-	}
-	try {
-		chmodSync(outputPath, 0o755);
-	} catch {
-		// best effort on Windows / FAT; the desktop app chmods it again after upload
-	}
 }
 
 // =============================================================================
@@ -542,35 +544,41 @@ const stagedCliAppDir = join(buildStageDir, "cli-app");
 rmSync(stagedCliAppDir, { recursive: true, force: true });
 mkdirSync(stagedCliAppDir, { recursive: true });
 cpSync(join(cliAppDir, "package.json"), join(stagedCliAppDir, "package.json"));
-console.log("[prepare-pack] building cli-app...");
-execFileSync(process.platform === "win32" ? "bun.exe" : "bun", ["run", "build"], {
-	cwd: cliAppDir,
-	stdio: "inherit",
-});
-for (const target of resolveCliAppCompileTargets()) {
-	const stagedCliAppBinDir = join(stagedCliAppDir, "bin", target.platformTag);
-	const stagedCliAppBinary = join(stagedCliAppBinDir, target.binaryName);
-	mkdirSync(stagedCliAppBinDir, { recursive: true });
-	console.log(`[prepare-pack] compiling vetta CLI (${target.platformTag}) -> ${stagedCliAppBinary}`);
-	execFileSync(process.platform === "win32" ? "bun.exe" : "bun", [
-		join(cliAppDir, "scripts", "compile-standalone.mjs"),
-		"--target",
-		target.bunTarget,
-		"--outfile",
-		stagedCliAppBinary,
-	], {
-		cwd: projectRoot,
+const bunCommand = process.platform === "win32" ? "bun.exe" : "bun";
+if (!existsSync(join(cliAppDir, "dist", "cli.js"))) {
+	console.log("[prepare-pack] building cli-app...");
+	execFileSync(bunCommand, ["run", "build"], {
+		cwd: cliAppDir,
 		stdio: "inherit",
 	});
-	if (!existsSync(stagedCliAppBinary)) {
-		throw new Error(`[prepare-pack] compiled cli-app binary missing after stage: ${stagedCliAppBinary}`);
-	}
-	try {
-		chmodSync(stagedCliAppBinary, 0o755);
-	} catch {
-		// best effort on Windows / FAT
-	}
 }
+await Promise.all(
+	resolveCliAppCompileTargets().map(async (target) => {
+		const stagedCliAppBinDir = join(stagedCliAppDir, "bin", target.platformTag);
+		const stagedCliAppBinary = join(stagedCliAppBinDir, target.binaryName);
+		mkdirSync(stagedCliAppBinDir, { recursive: true });
+		console.log(`[prepare-pack] compiling vetta CLI (${target.platformTag}) -> ${stagedCliAppBinary}`);
+		await runCommandAsync(
+			bunCommand,
+			[
+				join(cliAppDir, "scripts", "compile-standalone.mjs"),
+				"--target",
+				target.bunTarget,
+				"--outfile",
+				stagedCliAppBinary,
+			],
+			{ cwd: projectRoot },
+		);
+		if (!existsSync(stagedCliAppBinary)) {
+			throw new Error(`[prepare-pack] compiled cli-app binary missing after stage: ${stagedCliAppBinary}`);
+		}
+		try {
+			chmodSync(stagedCliAppBinary, 0o755);
+		} catch {
+			// best effort on Windows / FAT
+		}
+	}),
+);
 
 // =============================================================================
 // Sandbox binaries (extraResources)

@@ -15,6 +15,7 @@ function hostApiAccessTransform(): Plugin {
 		name: "vetta-host-api-access",
 		enforce: "pre",
 		transform(code, id) {
+			if (!code.includes("window.vetta")) return null;
 			const cleanId = id.split("?", 1)[0]?.replaceAll("\\", "/");
 			if (!cleanId?.startsWith(`${rendererRoot}/`) || cleanId === hostApiModule || !/\.tsx?$/.test(cleanId)) {
 				return null;

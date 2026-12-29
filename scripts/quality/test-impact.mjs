@@ -23,6 +23,7 @@ import {
 	runBun,
 	WORKSPACE_PACKAGES,
 	walkFiles,
+	workspaceForFile,
 } from "./lib.mjs";
 
 const ROOT_GLOBAL_TEST_FILES = new Set([
@@ -166,12 +167,6 @@ const EXPLICIT_SOURCE_TESTS = new Map([
 	// 技能导入处理器此前没有任何测试；该测试用真实压缩包走完整的导入处理器，由它兜底。
 	["apps/desktop/src/main/ipc/skills.ts", desktopTests("src/main/ipc/skills-import-i18n.test.ts")],
 ]);
-
-function workspaceForFile(file) {
-	return [...WORKSPACE_PACKAGES]
-		.sort((left, right) => right.dir.length - left.dir.length)
-		.find((pkg) => file === pkg.dir || file.startsWith(`${pkg.dir}/`));
-}
 
 function parseBunCommand(command) {
 	const match = command.trim().match(/^bun\s+(.+)$/u);
