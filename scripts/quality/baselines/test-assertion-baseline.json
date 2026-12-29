@@ -288,7 +288,6 @@
     "apps/desktop/src/renderer/domains/plugins/runtime/plugin-secrets-subscription.test.ts": 3,
     "apps/desktop/src/renderer/domains/plugins/runtime/plugin-shortcut-scope.test.ts": 3,
     "apps/desktop/src/renderer/domains/project/components/orphan-remote/useOrphanRemoteProject.test.tsx": 3,
-    "apps/desktop/src/renderer/domains/project/components/sidebar/projects/panel/DefaultConversationSection.test.tsx": 3,
     "apps/desktop/src/renderer/domains/project/services/new-conversation-tagging.test.ts": 3,
     "apps/desktop/src/renderer/domains/scheduler/hooks/useAutomationDetailModel.test.tsx": 3,
     "apps/desktop/src/renderer/domains/settings/components/EnvironmentSettings.test.tsx": 3,

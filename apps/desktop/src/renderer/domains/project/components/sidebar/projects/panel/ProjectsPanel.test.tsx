@@ -5,6 +5,7 @@ import {
 	archivedSessionPathsAtom,
 	batchProjectsAtom,
 	defaultConversationCwdAtom,
+	expandedProjectsAtom,
 	pinnedSessionPathsAtom,
 	setSessionArchivedAtom,
 	sidebarArchivedOpenAtom,
@@ -14,6 +15,7 @@ import {
 	sessionsMapAtom,
 	type SessionInfo,
 } from "@shared/store/atoms";
+import { attentionSessionPathsAtom } from "@shared/store/attention-sessions-atoms";
 import { pendingInteractionPathsAtom } from "@shared/store/pending-interactions-atoms";
 import { runningSessionPathsAtom } from "@shared/store/running-sessions-atoms";
 import project from "@/shared/i18n/locales/en/project.json";
@@ -50,6 +52,8 @@ let availableSidebarWidth: number | undefined;
 
 function renderPanel(withSpaces = false, extraSpaces = false, extraSpaceCount = 0) {
 	const store = createStore();
+	// 这些用例验的是全量列表上的其它行为；「只看进行中」在视图设置一组里单独验。
+	store.set(sidebarSessionViewAtom, { scope: "all" });
 	store.set(projectsAtom, [
 		{ cwd: DEFAULT_CWD, type: "normal", isDefault: true, sessionCount: 1 },
 		{ cwd: "/test/normal-project", type: "normal", sessionCount: 1 },
@@ -471,6 +475,67 @@ describe("ProjectsPanel session view settings", () => {
 		await waitFor(() => expect(rowTitles()).toEqual(["Beta", "Alpha"]));
 		expect(JSON.parse(localStorage.getItem(VIEW_STORAGE_KEY) as string)).toMatchObject({ sort: "created" });
 	});
+
+	it("lists only chats in progress plus pinned ones, and every chat after choosing All sessions", async () => {
+		const chat = (id: string, firstMessage: string): SessionInfo => ({
+			id,
+			path: `${DEFAULT_CWD}/${id}.jsonl`,
+			cwd: DEFAULT_CWD,
+			firstMessage,
+			modifiedAt: 1,
+		});
+		const { store } = renderPanel();
+		act(() => {
+			store.set(sidebarSessionViewAtom, { scope: "active" });
+			store.set(sessionsMapAtom, new Map([[DEFAULT_CWD, [
+				chat("idle", "Idle chat"),
+				chat("running", "Running chat"),
+				chat("waiting", "Waiting chat"),
+				chat("unread", "Unread chat"),
+				chat("pinned", "Pinned chat"),
+			]]]));
+			store.set(runningSessionPathsAtom, new Set([`${DEFAULT_CWD}/running.jsonl`]));
+			store.set(pendingInteractionPathsAtom, new Map([[`${DEFAULT_CWD}/waiting.jsonl`, 1]]));
+			store.set(attentionSessionPathsAtom, new Set([`${DEFAULT_CWD}/unread.jsonl`]));
+			store.set(pinnedSessionPathsAtom, new Map([[`${DEFAULT_CWD}/pinned.jsonl`, 1]]));
+		});
+		const row = (name: string) => screen.queryByRole("button", { name });
+
+		await screen.findByRole("button", { name: "Running chat" });
+		expect(["Waiting chat", "Unread chat", "Pinned chat"].map((name) => row(name) !== null)).toEqual([true, true, true]);
+		expect(row("Idle chat")).toBeNull();
+
+		// 跑完又不是正在看、也没留下未读的会话，离开侧栏。
+		act(() => store.set(runningSessionPathsAtom, new Set()));
+		await waitFor(() => expect(row("Running chat")).toBeNull());
+
+		chooseViewOption(screen.getByRole("button", { name: "View options" }), "Show", "All sessions");
+		expect(await screen.findByRole("button", { name: "Idle chat" })).toBeDefined();
+		expect(row("Running chat")).not.toBeNull();
+		expect(JSON.parse(localStorage.getItem(VIEW_STORAGE_KEY) as string)).toMatchObject({ scope: "all" });
+	});
+
+	it("says so in an expanded project with nothing in progress, and lists the chat once it starts running", async () => {
+		const projectPath = "/test/normal-project/session.jsonl";
+		const { store } = renderPanel();
+		act(() => {
+			store.set(sidebarSessionViewAtom, { scope: "active" });
+			store.set(sessionsMapAtom, new Map([
+				...store.get(sessionsMapAtom),
+				["/test/normal-project", [
+					{ id: "proj", path: projectPath, cwd: "/test/normal-project", firstMessage: "Project thread", modifiedAt: 1 },
+				]],
+			]));
+			store.set(expandedProjectsAtom, new Set(["/test/normal-project"]));
+		});
+
+		expect(await screen.findByText("No sessions in progress")).toBeDefined();
+		expect(screen.queryByRole("button", { name: "Project thread" })).toBeNull();
+
+		act(() => store.set(runningSessionPathsAtom, new Set([projectPath])));
+		expect(await screen.findByRole("button", { name: "Project thread" })).toBeDefined();
+		expect(screen.queryByText("No sessions in progress")).toBeNull();
+	});
 });
 
 
@@ -498,6 +563,7 @@ describe("ProjectsPanel archived sessions", () => {
 		});
 
 		const store = createStore();
+		store.set(sidebarSessionViewAtom, { scope: "all" });
 		const chatPath = `${DEFAULT_CWD}/chat.jsonl`;
 		const projectPath = "/test/normal-project/session.jsonl";
 		store.set(projectsAtom, [

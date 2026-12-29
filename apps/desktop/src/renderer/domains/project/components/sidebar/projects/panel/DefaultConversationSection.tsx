@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { DefaultConversationSectionView } from "@vetta-org/theme-ui/project/DefaultConversationSectionView";
 import { DefaultConversationFilterSelect } from "../../filters/DefaultConversationFilterSelect";
 import { useDefaultConversationSectionModel } from "../../../../hooks/useDefaultConversationSectionModel";
+import { useSidebarScopedSessions } from "../../../../hooks/useSidebarScopedSessions";
 import { DefaultSessionList } from "./DefaultSessionList";
 import type { SidebarConversationInfo } from "../../../../services/sidebar-conversation-projection";
 import type { SidebarConversationOrigin } from "../../../../services/sidebar-flat-conversations";
@@ -41,6 +42,12 @@ export function DefaultConversationSection(
 		onNewSession: props.onNewSession,
 	});
 	const isEmpty = !props.sessionsLoading && props.sessions.length === 0;
+	// Claw 与外部工具是只读来源，用户专门切过去翻，不按进行中收窄。
+	const { sessions } = useSidebarScopedSessions(
+		props.sessions,
+		props.activeSessionPath,
+		props.defaultConversationFilter !== "claw" && props.defaultConversationFilter !== "external",
+	);
 	return (
 		<DefaultConversationSectionView
 			actionsAlwaysVisible={isEmpty && model.showNewSession}
@@ -59,7 +66,7 @@ export function DefaultConversationSection(
 					scrollParent={props.scrollParent}
 					onRenameSession={props.onRenameSession}
 					onSelectSession={props.onSelectSession}
-					sessions={props.sessions}
+					sessions={sessions}
 					loading={props.sessionsLoading}
 				/>
 			}

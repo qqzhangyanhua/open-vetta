@@ -1,7 +1,17 @@
-import { type SidebarSessionGrouping, type SidebarSessionSort, sidebarSessionViewAtom } from "@shared/store/atoms";
+import {
+	type SidebarSessionGrouping,
+	type SidebarSessionScope,
+	type SidebarSessionSort,
+	sidebarSessionViewAtom,
+} from "@shared/store/atoms";
 import type { ContextMenuNode } from "@vetta-org/theme-ui/shared";
 import { useAtom } from "jotai";
 import { useTranslation } from "react-i18next";
+
+const SCOPES = [
+	{ value: "active", labelKey: "sidebar.view.scopeActive" },
+	{ value: "all", labelKey: "sidebar.view.scopeAll" },
+] as const satisfies readonly { value: SidebarSessionScope; labelKey: string }[];
 
 const GROUPINGS = [
 	{ value: "project", labelKey: "sidebar.view.groupByProject" },
@@ -13,11 +23,29 @@ const SORTS = [
 	{ value: "created", labelKey: "sidebar.view.sortCreated" },
 ] as const satisfies readonly { value: SidebarSessionSort; labelKey: string }[];
 
-/** 侧栏会话的「分组方式 / 排序方式」两组菜单，供项目区与对话区的更多菜单复用。 */
+/** 侧栏会话的「显示范围 / 分组方式 / 排序方式」三组菜单，供项目区与对话区的更多菜单复用。 */
 export function useSidebarSessionViewMenu(onClose: () => void): ContextMenuNode[] {
 	const { t } = useTranslation("project");
 	const [view, setView] = useAtom(sidebarSessionViewAtom);
 	return [
+		{
+			kind: "submenu",
+			id: "session-scope",
+			label: t("sidebar.view.scope"),
+			iconClassName: "icon-[solar--eye-linear]",
+			items: SCOPES.map(
+				({ value, labelKey }): ContextMenuNode => ({
+					kind: "item",
+					id: `scope-${value}`,
+					label: t(labelKey),
+					checked: view.scope === value,
+					onSelect: () => {
+						setView({ scope: value });
+						onClose();
+					},
+				}),
+			),
+		},
 		{
 			kind: "submenu",
 			id: "session-grouping",

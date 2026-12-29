@@ -144,6 +144,7 @@
 		"projects": {
 			"title": "Projects",
 			"noSessions": "No sessions",
+			"noActiveSessions": "No sessions in progress",
 			"collapseSessions": "Collapse sessions",
 			"expandMore": "Show more ({{count}})",
 			"scrollToTop": "Scroll to top",
@@ -151,6 +152,9 @@
 		},
 		"view": {
 			"menu": "View options",
+			"scope": "Show",
+			"scopeActive": "In progress only",
+			"scopeAll": "All sessions",
 			"grouping": "Group by",
 			"groupByProject": "Project",
 			"flat": "Flat list",

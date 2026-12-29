@@ -59,6 +59,8 @@ export interface ProjectGroupSessionView extends AutomationGroupRowFields {
 
 interface UseProjectGroupModelArgs {
 	activeSessionPath: string;
+	/** `sessions` 已按「只看进行中」收窄；空列表的提示随之改口。 */
+	activeOnly?: boolean;
 	isActive?: boolean;
 	isExpanded: boolean;
 	onCollapse: (cwd: string) => void;
@@ -73,6 +75,7 @@ interface UseProjectGroupModelArgs {
 
 export function useProjectGroupModel({
 	activeSessionPath,
+	activeOnly = false,
 	isActive = false,
 	isExpanded,
 	onCollapse,
@@ -284,7 +287,7 @@ export function useProjectGroupModel({
 		hiddenCount: ordering.hiddenCount,
 		isActive,
 		newSessionTitle: t("sidebar.nav.newSession"),
-		noSessionsLabel: t("sidebar.projects.noSessions"),
+		noSessionsLabel: t(activeOnly ? "sidebar.projects.noActiveSessions" : "sidebar.projects.noSessions"),
 		project,
 		projectBadge,
 		projectType,

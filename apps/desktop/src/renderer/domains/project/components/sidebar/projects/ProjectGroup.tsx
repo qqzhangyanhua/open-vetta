@@ -6,6 +6,7 @@ import {
 	type ProjectGroupSessionView,
 	useProjectGroupModel,
 } from "../../../hooks/useProjectGroupModel";
+import { useSidebarScopedSessions } from "../../../hooks/useSidebarScopedSessions";
 import type { SidebarConversationInfo } from "../../../services/sidebar-conversation-projection";
 
 /** 每行一个 memo 组件，per-row 回调在这里固定引用（理由同 DefaultSessionRow）。 */
@@ -75,7 +76,8 @@ interface ProjectGroupProps {
 }
 
 export const ProjectGroup = memo(function ProjectGroup(props: ProjectGroupProps): JSX.Element {
-	const model = useProjectGroupModel(props);
+	const scoped = useSidebarScopedSessions(props.sessions, props.activeSessionPath);
+	const model = useProjectGroupModel({ ...props, activeOnly: scoped.activeOnly, sessions: scoped.sessions });
 
 	return (
 		<ProjectGroupView

@@ -482,24 +482,29 @@ export const defaultConversationFilterAtom = atom(
 export type SidebarSessionGrouping = "project" | "flat";
 /** 侧栏会话的排序依据：最近回复时间（活跃会话靠前）或创建时间。 */
 export type SidebarSessionSort = "updated" | "created";
+/** 侧栏显示哪些会话：只看进行中（在干 / 等你处理 / 跑完未看，另留正在看的与置顶的），或全部。 */
+export type SidebarSessionScope = "active" | "all";
 
 export interface SidebarSessionView {
 	grouping: SidebarSessionGrouping;
 	sort: SidebarSessionSort;
+	scope: SidebarSessionScope;
 }
 
 const SIDEBAR_SESSION_VIEW_STORAGE_KEY = "vetta-sidebar-session-view";
 const SIDEBAR_SESSION_VIEW_SCHEMA_VERSION = 1;
-const DEFAULT_SIDEBAR_SESSION_VIEW: SidebarSessionView = { grouping: "project", sort: "updated" };
+const DEFAULT_SIDEBAR_SESSION_VIEW: SidebarSessionView = { grouping: "project", sort: "updated", scope: "active" };
 
 /** 逐字段回落：某一项存坏了不连累另一项已保存的选择。 */
 export function parseSidebarSessionView(value: unknown): SidebarSessionView {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) return DEFAULT_SIDEBAR_SESSION_VIEW;
-	const input = value as { schemaVersion?: unknown; grouping?: unknown; sort?: unknown };
+	const input = value as { schemaVersion?: unknown; grouping?: unknown; sort?: unknown; scope?: unknown };
 	if (input.schemaVersion !== SIDEBAR_SESSION_VIEW_SCHEMA_VERSION) return DEFAULT_SIDEBAR_SESSION_VIEW;
 	return {
 		grouping: input.grouping === "flat" ? "flat" : "project",
 		sort: input.sort === "created" ? "created" : "updated",
+		// 早于这一项保存的偏好里没有 scope，落到默认的「只看进行中」。
+		scope: input.scope === "all" ? "all" : "active",
 	};
 }
 

@@ -144,6 +144,7 @@
 		"projects": {
 			"title": "项目",
 			"noSessions": "暂无会话",
+			"noActiveSessions": "没有进行中的会话",
 			"collapseSessions": "折叠会话",
 			"expandMore": "展开更多（{{count}}）",
 			"scrollToTop": "滚动到顶部",
@@ -151,6 +152,9 @@
 		},
 		"view": {
 			"menu": "视图设置",
+			"scope": "显示范围",
+			"scopeActive": "只看进行中",
+			"scopeAll": "全部会话",
 			"grouping": "分组方式",
 			"groupByProject": "按项目分组",
 			"flat": "平铺展示",
