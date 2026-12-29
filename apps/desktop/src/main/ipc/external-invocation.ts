@@ -113,6 +113,7 @@ export function externalInvocationService(): ExternalInvocationService {
 						cwd: options.cwd,
 						cols: options.cols ?? 80,
 						rows: options.rows ?? 24,
+						env: options.env,
 					});
 					return {
 						onData: (listener) => backend.onData(listener),

@@ -28,6 +28,7 @@ export interface ExternalInvocationProcesses {
 		cwd: string;
 		cols?: number;
 		rows?: number;
+		env?: Readonly<Record<string, string>>;
 	}): Promise<ExternalInvocationProcess>;
 }
 
@@ -523,6 +524,7 @@ export function createExternalInvocationService(deps: {
 				cwd: data.cwd,
 				...(initialSize?.cols !== undefined ? { cols: initialSize.cols } : {}),
 				...(initialSize?.rows !== undefined ? { rows: initialSize.rows } : {}),
+				...(adapter.env ? { env: adapter.env } : {}),
 			});
 		} catch (error) {
 			const reason = error instanceof Error ? error.message : String(error);

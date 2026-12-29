@@ -9,6 +9,9 @@ import {
 	type ExternalInvocationProcess,
 } from "./service.js";
 
+/** Vetta 自己管会话，Grok 启动时关掉它自带的左侧会话侧栏。 */
+const GROK_ENV = { GROK_SIDEBAR: "0" };
+
 class FakeProcess implements ExternalInvocationProcess {
 	private data: Array<(chunk: string) => void> = [];
 	private exit: Array<(event: { exitCode: number | null }) => void> = [];
@@ -119,7 +122,7 @@ describe("external invocation service", () => {
 			agentId: "grok",
 		});
 		expect(h.events.map((event) => event.type)).toEqual(["running"]);
-		expect(h.started).toEqual([{ file: "grok", args: ["--", "fix the test"], cwd: "/work/app" }]);
+		expect(h.started).toEqual([{ file: "grok", args: ["--", "fix the test"], cwd: "/work/app", env: GROK_ENV }]);
 		expect(h.started[0]?.args).not.toContain("--always-approve");
 		h.advance(1000);
 		h.procs[0]?.emitData("hello grok");
@@ -416,7 +419,7 @@ describe("external invocation service", () => {
 			agentId: "grok",
 		});
 		expect(second.invocationId).toBe(first.invocationId);
-		expect(h.started).toEqual([{ file: "grok", args: ["--", "fix the test"], cwd: "/work/app" }]);
+		expect(h.started).toEqual([{ file: "grok", args: ["--", "fix the test"], cwd: "/work/app", env: GROK_ENV }]);
 		expect(h.events.some((event) => event.type === "queued")).toBe(false);
 	});
 
@@ -441,8 +444,8 @@ describe("external invocation service", () => {
 			agentId: "grok",
 		});
 		expect(h.started).toEqual([
-			{ file: "grok", args: ["--", "fix the test"], cwd: "/work/app" },
-			{ file: "grok", args: ["--resume", "sess-9", "--", "and the lint"], cwd: "/work/app" },
+			{ file: "grok", args: ["--", "fix the test"], cwd: "/work/app", env: GROK_ENV },
+			{ file: "grok", args: ["--resume", "sess-9", "--", "and the lint"], cwd: "/work/app", env: GROK_ENV },
 		]);
 		expect(h.events.some((event) => event.type === "running" && event.invocationId === second.invocationId)).toBe(
 			true,
@@ -513,8 +516,8 @@ describe("external invocation service", () => {
 			newSession: true,
 		});
 		expect(h.started).toEqual([
-			{ file: "grok", args: ["--", "first"], cwd: "/work/app" },
-			{ file: "grok", args: ["--", "elsewhere"], cwd: "/work/app" },
+			{ file: "grok", args: ["--", "first"], cwd: "/work/app", env: GROK_ENV },
+			{ file: "grok", args: ["--", "elsewhere"], cwd: "/work/app", env: GROK_ENV },
 		]);
 		expect(h.events.some((event) => event.type === "queued")).toBe(false);
 	});
@@ -538,7 +541,7 @@ describe("external invocation service", () => {
 		expect(h.events.some((event) => event.type === "queued")).toBe(false);
 		expect(h.started).toEqual([
 			{ file: "omp", args: ["from omp"], cwd: "/work/app" },
-			{ file: "grok", args: ["--", "from grok"], cwd: "/work/app" },
+			{ file: "grok", args: ["--", "from grok"], cwd: "/work/app", env: GROK_ENV },
 		]);
 		expect(h.procs).toHaveLength(2);
 	});
@@ -565,7 +568,7 @@ describe("external invocation service", () => {
 				historyResume: { externalSessionId: "sess-9", cwd: recorded },
 			});
 			expect(h.started).toEqual([
-				{ file: "grok", args: ["--resume", "sess-9", "--", "from history"], cwd: recorded },
+				{ file: "grok", args: ["--resume", "sess-9", "--", "from history"], cwd: recorded, env: GROK_ENV },
 			]);
 			expect(seen.some((event) => event.type === "queued" && event.invocationId === queued.invocationId)).toBe(true);
 			h.procs[0]?.emitExit(0);
@@ -574,6 +577,7 @@ describe("external invocation service", () => {
 				file: "grok",
 				args: ["--resume", "sess-9", "--", "still that session"],
 				cwd: recorded,
+				env: GROK_ENV,
 			});
 			expect(
 				h.entries.some((entry) => entry.data.invocationId === first.invocationId && entry.data.cwd === recorded),

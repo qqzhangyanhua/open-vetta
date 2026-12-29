@@ -37,6 +37,8 @@ export interface ExternalAgentAdapter {
 	readonly executable: string;
 	readonly detectCmdAliases?: readonly string[];
 	readonly processForm: ExternalAgentProcessForm;
+	/** 叠加在终端环境之上的启动环境变量。 */
+	readonly env?: Readonly<Record<string, string>>;
 	singleInstructionArgs(prompt: string, referencedPaths?: readonly string[]): readonly string[];
 	resumeArgs(prompt: string, externalSessionId: string, referencedPaths?: readonly string[]): readonly string[];
 	locateSessionId(input: { sessionsRoot: string; cwd: string; startedAt: number }): string | null;
@@ -47,6 +49,8 @@ export const grokAdapter: ExternalAgentAdapter = {
 	label: "Grok",
 	executable: "grok",
 	processForm: "interactive",
+	// 会话由 Vetta 管理；Grok 自带的左侧会话侧栏在 140 列以上默认展开，这里关掉，/dashboard 仍可用。
+	env: { GROK_SIDEBAR: "0" },
 	singleInstructionArgs(prompt: string, referencedPaths: readonly string[] = []): readonly string[] {
 		// `--` so prompts like `help` / `--version` are not parsed as Grok CLI syntax.
 		const instruction = instructionText(prompt, referencedPaths);
