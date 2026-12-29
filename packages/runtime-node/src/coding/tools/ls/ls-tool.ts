@@ -32,10 +32,18 @@ export interface LsStat {
 	isDirectory(): boolean;
 }
 
+export interface LsDirEntry {
+	readonly name: string;
+	/** Known directory classification; omit (e.g. for symlinks) to resolve via `stat(entryPath)`. */
+	readonly isDirectory?: boolean;
+}
+
 export interface LsOperations {
 	exists(absolutePath: string): Promise<boolean> | boolean;
 	stat(absolutePath: string): Promise<LsStat> | LsStat;
 	readdir(absolutePath: string): Promise<string[]> | string[];
+	/** Optional typed directory listing that avoids O(N) per-entry `stat` round-trips. */
+	readdirEntries?(absolutePath: string): Promise<readonly LsDirEntry[]> | readonly LsDirEntry[];
 }
 
 export interface LsToolOptions {
@@ -50,6 +58,12 @@ const defaultLsOperations: LsOperations = {
 	exists: existsSync,
 	stat: statSync,
 	readdir: readdirSync,
+	readdirEntries(absolutePath: string): LsDirEntry[] {
+		return readdirSync(absolutePath, { withFileTypes: true }).map((entry) => ({
+			name: entry.name,
+			isDirectory: entry.isSymbolicLink() ? undefined : entry.isDirectory(),
+		}));
+	},
 };
 
 export function createLsTool(cwd: string, options: LsToolOptions = {}): RuntimeToolDefinition<LsToolInput> {
@@ -77,26 +91,40 @@ export function createLsTool(cwd: string, options: LsToolOptions = {}): RuntimeT
 						const directoryPath = resolveExistingPath(request.input.path || ".", cwd, pathHost);
 						const effectiveLimit = request.input.limit ?? DEFAULT_LIMIT;
 
-						if (!(await operations.exists(directoryPath))) {
-							reject(new Error(formatNotFoundPath(directoryPath, cwd, pathHost)));
-							return;
+						let directoryStat: LsStat;
+						if (operations.readdirEntries) {
+							try {
+								directoryStat = await operations.stat(directoryPath);
+							} catch (error) {
+								if (isNotFoundStatError(error) || !(await operations.exists(directoryPath))) {
+									reject(new Error(formatNotFoundPath(directoryPath, cwd, pathHost)));
+									return;
+								}
+								throw error;
+							}
+						} else {
+							if (!(await operations.exists(directoryPath))) {
+								reject(new Error(formatNotFoundPath(directoryPath, cwd, pathHost)));
+								return;
+							}
+							directoryStat = await operations.stat(directoryPath);
 						}
-
-						const directoryStat = await operations.stat(directoryPath);
 						if (!directoryStat.isDirectory()) {
 							reject(new Error(`Not a directory: ${directoryPath}`));
 							return;
 						}
 
-						let entries: string[];
+						let entries: LsDirEntry[];
 						try {
-							entries = await operations.readdir(directoryPath);
+							entries = operations.readdirEntries
+								? [...(await operations.readdirEntries(directoryPath))]
+								: (await operations.readdir(directoryPath)).map((name) => ({ name }));
 						} catch (error) {
 							reject(new Error(`Cannot read directory: ${legacyErrorMessage(error)}`));
 							return;
 						}
 
-						entries.sort((first, second) => first.toLowerCase().localeCompare(second.toLowerCase()));
+						entries.sort((first, second) => first.name.toLowerCase().localeCompare(second.name.toLowerCase()));
 
 						const results: string[] = [];
 						let entryLimitReached = false;
@@ -107,17 +135,21 @@ export function createLsTool(cwd: string, options: LsToolOptions = {}): RuntimeT
 								break;
 							}
 
-							const entryPath = pathHost.path.join(directoryPath, entry);
 							let suffix = "";
-							try {
-								const entryStat = await operations.stat(entryPath);
-								if (entryStat.isDirectory()) {
-									suffix = "/";
+							if (entry.isDirectory !== undefined) {
+								if (entry.isDirectory) suffix = "/";
+							} else {
+								const entryPath = pathHost.path.join(directoryPath, entry.name);
+								try {
+									const entryStat = await operations.stat(entryPath);
+									if (entryStat.isDirectory()) {
+										suffix = "/";
+									}
+								} catch {
+									continue;
 								}
-							} catch {
-								continue;
 							}
-							results.push(entry + suffix);
+							results.push(entry.name + suffix);
 						}
 
 						request.signal.removeEventListener("abort", onAbort);
@@ -167,6 +199,14 @@ export function createLsTool(cwd: string, options: LsToolOptions = {}): RuntimeT
 			});
 		},
 	};
+}
+
+function isNotFoundStatError(error: unknown): boolean {
+	if (typeof error !== "object" || error === null) return false;
+	const code = "code" in error ? error.code : undefined;
+	if (code === "ENOENT") return true;
+	const message = "message" in error ? error.message : undefined;
+	return typeof message === "string" && message.includes("ENOENT");
 }
 
 function legacyErrorMessage(error: unknown): string | undefined {

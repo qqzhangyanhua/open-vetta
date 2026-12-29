@@ -65,7 +65,8 @@ type NotificationListener = (params: unknown) => void;
 
 export class SshHelperClient {
 	private nextId = 1;
-	private buffered = "";
+	private readonly pendingChunks: Uint8Array[] = [];
+	private pendingBytes = 0;
 	private closed: Error | undefined;
 	private readonly pending = new Map<number, Pending>();
 	private readonly listeners = new Map<string, Set<NotificationListener>>();
@@ -200,13 +201,34 @@ export class SshHelperClient {
 	}
 
 	private feed(chunk: Uint8Array): void {
-		this.buffered += this.decoder.decode(chunk, { stream: true });
-		let newline = this.buffered.indexOf("\n");
+		let start = 0;
+		let newline = chunk.indexOf(0x0a, start);
 		while (newline !== -1) {
-			const line = this.buffered.slice(0, newline);
-			this.buffered = this.buffered.slice(newline + 1);
+			const tail = chunk.subarray(start, newline);
+			let line: string;
+			if (this.pendingBytes === 0) {
+				line = this.decoder.decode(tail);
+			} else {
+				const combined = new Uint8Array(this.pendingBytes + tail.length);
+				let offset = 0;
+				for (let index = 0; index < this.pendingChunks.length; index += 1) {
+					const part = this.pendingChunks[index]!;
+					combined.set(part, offset);
+					offset += part.length;
+				}
+				combined.set(tail, offset);
+				this.pendingChunks.length = 0;
+				this.pendingBytes = 0;
+				line = this.decoder.decode(combined);
+			}
 			if (line.trim().length > 0) this.dispatch(line);
-			newline = this.buffered.indexOf("\n");
+			start = newline + 1;
+			newline = chunk.indexOf(0x0a, start);
+		}
+		if (start < chunk.length) {
+			const remaining = start === 0 ? chunk : chunk.subarray(start);
+			this.pendingChunks.push(remaining);
+			this.pendingBytes += remaining.length;
 		}
 	}
 
@@ -245,6 +267,8 @@ export class SshHelperClient {
 	private fail(error: Error): void {
 		if (this.closed) return;
 		this.closed = error;
+		this.pendingChunks.length = 0;
+		this.pendingBytes = 0;
 		for (const pending of this.pending.values()) {
 			pending.cleanup();
 			pending.reject(error);

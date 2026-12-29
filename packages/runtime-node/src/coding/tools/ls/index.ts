@@ -1,6 +1,7 @@
 export { LS_TOOL_DESCRIPTION } from "./description.js";
 export {
 	createLsTool,
+	type LsDirEntry,
 	type LsOperations,
 	type LsStat,
 	type LsToolDetails,

@@ -97,5 +97,11 @@ describe("remote crypto", () => {
 		expect(identityKeyPairFromSecret(pair.secretKey).publicKey).toEqual(pair.publicKey);
 		expect(decodePublicKey(toBase64Url(pair.publicKey))).toEqual(pair.publicKey);
 		expect(() => decodePublicKey("AAAA")).toThrow(RemoteProtocolError);
+
+		const large = new Uint8Array(128 * 1024 + 3);
+		for (let index = 0; index < large.length; index += 1) large[index] = (index * 31) & 0xff;
+		expect(fromBase64Url(toBase64Url(large))).toEqual(large);
+		expect(() => fromBase64Url("!!!invalid!!!")).toThrow(RemoteProtocolError);
+		expect(() => fromBase64Url("a")).toThrow(RemoteProtocolError);
 	});
 });

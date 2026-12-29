@@ -120,13 +120,30 @@ export function verificationCode(identityKeyA: Uint8Array, identityKeyB: Uint8Ar
 	return String(value % 1_000_000).padStart(6, "0");
 }
 
+const BASE64URL_CHARS_PATTERN = /^[A-Za-z0-9_-]*$/;
+const BINARY_CHUNK_SIZE = 0x8000;
+const hasNodeBuffer = typeof globalThis.Buffer === "function" && typeof globalThis.Buffer.from === "function";
+
 export function toBase64Url(bytes: Uint8Array): string {
-	let binary = "";
-	for (const byte of bytes) binary += String.fromCharCode(byte);
-	return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+	if (hasNodeBuffer) {
+		return globalThis.Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64url");
+	}
+	const chunks: string[] = [];
+	for (let offset = 0; offset < bytes.length; offset += BINARY_CHUNK_SIZE) {
+		const slice = bytes.subarray(offset, Math.min(offset + BINARY_CHUNK_SIZE, bytes.length));
+		chunks.push(String.fromCharCode(...slice));
+	}
+	return btoa(chunks.join("")).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
 export function fromBase64Url(text: string): Uint8Array {
+	if (text.length % 4 === 1 || !BASE64URL_CHARS_PATTERN.test(text)) {
+		throw new RemoteProtocolError("value is not valid base64url");
+	}
+	if (hasNodeBuffer) {
+		const decoded = globalThis.Buffer.from(text, "base64url");
+		return new Uint8Array(decoded.buffer, decoded.byteOffset, decoded.byteLength);
+	}
 	const normalized = text.replace(/-/g, "+").replace(/_/g, "/");
 	const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
 	let binary: string;

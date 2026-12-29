@@ -170,5 +170,10 @@ export function createSshLsOperations(connection: SshConnection): LsOperations {
 		},
 		readdir: async (absolutePath) =>
 			(await connection.listDirectory(await expand(absolutePath))).map((entry) => entry.name),
+		readdirEntries: async (absolutePath) =>
+			(await connection.listDirectory(await expand(absolutePath))).map((entry) => ({
+				name: entry.name,
+				isDirectory: entry.kind === "symlink" ? undefined : entry.kind === "directory",
+			})),
 	};
 }

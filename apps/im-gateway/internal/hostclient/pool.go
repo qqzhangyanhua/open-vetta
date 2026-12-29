@@ -127,14 +127,21 @@ func (p *ProcessPool) Acquire(ctx context.Context, cwd, sessionPath string) (*Ac
 
 	// Miss: may need to evict before opening a new session. Note we do
 	// the eviction *before* the OpenSession call so the new session is
-	// counted under the cap from the start.
+	// counted under the cap from the start. Close the evicted session
+	// outside p.mu so a slow subprocess shutdown never stalls other Acquire/Stats calls.
+	var evicted HostSession
 	if len(p.entries) >= p.maxSize {
-		if err := p.evictOldestIdleLocked(); err != nil {
+		var err error
+		evicted, err = p.evictOldestIdleLocked()
+		if err != nil {
 			p.mu.Unlock()
 			return nil, fmt.Errorf("hostclient: pool full and no idle session to evict: %w", err)
 		}
 	}
 	p.mu.Unlock()
+	if evicted != nil {
+		_ = evicted.Close()
+	}
 
 	// Open without holding the mutex — OpenSession may take seconds
 	// (handshake) and we don't want other Acquire calls to block on it.
@@ -164,21 +171,23 @@ func (p *ProcessPool) Acquire(ctx context.Context, cwd, sessionPath string) (*Ac
 	}
 
 	p.mu.Lock()
-	defer p.mu.Unlock()
 
 	// Race: another goroutine may have opened the same resolved path
-	// while we were waiting for handshake. If so, close ours and reuse
-	// theirs.
+	// while we were waiting for handshake. If so, close ours outside the lock
+	// and reuse theirs.
 	if elem, ok := p.entries[actualPath]; ok {
-		_ = session.Close()
 		ps := elem.Value.(*pooledSession)
 		ps.inFlight++
 		p.lru.MoveToFront(elem)
-		return &Acquired{pool: p, sessionPath: actualPath, Session: ps.session}, nil
+		reused := ps.session
+		p.mu.Unlock()
+		_ = session.Close()
+		return &Acquired{pool: p, sessionPath: actualPath, Session: reused}, nil
 	}
 
 	// Race: pool may have been Shutdown while we were opening.
 	if p.closed {
+		p.mu.Unlock()
 		_ = session.Close()
 		return nil, errors.New("hostclient: pool was shut down during open")
 	}
@@ -191,6 +200,7 @@ func (p *ProcessPool) Acquire(ctx context.Context, cwd, sessionPath string) (*Ac
 	}
 	elem := p.lru.PushFront(ps)
 	p.entries[actualPath] = elem
+	p.mu.Unlock()
 	return &Acquired{pool: p, sessionPath: actualPath, Session: session}, nil
 }
 
@@ -241,23 +251,18 @@ func (p *ProcessPool) discard(sessionPath string, session HostSession) error {
 }
 
 // evictOldestIdleLocked removes the least-recently-used session that has no
-// in-flight requests. Caller must hold p.mu.
-func (p *ProcessPool) evictOldestIdleLocked() error {
+// in-flight requests and returns it so the caller can close it outside p.mu.
+// Caller must hold p.mu.
+func (p *ProcessPool) evictOldestIdleLocked() (HostSession, error) {
 	for elem := p.lru.Back(); elem != nil; elem = elem.Prev() {
 		ps := elem.Value.(*pooledSession)
 		if ps.inFlight == 0 {
 			delete(p.entries, ps.sessionPath)
 			p.lru.Remove(elem)
-			// Close outside the lock would be ideal but we're already in
-			// the locked critical section; the close is bounded by the
-			// session's CloseTimeout (default 5s). Acceptable for a
-			// background eviction; if it becomes a hot path we move to a
-			// background closer goroutine.
-			_ = ps.session.Close()
-			return nil
+			return ps.session, nil
 		}
 	}
-	return errors.New("all sessions in flight")
+	return nil, errors.New("all sessions in flight")
 }
 
 // Stats reports the pool's current population. Useful for /whoami and

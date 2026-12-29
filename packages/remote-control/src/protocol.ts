@@ -87,6 +87,7 @@ const PUBLIC_KEY_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const NONCE_PATTERN = /^[A-Za-z0-9_-]{32}$/;
 const BASE64URL_PATTERN = /^[A-Za-z0-9_-]+$/;
 export const MAX_SEALED_CIPHERTEXT_CHARS = 1_400_000;
+const validatedSealedFrames = new WeakMap<RemoteSealed, { readonly nonce: string; readonly ciphertext: string }>();
 
 export class RemoteProtocolError extends Error {
 	readonly code: RemoteError["code"] = "invalid_frame";
@@ -201,11 +202,17 @@ export function decodeRemoteFrame(value: unknown): RemoteFrame {
 		case "peer_status":
 			return { type, online: requiredBoolean(input.online, "online") } satisfies RemotePeerStatus;
 		case "sealed": {
+			const cached = validatedSealedFrames.get(value as RemoteSealed);
+			if (cached && cached.nonce === input.nonce && cached.ciphertext === input.ciphertext) {
+				return value as RemoteSealed;
+			}
 			const nonce = requiredString(input.nonce, "nonce", 64);
 			if (!NONCE_PATTERN.test(nonce)) throw new RemoteProtocolError("nonce must be a base64url 24-byte value");
 			const ciphertext = requiredString(input.ciphertext, "ciphertext", MAX_SEALED_CIPHERTEXT_CHARS);
 			if (!BASE64URL_PATTERN.test(ciphertext)) throw new RemoteProtocolError("ciphertext must be base64url");
-			return { type, nonce, ciphertext } satisfies RemoteSealed;
+			const sealed: RemoteSealed = { type, nonce, ciphertext };
+			validatedSealedFrames.set(sealed, { nonce, ciphertext });
+			return sealed;
 		}
 		case "request": {
 			const method = requiredString(input.method, "method");

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { createWriteStream, readFileSync } from "node:fs";
+import { closeSync, createWriteStream, fstatSync, openSync, readSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
@@ -192,6 +192,26 @@ function toStringRecord(env: NodeJS.ProcessEnv): Record<string, string> {
 	return result;
 }
 
+function readFileTailSync(path: string, offset: number): string {
+	const start = Math.max(0, offset);
+	const fd = openSync(path, "r");
+	try {
+		const { size } = fstatSync(fd);
+		if (start >= size) return "";
+		const remaining = size - start;
+		const buffer = Buffer.allocUnsafe(remaining);
+		let totalRead = 0;
+		while (totalRead < remaining) {
+			const bytesRead = readSync(fd, buffer, totalRead, remaining - totalRead, start + totalRead);
+			if (bytesRead <= 0) break;
+			totalRead += bytesRead;
+		}
+		return buffer.subarray(0, totalRead).toString("utf-8");
+	} finally {
+		closeSync(fd);
+	}
+}
+
 const localBackgroundCommandOutputStore: BackgroundCommandOutputStore = {
 	create(taskId) {
 		const path = join(tmpdir(), `vetta-remote-task-${taskId}-${randomBytes(4).toString("hex")}.log`);
@@ -199,7 +219,7 @@ const localBackgroundCommandOutputStore: BackgroundCommandOutputStore = {
 		return {
 			path,
 			append: (text) => stream.write(text),
-			read: (offset) => readFileSync(path).subarray(offset).toString("utf-8"),
+			read: (offset) => readFileTailSync(path, offset),
 			close: () => stream.end(),
 		};
 	},

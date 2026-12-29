@@ -138,7 +138,7 @@ export class RemotePairRoom extends DurableObject<Env> {
 				this.rejectSocket(socket, attachment, "plaintext_after_handshake");
 				return;
 			}
-			this.forwardSealed(socket, attachment, frame);
+			this.forwardSealed(socket, attachment, line);
 		}
 	}
 
@@ -217,14 +217,14 @@ export class RemotePairRoom extends DurableObject<Env> {
 		relayInfo("pair_online", { roomTag: mobileAttachment.roomTag });
 	}
 
-	private forwardSealed(socket: WebSocket, attachment: ConnectionAttachment, frame: RemoteFrame): void {
+	private forwardSealed(socket: WebSocket, attachment: ConnectionAttachment, rawLine: string): void {
 		const peer = this.authenticatedSockets(opposite(attachment.role))[0];
 		if (!peer) {
 			socket.send(encodeRemoteFrame({ type: "peer_status", online: false }));
 			return;
 		}
-		peer.send(encodeRemoteFrame(frame));
-		relayInfo("frame_forwarded", { roomTag: attachment.roomTag, role: attachment.role, frameType: frame.type });
+		// Validated by `parseRemoteFrame(rawLine)` above; forward raw wire text directly to avoid re-stringifying large frames.
+		peer.send(`${rawLine}\n`);
 	}
 
 	private authenticatedSockets(role: RelayRole): WebSocket[] {

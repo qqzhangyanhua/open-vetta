@@ -189,6 +189,18 @@ describe("远程项目的 Agent 工具", () => {
 		expect(textOf(result)).toContain("readme.md");
 	});
 
+	it("ls 复用远端目录条目类型，不再对每个子项逐条发 stat 往返", async () => {
+		const files = new Map(Array.from({ length: 40 }, (_, index) => [`/srv/app/file-${index}.ts`, "x"]));
+		const { environment, commands } = createEnvironment(files);
+
+		const result = await execute(toolByName(environment.registrations, "ls"), { path: "." });
+
+		expect(textOf(result)).toContain("file-0.ts");
+		expect(textOf(result)).toContain("file-39.ts");
+		const statCommands = commands.filter((command) => command.startsWith("[ -e "));
+		expect(statCommands.length).toBeLessThanOrEqual(2);
+	});
+
 	it("bash 在远端的项目目录里执行，且不透传本机环境变量", async () => {
 		const { environment, commands } = createEnvironment(new Map());
 

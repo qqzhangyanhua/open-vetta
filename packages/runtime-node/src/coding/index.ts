@@ -198,6 +198,7 @@ export {
 	createLsTool,
 	createLsToolRegistration,
 	LS_TOOL_DESCRIPTION,
+	type LsDirEntry,
 	type LsOperations,
 	type LsStat,
 	type LsToolDetails,

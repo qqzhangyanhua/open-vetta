@@ -94,7 +94,7 @@ func New(opts Options) (*Transport, error) {
 		opts: opts,
 		api: slackapi.New(opts.BotToken,
 			slackapi.OptionAppLevelToken(opts.AppToken)),
-		httpClient:      &http.Client{},
+		httpClient:      &http.Client{Timeout: 60 * time.Second},
 		inboxDir:        opts.InboxDir,
 		allowedChannels: toSet(opts.AllowedChannelIDs),
 		done:            make(chan struct{}),
@@ -145,6 +145,9 @@ func (t *Transport) Start(ctx context.Context, handler transport.MessageHandler)
 		errCh <- sm.RunContext(runCtx)
 	}()
 	go func() {
+		// Bounded worker semaphore so slow attachment downloads (up to 50MB)
+		// never block subsequent Slack envelope Acks or other channels.
+		sem := make(chan struct{}, 8)
 		for {
 			select {
 			case <-runCtx.Done():
@@ -153,7 +156,27 @@ func (t *Transport) Start(ctx context.Context, handler transport.MessageHandler)
 				if !ok {
 					return
 				}
-				t.dispatch(runCtx, sm, evt, handler)
+				if evt.Request != nil {
+					_ = sm.Ack(*evt.Request)
+				}
+				switch evt.Type {
+				case socketmode.EventTypeEventsAPI:
+					if apiEvt, ok := evt.Data.(slackevents.EventsAPIEvent); ok {
+						sem <- struct{}{}
+						go func(e slackevents.EventsAPIEvent) {
+							defer func() { <-sem }()
+							_ = t.handleEventsAPI(runCtx, e, handler)
+						}(apiEvt)
+					}
+				case socketmode.EventTypeInteractive:
+					if cb, ok := evt.Data.(slackapi.InteractionCallback); ok {
+						sem <- struct{}{}
+						go func(c slackapi.InteractionCallback) {
+							defer func() { <-sem }()
+							_ = t.handleInteractive(runCtx, c, handler)
+						}(cb)
+					}
+				}
 			}
 		}
 	}()

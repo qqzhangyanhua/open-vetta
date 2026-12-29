@@ -132,4 +132,35 @@ describe("SshHelperClient resilience", () => {
 		});
 		await expect(failing.client.ping()).rejects.toBeInstanceOf(SshHelperError);
 	});
+
+	it("reassembles multi-chunk frames split across UTF-8 multibyte boundaries without corruption", async () => {
+		let feed!: (chunk: Uint8Array) => void;
+		let resolveExit!: (value: { exitCode: number | null; stderr: string }) => void;
+		const channel: SshProcessChannel = {
+			write() {},
+			end() {
+				resolveExit({ exitCode: 0, stderr: "" });
+			},
+			kill() {
+				resolveExit({ exitCode: null, stderr: "" });
+			},
+			exited: new Promise((resolve) => {
+				resolveExit = resolve;
+			}),
+		};
+		const client = SshHelperClient.attach((cb) => {
+			feed = cb;
+			return channel;
+		});
+
+		const pending = client.call<{ text: string }>("fs.readFile", { path: "/utf8.txt" });
+		const text = "你好世界🚀".repeat(500);
+		const wire = new TextEncoder().encode(`${JSON.stringify({ id: 1, result: { text } })}\n`);
+		// Feed in small odd-sized slices to force splits inside multi-byte UTF-8 sequences.
+		for (let offset = 0; offset < wire.length; offset += 7) {
+			feed(wire.subarray(offset, Math.min(offset + 7, wire.length)));
+		}
+
+		await expect(pending).resolves.toEqual({ text });
+	});
 });

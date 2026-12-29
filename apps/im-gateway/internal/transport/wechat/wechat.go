@@ -239,16 +239,18 @@ func (t *Transport) Start(ctx context.Context, handler transport.MessageHandler)
 		// Success: reset backoff.
 		backoff = t.pollInitialBackoff
 
+		tokensDirty := false
 		for i := range resp.Msgs {
-			t.dispatchInbound(ctx, &resp.Msgs[i], handler)
+			if t.dispatchInboundBatch(ctx, &resp.Msgs[i], handler, true) {
+				tokensDirty = true
+			}
 		}
 
-		// Persist the cursor AFTER dispatching so a crash mid-dispatch
-		// re-delivers (at-least-once), not silently drops.
-		if resp.GetUpdatesBuf != "" {
-			if err := t.store.SetCursor(resp.GetUpdatesBuf); err != nil {
-				t.log.Warn("wechat persist cursor failed", zap.Error(err))
-			}
+		// Persist both staged context_tokens and the cursor in ONE atomic fsync
+		// AFTER dispatching so a crash mid-dispatch re-delivers (at-least-once)
+		// without paying N+1 serial fsyncs per batch.
+		if err := t.store.CommitBatch(resp.GetUpdatesBuf, tokensDirty); err != nil {
+			t.log.Warn("wechat persist batch state failed", zap.Error(err))
 		}
 	}
 }
@@ -264,10 +266,14 @@ func (t *Transport) Start(ctx context.Context, handler transport.MessageHandler)
 // reaches the bridge with an empty Text and a non-empty Attachments slice;
 // the bridge prepends `@<absPath>` lines onto the prompt the agent sees.
 func (t *Transport) dispatchInbound(ctx context.Context, msg *ilink.WeixinMessage, handler transport.MessageHandler) {
+	t.dispatchInboundBatch(ctx, msg, handler, false)
+}
+
+func (t *Transport) dispatchInboundBatch(ctx context.Context, msg *ilink.WeixinMessage, handler transport.MessageHandler, deferPersist bool) bool {
 	peer := msg.FromUserID
 	if peer == "" {
 		t.log.Debug("wechat dropping message with empty from_user_id")
-		return
+		return false
 	}
 
 	text := extractText(msg)
@@ -287,9 +293,10 @@ func (t *Transport) dispatchInbound(ctx context.Context, msg *ilink.WeixinMessag
 			zap.String("peer", peer),
 			zap.Int("items", len(msg.ItemList)),
 		)
-		return
+		return false
 	}
 
+	tokenDirty := false
 	if admitted {
 		// Reset the per-peer quota window: any inbound message reopens the
 		// 24h/10 budget per the upstream protocol rules.
@@ -298,7 +305,9 @@ func (t *Transport) dispatchInbound(ctx context.Context, msg *ilink.WeixinMessag
 		// Persist the latest context_token for this peer so subsequent sends
 		// can echo it. Survives gateway restart.
 		if msg.ContextToken != "" {
-			if err := t.store.SetContextToken(peer, msg.ContextToken); err != nil {
+			if deferPersist {
+				tokenDirty = t.store.StageContextToken(peer, msg.ContextToken)
+			} else if err := t.store.SetContextToken(peer, msg.ContextToken); err != nil {
 				t.log.Warn("wechat persist context_token failed",
 					zap.String("peer", peer),
 					zap.Error(err),
@@ -326,6 +335,7 @@ func (t *Transport) dispatchInbound(ctx context.Context, msg *ilink.WeixinMessag
 			zap.Error(err),
 		)
 	}
+	return tokenDirty
 }
 
 // extractAndPersistAttachments walks msg.ItemList, downloads and decrypts

@@ -141,6 +141,37 @@ func (s *stateStore) SetContextToken(peerID, token string) error {
 	return s.saveLocked()
 }
 
+// StageContextToken updates the per-peer context_token in memory and reports
+// whether the state changed so a batch poll loop can coalesce N+1 fsyncs into
+// a single persist alongside the cursor update.
+func (s *stateStore) StageContextToken(peerID, token string) bool {
+	if peerID == "" || token == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cache.ContextTokens[peerID] == token {
+		return false
+	}
+	s.cache.ContextTokens[peerID] = token
+	return true
+}
+
+// CommitBatch updates the long-poll cursor (when non-empty) and flushes to
+// disk once if either the cursor or any staged context token changed.
+func (s *stateStore) CommitBatch(cursor string, tokensDirty bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cursorChanged := cursor != "" && s.cache.GetUpdatesBuf != cursor
+	if !cursorChanged && !tokensDirty {
+		return nil
+	}
+	if cursorChanged {
+		s.cache.GetUpdatesBuf = cursor
+	}
+	return s.saveLocked()
+}
+
 // ContextToken looks up a peer's most-recent context_token. Returns "" if
 // none have been recorded yet (which forces the next outbound message to
 // go without context_token, i.e. as a proactive push).
