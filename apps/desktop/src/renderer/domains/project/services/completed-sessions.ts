@@ -28,6 +28,9 @@ export interface CompletedSession {
 	readonly externalSessionId: string | null;
 }
 
+/** 能不能接着做、交给谁，只看会话本身和它的归属，与它列在哪个来源下无关。 */
+export type CompletedSessionAgent = Pick<CompletedSession, "session" | "agentId" | "externalSessionId">;
+
 export interface CompletedSessionsInput {
 	readonly sources: readonly CompletedSessionSource[];
 	readonly sessionsByBucket: ReadonlyMap<string, readonly SessionInfo[]>;
@@ -73,17 +76,7 @@ export function collectCompletedSessions(input: CompletedSessionsInput): Complet
 		for (const session of input.sessionsByBucket.get(source.cwd) ?? []) {
 			if (seen.has(session.path) || !isCompleted(session.path, input)) continue;
 			seen.add(session.path);
-			if (session.origin) {
-				external.push({ session, source, agentId: session.origin.tool, externalSessionId: session.id });
-				continue;
-			}
-			const agent = input.externalAgents.get(session.id);
-			vetta.push({
-				session,
-				source,
-				agentId: agent?.agentId ?? BUILTIN_AGENT_ID,
-				externalSessionId: agent?.externalSessionId ?? null,
-			});
+			(session.origin ? external : vetta).push({ session, source, ...sessionAgent(session, input.externalAgents) });
 		}
 	}
 	const continued = new Set(vetta.map((entry) => entry.externalSessionId));
@@ -101,8 +94,18 @@ export function completedAgentCounts(entries: readonly CompletedSession[]): { ag
 		.sort((a, b) => b.count - a.count || a.agentId.localeCompare(b.agentId));
 }
 
+/** 这条会话归哪个 Agent、接着做时续接哪个外部会话（见 CompletedSession 的同名字段）。 */
+export function sessionAgent(
+	session: SessionInfo,
+	externalAgents: ReadonlyMap<string, SessionExternalAgent>,
+): Pick<CompletedSession, "agentId" | "externalSessionId"> {
+	if (session.origin) return { agentId: session.origin.tool, externalSessionId: session.id };
+	const agent = externalAgents.get(session.id);
+	return { agentId: agent?.agentId ?? BUILTIN_AGENT_ID, externalSessionId: agent?.externalSessionId ?? null };
+}
+
 /** 接不上（只读会话、不支持续接的 Agent、没记下外部会话）时为 null，只能打开查看。 */
-export function completedSessionResume(entry: CompletedSession): CompletedSessionResume | null {
+export function completedSessionResume(entry: CompletedSessionAgent): CompletedSessionResume | null {
 	if (entry.session.origin) {
 		const record = historyResumeFromSession(entry.session);
 		return record ? { kind: "history", record } : null;

@@ -1,7 +1,5 @@
 import { type OpenSessionResultDeps, openSessionResult } from "@domains/command-menu/lib/open-session-result";
 import { findSidebarSessions } from "@domains/command-menu/lib/sidebar-sessions";
-import { externalAgentLabel } from "@domains/conversation/components/external-invocation/external-agent-label";
-import { launchExternalHistoryResumeTerminal } from "@domains/conversation/components/external-invocation/launch-history-resume-terminal";
 import { pathBasename } from "@shared/lib/utils";
 import {
 	defaultConversationCwdAtom,
@@ -11,9 +9,6 @@ import {
 	sessionDisplayLabel,
 	sessionsMapAtom,
 } from "@shared/store/atoms";
-import type { ExternalHistoryResume } from "@shared/store/external-history-resume";
-import { rememberExternalRecipient } from "@shared/store/external-recipient";
-import { showToast } from "@shared/store/toast-atoms";
 import { useNavigate } from "@tanstack/react-router";
 import type {
 	CompletedSessionRowView,
@@ -25,13 +20,9 @@ import { useStore } from "jotai";
 import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { resolveDesktopSessionOpenTarget } from "@/shared/session-access";
-import {
-	BUILTIN_AGENT_ID,
-	type CompletedSession,
-	completedAgentCounts,
-	completedSessionResume,
-} from "../services/completed-sessions";
+import { type CompletedSession, completedAgentCounts, completedSessionResume } from "../services/completed-sessions";
 import { formatSidebarRelativeTime } from "./external-session-caption";
+import { useCompletedSessionResume } from "./useCompletedSessionResume";
 import { useCompletedSessions } from "./useCompletedSessions";
 
 const ALL_AGENTS = "all";
@@ -45,19 +36,13 @@ export function useCompletedSessionsModel(
 	onOpenSession: OpenSessionResultDeps["onOpenSession"],
 ): Omit<CompletedSessionsPageViewProps, "tabs"> {
 	const { t } = useTranslation("project");
-	const { t: tChat } = useTranslation("chat");
 	const { t: tCommon } = useTranslation("common");
 	const navigate = useNavigate();
 	const store = useStore();
 	const { entries, loading } = useCompletedSessions();
 	const [filter, setFilter] = useState(ALL_AGENTS);
 	const [limit, setLimit] = useState(PAGE_SIZE);
-
-	const agentLabel = useCallback(
-		(agentId: string) =>
-			agentId === BUILTIN_AGENT_ID ? tChat("externalInvocation.agent.penguin") : externalAgentLabel(agentId, tChat),
-		[tChat],
-	);
+	const { agentLabel, resume: resumeWithAgent } = useCompletedSessionResume();
 
 	const agentCounts = useMemo(() => completedAgentCounts(entries), [entries]);
 	// 选中的 Agent 没有已完成的会话了就回到「全部」。
@@ -131,21 +116,9 @@ export function useCompletedSessionsModel(
 	const resume = useCallback(
 		(path: string) => {
 			const entry = entryAt(path);
-			const how = entry ? completedSessionResume(entry) : null;
-			if (!entry || !how) return;
-			if (how.kind === "history") {
-				const agent = agentLabel(entry.agentId);
-				resumeInTerminal(how.record, agent, {
-					directoryMissing: t("sessionOverview.completed.directoryMissing", { agent }),
-					failed: tChat("externalInvocation.resume.terminalFailed", { agent }),
-				});
-				return;
-			}
-			// 「发给」跟着输入草稿走，已有会话的草稿 key 就是会话路径：打开后下一条消息交给这个 Agent。
-			if (how.kind === "recipient") rememberExternalRecipient(entry.session.path, how.agentId);
-			openEntry(entry);
+			if (entry) resumeWithAgent(entry, () => openEntry(entry));
 		},
-		[agentLabel, entryAt, openEntry, t, tChat],
+		[entryAt, openEntry, resumeWithAgent],
 	);
 
 	const labels = useMemo<CompletedSessionsPageViewLabels>(
@@ -184,21 +157,4 @@ function openTarget(session: SessionInfo) {
 function sourceName(entry: CompletedSession): string {
 	if (entry.source.kind === "project") return entry.source.name?.trim() || pathBasename(entry.source.cwd);
 	return pathBasename(entry.session.cwd);
-}
-
-/** 续跑要回到记录所在的目录：先确认目录还在，再新开会话在终端里续跑。 */
-function resumeInTerminal(
-	record: ExternalHistoryResume,
-	agent: string,
-	messages: { readonly directoryMissing: string; readonly failed: string },
-): void {
-	void Promise.resolve()
-		.then(() => window.vetta.externalInvocations.recordedDirectoryExists(record.cwd))
-		.then(
-			(exists) => {
-				if (exists) launchExternalHistoryResumeTerminal(record, agent);
-				else showToast({ variant: "error", message: messages.directoryMissing });
-			},
-			() => showToast({ variant: "error", message: messages.failed }),
-		);
 }

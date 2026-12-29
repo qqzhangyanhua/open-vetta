@@ -228,22 +228,30 @@ export function useProjectsPanelModel({
 		[onOpenSession, store],
 	);
 
+	/** 只读查看：进只读查看页，不启动会话。 */
+	const viewSession = useCallback(
+		(cwd: string, path: string) => {
+			selectAfterPaint({ kind: "conversation", path }, () =>
+				(async () => {
+					rememberSpaceLocation(store, { kind: "conversation", cwd, path, viewer: true });
+					await navigate({ to: "/viewer/$path", params: { path: encodeURIComponent(path) } });
+				})(),
+			);
+		},
+		[navigate, selectAfterPaint, store],
+	);
+
 	const openSessionByTarget = useCallback(
 		(cwd: string, path: string) => {
 			const target = resolveSessionOpenTarget(sessionsMapRef.current.get(cwd), path);
 			if (target === "unavailable") return;
 			if (target === "viewer") {
-				selectAfterPaint({ kind: "conversation", path }, () =>
-					(async () => {
-						rememberSpaceLocation(store, { kind: "conversation", cwd, path, viewer: true });
-						await navigate({ to: "/viewer/$path", params: { path: encodeURIComponent(path) } });
-					})(),
-				);
+				viewSession(cwd, path);
 				return;
 			}
 			selectAfterPaint({ kind: "conversation", path }, () => openInteractiveSession(cwd, path));
 		},
-		[navigate, openInteractiveSession, selectAfterPaint, store],
+		[openInteractiveSession, selectAfterPaint, viewSession],
 	);
 
 	const selectSidebarSession = useCallback(

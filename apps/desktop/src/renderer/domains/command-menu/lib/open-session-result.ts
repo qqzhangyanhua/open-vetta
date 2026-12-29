@@ -20,28 +20,43 @@ export interface OpenSessionResultDeps {
 export function openSessionResult(result: DesktopSessionSearchResult, deps: OpenSessionResultDeps): boolean {
 	const target = resolveDesktopSessionOpenTarget(result.session.access);
 	if (target === "unavailable") return false;
-	revealSpaceItem(
-		deps.store,
-		result.sourceKind === "conversation"
-			? { kind: "conversation", key: result.session.path }
-			: { kind: "project", key: result.sourceCwd },
-	);
-	if (target === "viewer") {
-		if (result.sourceKind === "conversation" || result.sourceKind === "project")
-			rememberSpaceLocation(deps.store, {
-				kind: "conversation",
-				cwd: result.sourceCwd,
-				path: result.session.path,
-				viewer: true,
-			});
-		void deps.navigate({
-			to: "/viewer/$path",
-			params: { path: encodeURIComponent(result.session.path) },
-		});
-		return true;
-	}
+	if (target === "viewer") return viewSessionResult(result, deps);
+	revealResultSpace(result, deps.store);
 	// batch 会话的落点是它自己的 cwd，其余取侧栏分桶的 sourceCwd。
 	const cwd = result.sourceKind === "batch" ? result.session.cwd : result.sourceCwd;
 	void deps.onOpenSession(cwd, result.session.path, result.executionMode);
 	return true;
+}
+
+/**
+ * 只读打开：同样先切到它所在的工作空间，再进只读查看页，不启动会话。
+ * 打不开（无权限）的会话不切工作空间、不导航，返回 false。
+ */
+export function viewSessionResult(
+	result: DesktopSessionSearchResult,
+	deps: Pick<OpenSessionResultDeps, "navigate" | "store">,
+): boolean {
+	if (resolveDesktopSessionOpenTarget(result.session.access) === "unavailable") return false;
+	revealResultSpace(result, deps.store);
+	if (result.sourceKind === "conversation" || result.sourceKind === "project")
+		rememberSpaceLocation(deps.store, {
+			kind: "conversation",
+			cwd: result.sourceCwd,
+			path: result.session.path,
+			viewer: true,
+		});
+	void deps.navigate({
+		to: "/viewer/$path",
+		params: { path: encodeURIComponent(result.session.path) },
+	});
+	return true;
+}
+
+function revealResultSpace(result: DesktopSessionSearchResult, store: OpenSessionResultDeps["store"]): void {
+	revealSpaceItem(
+		store,
+		result.sourceKind === "conversation"
+			? { kind: "conversation", key: result.session.path }
+			: { kind: "project", key: result.sourceCwd },
+	);
 }
