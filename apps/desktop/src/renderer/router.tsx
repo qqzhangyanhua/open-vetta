@@ -80,6 +80,10 @@ const sessionOverviewRoute = createRoute({
 	path: "/sessions",
 	component: SessionOverviewPage,
 	pendingComponent: NoPendingComponent,
+	// `?view=completed` 打开「已完成」页签，缺省是「进行中」。
+	validateSearch: (search: Record<string, unknown>) => ({
+		...(search.view === "completed" ? { view: "completed" as const } : {}),
+	}),
 });
 
 /**

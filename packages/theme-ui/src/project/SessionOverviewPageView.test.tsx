@@ -2,6 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
+import type { SessionOverviewTab } from "./SessionOverviewChrome";
 import {
 	type SessionOverviewGroupView,
 	SessionOverviewPageView,
@@ -48,11 +49,18 @@ const alpha: SessionOverviewGroupView = {
 	],
 };
 
+const TAB_ITEMS = [
+	{ key: "active", label: "In progress" },
+	{ key: "completed", label: "Completed" },
+] as const;
+
 function renderView(overrides: Partial<SessionOverviewPageViewProps> = {}) {
 	const opened: string[] = [];
 	const filtered: string[] = [];
+	const switched: SessionOverviewTab[] = [];
 	const base: SessionOverviewPageViewProps = {
 		labels,
+		tabs: { items: TAB_ITEMS, value: "active", onChange: (tab) => switched.push(tab) },
 		counts: { active: 0, running: 0, waiting: 0 },
 		filters: [],
 		activeFilter: "all",
@@ -71,6 +79,7 @@ function renderView(overrides: Partial<SessionOverviewPageViewProps> = {}) {
 	return {
 		opened,
 		filtered,
+		switched,
 		rerender: show,
 		status: () => host.querySelector('[role="status"]')?.textContent ?? null,
 		text: () => host.textContent ?? "",
@@ -112,7 +121,8 @@ describe("SessionOverviewPageView", () => {
 
 	it("offers the source filter only when there is more than one source", () => {
 		const view = renderView({ groups: [alpha] });
-		expect(view.buttonCount()).toBe(alpha.rows.length);
+		// 只有「进行中 / 已完成」切换和各行。
+		expect(view.buttonCount()).toBe(TAB_ITEMS.length + alpha.rows.length);
 
 		view.rerender({
 			groups: [alpha],
@@ -124,5 +134,13 @@ describe("SessionOverviewPageView", () => {
 		});
 		act(() => view.button("alpha").click());
 		expect(view.filtered).toEqual([alpha.key]);
+	});
+
+	it("switches to the completed tab", () => {
+		const view = renderView();
+
+		act(() => view.button("Completed").click());
+
+		expect(view.switched).toEqual(["completed"]);
 	});
 });

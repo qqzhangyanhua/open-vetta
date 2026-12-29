@@ -499,6 +499,19 @@
 		"loadingMore_one": "Loading {{count}} more session…",
 		"loadingMore_other": "Loading {{count}} more sessions…",
 		"emptyTitle": "Nothing in progress right now",
-		"emptyHint": "Sessions show up here while they run, wait for your answer, or have finished but not been seen"
+		"emptyHint": "Sessions show up here while they run, wait for your answer, or have finished but not been seen",
+		"tabs": {
+			"active": "In progress",
+			"completed": "Completed"
+		},
+		"completed": {
+			"subtitle": "Sessions that finished and you have seen; pick one up again with its agent",
+			"resume": "Resume",
+			"resumeWith": "Resume “{{title}}” with {{agent}}",
+			"showMore": "Show more",
+			"emptyTitle": "No completed sessions yet",
+			"emptyHint": "Sessions land here once they finish and you have seen them, ready to resume",
+			"directoryMissing": "Cannot resume with {{agent}}: the recorded directory is gone"
+		}
 	}
 }

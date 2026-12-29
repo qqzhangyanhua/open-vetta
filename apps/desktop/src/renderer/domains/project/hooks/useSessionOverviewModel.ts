@@ -25,7 +25,7 @@ const ALL_SOURCES = "all";
  */
 export function useSessionOverviewModel(
 	onOpenSession: OpenSessionResultDeps["onOpenSession"],
-): SessionOverviewPageViewProps {
+): Omit<SessionOverviewPageViewProps, "tabs"> {
 	const { t } = useTranslation("project");
 	const { t: tCommon } = useTranslation("common");
 	const navigate = useNavigate();

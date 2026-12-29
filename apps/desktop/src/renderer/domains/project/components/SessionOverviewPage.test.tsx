@@ -19,7 +19,7 @@ import type {
 } from "@/shared/session-search";
 
 const navigate = vi.hoisted(() => vi.fn());
-vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
+vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate, useSearch: () => ({}) }));
 
 import { SessionOverviewPage } from "./SessionOverviewPage";
 
@@ -220,5 +220,13 @@ describe("SessionOverviewPage", () => {
 		expect(rowsOf("Nightly")).toEqual([expect.stringMatching(/^Nightly lint.*Running/)]);
 		expect(stat("Working")).toBe("1");
 		expect(screen.queryByRole("status")).toBeNull();
+	});
+
+	it("switches to the completed tab in place, so going back leaves the overview", async () => {
+		const user = userEvent.setup();
+		renderPage(sidebarStore());
+
+		await user.click(screen.getByRole("button", { name: "Completed" }));
+		expect(navigate.mock.calls).toEqual([[{ to: "/sessions", search: { view: "completed" }, replace: true }]]);
 	});
 });

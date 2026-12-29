@@ -613,6 +613,23 @@ describe("external invocation service", () => {
 		expect(h.service.origins()).toEqual([]);
 	});
 
+	it("reports each session's latest external agent with the id it last recorded, and forgets deleted sessions", async () => {
+		const h = harness();
+		h.entries.push(
+			invocationEntry("session-1", "grok-first", "sess-9", null),
+			withAgent(invocationEntry("session-1", "claude-run", "claude-7", null), "claude-code"),
+			// 又换回 Grok：这一次还没记下 id，续接的仍是之前那个 Grok 会话。
+			invocationEntry("session-1", "grok-again", null, null),
+			withAgent(invocationEntry("session-2", "agy-run", null, null), "agy"),
+		);
+		expect(h.service.sessionAgents()).toEqual([
+			{ sessionId: "session-1", agentId: "grok", externalSessionId: "sess-9" },
+			{ sessionId: "session-2", agentId: "agy", externalSessionId: null },
+		]);
+		await h.service.deleteSession("session-1");
+		expect(h.service.sessionAgents()).toEqual([{ sessionId: "session-2", agentId: "agy", externalSessionId: null }]);
+	});
+
 	it("writes terminal keyboard input into the process", async () => {
 		const h = harness();
 		const started = await h.service.start({
@@ -883,6 +900,10 @@ function invocationEntry(
 			ordinal: 1,
 		},
 	};
+}
+
+function withAgent(entry: ExternalInvocationEntry, agentId: string): ExternalInvocationEntry {
+	return { ...entry, data: { ...entry.data, agentId } };
 }
 
 function writeGrokSummary(root: string, id: string, cwd: string, lastActiveAt: string): void {

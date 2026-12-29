@@ -1,7 +1,30 @@
+import { cn } from "@vetta-org/ui";
 import type { JSX } from "react";
+import { SegmentedControl } from "../shared/SegmentedControl";
 
 /** 会话总览各页签共用的内容列：标题、切换、筛选与列表左右对齐。 */
 export const SESSION_OVERVIEW_COLUMN = "mx-auto w-full max-w-4xl px-8";
+
+export type SessionOverviewTab = "active" | "completed";
+
+export interface SessionOverviewTabsView {
+	readonly items: readonly { readonly key: SessionOverviewTab; readonly label: string }[];
+	readonly value: SessionOverviewTab;
+	readonly onChange: (tab: SessionOverviewTab) => void;
+}
+
+/** 「进行中 / 已完成」切换：在标题下面、筛选上面。 */
+export function SessionOverviewTabs({ tabs }: { readonly tabs: SessionOverviewTabsView }): JSX.Element {
+	return (
+		<div className={cn(SESSION_OVERVIEW_COLUMN, "shrink-0 pb-3")}>
+			<SegmentedControl
+				items={tabs.items.map(({ key, label }) => ({ key, label }))}
+				value={tabs.value}
+				onChange={tabs.onChange}
+			/>
+		</div>
+	);
+}
 
 export function SessionOverviewLoading({ text }: { readonly text: string }): JSX.Element {
 	return (

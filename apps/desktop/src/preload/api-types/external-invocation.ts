@@ -41,4 +41,6 @@ export interface DesktopExternalInvocationsApi {
 	): Promise<{ head: string; tail: string; discardedBytes: number } | null>;
 	recordedDirectoryExists(cwd: string): Promise<boolean>;
 	origins(): Promise<readonly { externalSessionId: string; sessionId: string; invocationId: string }[]>;
+	/** 每个 Vetta 会话最近一次外部调用的 Agent，以及它在该会话里最近记下的外部会话 id。 */
+	sessionAgents(): Promise<readonly { sessionId: string; agentId: string; externalSessionId: string | null }[]>;
 }

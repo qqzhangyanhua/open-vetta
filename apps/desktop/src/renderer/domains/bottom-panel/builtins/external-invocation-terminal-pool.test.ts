@@ -123,6 +123,7 @@ function createFakeApi(options?: {
 		},
 		recordedDirectoryExists: async () => true,
 		origins: async () => [],
+		sessionAgents: async () => [],
 	};
 
 	const emit = (sessionId: string, event: DesktopExternalInvocationEvent): void => {

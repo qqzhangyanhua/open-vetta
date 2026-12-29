@@ -11,6 +11,7 @@ const CHANNELS = {
 	readOutput: "external-invocation:read-output",
 	recordedDirectory: "external-invocation:recorded-directory",
 	origins: "external-invocation:origins",
+	sessionAgents: "external-invocation:session-agents",
 	attach: "external-invocation:attach",
 	detach: "external-invocation:detach",
 	watchRunning: "external-invocation:watch-running",
@@ -68,6 +69,7 @@ export function createExternalInvocationApi(ipc: IpcRenderer): Pick<DesktopApi, 
 			readOutput: (sessionId, invocationId) => ipc.invoke(CHANNELS.readOutput, sessionId, invocationId),
 			recordedDirectoryExists: (cwd) => ipc.invoke(CHANNELS.recordedDirectory, cwd),
 			origins: () => ipc.invoke(CHANNELS.origins),
+			sessionAgents: () => ipc.invoke(CHANNELS.sessionAgents),
 		},
 	};
 }

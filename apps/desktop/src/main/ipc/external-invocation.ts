@@ -38,6 +38,7 @@ export const EXTERNAL_INVOCATION_CHANNELS = {
 	readOutput: "external-invocation:read-output",
 	recordedDirectory: "external-invocation:recorded-directory",
 	origins: "external-invocation:origins",
+	sessionAgents: "external-invocation:session-agents",
 	attach: "external-invocation:attach",
 	detach: "external-invocation:detach",
 	watchRunning: "external-invocation:watch-running",
@@ -262,6 +263,7 @@ export function registerExternalInvocationIpc(): ExternalInvocationIpcHandle {
 		return externalInvocationService().recordedDirectoryExists(cwd);
 	});
 	ipcMain.handle(EXTERNAL_INVOCATION_CHANNELS.origins, () => externalInvocationService().origins());
+	ipcMain.handle(EXTERNAL_INVOCATION_CHANNELS.sessionAgents, () => externalInvocationService().sessionAgents());
 	ipcMain.handle(EXTERNAL_INVOCATION_CHANNELS.readOutput, (_event, sessionId: unknown, invocationId: unknown) => {
 		if (typeof sessionId !== "string" || sessionId.length === 0) {
 			throw new Error("external invocation: sessionId must be a non-empty string");
@@ -288,6 +290,7 @@ export function registerExternalInvocationIpc(): ExternalInvocationIpcHandle {
 		ipcMain.removeHandler(EXTERNAL_INVOCATION_CHANNELS.readOutput);
 		ipcMain.removeHandler(EXTERNAL_INVOCATION_CHANNELS.recordedDirectory);
 		ipcMain.removeHandler(EXTERNAL_INVOCATION_CHANNELS.origins);
+		ipcMain.removeHandler(EXTERNAL_INVOCATION_CHANNELS.sessionAgents);
 	};
 	return { teardown, warm };
 }

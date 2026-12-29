@@ -8,6 +8,8 @@ import {
 	SessionOverviewEmpty as Empty,
 	SessionOverviewLoading as Loading,
 	SessionOverviewLoadingMore as LoadingMore,
+	SessionOverviewTabs,
+	type SessionOverviewTabsView,
 } from "./SessionOverviewChrome";
 
 export type SessionOverviewRowStatus = "running" | "waiting" | "unread";
@@ -55,6 +57,7 @@ export interface SessionOverviewFilterView {
 
 export interface SessionOverviewPageViewProps {
 	readonly labels: SessionOverviewPageViewLabels;
+	readonly tabs: SessionOverviewTabsView;
 	readonly counts: SessionOverviewCountsView;
 	/** 按来源筛选的选项；不到两个来源时为空，不显示筛选。 */
 	readonly filters: readonly SessionOverviewFilterView[];
@@ -73,11 +76,12 @@ const STATUS_TONE: Readonly<Record<SessionOverviewRowStatus, string>> = {
 };
 
 /**
- * 会话总览：顶部是激活 / 在干 / 等你处理的计数，下面按来源分组列出进行中的会话，
+ * 会话总览的「进行中」：顶部是激活 / 在干 / 等你处理的计数，下面按来源分组列出进行中的会话，
  * 点一行直接打开。
  */
 export function SessionOverviewPageView({
 	labels,
+	tabs,
 	counts,
 	filters,
 	activeFilter,
@@ -100,6 +104,7 @@ export function SessionOverviewPageView({
 					<Stat label={labels.waiting} value={counts.waiting} tone={counts.waiting > 0 ? STATUS_TONE.waiting : undefined} />
 				</dl>
 			</header>
+			<SessionOverviewTabs tabs={tabs} />
 			{filters.length > 0 ? (
 				<div className={cn(COLUMN, "shrink-0 overflow-x-auto pb-3")}>
 					<SegmentedControl

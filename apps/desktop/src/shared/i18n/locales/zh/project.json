@@ -522,6 +522,19 @@
 		"loading": "正在读取会话…",
 		"loadingMore_other": "还有 {{count}} 个会话在读取…",
 		"emptyTitle": "现在没有进行中的会话",
-		"emptyHint": "会话在跑、等你回答或跑完还没看时会出现在这里"
+		"emptyHint": "会话在跑、等你回答或跑完还没看时会出现在这里",
+		"tabs": {
+			"active": "进行中",
+			"completed": "已完成"
+		},
+		"completed": {
+			"subtitle": "跑完并看过的会话，可按 Agent 找回来接着做",
+			"resume": "恢复",
+			"resumeWith": "用 {{agent}} 恢复「{{title}}」",
+			"showMore": "显示更多",
+			"emptyTitle": "还没有已完成的会话",
+			"emptyHint": "会话跑完并看过之后收在这里，随时可以恢复",
+			"directoryMissing": "{{agent}} 记录所在的目录已不存在，没法恢复"
+		}
 	}
 }

@@ -11,6 +11,7 @@ import {
 	type ExtractPlainExternalOutputOptions,
 	extractPlainExternalOutput,
 } from "./output-capture.js";
+import { type ExternalInvocationSessionAgent, latestExternalAgentBySession } from "./session-agents.js";
 
 export interface ExternalInvocationProcess {
 	onData(listener: (chunk: string) => void): () => void;
@@ -145,6 +146,7 @@ export interface ExternalInvocationService {
 	stop(invocationId: string): void;
 	deleteSession(sessionId: string): Promise<void>;
 	origins(): readonly ExternalInvocationOrigin[];
+	sessionAgents(): readonly ExternalInvocationSessionAgent[];
 	shutdown(): void;
 	recover(): Promise<void>;
 	readOutput(sessionId: string, invocationId: string): { head: string; tail: string; discardedBytes: number } | null;
@@ -878,6 +880,9 @@ export function createExternalInvocationService(deps: {
 		},
 		origins() {
 			return rebuildExternalInvocationOrigins(deps.entries.list());
+		},
+		sessionAgents() {
+			return latestExternalAgentBySession(deps.entries.list());
 		},
 		shutdown() {
 			for (const [invocationId, proc] of processes) {

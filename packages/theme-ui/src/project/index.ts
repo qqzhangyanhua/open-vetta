@@ -5,6 +5,12 @@ export type {
 	BatchQueueTaskStatus,
 } from "./BatchQueueStatusView";
 export { BatchQueueStatusView } from "./BatchQueueStatusView";
+export type {
+	CompletedSessionRowView,
+	CompletedSessionsPageViewLabels,
+	CompletedSessionsPageViewProps,
+} from "./CompletedSessionsPageView";
+export { CompletedSessionsPageView } from "./CompletedSessionsPageView";
 export type { ConversationTagDotsViewProps } from "./ConversationTagDotsView";
 export { ConversationTagDotsView } from "./ConversationTagDotsView";
 export type {
@@ -83,6 +89,7 @@ export type {
 	SessionContextMenuViewProps,
 } from "./SessionContextMenuView";
 export { SessionContextMenuView } from "./SessionContextMenuView";
+export type { SessionOverviewTab, SessionOverviewTabsView } from "./SessionOverviewChrome";
 export type {
 	SessionOverviewCountsView,
 	SessionOverviewFilterView,
