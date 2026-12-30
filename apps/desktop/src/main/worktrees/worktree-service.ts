@@ -1,11 +1,13 @@
 import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import { formatWorktreeArchiveFailureError, type WorktreeSetupSource } from "../../shared/worktrees-ipc.js";
 import { getAppLogger } from "../logger.js";
 import { WORKTREE_TRASH_MARK } from "../storage/storage-rules.js";
 import { rememberBeforeApply } from "./worktree-apply-undo.js";
+import { copyWorktreeEntry } from "./worktree-cow-copy.js";
 import {
 	type Checkout,
 	contentId,
@@ -25,10 +27,13 @@ import {
 	decideApply,
 	isInside,
 	looksBinary,
+	mergeSetupCopyPaths,
 	type PendingFile,
 	type PullRequestSummary,
+	parseOrcaYamlSetupConfig,
 	parseRawDiff,
 	parseSetupConfig,
+	parseWorktreeInclude,
 	parseWorktreeList,
 	pendingResolved,
 	pickGitHubRemote,
@@ -40,6 +45,7 @@ import {
 	suggestBranchName,
 	uniqueBranchName,
 	VETTA_BRANCH_PREFIX,
+	type WorktreeSetupConfig,
 } from "./worktree-model.js";
 import { snapshotWorktree } from "./worktree-snapshots.js";
 import {
@@ -71,8 +77,11 @@ export { onWorktreesChanged } from "./worktree-git.js";
  */
 
 const SETUP_TIMEOUT_MS = 15 * 60_000;
+const KILL_GRACE_MS = 3_000;
 const OUTPUT_TAIL_CHARS = 20_000;
 const SETUP_FILE = join(".vetta", "worktrees.json");
+const ORCA_YAML_FILE = "orca.yaml";
+const WORKTREE_INCLUDE_FILE = ".worktreeinclude";
 
 /** A worktree other than the project directory that a session can run in. */
 export interface WorktreeOption {
@@ -414,19 +423,26 @@ export async function describeSessionWorktree(sessionCwd: string): Promise<Sessi
 	};
 }
 
+export interface RemoveWorktreeOptions {
+	/** Skip running `.vetta/worktrees.json` / `orca.yaml` `archive` commands (e.g. "Remove anyway" after a failure). */
+	readonly skipArchive?: boolean;
+}
+
 /**
  * Remove a linked worktree, Vetta's or one made elsewhere; never a repository's main
  * checkout, nor the worktree a project directory sits in (`projectCwd`). Its branch
  * goes too only when Vetta made it and nothing would be lost (`dropVettaBranch`);
- * the branch of a worktree made elsewhere always stays. With `snapshot`, a worktree
- * Vetta made is kept as a snapshot first, so its sessions can bring it back; when
- * that fails nothing is removed.
+ * the branch of a worktree made elsewhere always stays. When the repository defines
+ * approved `archive` commands, they run in the worktree before removal unless
+ * `options.skipArchive` is true. With `snapshot`, a worktree Vetta made is kept as a
+ * snapshot first, so its sessions can bring it back; when that fails nothing is removed.
  */
 export async function removeWorktree(
 	worktreePath: string,
 	force: boolean,
 	projectCwd?: string,
 	snapshot = false,
+	options?: RemoveWorktreeOptions,
 ): Promise<{ branchDeleted: boolean; snapshot: boolean }> {
 	const path = real(worktreePath);
 	const checkout = await locate(path);
@@ -435,6 +451,16 @@ export async function removeWorktree(
 	}
 	if (projectCwd && isInside(path, real(projectCwd))) {
 		throw new Error(`The project directory is inside this worktree: ${path}`);
+	}
+	if (!force) {
+		const status = await git(path, ["status", "--porcelain"]);
+		if (status.code !== 0 || status.stdout.trim() !== "") {
+			throw new Error(`Worktree contains modified or untracked files: ${path}`);
+		}
+	}
+	if (!options?.skipArchive) {
+		const branch = checkout.entries.find((entry) => entry.path === path)?.branch ?? null;
+		await runApprovedWorktreeArchiveCommands(checkout.main, path, branch);
 	}
 	// Asked before the worktree goes: the check snapshots it.
 	const applied = await appliedStateOf(path);
@@ -487,10 +513,12 @@ async function sweepTrash(parent: string): Promise<void> {
 	);
 }
 
-/** The setup `.vetta/worktrees.json` asks for, and whether the user allowed this version to run. */
+/** The lifecycle config `.vetta/worktrees.json` (or `orca.yaml` / `.worktreeinclude`) asks for, and whether the user allowed this version to run. */
 export interface WorktreeSetupPlan {
 	copy: string[];
 	setup: string[];
+	archive: string[];
+	source: WorktreeSetupSource;
 	hash: string;
 	approved: boolean;
 }
@@ -502,19 +530,50 @@ async function mainCheckoutOf(worktreePath: string): Promise<string | null> {
 	return checkout?.main ?? null;
 }
 
-async function setupOf(worktreePath: string): Promise<{ main: string; plan: WorktreeSetupPlan } | null> {
-	const main = await mainCheckoutOf(worktreePath);
-	if (!main) return null;
-	let raw: string;
+async function readTextIfExists(filePath: string): Promise<string | null> {
 	try {
-		raw = await readFile(join(main, SETUP_FILE), "utf8");
+		return await readFile(filePath, "utf8");
 	} catch {
 		return null;
 	}
-	const config = parseSetupConfig(raw);
+}
+
+async function setupOfMain(main: string): Promise<{ main: string; plan: WorktreeSetupPlan } | null> {
+	const [vettaRaw, orcaRaw, includeRaw] = await Promise.all([
+		readTextIfExists(join(main, SETUP_FILE)),
+		readTextIfExists(join(main, ORCA_YAML_FILE)),
+		readTextIfExists(join(main, WORKTREE_INCLUDE_FILE)),
+	]);
+	const includePaths = includeRaw ? parseWorktreeInclude(includeRaw) : [];
+	const vettaConfig = vettaRaw ? parseSetupConfig(vettaRaw) : null;
+	const orcaConfig = !vettaConfig && orcaRaw ? parseOrcaYamlSetupConfig(orcaRaw) : null;
+
+	let config: WorktreeSetupConfig | null = null;
+	let source: WorktreeSetupSource = ".vetta/worktrees.json";
+	if (vettaConfig) {
+		config = {
+			...vettaConfig,
+			copy: mergeSetupCopyPaths(vettaConfig.copy, includePaths),
+		};
+		source = ".vetta/worktrees.json";
+	} else if (orcaConfig) {
+		config = {
+			...orcaConfig,
+			copy: mergeSetupCopyPaths(orcaConfig.copy, includePaths),
+		};
+		source = "orca.yaml";
+	} else if (includePaths.length > 0) {
+		config = { copy: includePaths, setup: [], archive: [] };
+		source = ".worktreeinclude";
+	}
 	if (!config) return null;
 	const hash = setupConfigHash(config);
-	return { main, plan: { ...config, hash, approved: approvedSetupHash(main) === hash } };
+	return { main, plan: { ...config, source, hash, approved: approvedSetupHash(main) === hash } };
+}
+
+async function setupOf(worktreePath: string): Promise<{ main: string; plan: WorktreeSetupPlan } | null> {
+	const main = await mainCheckoutOf(worktreePath);
+	return main ? setupOfMain(main) : null;
 }
 
 export async function readWorktreeSetup(worktreePath: string): Promise<WorktreeSetupPlan | null> {
@@ -528,16 +587,17 @@ export async function approveWorktreeSetup(worktreePath: string, hash: string): 
 	approveSetup(found.main, hash);
 }
 
-/** Copy the files the setup lists from the project directory; missing ones are skipped. */
+/**
+ * Clone or copy the files/directories the setup lists from the main checkout
+ * (using OS Copy-on-Write when supported); missing or unsafe ones are skipped.
+ */
 export async function copyWorktreeSetupFiles(worktreePath: string): Promise<string[]> {
 	const found = await setupOf(worktreePath);
 	if (!found) return [];
 	const copied: string[] = [];
 	for (const path of found.plan.copy) {
-		const from = join(found.main, path);
-		if (!existsSync(from)) continue;
-		await cp(from, join(worktreePath, path), { recursive: true, force: true });
-		copied.push(path);
+		const entry = await copyWorktreeEntry(found.main, worktreePath, path);
+		if (entry) copied.push(entry.path);
 	}
 	return copied;
 }
@@ -548,13 +608,46 @@ export interface SetupCommandResult {
 	output: string;
 }
 
-function setupEnvFor(main: string): NodeJS.ProcessEnv {
+export function buildWorktreeHookEnv(
+	main: string,
+	worktreePath: string,
+	branch?: string | null,
+	baseEnv: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+	const resolvedMain = resolve(main);
+	const resolvedWorktree = resolve(worktreePath);
+	const workspaceName = basename(resolvedWorktree);
 	// Fresh worktrees have no local `.turbo/cache`; share the main checkout's cache when
 	// the repository uses Turborepo so setup builds don't cold-compile every package.
-	if (!process.env.TURBO_CACHE_DIR && existsSync(join(main, "turbo.json"))) {
-		return { ...process.env, TURBO_CACHE_DIR: join(main, ".turbo", "cache") };
-	}
-	return process.env;
+	const turboCache =
+		!baseEnv.TURBO_CACHE_DIR && existsSync(join(resolvedMain, "turbo.json"))
+			? { TURBO_CACHE_DIR: join(resolvedMain, ".turbo", "cache") }
+			: {};
+	return {
+		...baseEnv,
+		...turboCache,
+		GIT_TERMINAL_PROMPT: baseEnv.GIT_TERMINAL_PROMPT ?? "0",
+		GCM_INTERACTIVE: baseEnv.GCM_INTERACTIVE ?? "never",
+		VETTA_ROOT_PATH: resolvedMain,
+		VETTA_WORKTREE_PATH: resolvedWorktree,
+		VETTA_WORKSPACE_NAME: workspaceName,
+		...(branch ? { VETTA_WORKTREE_BRANCH: branch } : {}),
+		// Compatibility aliases so existing Orca and Conductor lifecycle scripts run unmodified.
+		ORCA_ROOT_PATH: resolvedMain,
+		ORCA_WORKTREE_PATH: resolvedWorktree,
+		ORCA_WORKSPACE_NAME: workspaceName,
+		CONDUCTOR_ROOT_PATH: resolvedMain,
+		CONDUCTOR_WORKSPACE_PATH: resolvedWorktree,
+		CONDUCTOR_WORKSPACE_NAME: workspaceName,
+	};
+}
+
+async function branchOfWorktree(worktreePath: string): Promise<string | null> {
+	const resolved = real(worktreePath);
+	const known = createdWorktree(resolved)?.branch;
+	if (known) return known;
+	const head = await git(resolved, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
+	return head.code === 0 ? head.stdout.trim() || null : null;
 }
 
 /** Run setup command `index` in the worktree. Refuses a version the user has not approved. */
@@ -563,30 +656,94 @@ export async function runWorktreeSetupCommand(worktreePath: string, index: numbe
 	const command = found?.plan.setup[index];
 	if (!found || command === undefined) throw new Error("No such setup command");
 	if (!found.plan.approved) throw new Error("The worktree setup has not been approved");
-	return runShell(command, resolve(worktreePath), setupEnvFor(found.main));
+	const branch = await branchOfWorktree(worktreePath);
+	return runShell(command, resolve(worktreePath), buildWorktreeHookEnv(found.main, worktreePath, branch));
 }
 
-function runShell(command: string, cwd: string, env: NodeJS.ProcessEnv = process.env): Promise<SetupCommandResult> {
+async function runApprovedWorktreeArchiveCommands(
+	main: string,
+	worktreePath: string,
+	branch: string | null,
+): Promise<void> {
+	const found = await setupOfMain(main);
+	if (!found || found.plan.archive.length === 0 || !found.plan.approved) return;
+	const env = buildWorktreeHookEnv(main, worktreePath, branch);
+	const cwd = resolve(worktreePath);
+	for (const command of found.plan.archive) {
+		const result = await runShell(command, cwd, env);
+		if (result.exitCode !== 0) {
+			throw new Error(
+				formatWorktreeArchiveFailureError({
+					command,
+					exitCode: result.exitCode,
+					output: result.output,
+				}),
+			);
+		}
+	}
+}
+
+function terminateChildTree(pid: number | undefined, signal: NodeJS.Signals): void {
+	if (!pid) return;
+	if (process.platform === "win32") {
+		execFile("taskkill", ["/T", "/F", "/PID", String(pid)], { windowsHide: true }, () => undefined);
+		return;
+	}
+	try {
+		process.kill(-pid, signal);
+	} catch {
+		try {
+			process.kill(pid, signal);
+		} catch {
+			// Already exited.
+		}
+	}
+}
+
+function runShell(
+	command: string,
+	cwd: string,
+	env: NodeJS.ProcessEnv = process.env,
+	timeoutMs = SETUP_TIMEOUT_MS,
+): Promise<SetupCommandResult> {
 	const [file, args] =
 		process.platform === "win32"
 			? [process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", command]]
 			: [process.env.SHELL || "/bin/sh", ["-lc", command]];
 	return new Promise((done) => {
 		let output = "";
+		let settled = false;
 		const append = (chunk: Buffer): void => {
 			output = (output + chunk.toString("utf8")).slice(-OUTPUT_TAIL_CHARS);
 		};
-		const child = spawn(file, args, { cwd, env, windowsHide: true, windowsVerbatimArguments: true });
-		const timer = setTimeout(() => child.kill(), SETUP_TIMEOUT_MS);
-		child.stdout.on("data", append);
-		child.stderr.on("data", append);
-		child.on("error", (error) => {
+		const child = spawn(file, args, {
+			cwd,
+			env,
+			stdio: ["ignore", "pipe", "pipe"],
+			detached: process.platform !== "win32",
+			windowsHide: true,
+			windowsVerbatimArguments: true,
+		});
+		let killGraceTimer: ReturnType<typeof setTimeout> | undefined;
+		const finish = (result: SetupCommandResult): void => {
+			if (settled) return;
+			settled = true;
 			clearTimeout(timer);
-			done({ exitCode: -1, output: `${output}\n${error.message}`.trim() });
+			clearTimeout(killGraceTimer);
+			done(result);
+		};
+		const timer = setTimeout(() => {
+			terminateChildTree(child.pid, "SIGTERM");
+			killGraceTimer = setTimeout(() => terminateChildTree(child.pid, "SIGKILL"), KILL_GRACE_MS);
+			killGraceTimer.unref?.();
+		}, timeoutMs);
+		child.stdout?.on("data", append);
+		child.stderr?.on("data", append);
+		child.on("error", (error) => {
+			finish({ exitCode: -1, output: `${output}\n${error.message}`.trim() });
 		});
 		child.on("close", (code) => {
-			clearTimeout(timer);
-			done({ exitCode: code ?? -1, output });
+			finish({ exitCode: code ?? -1, output });
 		});
 	});
 }

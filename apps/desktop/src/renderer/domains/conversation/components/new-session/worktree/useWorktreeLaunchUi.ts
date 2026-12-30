@@ -43,13 +43,45 @@ export function useWorktreeLaunchUi(): {
 	const ui = useMemo<WorktreeLaunchUi>(
 		() => ({
 			progress: setProgress,
-			approveSetup: (commands) =>
-				ask({
+			approveSetup: (commands, details) => {
+				const archive = details?.archive ?? [];
+				const file = details?.source ?? ".vetta/worktrees.json";
+				if (commands.length > 0 && archive.length > 0) {
+					return ask({
+						title: t("newSession.worktree.lifecycleApproveTitle"),
+						message: t("newSession.worktree.lifecycleApproveMessage", {
+							file,
+							setupCommands: commands.join("\n"),
+							archiveCommands: archive.join("\n"),
+						}),
+						confirmLabel: t("newSession.worktree.setupApproveConfirm"),
+						cancelLabel: t("newSession.worktree.setupApproveCancel"),
+					});
+				}
+				if (commands.length === 0 && archive.length > 0) {
+					return ask({
+						title: t("newSession.worktree.archiveApproveTitle"),
+						message: t("newSession.worktree.archiveApproveMessage", {
+							file,
+							commands: archive.join("\n"),
+						}),
+						confirmLabel: t("newSession.worktree.archiveApproveConfirm"),
+						cancelLabel: t("newSession.worktree.setupApproveCancel"),
+					});
+				}
+				return ask({
 					title: t("newSession.worktree.setupApproveTitle"),
-					message: t("newSession.worktree.setupApproveMessage", { commands: commands.join("\n") }),
+					message:
+						file === ".vetta/worktrees.json"
+							? t("newSession.worktree.setupApproveMessage", { commands: commands.join("\n") })
+							: t("newSession.worktree.setupApproveFromFileMessage", {
+									file,
+									commands: commands.join("\n"),
+								}),
 					confirmLabel: t("newSession.worktree.setupApproveConfirm"),
 					cancelLabel: t("newSession.worktree.setupApproveCancel"),
-				}),
+				});
+			},
 			continueAfterFailure: (failure) =>
 				ask({
 					title: t("newSession.worktree.setupFailedTitle"),

@@ -1,7 +1,7 @@
 import type { DesktopWorktreesApi } from "@preload/api-types/worktrees";
 import { describe, expect, it, vi } from "vitest";
 import type { WorktreeSetupPlan } from "@/shared/worktrees-ipc";
-import { prepareWorktreeForSend, type WorktreeLaunchUi } from "./worktree-launch";
+import { prepareWorktreeForSend, type WorktreeApproveDetails, type WorktreeLaunchUi } from "./worktree-launch";
 
 const WORKTREE = "/home/.vetta/worktrees/repo/vetta-abc";
 
@@ -28,9 +28,9 @@ function fakeApi(plan: WorktreeSetupPlan | null, exitCodes: number[] = [], optio
 			calls.push(`run:${index}`);
 			return { exitCode: exitCodes[index] ?? 0, output: `output ${index}` };
 		}),
-		remove: vi.fn(async () => {
-			calls.push("remove");
-			return { branchDeleted: true };
+		remove: vi.fn(async (_path: string, removeOptions?: { skipArchive?: boolean }) => {
+			calls.push(removeOptions?.skipArchive ? "remove:skipArchive" : "remove");
+			return { branchDeleted: true, snapshot: false };
 		}),
 	} as unknown as DesktopWorktreesApi;
 	return { api, calls };
@@ -38,15 +38,22 @@ function fakeApi(plan: WorktreeSetupPlan | null, exitCodes: number[] = [], optio
 
 function fakeUi(answers: { approve?: boolean; continueAfterFailure?: boolean } = {}) {
 	const progress: unknown[] = [];
-	const asked: { approve: (readonly string[])[]; failures: unknown[]; errors: string[] } = {
+	const asked: {
+		approve: (readonly string[])[];
+		approveDetails: (WorktreeApproveDetails | undefined)[];
+		failures: unknown[];
+		errors: string[];
+	} = {
 		approve: [],
+		approveDetails: [],
 		failures: [],
 		errors: [],
 	};
 	const ui: WorktreeLaunchUi = {
 		progress: (step) => progress.push(step),
-		approveSetup: async (commands) => {
+		approveSetup: async (commands, details) => {
 			asked.approve.push(commands);
+			asked.approveDetails.push(details);
 			return answers.approve ?? true;
 		},
 		continueAfterFailure: async (failure) => {
@@ -179,5 +186,56 @@ describe("preparing a worktree before the first message", () => {
 		).toBeNull();
 		expect(asked.errors).toEqual(["a branch named 'b' already exists"]);
 		expect(progress.at(-1)).toBeNull();
+	});
+
+	it("includes archive commands and config source in the approval prompt, including archive-only plans", async () => {
+		const withBoth = fakeApi({
+			copy: [".env"],
+			setup: ["docker compose up -d"],
+			archive: ["docker compose down"],
+			source: "orca.yaml",
+			hash: "h-both",
+			approved: false,
+		});
+		const uiBoth = fakeUi({ approve: true });
+		await prepareWorktreeForSend(withBoth.api, "/repo", { kind: "new", branch: "b", startPoint: "main" }, uiBoth.ui);
+		expect(uiBoth.asked.approve).toEqual([["docker compose up -d"]]);
+		expect(uiBoth.asked.approveDetails).toEqual([{ archive: ["docker compose down"], source: "orca.yaml" }]);
+		expect(withBoth.calls).toEqual(["create:b", "copy", "approve", "run:0"]);
+
+		const archiveOnly = fakeApi({
+			copy: [],
+			setup: [],
+			archive: ["docker compose down"],
+			source: ".vetta/worktrees.json",
+			hash: "h-archive",
+			approved: false,
+		});
+		const uiArchive = fakeUi({ approve: true });
+		await prepareWorktreeForSend(
+			archiveOnly.api,
+			"/repo",
+			{ kind: "new", branch: "b", startPoint: "main" },
+			uiArchive.ui,
+		);
+		expect(uiArchive.asked.approve).toEqual([[]]);
+		expect(uiArchive.asked.approveDetails).toEqual([
+			{ archive: ["docker compose down"], source: ".vetta/worktrees.json" },
+		]);
+		expect(archiveOnly.calls).toEqual(["create:b", "approve"]);
+	});
+
+	it("retries removal with skipArchive when tearing down an aborted worktree hits an archive failure", async () => {
+		const { api, calls } = fakeApi(plan(true, ["false"]), [1]);
+		vi.mocked(api.remove).mockImplementationOnce(async () => {
+			calls.push("remove:failed");
+			throw new Error("archive failed");
+		});
+		const { ui } = fakeUi({ continueAfterFailure: false });
+
+		const result = await prepareWorktreeForSend(api, "/repo", { kind: "new", branch: "b", startPoint: "main" }, ui);
+
+		expect(result).toBeNull();
+		expect(calls).toEqual(["create:b", "copy", "run:0", "remove:failed", "remove:skipArchive"]);
 	});
 });

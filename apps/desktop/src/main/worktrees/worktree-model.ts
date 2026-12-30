@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { parseDocument } from "yaml";
 
 /**
  * Pure helpers for Git worktree sessions (ADR-0172): parsing what git prints,
@@ -88,18 +89,62 @@ export function sessionCwdInWorktree(toplevel: string, projectCwd: string, workt
 	return rel ? join(worktreePath, rel) : worktreePath;
 }
 
-/** A relative path from `.vetta/worktrees.json` that stays inside the repository. */
-export function isSafeRelativePath(path: string): boolean {
-	if (!path || isAbsolute(path) || /^[a-zA-Z]:/.test(path)) return false;
-	return !path.split(/[/\\]/).includes("..");
+/**
+ * Normalize a repo-relative path from `.vetta/worktrees.json`, `.worktreeinclude`,
+ * or `orca.yaml` to forward-slash segments when safe to copy; null otherwise.
+ * Rejects absolute/drive paths, `.` / `..`, `.git`, and `.vetta/worktrees`.
+ */
+export function normalizeSafeCopyPath(rawPath: string): string | null {
+	const trimmed = rawPath.trim();
+	if (!trimmed || isAbsolute(trimmed) || /^[a-zA-Z]:/.test(trimmed) || /^[\\/]/.test(trimmed)) return null;
+	const normalized = trimmed
+		.replace(/\\/g, "/")
+		.replace(/^(?:\.\/)+/, "")
+		.replace(/\/+$/, "");
+	if (!normalized) return null;
+	const segments = normalized.split("/");
+	if (segments.some((segment) => segment === "" || segment === "." || segment === ".." || segment === ".git")) {
+		return null;
+	}
+	if (normalized === ".vetta/worktrees" || normalized.startsWith(".vetta/worktrees/")) {
+		return null;
+	}
+	return normalized;
 }
 
-/** What `.vetta/worktrees.json` asks for when a worktree is created. */
+/** A relative path from `.vetta/worktrees.json` that stays inside the repository. */
+export function isSafeRelativePath(path: string): boolean {
+	return normalizeSafeCopyPath(path) !== null;
+}
+
+/** What `.vetta/worktrees.json` (or `orca.yaml` / `.worktreeinclude`) asks for across a worktree's lifecycle. */
 export interface WorktreeSetupConfig {
-	/** Files copied from the project directory, typically ignored ones such as `.env`. */
+	/** Files or directories cloned from the main checkout, typically ignored ones such as `.env` or `node_modules`. */
 	copy: string[];
 	/** Commands run in the new worktree, one after another. */
 	setup: string[];
+	/** Teardown commands run in the worktree before it is removed. */
+	archive: string[];
+}
+
+function uniqueSafeCopyPaths(paths: readonly string[], limit = 1000): string[] {
+	const seen = new Set<string>();
+	const out: string[] = [];
+	for (const item of paths) {
+		if (out.length >= limit) break;
+		const normalized = normalizeSafeCopyPath(item);
+		if (!normalized || seen.has(normalized)) continue;
+		seen.add(normalized);
+		out.push(normalized);
+	}
+	return out;
+}
+
+function nonEmptyStrings(field: unknown): string[] {
+	if (typeof field === "string") return field.trim() !== "" ? [field] : [];
+	return Array.isArray(field)
+		? field.filter((item): item is string => typeof item === "string" && item.trim() !== "")
+		: [];
 }
 
 /** Read `.vetta/worktrees.json`; null when it says nothing usable. Unsafe paths are dropped. */
@@ -110,22 +155,91 @@ export function parseSetupConfig(raw: string): WorktreeSetupConfig | null {
 	} catch {
 		return null;
 	}
-	if (typeof value !== "object" || value === null) return null;
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
 	const record = value as Record<string, unknown>;
-	const strings = (field: unknown): string[] =>
-		Array.isArray(field)
-			? field.filter((item): item is string => typeof item === "string" && item.trim() !== "")
-			: [];
-	const copy = strings(record.copy).filter(isSafeRelativePath);
-	const setup = strings(record.setup);
-	return copy.length === 0 && setup.length === 0 ? null : { copy, setup };
+	const copy = uniqueSafeCopyPaths(nonEmptyStrings(record.copy));
+	const setup = nonEmptyStrings(record.setup);
+	const archive = nonEmptyStrings(record.archive);
+	return copy.length === 0 && setup.length === 0 && archive.length === 0 ? null : { copy, setup, archive };
 }
 
-/** Identifies one version of a setup config: approval is given to exactly that version. */
-export function setupConfigHash(config: WorktreeSetupConfig): string {
-	return createHash("sha256")
-		.update(JSON.stringify({ copy: config.copy, setup: config.setup }))
-		.digest("hex");
+const MAX_CONFIG_FILE_CHARS = 256 * 1024;
+const MAX_YAML_ALIASES = 32;
+
+/**
+ * Parse `.worktreeinclude` (literal repo-relative paths, `#` comments, blank lines).
+ * Wildcards and `!` negations are skipped so only deterministic literal files/directories are copied.
+ */
+export function parseWorktreeInclude(raw: string): string[] {
+	if (!raw || raw.length > MAX_CONFIG_FILE_CHARS) return [];
+	const candidates: string[] = [];
+	for (const rawLine of raw.split(/\r?\n/)) {
+		const line = rawLine.trim();
+		if (!line || line.startsWith("#")) continue;
+		if (line.startsWith("!") || line.includes("*") || line.includes("?") || line.includes("[")) continue;
+		candidates.push(line);
+	}
+	return uniqueSafeCopyPaths(candidates);
+}
+
+/**
+ * Fallback parser for `orca.yaml` (`scripts.setup`, `scripts.archive`,
+ * `worktree.sharedDirectories`, `worktree.include`) when `.vetta/worktrees.json` is absent.
+ */
+export function parseOrcaYamlSetupConfig(raw: string): WorktreeSetupConfig | null {
+	if (!raw || raw.length > MAX_CONFIG_FILE_CHARS) return null;
+	let root: unknown;
+	try {
+		const doc = parseDocument(raw, {
+			keepSourceTokens: false,
+			merge: true,
+			logLevel: "silent",
+			prettyErrors: false,
+			uniqueKeys: true,
+		});
+		if (doc.errors.length > 0) return null;
+		root = doc.toJS({ maxAliasCount: MAX_YAML_ALIASES });
+	} catch {
+		return null;
+	}
+	if (typeof root !== "object" || root === null || Array.isArray(root)) return null;
+	const record = root as Record<string, unknown>;
+	const scripts =
+		typeof record.scripts === "object" && record.scripts !== null && !Array.isArray(record.scripts)
+			? (record.scripts as Record<string, unknown>)
+			: {};
+	const worktree =
+		typeof record.worktree === "object" && record.worktree !== null && !Array.isArray(record.worktree)
+			? (record.worktree as Record<string, unknown>)
+			: {};
+	const copy = uniqueSafeCopyPaths([
+		...nonEmptyStrings(worktree.sharedDirectories),
+		...nonEmptyStrings(worktree.include),
+	]);
+	const setup = nonEmptyStrings(scripts.setup).map((cmd) => cmd.trim());
+	const archive = nonEmptyStrings(scripts.archive).map((cmd) => cmd.trim());
+	return copy.length === 0 && setup.length === 0 && archive.length === 0 ? null : { copy, setup, archive };
+}
+
+/** Append additional safe `copy` paths (e.g. from `.worktreeinclude`) without duplicates. */
+export function mergeSetupCopyPaths(baseCopy: readonly string[], extraCopy: readonly string[]): string[] {
+	return uniqueSafeCopyPaths([...baseCopy, ...extraCopy]);
+}
+
+/**
+ * Identifies one version of a lifecycle config: approval is given to exactly that version.
+ * Preserves the legacy `{ copy, setup }` hash shape when `archive` is empty so existing
+ * approved `.vetta/worktrees.json` files stay approved without re-prompting.
+ */
+export function setupConfigHash(
+	config: Pick<WorktreeSetupConfig, "copy" | "setup"> & { archive?: readonly string[] },
+): string {
+	const archive = config.archive ?? [];
+	const payload =
+		archive.length > 0
+			? { copy: config.copy, setup: config.setup, archive }
+			: { copy: config.copy, setup: config.setup };
+	return createHash("sha256").update(JSON.stringify(payload)).digest("hex");
 }
 
 /**

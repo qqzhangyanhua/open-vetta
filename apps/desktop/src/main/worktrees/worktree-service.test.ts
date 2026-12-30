@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { VETTA_HOME_ENV } from "@vetta/action-rpc";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { worktreeArchiveFailureOf } from "../../shared/worktrees-ipc.js";
 import {
 	applyWorktreeToProject,
 	approveWorktreeSetup,
@@ -397,6 +398,158 @@ describe("setting a new worktree up", () => {
 			if (previousShell === undefined) delete process.env.SHELL;
 			else process.env.SHELL = previousShell;
 		}
+	});
+
+	it("injects standard VETTA_*, ORCA_*, CONDUCTOR_* and non-interactive git env vars into setup and archive hooks", async () => {
+		const envReportFile = join(scratch, "hook-env.jsonl");
+		const dumpHelper = join(scratch, "dump-env.mjs");
+		write(
+			dumpHelper,
+			[
+				'import { appendFileSync, existsSync } from "node:fs";',
+				"const [reportPath, phase] = process.argv.slice(2);",
+				"appendFileSync(reportPath, JSON.stringify({",
+				"  phase,",
+				"  root: process.env.VETTA_ROOT_PATH,",
+				"  wt: process.env.VETTA_WORKTREE_PATH,",
+				"  name: process.env.VETTA_WORKSPACE_NAME,",
+				"  branch: process.env.VETTA_WORKTREE_BRANCH,",
+				"  orcaRoot: process.env.ORCA_ROOT_PATH,",
+				"  orcaWt: process.env.ORCA_WORKTREE_PATH,",
+				"  conductorWt: process.env.CONDUCTOR_WORKSPACE_PATH,",
+				"  gitPrompt: process.env.GIT_TERMINAL_PROMPT,",
+				"  gcm: process.env.GCM_INTERACTIVE,",
+				'  existsOnDisk: existsSync("app.ts"),',
+				'}) + "\\n");',
+			].join("\n"),
+		);
+		const runDump = (phase: string) => `node "${dumpHelper}" "${envReportFile}" ${phase}`;
+		write(
+			join(repo, ".vetta", "worktrees.json"),
+			JSON.stringify({
+				setup: [runDump("setup")],
+				archive: [runDump("archive")],
+			}),
+		);
+		const created = await createProjectWorktree({ projectCwd: repo, branch: "vetta/lifecycle-env" });
+		const plan = await readWorktreeSetup(created.worktreePath);
+		expect(plan?.archive).toEqual([runDump("archive")]);
+		await approveWorktreeSetup(created.worktreePath, plan!.hash);
+
+		const setupResult = await runWorktreeSetupCommand(created.worktreePath, 0);
+		expect(setupResult).toMatchObject({ exitCode: 0 });
+		await removeWorktree(created.worktreePath, true);
+
+		const lines = read(envReportFile)
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line) as Record<string, unknown>);
+		expect(lines).toEqual([
+			{
+				phase: "setup",
+				root: repo,
+				wt: created.worktreePath,
+				name: "vetta-lifecycle-env",
+				branch: "vetta/lifecycle-env",
+				orcaRoot: repo,
+				orcaWt: created.worktreePath,
+				conductorWt: created.worktreePath,
+				gitPrompt: "0",
+				gcm: "never",
+				existsOnDisk: true,
+			},
+			{
+				phase: "archive",
+				root: repo,
+				wt: created.worktreePath,
+				name: "vetta-lifecycle-env",
+				branch: "vetta/lifecycle-env",
+				orcaRoot: repo,
+				orcaWt: created.worktreePath,
+				conductorWt: created.worktreePath,
+				gitPrompt: "0",
+				gcm: "never",
+				existsOnDisk: true,
+			},
+		]);
+	});
+
+	it("gates removal on approved archive commands, skips unapproved ones, and supports skipArchive override", async () => {
+		const marker = join(scratch, "unapproved-archive-ran.txt");
+		write(join(repo, ".vetta", "worktrees.json"), JSON.stringify({ archive: [`echo ran > "${marker}"`] }));
+		// Unapproved archive commands must NEVER run when removing a worktree.
+		const unapproved = await createProjectWorktree({ projectCwd: repo, branch: "vetta/unapproved-archive" });
+		await removeWorktree(unapproved.worktreePath, true);
+		expect(existsSync(marker)).toBe(false);
+		expect(existsSync(unapproved.worktreePath)).toBe(false);
+
+		// Approved failing archive blocks removal without deleting files or branch, until skipArchive is set.
+		write(
+			join(repo, ".vetta", "worktrees.json"),
+			JSON.stringify({ archive: ['node -e "console.error(\\"container still busy\\"); process.exit(7)"'] }),
+		);
+		const failing = await createProjectWorktree({ projectCwd: repo, branch: "vetta/failing-archive" });
+		await approveWorktreeSetup(failing.worktreePath, (await readWorktreeSetup(failing.worktreePath))!.hash);
+
+		let caught: unknown;
+		try {
+			await removeWorktree(failing.worktreePath, true);
+		} catch (error) {
+			caught = error;
+		}
+		expect(worktreeArchiveFailureOf(caught)).toEqual({
+			command: 'node -e "console.error(\\"container still busy\\"); process.exit(7)"',
+			exitCode: 7,
+			output: expect.stringContaining("container still busy"),
+		});
+		// Worktree and its files remain completely intact on disk after archive failure.
+		expect(existsSync(join(failing.worktreePath, "app.ts"))).toBe(true);
+
+		// User chooses "Remove anyway" (skipArchive: true).
+		expect(await removeWorktree(failing.worktreePath, true, undefined, false, { skipArchive: true })).toEqual({
+			branchDeleted: true,
+			snapshot: false,
+		});
+		expect(existsSync(failing.worktreePath)).toBe(false);
+	});
+
+	it("discovers orca.yaml and .worktreeinclude when .vetta/worktrees.json is absent, cloning directories with CoW isolation", async () => {
+		write(join(repo, ".env.local"), "PORT=4100\n");
+		write(join(repo, "node_modules", "demo-pkg", "index.js"), "module.exports = 'main';\n");
+		write(join(repo, ".worktreeinclude"), "# local overrides\n.env.local\n");
+		write(
+			join(repo, "orca.yaml"),
+			[
+				"scripts:",
+				"  setup: echo orca-ok > orca-setup.txt",
+				"worktree:",
+				"  sharedDirectories:",
+				"    - node_modules",
+			].join("\n"),
+		);
+
+		const created = await createProjectWorktree({ projectCwd: repo, branch: "vetta/orca-compat" });
+		const plan = await readWorktreeSetup(created.worktreePath);
+		expect(plan).toMatchObject({
+			source: "orca.yaml",
+			copy: ["node_modules", ".env.local"],
+			setup: ["echo orca-ok > orca-setup.txt"],
+			archive: [],
+			approved: false,
+		});
+
+		expect(await copyWorktreeSetupFiles(created.worktreePath)).toEqual(["node_modules", ".env.local"]);
+		expect(read(join(created.worktreePath, ".env.local"))).toBe("PORT=4100\n");
+		expect(read(join(created.worktreePath, "node_modules", "demo-pkg", "index.js"))).toBe(
+			"module.exports = 'main';\n",
+		);
+		// Mutating cloned node_modules in worktree leaves main checkout untouched.
+		write(join(created.worktreePath, "node_modules", "demo-pkg", "index.js"), "module.exports = 'worktree';\n");
+		expect(read(join(repo, "node_modules", "demo-pkg", "index.js"))).toBe("module.exports = 'main';\n");
+
+		await approveWorktreeSetup(created.worktreePath, plan!.hash);
+		expect((await runWorktreeSetupCommand(created.worktreePath, 0)).exitCode).toBe(0);
+		expect(read(join(created.worktreePath, "orca-setup.txt")).trim()).toBe("orca-ok");
 	});
 });
 

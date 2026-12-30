@@ -16,6 +16,7 @@ export function createWorktreesApi(ipc: IpcRenderer): Pick<DesktopApi, "worktree
 					options?.force === true,
 					options?.projectCwd,
 					options?.snapshot === true,
+					options?.skipArchive === true,
 				),
 			describeSnapshot: (sessionCwd) => ipc.invoke(WORKTREES_CHANNELS.DESCRIBE_SNAPSHOT, sessionCwd),
 			restoreSnapshot: (worktreePath) => ipc.invoke(WORKTREES_CHANNELS.RESTORE_SNAPSHOT, worktreePath),

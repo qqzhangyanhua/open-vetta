@@ -95,7 +95,13 @@ export function useSessionHandoff(): {
 						const result = await move(session, projectCwd, { kind: "worktree", worktreePath: prepared.path });
 						if (!result) {
 							// 会话没搬过去，刚建的空 worktree 留着没用。
-							await window.vetta.worktrees.remove(prepared.path, { force: true }).catch(() => undefined);
+							await window.vetta.worktrees
+								.remove(prepared.path, { force: true })
+								.catch(() =>
+									window.vetta.worktrees
+										.remove(prepared.path, { force: true, skipArchive: true })
+										.catch(() => undefined),
+								);
 							return;
 						}
 						showToast({

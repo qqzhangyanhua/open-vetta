@@ -12,6 +12,39 @@ export function removedWorktreeOf(message: string): string | null {
 	return at < 0 ? null : message.slice(at + WORKTREE_REMOVED_ERROR.length).trim() || null;
 }
 
+/** 删除 worktree 前运行的 `archive` 清理命令失败。 */
+export interface WorktreeArchiveFailure {
+	readonly command: string;
+	readonly exitCode: number;
+	readonly output: string;
+}
+
+export const WORKTREE_ARCHIVE_FAILED_ERROR = "Worktree archive command failed: ";
+
+export function formatWorktreeArchiveFailureError(failure: WorktreeArchiveFailure): string {
+	return `${WORKTREE_ARCHIVE_FAILED_ERROR}${JSON.stringify(failure)}`;
+}
+
+/** 从删除 worktree 的报错里取出失败的 `archive` 命令详情；不是这种报错时为 null。 */
+export function worktreeArchiveFailureOf(error: unknown): WorktreeArchiveFailure | null {
+	const message = error instanceof Error ? error.message : String(error);
+	const at = message.indexOf(WORKTREE_ARCHIVE_FAILED_ERROR);
+	if (at < 0) return null;
+	try {
+		const parsed: unknown = JSON.parse(message.slice(at + WORKTREE_ARCHIVE_FAILED_ERROR.length));
+		if (typeof parsed !== "object" || parsed === null) return null;
+		const record = parsed as Record<string, unknown>;
+		if (typeof record.command !== "string" || typeof record.exitCode !== "number") return null;
+		return {
+			command: record.command,
+			exitCode: record.exitCode,
+			output: typeof record.output === "string" ? record.output : "",
+		};
+	} catch {
+		return null;
+	}
+}
+
 /**
  * Vetta 把仓库的 worktree 建在主检出的这个目录下（相对主检出），和仓库在同一块盘上，
  * 依赖才能写时复制。更早的版本建在 `~/.vetta/worktrees/`，那里的照旧认。
@@ -149,10 +182,16 @@ export interface SessionWorktree {
 	readonly applied: WorktreeApplied | null;
 }
 
-/** `.vetta/worktrees.json` 要求的初始化，以及这一版是否已被用户允许执行。 */
+export type WorktreeSetupSource = ".vetta/worktrees.json" | "orca.yaml" | ".worktreeinclude";
+
+/** `.vetta/worktrees.json`（或兼容的 `orca.yaml` / `.worktreeinclude`）要求的生命周期配置，以及这一版是否已被用户允许执行。 */
 export interface WorktreeSetupPlan {
 	readonly copy: readonly string[];
 	readonly setup: readonly string[];
+	/** 删除 worktree 前依次运行的清理命令（例如 `docker compose down`）。 */
+	readonly archive?: readonly string[];
+	/** 命令与复制清单来自哪个配置文件。 */
+	readonly source?: WorktreeSetupSource;
 	readonly hash: string;
 	readonly approved: boolean;
 }

@@ -11,7 +11,12 @@ import {
 	planWorktreeCleanup,
 	runWorktreeAutoCleanup,
 } from "./worktree-auto-cleanup.js";
-import { createProjectWorktree, resolveWorktreeSessionCwd } from "./worktree-service.js";
+import {
+	approveWorktreeSetup,
+	createProjectWorktree,
+	readWorktreeSetup,
+	resolveWorktreeSessionCwd,
+} from "./worktree-service.js";
 import { describeWorktreeSnapshot, restoreWorktreeSnapshot } from "./worktree-snapshots.js";
 import { resetWorktreeStateCache } from "./worktree-state.js";
 
@@ -166,5 +171,24 @@ describe("cleaning up worktrees automatically", () => {
 
 		expect(removed).toEqual([]);
 		expect(existsSync(outside)).toBe(true);
+	});
+
+	it("skips removing a worktree whose approved archive command fails instead of leaking active resources", async () => {
+		writeFileSync(join(repo, ".vetta-archive-guard"), "keep");
+		mkdirSync(join(repo, ".vetta"), { recursive: true });
+		writeFileSync(join(repo, ".vetta", "worktrees.json"), JSON.stringify({ archive: ['node -e "process.exit(2)"'] }));
+		const stale = await createProjectWorktree({ projectCwd: repo, branch: "vetta/stale-archive-fail" });
+		await approveWorktreeSetup(stale.worktreePath, (await readWorktreeSetup(stale.worktreePath))!.hash);
+
+		const removed = await runWorktreeAutoCleanup({
+			policy: async () => ({ maxKept: null, idleDays: 1 }),
+			sessionsOf: async () => [],
+			runningSessionPaths: () => [],
+			pinnedSessionPaths: () => new Set(),
+			now: () => Date.now() + 30 * DAY,
+		});
+
+		expect(removed).toEqual([]);
+		expect(existsSync(stale.worktreePath)).toBe(true);
 	});
 });

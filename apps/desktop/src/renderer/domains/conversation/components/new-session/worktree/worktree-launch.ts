@@ -1,4 +1,5 @@
 import type { DesktopWorktreesApi } from "@preload/api-types/worktrees";
+import type { WorktreeSetupSource } from "@/shared/worktrees-ipc";
 
 /** 新会话在哪个目录里运行（ADR-0172）。 */
 export type WorktreeChoice =
@@ -11,12 +12,19 @@ export type WorktreeChoice =
 
 export const PROJECT_DIRECTORY: WorktreeChoice = { kind: "project" };
 
+export interface WorktreeApproveDetails {
+	/** 删除 worktree 前运行的清理命令。 */
+	readonly archive?: readonly string[];
+	/** 命令来自哪个配置文件（默认 `.vetta/worktrees.json`）。 */
+	readonly source?: WorktreeSetupSource;
+}
+
 /** 发送流程里要用户拍板或要显示进度的几个时刻；由新会话页接到确认框与发送按钮上。 */
 export interface WorktreeLaunchUi {
 	/** 按钮旁显示的进度；null 表示准备结束。 */
 	readonly progress: (label: WorktreeLaunchProgress | null) => void;
-	/** 仓库要求在新 worktree 里运行这些命令，而这一版还没被允许过。true 表示运行。 */
-	readonly approveSetup: (commands: readonly string[]) => Promise<boolean>;
+	/** 仓库要求在 worktree 生命周期里运行这些命令，而这一版还没被允许过。true 表示允许并运行。 */
+	readonly approveSetup: (commands: readonly string[], details?: WorktreeApproveDetails) => Promise<boolean>;
 	/** 一条初始化命令失败。true 表示仍然开始会话，false 表示放弃并删掉刚建的 worktree。 */
 	readonly continueAfterFailure: (failure: { command: string; exitCode: number; output: string }) => Promise<boolean>;
 	readonly reportError: (error: unknown) => void;
@@ -56,14 +64,22 @@ export async function prepareWorktreeForSend(
 		worktreePath = created.worktreePath;
 		const ready = await setUp(api, worktreePath, ui);
 		if (ready) return { path: worktreePath, branch: created.branch };
-		await api.remove(worktreePath, { force: true }).catch(() => undefined);
+		await removeAbortedWorktree(api, worktreePath);
 		return null;
 	} catch (error) {
-		if (worktreePath) await api.remove(worktreePath, { force: true }).catch(() => undefined);
+		if (worktreePath) await removeAbortedWorktree(api, worktreePath);
 		ui.reportError(error);
 		return null;
 	} finally {
 		ui.progress(null);
+	}
+}
+
+async function removeAbortedWorktree(api: DesktopWorktreesApi, worktreePath: string): Promise<void> {
+	try {
+		await api.remove(worktreePath, { force: true });
+	} catch {
+		await api.remove(worktreePath, { force: true, skipArchive: true }).catch(() => undefined);
 	}
 }
 
@@ -77,9 +93,14 @@ async function setUp(api: DesktopWorktreesApi, worktreePath: string, ui: Worktre
 	const plan = await api.readSetup(worktreePath);
 	if (!plan) return true;
 	if (plan.copy.length > 0) await api.copySetupFiles(worktreePath);
-	if (plan.setup.length === 0) return true;
+	const archive = plan.archive ?? [];
+	if (plan.setup.length === 0 && archive.length === 0) return true;
 	if (!plan.approved) {
-		if (!(await ui.approveSetup(plan.setup))) return true;
+		const needsDetails = archive.length > 0 || (plan.source !== undefined && plan.source !== ".vetta/worktrees.json");
+		const approved = needsDetails
+			? await ui.approveSetup(plan.setup, { archive, source: plan.source })
+			: await ui.approveSetup(plan.setup);
+		if (!approved) return true;
 		await api.approveSetup(worktreePath, plan.hash);
 	}
 	for (const [index, command] of plan.setup.entries()) {

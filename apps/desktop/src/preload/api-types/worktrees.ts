@@ -46,7 +46,7 @@ export interface DesktopWorktreesApi {
 	 */
 	remove(
 		worktreePath: string,
-		options?: { force?: boolean; projectCwd?: string; snapshot?: boolean },
+		options?: { force?: boolean; projectCwd?: string; snapshot?: boolean; skipArchive?: boolean },
 	): Promise<RemovedWorktreeResult>;
 	/** 会话运行过、已删除且留了快照的 worktree；没有时为 null。 */
 	describeSnapshot(sessionCwd: string): Promise<WorktreeSnapshotInfo | null>;

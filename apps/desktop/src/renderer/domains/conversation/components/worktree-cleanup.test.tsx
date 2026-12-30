@@ -4,7 +4,13 @@ import { activeSessionAtom, confirmDialogAtom, sessionsMapAtom } from "@shared/s
 import { toastsAtom } from "@shared/store/toast-atoms";
 import { getDefaultStore } from "jotai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ApplyToProjectResult, SessionWorktree, UndoApplyResult } from "@/shared/worktrees-ipc";
+import {
+	type ApplyToProjectResult,
+	formatWorktreeArchiveFailureError,
+	type SessionWorktree,
+	type UndoApplyResult,
+} from "@/shared/worktrees-ipc";
+import { useWorktreeLaunchUi } from "./new-session/worktree/useWorktreeLaunchUi";
 import { useApplyWorktree, useUndoApply } from "./worktree-apply";
 import { useRemoveWorktree } from "./worktree-cleanup";
 import { worktreeWrapUpAtom } from "./WorktreeWrapUpStage";
@@ -46,7 +52,12 @@ const worktree = (patch: Partial<SessionWorktree> = {}): SessionWorktree => ({
 
 function mockApi(
 	state: SessionWorktree,
-	options: { running?: string[]; apply?: ApplyToProjectResult; undo?: UndoApplyResult[] } = {},
+	options: {
+		running?: string[];
+		apply?: ApplyToProjectResult;
+		undo?: UndoApplyResult[];
+		archiveFailure?: { command: string; exitCode: number; output: string };
+	} = {},
 ) {
 	const done: string[] = [];
 	Object.defineProperty(window, "vetta", {
@@ -66,9 +77,17 @@ function mockApi(
 			worktrees: {
 				describeSession: async () => state,
 				// 与主进程一致：只有 Vetta 建的 worktree 会按要求留快照。
-				remove: async (path: string, flags?: { force?: boolean; snapshot?: boolean }) => {
+				remove: async (path: string, flags?: { force?: boolean; snapshot?: boolean; skipArchive?: boolean }) => {
 					const snapshot = flags?.snapshot === true && state.managed;
-					done.push(`remove ${path} force=${flags?.force === true}${snapshot ? " snapshot" : ""}`);
+					const skipArchive = flags?.skipArchive === true;
+					done.push(
+						`remove ${path} force=${flags?.force === true}${snapshot ? " snapshot" : ""}${skipArchive ? " skipArchive" : ""}`,
+					);
+					if (options.archiveFailure && !skipArchive) {
+						throw new Error(
+							`Error invoking remote method 'vetta:worktrees:remove': Error: ${formatWorktreeArchiveFailureError(options.archiveFailure)}`,
+						);
+					}
 					return { branchDeleted: true, snapshot };
 				},
 				applyToProject: async () => options.apply,
@@ -302,5 +321,76 @@ describe("removing a worktree when done with it", () => {
 
 		await vi.waitFor(() => expect(store.get(toastsAtom).at(-1)?.title).toBe("worktreeBadge.undone 2"));
 		expect(done).toEqual([`undo ${WORKTREE} force=false`, `undo ${WORKTREE} force=true`]);
+	});
+
+	it("surfaces a failing archive command during removal and retries with skipArchive only when confirmed", async () => {
+		const { done } = mockApi(worktree(), {
+			archiveFailure: {
+				command: "docker compose down",
+				exitCode: 12,
+				output: "network still has active endpoints",
+			},
+		});
+		const { result } = renderHook(() => useRemoveWorktree());
+
+		let finished = false;
+		act(() => {
+			void result.current({ worktreePath: WORKTREE, projectCwd: PROJECT }).then(() => {
+				finished = true;
+			});
+		});
+		await vi.waitFor(() =>
+			expect(store.get(confirmDialogAtom)?.title).toBe("worktreeCleanup.archiveFailedTitle"),
+		);
+		const dialog = store.get(confirmDialogAtom);
+		expect(dialog?.confirmLabel).toBe("worktreeCleanup.archiveFailedConfirm");
+		expect(dialog?.message).toContain("docker compose down");
+		expect(dialog?.message).toContain("12");
+		expect(dialog?.message).toContain("network still has active endpoints");
+		expect(done).toEqual([`remove ${WORKTREE} force=true snapshot`]);
+		expect(finished).toBe(false);
+
+		await act(async () => {
+			dialog?.onConfirm(false);
+		});
+		await vi.waitFor(() => expect(finished).toBe(true));
+
+		expect(done).toEqual([
+			`remove ${WORKTREE} force=true snapshot`,
+			`remove ${WORKTREE} force=true snapshot skipArchive`,
+		]);
+		expect(store.get(toastsAtom).at(-1)?.title).toBe("worktreeCleanup.removedWithBranch vetta/login");
+	});
+
+	it("presents setup and archive lifecycle commands together in the launch approval dialog", async () => {
+		const { result } = renderHook(() => useWorktreeLaunchUi());
+
+		let approvedBoth: boolean | undefined;
+		act(() => {
+			void result.current.ui
+				.approveSetup(["bun install"], { archive: ["docker compose down"], source: "orca.yaml" })
+				.then((ok) => {
+					approvedBoth = ok;
+				});
+		});
+		expect(store.get(confirmDialogAtom)?.title).toBe("newSession.worktree.lifecycleApproveTitle");
+		expect(store.get(confirmDialogAtom)?.message).toContain("orca.yaml");
+		expect(store.get(confirmDialogAtom)?.message).toContain("bun install");
+		expect(store.get(confirmDialogAtom)?.message).toContain("docker compose down");
+		await act(async () => store.get(confirmDialogAtom)?.onConfirm(false));
+		expect(approvedBoth).toBe(true);
+
+		let approvedArchiveOnly: boolean | undefined;
+		act(() => {
+			void result.current.ui
+				.approveSetup([], { archive: ["docker compose down"], source: ".vetta/worktrees.json" })
+				.then((ok) => {
+					approvedArchiveOnly = ok;
+				});
+		});
+		expect(store.get(confirmDialogAtom)?.title).toBe("newSession.worktree.archiveApproveTitle");
+		expect(store.get(confirmDialogAtom)?.confirmLabel).toBe("newSession.worktree.archiveApproveConfirm");
+		await act(async () => store.get(confirmDialogAtom)?.onCancel?.());
+		expect(approvedArchiveOnly).toBe(false);
 	});
 });

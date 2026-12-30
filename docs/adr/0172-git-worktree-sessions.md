@@ -69,23 +69,27 @@ worktree 要和仓库在同一块盘上：bun、pnpm 靠 clonefile 或硬链接�
 - 分支名不另存，从 `git worktree list` 按路径查。会话页顶栏的标题前是一段面包屑：项目目录里的会话写「项目 / 标题」，worktree 里的写「项目 / 分支 / 标题」；分支一段就是分支徽标，不带底色。
 - 文件面板、Git 面板、本轮审阅都跟随会话的运行目录，不需要改：worktree 本身就是一个 Git 工作目录，审阅快照的私有索引落在 `.git/worktrees/<名>/` 下，随 worktree 一起删除。
 
-### 初始化
+### 初始化与删除前清理
 
 仓库里可以放 `.vetta/worktrees.json`：
 
 ```json
 {
-  "copy": [".env", ".env.local"],
-  "setup": ["bun install"]
+  "copy": [".env", ".env.local", "node_modules"],
+  "setup": ["bun install"],
+  "archive": ["docker compose down"]
 }
 ```
 
-- `copy`：从主目录复制到新 worktree 的文件，通常是被忽略的配置。只接受仓库内的相对路径。
-- `setup`：在新 worktree 里依次执行的命令。macOS 与 Linux 用用户的登录 Shell（`$SHELL -lc`），Windows 用 `cmd /d /s /c`。
+- `copy`：从主目录克隆或复制到新 worktree 的文件或目录，通常是被忽略的配置与本地依赖（`.env`、`node_modules`、`.venv` 等）。只接受仓库内不越界的相对路径（禁止 `.git`、`.vetta/worktrees` 及逃出仓库的符号链接）。由于托管 worktree 与主检出同卷，macOS APFS（`clonefile` / `cp -c`）与支持 reflink 的 Linux 文件系统（`FICLONE` / `cp --reflink=always`）优先走写时复制（CoW），几乎不额外占盘且各 worktree 修改互不干扰；不支持时自动回退普通复制。
+- `setup`：在新 worktree 里依次执行的初始化命令。macOS 与 Linux 用用户的登录 Shell（`$SHELL -lc`），Windows 用 `cmd /d /s /c`。
+- `archive`：删除 worktree 前（目录仍在磁盘上、拍快照与移除之前）依次执行的清理命令，适合停掉按 worktree 启动的容器、临时数据库或后台服务。失败时不直接删目录，交互删除弹窗展示失败命令与输出，用户可选「仍然删除」跳过清理或取消；后台自动清理遇到 `archive` 失败则跳过该 worktree。
+- 环境变量：`setup` 与 `archive` 执行时注入 `VETTA_ROOT_PATH`、`VETTA_WORKTREE_PATH`、`VETTA_WORKSPACE_NAME`、`VETTA_WORKTREE_BRANCH`，兼容别名 `ORCA_ROOT_PATH` / `ORCA_WORKTREE_PATH` / `ORCA_WORKSPACE_NAME` 与 `CONDUCTOR_ROOT_PATH` / `CONDUCTOR_WORKSPACE_PATH` / `CONDUCTOR_WORKSPACE_NAME`，以及 `GIT_TERMINAL_PROMPT=0`、`GCM_INTERACTIVE=never`（避免无人值守脚本卡在凭证交互）与 Turborepo 缓存共享 `TURBO_CACHE_DIR`。
+- 兼容配置：同目录的 `.worktreeinclude`（按行写被忽略的字面相对路径，`#` 注释）会自动并入 `copy`；没有 `.vetta/worktrees.json` 时，回退识别 `orca.yaml` 的 `scripts.setup`、`scripts.archive`、`worktree.sharedDirectories` 与 `worktree.include`。
 
-只在新建 worktree 时执行，在第一条消息发出之前跑完，期间显示当前命令。失败时不自动开始，弹窗给出失败的命令和输出，用户选「仍然开始」或「取消」（取消会删掉刚建的 worktree 和分支）。没有这个文件就什么都不做。
+`setup` 只在新建 worktree 时执行，在第一条消息发出之前跑完，期间显示当前命令。失败时不自动开始，弹窗给出失败的命令和输出，用户选「仍然开始」或「取消」（取消会删掉刚建的 worktree 和分支）。没有这些配置文件就什么都不做。
 
-这个文件随仓库来，克隆来的仓库里可能写着任意命令。所以命令第一次执行前，以及内容变了之后，要列出来请用户确认；确认记录按仓库存在主进程（内容的哈希），渲染进程只能请主进程执行已确认的那一份。用户拒绝时只复制文件、不跑命令。
+配置文件随仓库来，克隆来的仓库里可能写着任意命令。所以 `setup` / `archive` 命令第一次执行前，以及内容变了之后，要一并列出来请用户确认；确认记录按仓库存在主进程（配置内容的哈希；不含 `archive` 时保持既有哈希不变），渲染进程只能请主进程执行已确认的那一份。用户拒绝时只复制文件，不跑 `setup` 与 `archive` 命令。
 
 ### 从 PR 开始
 
@@ -170,8 +174,7 @@ openvetta/open-vetta#165。以前删掉 worktree，未提交的改动就没了�
 - **远程项目。** worktree 要建在远端，初始化也要在远端跑，单独设计。
 - **团队会话。** 团队成员共用一个工作空间，要不要每人一个 worktree 是另一个问题。
 - **自动合并分支、自动开 PR。**
-- **依赖目录用写时复制省空间。** 先看 `setup` 够不够用。
-- **在两个 worktree 之间直接搬会话、同一个问题让多个模型各开一个 worktree 并排比较、兼容其他工具的 worktree 配置文件、worktree 位置与分支前缀的设置项**（#165 的可选部分）。
+- **在两个 worktree 之间直接搬会话、同一个问题让多个模型各开一个 worktree 并排比较、worktree 位置与分支前缀的设置项**（#165 的可选部分）。
 
 ## 项目详情页的管理区
 

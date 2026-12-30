@@ -6,7 +6,7 @@ import type { TFunction } from "i18next";
 import { atom, useStore } from "jotai";
 import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import type { SessionWorktree, WorktreeApplied } from "@/shared/worktrees-ipc";
+import { type SessionWorktree, type WorktreeApplied, worktreeArchiveFailureOf } from "@/shared/worktrees-ipc";
 
 /**
  * 正在删除的 worktree 路径。删除不挡操作：菜单和确认框随即关掉，列表项与顶栏徽标靠它显示「正在删除」。
@@ -14,6 +14,7 @@ import type { SessionWorktree, WorktreeApplied } from "@/shared/worktrees-ipc";
  */
 export const removingWorktreesAtom = atom<ReadonlySet<string>>(new Set<string>());
 const KEEP_MARK_AFTER_REMOVAL_MS = 3000;
+const ARCHIVE_OUTPUT_TAIL = 1_500;
 
 export interface CleanupTarget {
 	readonly worktreePath: string;
@@ -122,7 +123,11 @@ export function useWorktreeRemoval(): {
 	);
 
 	const remove = useCallback(
-		async ({ worktree, projectCwd, sessions }: RemovalPlan, options?: { readonly quiet?: boolean }) => {
+		async (
+			plan: RemovalPlan,
+			options?: { readonly quiet?: boolean; readonly skipArchive?: boolean },
+		): Promise<boolean> => {
+			const { worktree, projectCwd, sessions } = plan;
 			const path = worktree.worktreePath;
 			const unmark = (): void => {
 				const next = new Set(store.get(removingWorktreesAtom));
@@ -137,14 +142,40 @@ export function useWorktreeRemoval(): {
 					force: true,
 					projectCwd,
 					snapshot: worktree.managed,
+					...(options?.skipArchive ? { skipArchive: true } : {}),
 				}));
 				setTimeout(unmark, KEEP_MARK_AFTER_REMOVAL_MS);
 			} catch (error) {
 				unmark();
+				const archiveFailure = !options?.skipArchive ? worktreeArchiveFailureOf(error) : null;
+				if (archiveFailure && !options?.quiet) {
+					const removeAnyway = await new Promise<boolean>((resolve) => {
+						store.set(confirmDialogAtom, {
+							title: t("worktreeCleanup.archiveFailedTitle"),
+							message: t("worktreeCleanup.archiveFailedMessage", {
+								command: archiveFailure.command,
+								code: archiveFailure.exitCode,
+								output: archiveFailure.output.slice(-ARCHIVE_OUTPUT_TAIL).trim(),
+							}),
+							confirmLabel: t("worktreeCleanup.archiveFailedConfirm"),
+							variant: "danger",
+							onConfirm: () => resolve(true),
+							onCancel: () => resolve(false),
+						});
+					});
+					if (removeAnyway) {
+						return remove(plan, { ...options, skipArchive: true });
+					}
+					return false;
+				}
 				showToast({
 					variant: "error",
 					title: t("worktreeCleanup.failed"),
-					message: error instanceof Error ? error.message : String(error),
+					message: archiveFailure
+						? `${archiveFailure.command} (exit ${archiveFailure.exitCode})`
+						: error instanceof Error
+							? error.message
+							: String(error),
 				});
 				return false;
 			}

@@ -65,12 +65,13 @@ export function registerWorktreesIpc(webContents: WebContents): () => void {
 			return createPullRequestWorktree({ projectCwd: path(cwd, "projectCwd"), number });
 		},
 		[WORKTREES_CHANNELS.DESCRIBE_SESSION]: (cwd) => describeSessionWorktree(path(cwd, "sessionCwd")),
-		[WORKTREES_CHANNELS.REMOVE]: (worktree, force, projectCwd, snapshot) =>
+		[WORKTREES_CHANNELS.REMOVE]: (worktree, force, projectCwd, snapshot, skipArchive) =>
 			removeWorktree(
 				path(worktree, "worktreePath"),
 				force === true,
 				projectCwd === undefined || projectCwd === null ? undefined : path(projectCwd, "projectCwd"),
 				snapshot === true,
+				skipArchive === true ? { skipArchive: true } : undefined,
 			),
 		[WORKTREES_CHANNELS.DESCRIBE_SNAPSHOT]: (cwd) => describeWorktreeSnapshot(path(cwd, "sessionCwd")),
 		[WORKTREES_CHANNELS.RESTORE_SNAPSHOT]: (worktree) => restoreWorktreeSnapshot(path(worktree, "worktreePath")),

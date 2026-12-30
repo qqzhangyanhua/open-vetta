@@ -1,9 +1,16 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
+	mergeSetupCopyPaths,
+	normalizeSafeCopyPath,
 	parseGitHubRemoteUrl,
+	parseOrcaYamlSetupConfig,
+	parseSetupConfig,
+	parseWorktreeInclude,
 	pendingResolved,
 	pickGitHubRemote,
 	pullRequestBranch,
+	setupConfigHash,
 	uniqueBranchName,
 } from "./worktree-model.js";
 
@@ -65,5 +72,79 @@ describe("files an apply left to merge", () => {
 		expect(pendingResolved(unmerged, Buffer.from("as left"), id)).toBe(false);
 		expect(pendingResolved(unmerged, Buffer.from("picked a side"), id)).toBe(true);
 		expect(pendingResolved(unmerged, null, id)).toBe(true);
+	});
+});
+
+describe("worktree lifecycle configuration parsing and approval hashing", () => {
+	it("normalizes safe relative copy paths and rejects traversal or internal git/worktree directories", () => {
+		expect(normalizeSafeCopyPath(".env")).toBe(".env");
+		expect(normalizeSafeCopyPath("./apps/web/.env.local/")).toBe("apps/web/.env.local");
+		expect(normalizeSafeCopyPath("node_modules")).toBe("node_modules");
+		for (const unsafe of [
+			"",
+			".",
+			"./",
+			"../.env",
+			"a/../b",
+			"/etc/passwd",
+			"C:\\temp",
+			".git",
+			".git/hooks",
+			".vetta/worktrees",
+			".vetta/worktrees/x",
+		]) {
+			expect(normalizeSafeCopyPath(unsafe)).toBeNull();
+		}
+	});
+
+	it("parses copy, setup, and archive from .vetta/worktrees.json and preserves legacy hashes when archive is empty", () => {
+		const withoutArchive = parseSetupConfig(
+			JSON.stringify({ copy: [".env", "./.env", "../bad", ".git/config"], setup: ["bun install"] }),
+		);
+		expect(withoutArchive).toEqual({ copy: [".env"], setup: ["bun install"], archive: [] });
+
+		const legacyHash = createHash("sha256")
+			.update(JSON.stringify({ copy: [".env"], setup: ["bun install"] }))
+			.digest("hex");
+		expect(setupConfigHash(withoutArchive!)).toBe(legacyHash);
+
+		const withArchive = parseSetupConfig(
+			JSON.stringify({ copy: [".env"], setup: ["bun install"], archive: ["docker compose down"] }),
+		);
+		expect(withArchive).toEqual({
+			copy: [".env"],
+			setup: ["bun install"],
+			archive: ["docker compose down"],
+		});
+		expect(setupConfigHash(withArchive!)).not.toBe(legacyHash);
+	});
+
+	it("parses .worktreeinclude literal paths and orca.yaml lifecycle hooks", () => {
+		const include = parseWorktreeInclude(
+			["# comment", "", ".env", "./apps/api/.env", "*.secret", "!negated", "../escape", ".env"].join("\n"),
+		);
+		expect(include).toEqual([".env", "apps/api/.env"]);
+		expect(mergeSetupCopyPaths(["node_modules", ".env"], include)).toEqual(["node_modules", ".env", "apps/api/.env"]);
+
+		const orca = parseOrcaYamlSetupConfig(
+			[
+				"scripts:",
+				"  setup: |",
+				"    bun install",
+				"    bun run db:up",
+				"  archive: docker compose down",
+				"worktree:",
+				"  sharedDirectories:",
+				"    - node_modules",
+				"  include:",
+				"    - .env.local",
+				"    - ../outside",
+			].join("\n"),
+		);
+		expect(orca).toEqual({
+			copy: ["node_modules", ".env.local"],
+			setup: ["bun install\nbun run db:up"],
+			archive: ["docker compose down"],
+		});
 	});
 });
