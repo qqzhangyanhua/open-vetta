@@ -82,6 +82,8 @@ import type {
 	OcrTransferResponse,
 	OcrUploadRequest,
 	PluginAgentManifest,
+	PluginAppActionApproval,
+	PluginAppActionEffect,
 	PluginAppActionUsage,
 	PluginArtifactDestination,
 	PluginBackgroundSurface,
@@ -98,6 +100,15 @@ import type {
 	PluginCliProviderStatus,
 	PluginCodingAgentHookEvent,
 	PluginCodingAgentHookEventName,
+	PluginCommandRunOptions,
+	PluginCommandRunResult,
+	PluginCommandSpawnExit,
+	PluginCommandSpawnOptions,
+	PluginCommandSpawnStatus,
+	PluginDynamicSystemPromptOperation,
+	PluginGatewayRequest,
+	PluginGatewayResponse,
+	PluginLocales,
 	PluginMediaCapability,
 	PluginMediaInputUploadRequest,
 	PluginMediaJob,
@@ -105,8 +116,13 @@ import type {
 	PluginMediaProviderSubmitRequest,
 	PluginMediaSubmitRequest,
 	PluginMediaTransferResponse,
+	PluginNetworkRequest,
+	PluginNetworkResponse,
+	PluginOffscreenCaptureOptions,
+	PluginOffscreenCaptureResult,
 	PluginPermission,
 	PluginPutBlobFromFileInput,
+	PluginPutBlobInput,
 	PluginServiceArtifactPayload,
 	PluginServiceConnection,
 	PluginServiceHostPlatform,
@@ -114,26 +130,43 @@ import type {
 	PluginServiceRequest,
 	PluginServiceResponse,
 	PluginServiceStatus,
+	PluginStoredBlob,
+	PluginStoredBlobRef,
 	PluginThemeFile,
 	PluginThemePairing,
 } from "@vetta-org/plugin-sdk";
 
 export type {
 	PluginAgentManifest,
+	PluginAppActionApproval,
+	PluginAppActionEffect,
 	PluginCliProviderManifest,
+	PluginCommandRunOptions,
+	PluginCommandRunResult,
+	PluginCommandSpawnExit,
+	PluginCommandSpawnOptions,
+	PluginCommandSpawnStatus,
+	PluginDynamicSystemPromptOperation,
+	PluginGatewayRequest,
+	PluginGatewayResponse,
+	PluginLocaleCatalog,
+	PluginLocales,
 	PluginManifest,
 	PluginMcpServerConfig,
+	PluginNetworkBody,
+	PluginNetworkRequest,
+	PluginNetworkResponse,
+	PluginOffscreenCaptureOptions,
+	PluginOffscreenCaptureResult,
 	PluginPermission,
+	PluginPutBlobInput,
 	PluginServiceArtifactPayload,
 	PluginServiceHostPlatform,
 	PluginServiceProviderManifest,
 	PluginServiceRequest,
+	PluginStoredBlob,
+	PluginStoredBlobRef,
 } from "@vetta-org/plugin-sdk";
-
-/** 一份扁平 catalog：翻译 key → 本地化字符串。 */
-export type PluginLocaleCatalog = Record<string, string>;
-/** 插件随包发的全部 catalog，按 locale code 归集（如 "zh"、"en"）。 */
-export type PluginLocales = Record<string, PluginLocaleCatalog>;
 
 /**
  * Dev 热更新（插件工作台）：内存态 dev 链接快照，不落注册表。
@@ -296,6 +329,7 @@ export interface PluginSetupInput {
 	grantedCommands: string[];
 }
 
+/** 经 IPC 发给主进程的注册形状：plugin-sdk 同名类型的 `handler` 不过 IPC，这里换成 `handlerId` 与 `activationId`。 */
 export interface PluginAgentToolRegistration {
 	id: string;
 	name: string;
@@ -330,15 +364,10 @@ export interface PluginAgentHookHostRegistration {
 	required?: boolean;
 }
 
-export type PluginAppActionEffect = "read" | "write" | "execute";
-
-export interface PluginAppActionApproval {
-	defaultPresentation: string;
-	presentations: Array<{ id: string; title: string; description: string }>;
-	presentationByOperation?: Record<string, string>;
-	alternativePresentationsByOperation?: Record<string, string[]>;
-}
-
+/**
+ * 经 IPC 发给主进程的注册形状：plugin-sdk 同名类型的 `handler` / `assertReady` 不过 IPC，
+ * 这里换成 `handlerId`、`activationId` 与 `hasAssertReady`。
+ */
 export interface PluginAppActionRegistration {
 	id: string;
 	publicId?: string;
@@ -417,6 +446,7 @@ export interface PluginAgentHandlerReleasedEvent {
 	activationId?: string;
 }
 
+/** 经 IPC 发给主进程的注册形状：plugin-sdk 同名类型的 `handler` 不过 IPC，这里换成 `handlerId` 与 `activationId`。 */
 export interface PluginContinuationRegistration {
 	id: string;
 	handlerId: string;
@@ -435,6 +465,7 @@ export interface PluginContinuationInvocationResult {
 	idempotencyKey?: string;
 }
 
+/** 经 IPC 发给主进程的注册形状：plugin-sdk 同名类型的 `handler` 不过 IPC，这里换成 `handlerId` 与 `activationId`。 */
 export interface PluginSystemPromptProviderRegistration {
 	id: string;
 	handlerId: string;
@@ -453,19 +484,6 @@ export interface SystemPromptBlockInput {
 	priority?: number;
 	enabled?: boolean;
 }
-
-export type PluginDynamicSystemPromptOperation =
-	| { type: "addBlock"; block: SystemPromptBlockInput }
-	| { type: "replaceBlock"; blockId: string; block: Omit<SystemPromptBlockInput, "id"> }
-	| {
-			type: "updateBlock";
-			blockId: string;
-			patch: Partial<Pick<SystemPromptBlockInput, "content" | "priority" | "enabled">>;
-	  }
-	| { type: "removeBlock"; blockId: string }
-	| { type: "setBlockEnabled"; blockId: string; enabled: boolean }
-	| { type: "setToolEnabled"; toolName: string; enabled: boolean }
-	| { type: "requestContinuation"; result: PluginContinuationInvocationResult };
 
 export interface PluginSystemPromptInvocationRequest extends PluginHandlerInvocationBase {
 	providerId: string;
@@ -1063,91 +1081,6 @@ export interface DesktopPluginsApi {
 	storageDeleteBlob(sessionId: string, id: string): Promise<void>;
 }
 
-export type PluginNetworkBody =
-	| { type: "json"; value: unknown }
-	| {
-			type: "multipart";
-			fields?: Record<string, string>;
-			files?: Array<{
-				fieldName: string;
-				fileName: string;
-				mimeType: string;
-				data: string;
-			}>;
-	  };
-
-export interface PluginNetworkRequest {
-	url: string;
-	method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
-	headers?: Record<string, string>;
-	body?: PluginNetworkBody;
-	responseType?: "json" | "text" | "base64";
-	timeoutMs?: number;
-}
-
-export interface PluginNetworkResponse<T = unknown> {
-	ok: boolean;
-	status: number;
-	statusText: string;
-	headers: Record<string, string>;
-	body: T;
-}
-
-/** 相对 `/api/v1` 的路径；服务端地址与 JWT 由主进程注入（ADR-0056）。 */
-export interface PluginGatewayRequest {
-	path: string;
-	method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
-	body?: unknown;
-	timeoutMs?: number;
-}
-
-/** 业务信封已由主进程拆开；配额用尽等业务失败也走这里而非抛异常。 */
-export interface PluginGatewayResponse<T = unknown> {
-	ok: boolean;
-	status: number;
-	code: number;
-	message: string;
-	data?: T;
-}
-
-export interface PluginPutBlobInput {
-	id?: string;
-	data: string;
-	mimeType: string;
-}
-
-export interface PluginStoredBlobRef {
-	id: string;
-	url: string;
-	mimeType: string;
-}
-
-export interface PluginStoredBlob {
-	data: string;
-	mimeType: string;
-}
-
-export interface PluginCommandRunOptions {
-	cwd?: string;
-	env?: Record<string, string>;
-	timeoutMs?: number;
-	/** `"base64"` returns raw stdout bytes base64-encoded (binary output); default UTF-8. */
-	stdoutEncoding?: "utf8" | "base64";
-}
-
-export interface PluginCommandRunResult {
-	stdout: string;
-	stderr: string;
-	exitCode: number | null;
-}
-
-export interface PluginCommandSpawnOptions {
-	cwd?: string;
-	env?: Record<string, string>;
-	/** Host allocates a free port and substitutes `{{PORT}}` in args/env values. */
-	allocatePort?: boolean;
-}
-
 export interface PluginCommandSpawnResult {
 	spawnId: string;
 	pid: number;
@@ -1155,53 +1088,9 @@ export interface PluginCommandSpawnResult {
 	port?: number;
 }
 
-export interface PluginCommandSpawnExit {
-	exitCode: number | null;
-	signal: string | null;
-}
-
-export interface PluginCommandSpawnStatus {
-	running: boolean;
-	pid: number;
-	port?: number;
-	exit?: PluginCommandSpawnExit;
-	/** Ring-buffered combined stdout+stderr tail (~64KB). */
-	recentOutput: string;
-}
-
 export interface PluginCommandSpawnExitEvent extends PluginCommandSpawnExit {
 	pluginId: string;
 	spawnId: string;
-}
-
-export interface PluginOffscreenCaptureOptions {
-	url: string;
-	width: number;
-	height: number;
-	/** 同 key 串行复用同一个离屏窗口（url 未变时跳过重新加载）。 */
-	sessionKey?: string;
-	/** 页面加载/复用后注入执行的脚本（如 postMessage 切路由）。 */
-	prepareScript?: string;
-	/** 轮询到真值才截图。 */
-	readyExpression?: string;
-	settleMs?: number;
-	/** 截图同一时刻对页面求值，结果经 JSON 回传到 `probe`。求值失败不影响截图。 */
-	probeScript?: string;
-	timeoutMs?: number;
-	format?: "jpeg" | "png";
-	quality?: number;
-	/** 期望的设备像素比（不低于显示器缩放，上限 4）；宿主按页面缩放实现，窗口放不下时自动降低。 */
-	pixelRatio?: number;
-	/** 为 true 时低于显示器缩放也按 `pixelRatio` 出图；页面缩放最低 0.25（Chromium 的下限）。 */
-	exactPixelRatio?: boolean;
-}
-
-export interface PluginOffscreenCaptureResult {
-	dataUrl: string;
-	/** 实际设备像素比：位图物理像素 = CSS 尺寸 × 此值。 */
-	scaleFactor: number;
-	/** `probeScript` 的求值结果；未传、抛错或不可序列化时为 undefined。 */
-	probe?: unknown;
 }
 
 import type { PluginAiOutcome } from "../../shared/plugin-ai-outcome.js";
