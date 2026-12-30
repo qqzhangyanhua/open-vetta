@@ -25,6 +25,48 @@ describe("browser screenshot context", () => {
 		expect(context.content).toContain("Move this button");
 		expect(context.content).toContain("Screenshot 2");
 	});
+
+	it("round-trips Design Mode DOM, computed CSS, accessibility, and component hints while escaping angle brackets", () => {
+		const richCapture = browserCaptureSchema.parse({
+			...capture,
+			element: {
+				tag: "button",
+				text: "Upgrade plan",
+				locator: "section#pricing > div.plan-card:nth-of-type(2) > button.cta",
+				cssClasses: "cta flex items-center gap-2 rounded-lg",
+				ancestorPath: ["main", "section#pricing", "div.plan-card"],
+				componentHint: "PricingCard",
+				accessibility: { role: "button", name: "Upgrade plan", expanded: false },
+				computedStyles: {
+					display: "flex",
+					position: "relative",
+					flexDirection: "row",
+					gap: "8px",
+					width: "140px",
+					height: "36px",
+					margin: "0px",
+					padding: "8px 16px",
+					color: "rgb(255, 255, 255)",
+					backgroundColor: "rgb(15, 23, 42)",
+					borderRadius: "8px",
+					fontFamily: "Inter, sans-serif",
+					fontSize: "14px",
+					fontWeight: "600",
+					lineHeight: "20px",
+				},
+				htmlSnippet: '<button class="cta" data-component="PricingCard"><span>Upgrade plan</span></button>',
+			},
+		});
+		const context = buildBrowserCaptureContext([richCapture], "user-design");
+		expect(parseBrowserCaptureContext(context.metadata)).toEqual({
+			messageId: "user-design",
+			captures: [richCapture],
+		});
+		expect(context.content).toContain("PricingCard");
+		expect(context.content).toContain("\\u003cbutton class=");
+		expect(context.content).not.toContain("<button");
+	});
+
 	it("rejects selections outside the captured viewport and invalid dimensions", () => {
 		expect(
 			browserCaptureSchema.safeParse({ ...capture, rect: { x: 590, y: 0, width: 100, height: 40 } }).success,

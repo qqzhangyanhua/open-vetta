@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { browserCapturesAtom } from "@shared/store/atoms";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { getDefaultStore } from "jotai";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BrowserCaptureDraftCards } from "./BrowserCaptures";
@@ -27,6 +28,7 @@ beforeEach(() => {
 afterEach(() => {
 	cleanup();
 	getDefaultStore().set(browserCapturesAtom, []);
+	vi.restoreAllMocks();
 });
 
 it.each(["browserCapture.cancel", "browserCapture.save"])(
@@ -53,4 +55,69 @@ it("在浮层里修改说明并保存后，草稿中的截图带上新说明", (
 	fireEvent.click(screen.getByRole("button", { name: "browserCapture.save" }));
 
 	expect(getDefaultStore().get(browserCapturesAtom)).toEqual([{ ...capture, note: "Fix the header" }]);
+});
+
+it("元素截图在浮层里展示选择器、组件线索、DOM 层级与计算样式，并支持一键复制选择器与 HTML", async () => {
+	const user = userEvent.setup();
+	const copied: string[] = [];
+	Object.defineProperty(navigator, "clipboard", {
+		configurable: true,
+		value: {
+			writeText: async (text: string) => {
+				copied.push(text);
+			},
+		},
+	});
+
+	getDefaultStore().set(browserCapturesAtom, [
+		{
+			...capture,
+			mode: "element",
+			element: {
+				tag: "button",
+				text: "Upgrade",
+				locator: "#pricing > button.cta-primary",
+				ancestorPath: ["main.shell", "section#pricing"],
+				componentHint: "PricingCard",
+				accessibility: { role: "button", name: "Upgrade" },
+				computedStyles: {
+					display: "flex",
+					position: "relative",
+					flexDirection: "row",
+					gap: "8px",
+					width: "140px",
+					height: "36px",
+					margin: "0px",
+					padding: "8px 16px",
+					color: "rgb(255, 255, 255)",
+					backgroundColor: "rgb(17, 24, 39)",
+					borderRadius: "8px",
+					fontFamily: "Inter",
+					fontSize: "14px",
+					fontWeight: "600",
+					lineHeight: "20px",
+				},
+				htmlSnippet: '<button class="cta-primary">Upgrade</button>',
+			},
+		},
+	]);
+
+	render(<BrowserCaptureDraftCards />);
+	await user.click(screen.getByTitle("Home"));
+
+	expect(screen.getByText("<button>")).toBeTruthy();
+	expect(screen.getByText("PricingCard")).toBeTruthy();
+	expect(screen.getByText("#pricing > button.cta-primary")).toBeTruthy();
+
+	await user.click(screen.getByRole("button", { name: "browserCapture.copySelector" }));
+	await user.click(screen.getByRole("button", { name: "browserCapture.copyHtml" }));
+	expect(copied).toEqual([
+		"#pricing > button.cta-primary",
+		'<button class="cta-primary">Upgrade</button>',
+	]);
+
+	await user.click(screen.getByRole("button", { name: "browserCapture.inspectDom" }));
+	expect(screen.getByText("main.shell › section#pricing")).toBeTruthy();
+	expect(screen.getByText("flex · row · gap 8px")).toBeTruthy();
+	expect(screen.getByText('<button class="cta-primary">Upgrade</button>')).toBeTruthy();
 });
