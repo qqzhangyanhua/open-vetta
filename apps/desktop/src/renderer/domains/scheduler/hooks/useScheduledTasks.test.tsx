@@ -27,6 +27,19 @@ describe("useScheduledTasks", () => {
 			getSessionLinks: vi.fn(async () => []),
 			runTaskNow: vi.fn(async () => undefined),
 			abortTask: vi.fn(async () => undefined),
+			getInboundWebhook: vi.fn(async (taskId) => inboundWebhookStatus(taskId)),
+			setInboundWebhookEnabled: vi.fn(async (taskId, enabled) => ({
+				...inboundWebhookStatus(taskId),
+				enabled,
+			})),
+			revealInboundWebhookSecret: vi.fn(async (taskId) => ({
+				status: inboundWebhookStatus(taskId),
+				secret: "",
+			})),
+			rotateInboundWebhookSecret: vi.fn(async (taskId) => ({
+				status: inboundWebhookStatus(taskId),
+				secret: "",
+			})),
 			onTaskEvent: vi.fn((handler) => {
 				emitTaskEvent = handler;
 				return unsubscribe;
@@ -92,6 +105,19 @@ describe("useScheduledTasks", () => {
 		expect(store.get(scheduledTasksAtom).map((item) => item.id)).toEqual(["retained", "added"]);
 	});
 });
+
+function inboundWebhookStatus(taskId: string) {
+	return {
+		taskId,
+		enabled: false,
+		url: null,
+		port: null,
+		hasSecret: false,
+		secretPreview: null,
+		lastTriggeredAt: null,
+		triggerCount: 0,
+	};
+}
 
 function task(id: string): ScheduledTask {
 	return {

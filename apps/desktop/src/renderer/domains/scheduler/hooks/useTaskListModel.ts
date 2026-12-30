@@ -72,7 +72,8 @@ export function useTaskListModel({ selectedTaskId, filter, search }: UseTaskList
 }
 
 function subtitleFor(task: ScheduledTask, tone: AutomationTaskTone, now: number, t: TFunction<"automation">): string {
-	const schedule = describeSchedule(task.schedule, t);
+	const isWebhookOnly = task.triggerMode === "webhook";
+	const schedule = isWebhookOnly ? t("schedule.webhook") : describeSchedule(task.schedule, t);
 	switch (tone) {
 		case "running":
 			return `${schedule} · ${t("list.running")}`;
@@ -83,6 +84,7 @@ function subtitleFor(task: ScheduledTask, tone: AutomationTaskTone, now: number,
 		case "done":
 			return `${schedule} · ${t("list.done")}`;
 		case "active": {
+			if (isWebhookOnly) return schedule;
 			const next = nextFireTime(task.schedule, now);
 			return next === null
 				? schedule

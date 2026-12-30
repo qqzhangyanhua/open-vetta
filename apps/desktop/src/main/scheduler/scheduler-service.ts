@@ -6,11 +6,13 @@ import {
 	type AutomationTaskInput,
 	type AutomationTaskPatch,
 	type AutomationTaskUpdateRequest,
+	type InboundWebhookEventPayload,
 	isAutomationModel,
 	isAutomationNotification,
 	isAutomationPrecheck,
 	isAutomationRunTarget,
 	isAutomationSchedule,
+	isAutomationTriggerMode,
 	type ScheduledTask,
 	type TaskExecutionRecord,
 } from "../../shared/automation.js";
@@ -45,6 +47,8 @@ export interface SchedulerServiceDependencies {
 	sameProjectPath: (first: string, second: string) => boolean;
 	/** 默认「对话」的 cwd：外部输入省略项目时落在这里。 */
 	conversationCwd: string;
+	onTaskSaved?: (task: ScheduledTask) => Promise<void> | void;
+	onTaskDeleted?: (taskId: string) => Promise<void> | void;
 }
 
 export { SchedulerServiceError } from "./scheduler-error.js";
@@ -53,6 +57,7 @@ const INPUT_KEYS = new Set([
 	"name",
 	"prompt",
 	"schedule",
+	"triggerMode",
 	"runTarget",
 	"model",
 	"precheck",
@@ -81,6 +86,9 @@ function assertFieldShapes(input: Record<string, unknown>): void {
 		if (!isAutomationSchedule(input.schedule) || !isValidSchedule(input.schedule)) {
 			throw new SchedulerServiceError("SCHEDULER_SCHEDULE_INVALID", "Invalid automation schedule.");
 		}
+	}
+	if (input.triggerMode !== undefined && input.triggerMode !== null && !isAutomationTriggerMode(input.triggerMode)) {
+		throw invalid("Invalid trigger mode.");
 	}
 	if (input.runTarget !== undefined && !isAutomationRunTarget(input.runTarget)) throw invalid("Invalid run target.");
 	if (input.model !== undefined && input.model !== null && !isAutomationModel(input.model)) {
@@ -127,10 +135,11 @@ function assertPatchInput(value: unknown): asserts value is AutomationTaskPatch 
 
 /** 应用补丁：null 清除可选字段；目标（运行会话 / 项目）变化后清掉因目标失效产生的暂停原因。 */
 function applyPatch(task: ScheduledTask, patch: AutomationTaskPatch, now: number): ScheduledTask {
-	const { model, precheck, notification, ...rest } = patch;
+	const { model, precheck, notification, triggerMode, ...rest } = patch;
 	const next: ScheduledTask = { ...task, ...rest, updatedAt: now };
 	const withOptional: ScheduledTask = {
 		...next,
+		...(triggerMode === null ? { triggerMode: undefined } : triggerMode !== undefined ? { triggerMode } : {}),
 		...(model === null ? { model: undefined } : model !== undefined ? { model } : {}),
 		...(precheck === null ? { precheck: undefined } : precheck !== undefined ? { precheck } : {}),
 		...(notification === null ? { notification: undefined } : notification !== undefined ? { notification } : {}),
@@ -201,6 +210,7 @@ export class SchedulerService {
 			tasks.push(task);
 		});
 		this.dependencies.syncTask(task);
+		await this.dependencies.onTaskSaved?.(task);
 		this.emitTasksChanged();
 		recordAutomationTaskCreated();
 		return task;
@@ -222,6 +232,7 @@ export class SchedulerService {
 			return tasks[index];
 		});
 		this.dependencies.syncTask(task);
+		await this.dependencies.onTaskSaved?.(task);
 		this.emitTasksChanged();
 		return task;
 	}
@@ -241,6 +252,7 @@ export class SchedulerService {
 		});
 		this.dependencies.unscheduleTask(taskId);
 		await deleteTaskRecords(taskId);
+		await this.dependencies.onTaskDeleted?.(taskId);
 		this.emitTasksChanged();
 		return { status: "accepted", taskId };
 	}
@@ -267,6 +279,26 @@ export class SchedulerService {
 			if (!(error instanceof AutomationAlreadyRunningError)) throw error;
 		});
 		return { status: "accepted", taskId };
+	}
+
+	/** 入站 HTTP Webhook 唤醒：仅启用中的任务可触发；若已在运行则记为 skipped 并返回 skipped_running。 */
+	async triggerFromWebhook(
+		taskId: string,
+		event: InboundWebhookEventPayload,
+	): Promise<{ readonly status: "triggered" | "skipped_running" }> {
+		const task = await this.requireTask(taskId);
+		if (!task.enabled) {
+			throw new SchedulerServiceError("SCHEDULER_TASK_DISABLED", "自动化任务已暂停或停用。", { taskId });
+		}
+		const alreadyRunning = isTaskRunning(taskId);
+		void executeTask(task, this.dependencies.getRuntime(), {
+			trigger: "webhook",
+			webhookEvent: event,
+			onTaskChanged: (changed) => this.dependencies.syncTask(changed),
+		}).catch((error) => {
+			if (!(error instanceof AutomationAlreadyRunningError)) throw error;
+		});
+		return { status: alreadyRunning ? "skipped_running" : "triggered" };
 	}
 
 	async abort(taskId: string): Promise<SchedulerCommandResult> {
@@ -318,8 +350,10 @@ export class SchedulerService {
 		return task;
 	}
 
-	/** 启用的自动化必须有可用的目标与仍在未来的一次性时刻。 */
-	private async assertTargetUsable(task: Pick<ScheduledTask, "runTarget" | "schedule" | "enabled">): Promise<void> {
+	/** 启用的自动化必须有可用的目标与仍在未来的一次性时刻（仅定时计划模式校验）。 */
+	private async assertTargetUsable(
+		task: Pick<ScheduledTask, "runTarget" | "schedule" | "triggerMode" | "enabled">,
+	): Promise<void> {
 		if (!(await this.dependencies.isKnownProject(task.runTarget.projectCwd))) {
 			throw new SchedulerServiceError("SCHEDULER_PROJECT_INVALID", "目标项目不存在。", {
 				projectCwd: task.runTarget.projectCwd,
@@ -332,7 +366,12 @@ export class SchedulerService {
 				});
 			}
 		}
-		if (task.enabled && task.schedule.kind === "once" && task.schedule.at <= Date.now()) {
+		if (
+			task.enabled &&
+			(task.triggerMode ?? "schedule") === "schedule" &&
+			task.schedule.kind === "once" &&
+			task.schedule.at <= Date.now()
+		) {
 			throw new SchedulerServiceError("SCHEDULER_SCHEDULE_PAST", "一次性任务的执行时间已过去。");
 		}
 	}

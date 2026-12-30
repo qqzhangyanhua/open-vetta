@@ -2,9 +2,10 @@ import type { RuntimeHost } from "@vetta/runtime-core";
 import { isConversationCwd } from "../conversations/session-paths.js";
 import { DEFAULT_CONVERSATION_CWD, readDesktopConfig } from "../ipc/fs.js";
 import { sameProjectPath } from "../projects/project-path.js";
+import { initializeDesktopInboundWebhookService } from "./inbound-webhook-service.js";
 import { syncTaskSchedule, unscheduleTaskInCron } from "./scheduler.js";
-import type { SchedulerServiceDependencies } from "./scheduler-service.js";
-import { setLegacyMigrationContextProvider } from "./task-storage.js";
+import { getDesktopSchedulerServiceIfReady, type SchedulerServiceDependencies } from "./scheduler-service.js";
+import { loadTasks, setLegacyMigrationContextProvider } from "./task-storage.js";
 
 /** 项目仍在侧边栏（含归档）才算可用；「对话」恒可用。 */
 async function isKnownProject(cwd: string): Promise<boolean> {
@@ -26,6 +27,14 @@ export function createDesktopSchedulerDependencies(getRuntime: () => RuntimeHost
 			now: Date.now(),
 		};
 	});
+	const inboundWebhooks = initializeDesktopInboundWebhookService({
+		getTask: async (taskId) => (await loadTasks()).find((candidate) => candidate.id === taskId),
+		triggerTask: async (taskId, event) => {
+			const service = getDesktopSchedulerServiceIfReady();
+			if (!service) throw new Error("Desktop scheduler service is not initialized");
+			return await service.triggerFromWebhook(taskId, event);
+		},
+	});
 	return {
 		getRuntime,
 		syncTask: syncTaskSchedule,
@@ -33,5 +42,13 @@ export function createDesktopSchedulerDependencies(getRuntime: () => RuntimeHost
 		isKnownProject,
 		sameProjectPath,
 		conversationCwd: DEFAULT_CONVERSATION_CWD,
+		onTaskSaved: async (task) => {
+			if (task.triggerMode === "webhook") {
+				await inboundWebhooks.setEnabled(task.id, true);
+			}
+		},
+		onTaskDeleted: async (taskId) => {
+			await inboundWebhooks.removeTask(taskId);
+		},
 	};
 }

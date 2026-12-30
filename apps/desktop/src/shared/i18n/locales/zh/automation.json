@@ -103,6 +103,27 @@
 		"intervalHint": "从保存时起算；修改间隔会从修改时重新起算",
 		"sectionDetails": "详情",
 		"sectionFrequency": "频率",
+		"sectionInboundWebhook": "事件触发（入站 Webhook）",
+		"triggerMode": "触发方式",
+		"triggerModeOption": {
+			"schedule": "定时计划",
+			"webhook": "仅 Webhook 事件"
+		},
+		"inboundWebhook": {
+			"enable": "允许本机 HTTP Webhook 唤醒",
+			"enableHint": "在 127.0.0.1 开启受密钥保护的触发端点，外部脚本、Git Hook 或本地隧道可携带 JSON 载荷触发任务",
+			"createPendingHint": "保存并创建任务后，将自动生成专属本机 Webhook 地址与访问密钥。",
+			"endpointLabel": "触发地址 (POST)",
+			"secretLabel": "访问密钥",
+			"copyUrl": "复制地址",
+			"copySecret": "复制密钥",
+			"copyCurl": "复制 curl 示例",
+			"rotateSecret": "轮换密钥",
+			"copied": "已复制",
+			"rotated": "已轮换并复制新密钥",
+			"triggerStats": "累计已触发 {{count}} 次",
+			"authHint": "支持 Authorization: Bearer <密钥>、X-Vetta-Webhook-Token 或 GitHub X-Hub-Signature-256 签名。"
+		},
 		"sectionNotify": "通知",
 		"intervalLabel": "间隔",
 		"minuteLabel": "分钟",
@@ -139,7 +160,8 @@
 			"周六"
 		],
 		"intervalMinutes": "每隔 {{minutes}} 分钟",
-		"intervalHours": "每隔 {{hours}} 小时"
+		"intervalHours": "每隔 {{hours}} 小时",
+		"webhook": "Webhook 事件触发"
 	},
 	"list": {
 		"running": "运行中",

@@ -97,6 +97,7 @@ export function AutomationDetailPane({ pane, onClose, onCreated }: AutomationDet
 			}
 			body={
 				<SchedulerTaskFields
+					taskId={model.taskId}
 					value={model.draft}
 					onChange={model.onChange}
 					namePlaceholder={t("form.namePlaceholder")}

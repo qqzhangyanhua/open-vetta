@@ -26,6 +26,7 @@ export function SchedulerApprovalFields({ value, onChange }: SchedulerApprovalFi
 			namePlaceholder={t("schedulerApproval.taskNamePlaceholder")}
 			showEnabled
 			showClaw={false}
+			showInboundWebhook={false}
 			promptMinHeight={160}
 		/>
 	);
@@ -44,7 +45,10 @@ export function toSchedulerApprovalJsonData(
 	value: SchedulerEditableData,
 	operation: "create" | "update",
 ): SchedulerApprovalJsonData {
-	const { notifyClaw: _notifyClaw, ...data } =
-		operation === "create" ? automationDraftToInput(value) : automationDraftToPatch(value);
+	const {
+		notifyClaw: _notifyClaw,
+		triggerMode: _triggerMode,
+		...data
+	} = operation === "create" ? automationDraftToInput(value) : automationDraftToPatch(value);
 	return JSON.parse(JSON.stringify(data)) as SchedulerApprovalJsonData;
 }

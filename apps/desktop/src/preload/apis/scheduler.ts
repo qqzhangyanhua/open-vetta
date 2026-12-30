@@ -14,6 +14,10 @@ const SCHEDULER_CHANNELS = {
 	GET_SESSION_LINKS: "vetta:scheduler:get-session-links",
 	RUN_NOW: "vetta:scheduler:run-now",
 	ABORT: "vetta:scheduler:abort",
+	INBOUND_WEBHOOK_GET: "vetta:scheduler:inbound-webhook-get",
+	INBOUND_WEBHOOK_SET_ENABLED: "vetta:scheduler:inbound-webhook-set-enabled",
+	INBOUND_WEBHOOK_REVEAL: "vetta:scheduler:inbound-webhook-reveal",
+	INBOUND_WEBHOOK_ROTATE: "vetta:scheduler:inbound-webhook-rotate",
 	EVENT: "vetta:scheduler:event",
 } as const;
 
@@ -31,6 +35,11 @@ export function createSchedulerApi(ipc: IpcRenderer): Pick<DesktopApi, "schedule
 			getSessionLinks: () => ipc.invoke(SCHEDULER_CHANNELS.GET_SESSION_LINKS),
 			runTaskNow: (id) => ipc.invoke(SCHEDULER_CHANNELS.RUN_NOW, id),
 			abortTask: (id) => ipc.invoke(SCHEDULER_CHANNELS.ABORT, id),
+			getInboundWebhook: (taskId) => ipc.invoke(SCHEDULER_CHANNELS.INBOUND_WEBHOOK_GET, taskId),
+			setInboundWebhookEnabled: (taskId, enabled) =>
+				ipc.invoke(SCHEDULER_CHANNELS.INBOUND_WEBHOOK_SET_ENABLED, taskId, enabled),
+			revealInboundWebhookSecret: (taskId) => ipc.invoke(SCHEDULER_CHANNELS.INBOUND_WEBHOOK_REVEAL, taskId),
+			rotateInboundWebhookSecret: (taskId) => ipc.invoke(SCHEDULER_CHANNELS.INBOUND_WEBHOOK_ROTATE, taskId),
 			onTaskEvent: (handler) => onIpcEvent(ipc, SCHEDULER_CHANNELS.EVENT, handler),
 		},
 	};

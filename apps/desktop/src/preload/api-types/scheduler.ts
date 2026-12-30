@@ -1,4 +1,6 @@
 import type {
+	AutomationInboundWebhookSecretResult,
+	AutomationInboundWebhookStatus,
 	AutomationSessionLink,
 	AutomationTaskEvent,
 	AutomationTaskInput,
@@ -8,6 +10,8 @@ import type {
 } from "../../shared/automation.js";
 
 export type {
+	AutomationInboundWebhookSecretResult,
+	AutomationInboundWebhookStatus,
 	AutomationModel,
 	AutomationMonthDay,
 	AutomationNotification,
@@ -22,6 +26,7 @@ export type {
 	AutomationSuspendReason,
 	AutomationTaskInput,
 	AutomationTaskPatch,
+	AutomationTriggerMode,
 	ScheduledTask,
 	TaskExecutionRecord,
 } from "../../shared/automation.js";
@@ -43,5 +48,9 @@ export interface DesktopSchedulerApi {
 	getSessionLinks(): Promise<AutomationSessionLink[]>;
 	runTaskNow(id: string): Promise<void>;
 	abortTask(id: string): Promise<void>;
+	getInboundWebhook(taskId: string): Promise<AutomationInboundWebhookStatus>;
+	setInboundWebhookEnabled(taskId: string, enabled: boolean): Promise<AutomationInboundWebhookStatus>;
+	revealInboundWebhookSecret(taskId: string): Promise<AutomationInboundWebhookSecretResult>;
+	rotateInboundWebhookSecret(taskId: string): Promise<AutomationInboundWebhookSecretResult>;
 	onTaskEvent(handler: (event: TaskEvent) => void): () => void;
 }

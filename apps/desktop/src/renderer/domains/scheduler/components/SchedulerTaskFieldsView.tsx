@@ -8,18 +8,23 @@ import {
 	AUTOMATION_PRECHECK_MAX_TIMEOUT_SECONDS,
 	type AutomationNotifyWhen,
 	type AutomationRunTargetMode,
+	type AutomationTriggerMode,
 } from "../../../../shared/automation";
 import { NEW_SESSION_OPTION, type SchedulerTaskFieldsModel } from "../hooks/useSchedulerTaskFieldsModel";
-import { AutomationPromptField } from "./AutomationPromptField";
 import { FieldGroup, FieldRow, RowSelect, rowInputClass } from "./AutomationFieldRows";
+import { AutomationPromptField } from "./AutomationPromptField";
+import { InboundWebhookTriggerSection } from "./InboundWebhookTriggerSection";
 import { ScheduleEditorView } from "./schedule-picker/ScheduleEditorView";
 
 export interface SchedulerTaskFieldsViewProps extends SchedulerTaskFieldsModel {
+	readonly taskId?: string | null;
 	readonly promptMinHeight: number;
 	readonly showClaw: boolean;
+	readonly showInboundWebhook?: boolean;
 }
 
 const RUN_MODES: readonly AutomationRunTargetMode[] = ["new-session", "same-session"];
+const TRIGGER_MODES: readonly AutomationTriggerMode[] = ["schedule", "webhook"];
 const NOTIFY_WHEN: readonly AutomationNotifyWhen[] = ["always", "success", "failure"];
 
 /** 自动化的编辑内容：标题、任务正文，其下按「详情 / 频率 / 通知」分组成设置行。 */
@@ -38,6 +43,8 @@ export function SchedulerTaskFieldsView({
 	templateVariables,
 	showEnabled,
 	showClaw,
+	showInboundWebhook = true,
+	taskId = null,
 	onChange,
 	onPromptChange,
 	onScheduleKindChange,
@@ -154,14 +161,43 @@ export function SchedulerTaskFieldsView({
 			</FieldGroup>
 
 			<FieldGroup title={t("form.sectionFrequency")}>
-				<ScheduleEditorView
-					kinds={scheduleKinds}
-					schedule={draft.schedule}
-					summary={scheduleSummary}
-					onKindChange={onScheduleKindChange}
-					onChange={(schedule) => onChange({ schedule })}
-				/>
+				{showInboundWebhook && (
+					<FieldRow label={t("form.triggerMode")}>
+						<RowSelect
+							ariaLabel={t("form.triggerMode")}
+							options={TRIGGER_MODES.map((mode) => ({
+								value: mode,
+								label: t(`form.triggerModeOption.${mode}`),
+							}))}
+							value={draft.triggerMode}
+							onChange={(nextMode) =>
+								onChange({
+									triggerMode: nextMode as AutomationTriggerMode,
+									...(nextMode === "webhook" ? { inboundWebhookOnCreate: true } : {}),
+								})
+							}
+						/>
+					</FieldRow>
+				)}
+				{(!showInboundWebhook || draft.triggerMode === "schedule") && (
+					<ScheduleEditorView
+						kinds={scheduleKinds}
+						schedule={draft.schedule}
+						summary={scheduleSummary}
+						onKindChange={onScheduleKindChange}
+						onChange={(schedule) => onChange({ schedule })}
+					/>
+				)}
 			</FieldGroup>
+
+			{showInboundWebhook && (
+				<InboundWebhookTriggerSection
+					taskId={taskId}
+					triggerMode={draft.triggerMode}
+					createEnabled={draft.inboundWebhookOnCreate === true}
+					onCreateEnabledChange={(inboundWebhookOnCreate) => onChange({ inboundWebhookOnCreate })}
+				/>
+			)}
 
 			<FieldGroup title={t("form.sectionPrecheck")}>
 				<FieldRow label={t("form.precheckCommand")} hint={t("form.precheckHint")} stacked>

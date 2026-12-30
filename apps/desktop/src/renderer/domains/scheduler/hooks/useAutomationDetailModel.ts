@@ -142,7 +142,15 @@ export function useAutomationDetailModel({
 				const fail = (reason: unknown): void => setError(ipcErrorMessage(reason));
 				if (!task) {
 					void createTask(automationDraftToInput(draft))
-						.then(onCreated, fail)
+						.then(async (created) => {
+							if (
+								(draft.inboundWebhookOnCreate || draft.triggerMode === "webhook") &&
+								window.vetta?.scheduler?.setInboundWebhookEnabled
+							) {
+								await window.vetta.scheduler.setInboundWebhookEnabled(created.id, true).catch(() => undefined);
+							}
+							onCreated(created);
+						}, fail)
 						.finally(() => setSubmitting(false));
 					return;
 				}

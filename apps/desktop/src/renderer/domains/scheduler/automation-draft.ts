@@ -8,6 +8,7 @@ import {
 	type AutomationSchedule,
 	type AutomationTaskInput,
 	type AutomationTaskPatch,
+	type AutomationTriggerMode,
 	type ScheduledTask,
 } from "../../../shared/automation";
 import { defaultScheduleFor } from "./components/schedule-picker/automation-schedule";
@@ -17,6 +18,9 @@ export interface AutomationDraft {
 	readonly name: string;
 	readonly prompt: string;
 	readonly schedule: AutomationSchedule;
+	readonly triggerMode: AutomationTriggerMode;
+	/** 新建定时任务时是否一并开启入站 HTTP Webhook（编辑态由 InboundWebhookService 独立持久化密钥）。 */
+	readonly inboundWebhookOnCreate?: boolean;
 	readonly runMode: AutomationRunTargetMode;
 	readonly projectCwd: string;
 	/** 仅「同一个会话」使用；null 即「开启一个新会话」。 */
@@ -46,6 +50,8 @@ export function emptyAutomationDraft(defaults: AutomationDraftDefaults): Automat
 		name: "",
 		prompt: "",
 		schedule: defaultScheduleFor("daily", defaults.now),
+		triggerMode: "schedule",
+		inboundWebhookOnCreate: false,
 		runMode: "new-session",
 		projectCwd: defaults.conversationCwd,
 		sessionPath: null,
@@ -73,6 +79,7 @@ export function automationDraftFrom(
 		name: source.name ?? base.name,
 		prompt: source.prompt ?? base.prompt,
 		schedule: source.schedule ?? base.schedule,
+		triggerMode: source.triggerMode ?? "schedule",
 		runMode: target?.mode ?? base.runMode,
 		projectCwd: target?.projectCwd ?? base.projectCwd,
 		sessionPath: target?.mode === "same-session" ? target.sessionPath : null,
@@ -108,9 +115,11 @@ export function automationDraftName(draft: AutomationDraft): string {
 
 export function canSubmitAutomationDraft(draft: AutomationDraft): boolean {
 	if (!automationDraftName(draft) || !draft.prompt.trim() || !draft.projectCwd) return false;
-	if (draft.schedule.kind === "custom" && draft.schedule.cron.trim().split(/\s+/).length !== 5) return false;
-	if (draft.schedule.kind === "weekly" && draft.schedule.weekdays.length === 0) return false;
-	if (draft.schedule.kind === "monthly" && draft.schedule.days.length === 0) return false;
+	if (draft.triggerMode === "schedule") {
+		if (draft.schedule.kind === "custom" && draft.schedule.cron.trim().split(/\s+/).length !== 5) return false;
+		if (draft.schedule.kind === "weekly" && draft.schedule.weekdays.length === 0) return false;
+		if (draft.schedule.kind === "monthly" && draft.schedule.days.length === 0) return false;
+	}
 	if (draft.precheckCommand.trim()) {
 		const timeout = draft.precheckTimeoutSeconds;
 		if (
@@ -139,6 +148,7 @@ export function automationDraftToInput(draft: AutomationDraft): AutomationTaskIn
 		name: automationDraftName(draft),
 		prompt: draft.prompt.trim(),
 		schedule: draft.schedule,
+		...(draft.triggerMode === "webhook" ? { triggerMode: "webhook" as const } : {}),
 		runTarget:
 			draft.runMode === "new-session"
 				? { mode: "new-session", projectCwd: draft.projectCwd }
@@ -158,6 +168,7 @@ export function automationDraftToPatch(draft: AutomationDraft): AutomationTaskPa
 	const input = automationDraftToInput(draft);
 	return {
 		...input,
+		triggerMode: draft.triggerMode === "webhook" ? "webhook" : null,
 		model: input.model ?? null,
 		precheck: input.precheck ?? null,
 		notification: input.notification ?? null,

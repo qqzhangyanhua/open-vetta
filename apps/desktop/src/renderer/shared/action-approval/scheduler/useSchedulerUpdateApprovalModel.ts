@@ -46,11 +46,12 @@ function mergeTaskWithPatch(
 	patch: AutomationTaskPatch,
 	defaults: AutomationDraftDefaults,
 ): SchedulerEditableData {
-	const { model, notification, precheck, ...rest } = patch;
+	const { model, notification, precheck, triggerMode, ...rest } = patch;
 	return automationDraftFrom(
 		{
 			...task,
 			...rest,
+			triggerMode: triggerMode === null ? undefined : (triggerMode ?? task.triggerMode),
 			model: model === null ? undefined : (model ?? task.model),
 			precheck: precheck === null ? undefined : (precheck ?? task.precheck),
 			notification: notification === null ? undefined : (notification ?? task.notification),

@@ -103,6 +103,27 @@
 		"intervalHint": "Counted from when you save; changing the interval restarts the count",
 		"sectionDetails": "Details",
 		"sectionFrequency": "Frequency",
+		"sectionInboundWebhook": "Event trigger (Inbound webhook)",
+		"triggerMode": "Trigger",
+		"triggerModeOption": {
+			"schedule": "On schedule",
+			"webhook": "Webhook event only"
+		},
+		"inboundWebhook": {
+			"enable": "Allow local HTTP webhook triggers",
+			"enableHint": "Expose a token-authenticated endpoint on 127.0.0.1 so scripts, Git hooks, or tunnels can wake this task with a payload",
+			"createPendingHint": "A local webhook URL and secret token will be generated automatically once the task is created.",
+			"endpointLabel": "Endpoint URL (POST)",
+			"secretLabel": "Secret token",
+			"copyUrl": "Copy URL",
+			"copySecret": "Copy secret",
+			"copyCurl": "Copy curl example",
+			"rotateSecret": "Rotate secret",
+			"copied": "Copied",
+			"rotated": "Rotated & copied",
+			"triggerStats": "Triggered {{count}} times",
+			"authHint": "Accepts Authorization: Bearer <secret>, X-Vetta-Webhook-Token, or GitHub X-Hub-Signature-256."
+		},
 		"sectionNotify": "Notification",
 		"intervalLabel": "Interval",
 		"minuteLabel": "Minute",
@@ -139,7 +160,8 @@
 			"Sat"
 		],
 		"intervalMinutes": "Every {{minutes}} min",
-		"intervalHours": "Every {{hours}} h"
+		"intervalHours": "Every {{hours}} h",
+		"webhook": "Webhook event"
 	},
 	"list": {
 		"running": "Running",

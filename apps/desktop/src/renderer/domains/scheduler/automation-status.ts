@@ -11,6 +11,7 @@ export function automationTaskTone(task: ScheduledTask, running: boolean): Autom
 	if (running) return "running";
 	if (task.suspendedReason) return "suspended";
 	if (task.enabled) return "active";
+	if (task.triggerMode === "webhook") return "paused";
 	return task.schedule.kind === "once" && task.lastRunAt !== null ? "done" : "paused";
 }
 

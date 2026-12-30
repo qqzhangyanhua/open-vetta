@@ -6,6 +6,7 @@ import { emitTaskEvent } from "../ipc/scheduler.js";
 import { getAppLogger } from "../logger.js";
 import { getSharedRuntime } from "../runtime.js";
 import { isValidSchedule, localTimezone, nextFireTime, summarizeFireTimes } from "./cron.js";
+import { getDesktopInboundWebhookServiceIfReady } from "./inbound-webhook-service.js";
 import { executeTask, shutdownSchedulerTaskExecutor } from "./task-executor.js";
 import {
 	generateId,
@@ -46,6 +47,7 @@ export async function initScheduler(): Promise<void> {
 	writeHeartbeat();
 	heartbeatTimer ??= setInterval(writeHeartbeat, HEARTBEAT_MS);
 	attachPowerListeners();
+	await getDesktopInboundWebhookServiceIfReady()?.start();
 	log.info(`Initialized with ${enabled.length} enabled tasks`);
 }
 
@@ -84,7 +86,7 @@ export async function recordMissedRuns(
 ): Promise<void> {
 	let changed = false;
 	for (const task of tasks) {
-		if (!task.enabled) continue;
+		if (!task.enabled || task.triggerMode === "webhook") continue;
 		// 任务在窗口内才被创建/修改/运行过的，窗口起点顺延到那一刻，免得把「还不存在」记成错过。
 		const windowStart = Math.max(from, task.updatedAt, task.lastRunAt ?? 0);
 		const summary = summarizeFireTimes(task.schedule, windowStart, to);
@@ -127,6 +129,7 @@ async function runScheduled(taskId: string): Promise<void> {
 export function scheduleTaskInCron(task: ScheduledTask): void {
 	if (!acceptingSchedules) throw new Error("Scheduler is shutting down");
 	unscheduleTaskInCron(task.id);
+	if (task.triggerMode === "webhook") return;
 	if (!isValidSchedule(task.schedule)) {
 		throw new Error(`Invalid schedule for task: ${task.id}`);
 	}
@@ -182,6 +185,7 @@ export async function shutdownScheduler(): Promise<void> {
 		scheduledJobs.clear();
 		if (heartbeatTimer) clearInterval(heartbeatTimer);
 		heartbeatTimer = undefined;
+		await getDesktopInboundWebhookServiceIfReady()?.shutdown();
 		await shutdownSchedulerTaskExecutor();
 		// 正常退出时把心跳写到最后一刻，下次启动的「已错过」窗口从这里算起。
 		await writeSchedulerState({ aliveAt: Date.now() }).catch(() => {});

@@ -6,7 +6,13 @@ import {
 } from "@vetta/coding-agent/session-extensions";
 import type { PromptRequest, RuntimeHost, SessionExecutionMode } from "@vetta/runtime-core";
 import { preparedPromptRef, prepareInputPrompt } from "../../renderer/shared/lib/input-tokens/prepare.js";
-import type { AutomationSuspendReason, ScheduledTask, TaskExecutionRecord } from "../../shared/automation.js";
+import {
+	type AutomationSuspendReason,
+	formatInboundWebhookPromptSuffix,
+	type InboundWebhookEventPayload,
+	type ScheduledTask,
+	type TaskExecutionRecord,
+} from "../../shared/automation.js";
 import { formatScheduleSessionName } from "../../shared/scheduled-session.js";
 import { recordAutomationRunStarted } from "../app-monitor/app-monitor-service.js";
 import { releaseBackgroundSession } from "../conversations/background-session-release.js";
@@ -42,10 +48,11 @@ const activeExecutions = new Set<Promise<void>>();
 let acceptingExecutions = true;
 let shutdownPromise: Promise<void> | undefined;
 
-export type AutomationTrigger = "schedule" | "manual";
+export type AutomationTrigger = "schedule" | "manual" | "webhook";
 
 export interface ExecuteTaskOptions {
 	readonly trigger: AutomationTrigger;
+	readonly webhookEvent?: InboundWebhookEventPayload;
 	/** 任务配置被执行器改写（暂停、停用、回写绑定会话）后通知调度层同步。 */
 	readonly onTaskChanged?: (task: ScheduledTask) => void;
 }
@@ -70,7 +77,14 @@ export function executeTask(task: ScheduledTask, runtime: RuntimeHost, options: 
 	return execution;
 }
 
-function baseRecord(task: ScheduledTask, startedAt: number): TaskExecutionRecord {
+function baseRecord(
+	task: ScheduledTask,
+	startedAt: number,
+	webhookEvent?: InboundWebhookEventPayload,
+): TaskExecutionRecord {
+	const prefix = webhookEvent
+		? `[webhook${webhookEvent.eventName ? `:${webhookEvent.eventName.slice(0, 60)}` : ""}] `
+		: "";
 	return {
 		id: generateId(),
 		taskId: task.id,
@@ -78,7 +92,7 @@ function baseRecord(task: ScheduledTask, startedAt: number): TaskExecutionRecord
 		startedAt,
 		completedAt: null,
 		status: "running",
-		prompt: task.prompt,
+		prompt: `${prefix}${task.prompt}`,
 		responsePreview: "",
 	};
 }
@@ -89,7 +103,7 @@ async function executeTaskInner(task: ScheduledTask, runtime: RuntimeHost, optio
 		if (options.trigger === "manual") throw new AutomationAlreadyRunningError(task.id);
 		// 同一个自动化同时只跑一次：上次没结束，这次记为「已跳过」，不排队累积。
 		await writeRecord({
-			...baseRecord(task, startedAt),
+			...baseRecord(task, startedAt, options.webhookEvent),
 			status: "skipped",
 			reason: "previous-running",
 			completedAt: startedAt,
@@ -100,7 +114,7 @@ async function executeTaskInner(task: ScheduledTask, runtime: RuntimeHost, optio
 
 	const executing: ExecutingTask = { runtime, controller: new AbortController() };
 	executingTasks.set(task.id, executing);
-	let record: TaskExecutionRecord = baseRecord(task, startedAt);
+	let record: TaskExecutionRecord = baseRecord(task, startedAt, options.webhookEvent);
 	let reply = "";
 	try {
 		const invalidTarget = await findInvalidTarget(task);
@@ -180,7 +194,7 @@ async function executeTaskInner(task: ScheduledTask, runtime: RuntimeHost, optio
 		// 绑定会话里用户可能正在聊天：排在当前这一轮之后，不打断也不跳过。
 		await waitForSessionIdle(runtime, session.sessionId, executing.controller.signal);
 		const outcome = await withUnattendedSessionModes(runtime, session.sessionId, async () =>
-			runtime.prompt(session.sessionId, await buildPromptRequest(task)),
+			runtime.prompt(session.sessionId, await buildPromptRequest(task, options.trigger, options.webhookEvent)),
 		);
 		reply = readLastAssistantText(runtime, session.sessionId);
 		const completedAt = Date.now();
@@ -305,16 +319,25 @@ async function acquireSession(task: ScheduledTask): Promise<DesktopConversationS
 	);
 }
 
-async function buildPromptRequest(task: ScheduledTask): Promise<PromptRequest> {
+async function buildPromptRequest(
+	task: ScheduledTask,
+	trigger: AutomationTrigger,
+	webhookEvent?: InboundWebhookEventPayload,
+): Promise<PromptRequest> {
 	const prepared = prepareInputPrompt(task.prompt);
 	const modelKey = task.model?.key ?? (await getDesktopModelSettingsService().list()).defaultModel ?? undefined;
 	const promptRef = preparedPromptRef(prepared);
+	const text = webhookEvent ? `${prepared.text}\n\n${formatInboundWebhookPromptSuffix(webhookEvent)}` : prepared.text;
 	return {
-		text: prepared.text,
+		text,
 		...(promptRef ? { promptRef } : {}),
 		...(modelKey ? { modelKey } : {}),
 		...(task.model?.reasoning ? { reasoning: task.model.reasoning } : {}),
-		metadata: { [CODING_AGENT_UNATTENDED_TURN_METADATA_KEY]: true, automationTaskId: task.id },
+		metadata: {
+			[CODING_AGENT_UNATTENDED_TURN_METADATA_KEY]: true,
+			automationTaskId: task.id,
+			...(trigger === "webhook" ? { automationTrigger: "webhook" } : {}),
+		},
 	};
 }
 
