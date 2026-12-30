@@ -405,7 +405,19 @@
 		"next": "Next (→)",
 		"downloadShort": "Download",
 		"refresh": "Refresh",
-		"close": "Close"
+		"close": "Close",
+		"csv": {
+			"empty": "Table is empty",
+			"summary": "Showing {{rows}} of {{total}} rows · {{cols}} cols",
+			"truncated": "Preview capped at first {{limit}} rows",
+			"searchPlaceholder": "Filter table cells…",
+			"noMatches": "No matching rows"
+		},
+		"notebook": {
+			"empty": "Notebook has no cells",
+			"summary": "{{total}} cells · {{code}} code",
+			"invalidFallback": "Invalid Notebook JSON; showing raw source instead"
+		}
 	},
 	"appshot": {
 		"errorSelfCapture": "Appshot skipped: the frontmost window is penguin itself",

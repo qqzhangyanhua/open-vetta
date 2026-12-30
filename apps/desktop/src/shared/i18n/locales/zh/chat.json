@@ -404,7 +404,19 @@
 		"next": "下一个 (→)",
 		"downloadShort": "下载",
 		"refresh": "刷新",
-		"close": "关闭"
+		"close": "关闭",
+		"csv": {
+			"empty": "表格为空",
+			"summary": "显示 {{rows}} / {{total}} 行 · {{cols}} 列",
+			"truncated": "仅预览前 {{limit}} 行",
+			"searchPlaceholder": "筛选单元格内容…",
+			"noMatches": "没有匹配的数据行"
+		},
+		"notebook": {
+			"empty": "Notebook 中没有单元格",
+			"summary": "共 {{total}} 个单元格 · {{code}} 个代码单元",
+			"invalidFallback": "Notebook JSON 格式异常，已回退为源码预览"
+		}
 	},
 	"appshot": {
 		"errorSelfCapture": "Appshot 已忽略：前台窗口是 penguin 自身",

@@ -2,11 +2,15 @@ import { resolvedThemeAtom } from "@shared/store/atoms";
 import { useAtomValue } from "jotai";
 import { useMemo } from "react";
 import { CodePreview } from "../../activity-panel/components/previews/CodePreview";
+import { CsvPreview } from "../../activity-panel/components/previews/CsvPreview";
 import { HtmlPreview } from "../../activity-panel/components/previews/HtmlPreview";
 import { MarkdownPreview } from "../../activity-panel/components/previews/MarkdownPreview";
+import { NotebookPreview } from "../../activity-panel/components/previews/NotebookPreview";
 
 const MARKDOWN_EXTENSIONS = new Set(["md", "mdx", "markdown"]);
 const HTML_EXTENSIONS = new Set(["html", "htm", "xhtml"]);
+const CSV_EXTENSIONS = new Set(["csv", "tsv"]);
+const NOTEBOOK_EXTENSIONS = new Set(["ipynb"]);
 const SCROLL_WRAP = "text-preview-content min-h-0 flex-1 overflow-y-auto";
 
 /**
@@ -16,7 +20,12 @@ const SCROLL_WRAP = "text-preview-content min-h-0 flex-1 overflow-y-auto";
 export const RENDERED_PREVIEW_SIZE_LIMIT = 200_000;
 
 export function isRenderedPreviewExtension(extension: string): boolean {
-	return MARKDOWN_EXTENSIONS.has(extension) || HTML_EXTENSIONS.has(extension);
+	return (
+		MARKDOWN_EXTENSIONS.has(extension) ||
+		HTML_EXTENSIONS.has(extension) ||
+		CSV_EXTENSIONS.has(extension) ||
+		NOTEBOOK_EXTENSIONS.has(extension)
+	);
 }
 
 export function TextPreviewRenderer({
@@ -51,6 +60,12 @@ export function TextPreviewRenderer({
 				<MarkdownPreview content={content} sourcePath={sourcePath} />
 			</div>
 		);
+	}
+	if (rendered && CSV_EXTENSIONS.has(extension)) {
+		return <CsvPreview content={content} delimiter={extension === "tsv" ? "\t" : ","} />;
+	}
+	if (rendered && NOTEBOOK_EXTENSIONS.has(extension)) {
+		return <NotebookPreview content={content} theme={theme} sourcePath={sourcePath} />;
 	}
 	return (
 		<div className={SCROLL_WRAP}>
