@@ -297,13 +297,14 @@ const CHANNELS = {
 	PLUGIN_SYSTEM_PROMPT_RESPONSE: PLUGIN_CONTRIBUTION_CHANNELS.SYSTEM_PROMPT_RESPONSE,
 } as const;
 
-/** 向所有存活窗口广播一个事件。 */
+/**
+ * 向所有存活窗口广播一个事件。某个窗口发不出去（render-process-gone 到重载之间）就跳过它，不往外抛：
+ * 广播常在交互结算的收尾里发出，抛错会打断后面的收尾；渲染端重载后靠快照接口收敛。
+ */
 function broadcastToAllWindows(channel: string, payload: unknown): void {
 	for (const win of BrowserWindow.getAllWindows()) {
 		if (win.isDestroyed()) continue;
-		const wc = win.webContents;
-		if (wc.isDestroyed()) continue;
-		wc.send(channel, payload);
+		sendToRenderer(win.webContents, channel, payload);
 	}
 }
 

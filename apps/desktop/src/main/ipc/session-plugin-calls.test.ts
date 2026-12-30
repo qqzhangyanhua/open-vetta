@@ -1,12 +1,16 @@
 import { getEventListeners } from "node:events";
 import type { AgentPluginSystemPromptInvocation } from "@vetta/coding-agent/plugin-runtime";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getDesktopUserQuestionBroker } from "../conversations/user-question-broker.js";
 import {
+	CANCELLED_QUESTION,
+	CHANNEL,
 	host,
 	type InteractiveSession,
 	openInteractiveSession,
 	pluginCatalog,
 	pluginRuntime,
+	question,
 } from "./session-interactions.testing.js";
 import {
 	continuationKind,
@@ -160,6 +164,18 @@ describe.each(kinds.map((kind) => [kind.name, kind] as const))("插件%s调用",
 		await tick();
 		session.contents.emit("render-process-gone");
 		expect(await result).toEqual(kind.renderGone);
+	});
+
+	it("渲染进程崩溃时待办计数广播发不出去：进行中的调用照常结算", async () => {
+		const waiting = getDesktopUserQuestionBroker().handle(question("q1"), new AbortController().signal);
+		const result = track(kind.call());
+		await tick();
+		session.contents.failingChannels.add(CHANNEL.pendingChanged);
+
+		session.contents.emit("render-process-gone");
+
+		expect(await result).toEqual(kind.renderGone);
+		expect(await waiting).toEqual(CANCELLED_QUESTION);
 	});
 
 	it("拆除时结算进行中的调用，之后的调用不再进渲染端", async () => {

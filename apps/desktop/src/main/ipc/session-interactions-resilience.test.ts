@@ -119,6 +119,18 @@ describe.each(kinds.map((kind) => [kind.name, kind] as const))("%s", (_name, kin
 		await expectNothingPending(kind);
 	});
 
+	it("待办计数从 1 降到 0 的广播发不出去时，答复照常生效并收尾", async () => {
+		const result = kind.start(new AbortController().signal);
+		session.contents.failingChannels.add(CHANNEL.pendingChanged);
+
+		expect(await kind.respond(session)).toBeUndefined();
+
+		expect(await result).toEqual(kind.answered);
+		expect(host.log.filter(([channel]) => channel === kind.resolvedChannel)).toHaveLength(1);
+		expect(host.pet.map((entry) => entry.split(" ")[0])).toEqual(["begin", "end"]);
+		await expectNothingPending(kind);
+	});
+
 	it("等待期间运行时不再认得会话文件，结束时仍清掉开始时标记的待办", async () => {
 		const result = kind.start(new AbortController().signal);
 		expect(await session.invoke(CHANNEL.pendingList)).toEqual([{ sessionPath: SESSION_PATH, count: 1 }]);
@@ -143,6 +155,20 @@ describe("渲染端离开时「已结束」发不出去", () => {
 		expect(await Promise.all(results)).toEqual(kinds.map((kind) => kind.cancelled));
 		expect(host.pet.filter((entry) => entry.startsWith("end "))).toHaveLength(kinds.length);
 		expect(waitingSignals().at(-1)).toEqual(pendingChanged(0));
+		for (const kind of kinds) await expectNothingPending(kind);
+	});
+});
+
+describe("渲染端离开时待办计数广播发不出去", () => {
+	it("四类交互仍全部按取消结算，待办全部清掉", async () => {
+		const signal = new AbortController().signal;
+		const results = kinds.map((kind) => kind.start(signal));
+		session.contents.failingChannels.add(CHANNEL.pendingChanged);
+
+		session.contents.emit("render-process-gone");
+
+		expect(await Promise.all(results)).toEqual(kinds.map((kind) => kind.cancelled));
+		expect(host.pet.filter((entry) => entry.startsWith("end "))).toHaveLength(kinds.length);
 		for (const kind of kinds) await expectNothingPending(kind);
 	});
 });
