@@ -5,8 +5,9 @@ export interface RendererTarget {
 }
 
 /**
- * 给渲染端发一条消息，送出返回 true。渲染端已销毁、或发送抛错（render-process-gone 到重载之间）时返回 false，
- * 不往外抛：渲染端重载后靠快照接口收敛，丢一条增量不影响最终状态。
+ * 给渲染端发一条消息。渲染端已销毁、或 send 抛错时返回 false，不往外抛；否则返回 true。
+ * true 不等于送达：渲染进程崩溃或重载期间发送失败，Electron 37 不抛错，只打日志并丢掉这条消息。
+ * 丢一条增量不影响最终状态：渲染端重载后靠快照接口收敛。
  */
 export function sendToRenderer(target: RendererTarget, channel: string, payload: unknown): boolean {
 	if (target.isDestroyed()) return false;

@@ -298,7 +298,7 @@ const CHANNELS = {
 } as const;
 
 /**
- * 向所有存活窗口广播一个事件。某个窗口发不出去（render-process-gone 到重载之间）就跳过它，不往外抛：
+ * 向所有存活窗口广播一个事件。某个窗口发不出去（webContents 已销毁，或 send 抛错）就跳过它，不往外抛：
  * 广播常在交互结算的收尾里发出，抛错会打断后面的收尾；渲染端重载后靠快照接口收敛。
  */
 function broadcastToAllWindows(channel: string, payload: unknown): void {
