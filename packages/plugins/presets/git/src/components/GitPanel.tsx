@@ -15,11 +15,12 @@ import { GraphView } from "./graph/GraphView";
 import { GitIcon, RefreshIcon } from "./icons";
 import { InitRepoCta } from "./InitRepoCta";
 import { NoGitCta } from "./NoGitCta";
+import { PullRequestView } from "./pr/PullRequestView";
 import type { ReviewFocus } from "./TurnReviewView";
 import { TurnReviewView } from "./TurnReviewView";
 import { useTurnReview } from "./useTurnReview";
 
-type ViewTab = "review" | "changes" | "graph";
+type ViewTab = "review" | "changes" | "graph" | "pr";
 
 type State =
 	| { kind: "loading" }
@@ -35,6 +36,7 @@ export function GitPanel(): JSX.Element {
 	const [state, setState] = useState<State>({ kind: "loading" });
 	const [view, setView] = useState<ViewTab>("changes");
 	const [graphReloadToken, setGraphReloadToken] = useState(0);
+	const [prReloadToken, setPrReloadToken] = useState(0);
 	const [reviewFocus, setReviewFocus] = useState<ReviewFocus>({ path: null, token: 0 });
 	const loadIdRef = useRef(0);
 	const focusReview = useCallback((path: string, jump: boolean) => {
@@ -119,6 +121,7 @@ export function GitPanel(): JSX.Element {
 
 	const handleRefresh = useCallback(() => {
 		if (activeView === "graph") setGraphReloadToken((n) => n + 1);
+		else if (activeView === "pr") setPrReloadToken((n) => n + 1);
 		else void load();
 	}, [activeView, load]);
 
@@ -129,6 +132,7 @@ export function GitPanel(): JSX.Element {
 			...(review ? [{ key: "review" as ViewTab, label: t("view.tabReview"), count: turnFileGroups(review).listed.length }] : []),
 			{ key: "changes" as ViewTab, label: t("view.tabChanges"), count: count ?? undefined },
 			{ key: "graph" as ViewTab, label: t("view.tabGraph") },
+			{ key: "pr" as ViewTab, label: t("view.tabPr") },
 		],
 		[review, count, t],
 	);
@@ -173,6 +177,8 @@ export function GitPanel(): JSX.Element {
 			{state.kind === "ready" &&
 				(activeView === "graph" ? (
 					<GraphView root={state.root} reloadToken={graphReloadToken} />
+				) : activeView === "pr" ? (
+					<PullRequestView root={state.root} cwd={cwd} reloadToken={prReloadToken} />
 				) : activeView === "review" && review ? (
 					<TurnReviewView review={review} focus={reviewFocus} onFocus={focusReview} />
 				) : (

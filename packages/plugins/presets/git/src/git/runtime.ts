@@ -4,6 +4,7 @@ import type {
 	PluginConversationApi,
 	PluginFsApi,
 	PluginI18nApi,
+	PluginNetworkApi,
 	PluginOfficialApi,
 	PluginStorageApi,
 	PluginUiApi,
@@ -24,6 +25,7 @@ export type PanelOpener = () => void;
 interface GitRuntime {
 	command: PluginCommandApi | null;
 	fs: PluginFsApi | null;
+	network: PluginNetworkApi | null;
 	official: PluginOfficialApi | null;
 	storage: PluginStorageApi | null;
 	ai: PluginAiApi | null;
@@ -63,6 +65,7 @@ function runtime(): GitRuntime {
 		g[KEY] = {
 			command: null,
 			fs: null,
+			network: null,
 			official: null,
 			storage: null,
 			ai: null,
@@ -170,6 +173,20 @@ export function getFsApi(): PluginFsApi {
 	const api = runtime().fs;
 	if (!api) throw new Error("Git plugin fs API not initialized");
 	return api;
+}
+
+export function setNetworkApi(api: PluginNetworkApi | null): void {
+	runtime().network = api;
+}
+
+export function peekNetworkApi(): PluginNetworkApi | null {
+	return runtime().network;
+}
+
+export async function openExternalUrl(url: string): Promise<void> {
+	const ui = runtime().ui;
+	if (!ui) return;
+	await ui.openExternal(url);
 }
 
 export function setStorageApi(api: PluginStorageApi): void {

@@ -23,11 +23,16 @@
 		"agent.hookHandler.execute",
 		"fs.read",
 		"ai.complete",
+		"network.fetch",
+		"shell.openExternal",
 		"storage.read",
 		"storage.write",
 		"fs.write"
 	],
-	"commands": ["git"],
+	"commands": ["git", "gh"],
+	"network": {
+		"allowedHosts": ["api.github.com"]
+	},
 	"description": "%plugin.description%",
 	"author": "Vetta"
 }

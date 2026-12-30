@@ -14,6 +14,7 @@ import {
 	setFsApi,
 	setGitCommand,
 	setI18nApi,
+	setNetworkApi,
 	setOfficialApi,
 	setPanelOpener,
 	setPanelResizer,
@@ -31,6 +32,7 @@ export default definePlugin({
 		setGitCommand(ctx.command);
 		// 同理：右键菜单的「忽略此文件」要写 .gitignore，「在文件管理器中显示」走官方窄口子。
 		setFsApi(ctx.fs);
+		setNetworkApi(ctx.network);
 		setOfficialApi(ctx.official);
 		// 提交信息草稿按仓库持久化，避免切会话/重启后白写一场。
 		setStorageApi(ctx.storage);
