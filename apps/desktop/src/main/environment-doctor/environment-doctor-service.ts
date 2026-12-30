@@ -13,6 +13,7 @@ import type {
 	ExternalCliUpdateResult,
 } from "../../shared/environment-doctor.js";
 import { resolveLoginShellPathAsync } from "../fix-path.js";
+import { HANG_REPORTS_DIR, type RecentHangSummary, readRecentHangSummary } from "../hang-watchdog/hang-store.js";
 import {
 	type CliReleaseSource,
 	compareCliSemver,
@@ -63,6 +64,7 @@ export interface EnvironmentDoctorServiceDeps {
 		options?: { readonly timeoutMs?: number; readonly headers?: Readonly<Record<string, string>> },
 	) => Promise<unknown>;
 	readonly readFreeDiskBytes?: (targetPath: string) => Promise<number | null>;
+	readonly readRecentHangs?: () => RecentHangSummary;
 	readonly isAgentRunning?: (agentId: ExternalCliId) => boolean;
 	readonly onCliChanged?: () => void;
 }
@@ -568,6 +570,23 @@ export function createEnvironmentDoctorService(deps: EnvironmentDoctorServiceDep
 		};
 	}
 
+	function checkRecentHangs(): EnvironmentDoctorCheckItem {
+		const summary = deps.readRecentHangs
+			? deps.readRecentHangs()
+			: readRecentHangSummary(HANG_REPORTS_DIR, { now: now() });
+		return {
+			id: "recent-hangs",
+			status: summary.count > 0 ? "warn" : "pass",
+			facts: {
+				kind: "recent-hangs",
+				count: summary.count,
+				worstDurationMs: summary.worstDurationMs,
+			},
+			remediationCommand: null,
+			remediationUrl: null,
+		};
+	}
+
 	return {
 		async scan(options) {
 			const checkUpdates = options?.checkUpdates === true;
@@ -613,7 +632,7 @@ export function createEnvironmentDoctorService(deps: EnvironmentDoctorServiceDep
 				checkedAt: now(),
 				updatesChecked: checkUpdates || updatesEverChecked,
 				agents,
-				checks: [gitIdentity, githubCli, diskSpace],
+				checks: [gitIdentity, githubCli, diskSpace, checkRecentHangs()],
 			};
 		},
 

@@ -149,6 +149,12 @@ describe("createEnvironmentDoctorService", () => {
 						return failedProbe(`unhandled command: ${cmd}`, 1);
 				}
 			},
+			readRecentHangs: () => ({
+				count: 1,
+				worstDurationMs: 4_200,
+				latestAt: 1_700_000_000_000,
+				latestKind: "main-event-loop-stall",
+			}),
 		});
 
 		const localReport = await service.scan({ checkUpdates: false });
@@ -214,6 +220,17 @@ describe("createEnvironmentDoctorService", () => {
 					kind: "disk-space",
 					freeBytes: 3.2 * GIB,
 					targetPath: "/Users/dev",
+				},
+				remediationCommand: null,
+				remediationUrl: null,
+			},
+			{
+				id: "recent-hangs",
+				status: "warn",
+				facts: {
+					kind: "recent-hangs",
+					count: 1,
+					worstDurationMs: 4_200,
 				},
 				remediationCommand: null,
 				remediationUrl: null,

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import AdmZip from "adm-zip";
 import { app } from "electron";
 import { CRASH_DUMP_DIR, listRecentCrashDumps } from "./crash-dumps.js";
+import { HANG_REPORTS_DIR, listRecentHangReportFiles } from "./hang-watchdog/hang-store.js";
 import { logRingBuffer } from "./logger/log-ring-buffer.js";
 import { APP_LOG_TYPE_LIST, getAppLogBaseDir } from "./logger.js";
 import { getDesktopModelsDiagnosticsReport } from "./models/model-diagnostics.js";
@@ -16,6 +17,8 @@ const MAX_FILES_PER_TYPE = 6;
 // 原生崩溃一般前几份转储就够定位；单份通常几百 KB 到几 MB。
 const MAX_CRASH_DUMPS = 5;
 const MAX_CRASH_DUMP_BYTES = 10 * 1024 * 1024;
+const MAX_HANG_REPORTS = 10;
+const MAX_HANG_REPORT_BYTES = 2 * 1024 * 1024;
 
 export interface DiagnosticsBundleResult {
 	zipPath: string;
@@ -29,6 +32,7 @@ export async function buildDiagnosticsBundle(): Promise<DiagnosticsBundleResult>
 	const zip = new AdmZip();
 	addRecentLogs(zip);
 	addRecentCrashDumps(zip);
+	addRecentHangReports(zip);
 	addRingBuffer(zip);
 	addSystemInfo(zip);
 	addModelsDiagnostics(zip);
@@ -66,6 +70,15 @@ function addRecentCrashDumps(zip: AdmZip): void {
 		if (budget - dump.size < 0) continue;
 		budget -= dump.size;
 		zip.addLocalFile(dump.path, "crash-dumps");
+	}
+}
+
+function addRecentHangReports(zip: AdmZip): void {
+	let budget = MAX_HANG_REPORT_BYTES;
+	for (const report of listRecentHangReportFiles(HANG_REPORTS_DIR, MAX_HANG_REPORTS)) {
+		if (budget - report.size < 0) continue;
+		budget -= report.size;
+		zip.addLocalFile(report.path, "hang-reports");
 	}
 }
 

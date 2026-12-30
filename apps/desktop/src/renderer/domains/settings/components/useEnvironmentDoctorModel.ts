@@ -302,6 +302,24 @@ export function useEnvironmentDoctorModel(): EnvironmentDoctorModel {
 					remediationUrl: item.remediationUrl,
 				};
 			}
+			if (item.facts.kind === "recent-hangs") {
+				const { count, worstDurationMs } = item.facts;
+				const worstSeconds = worstDurationMs !== null ? (worstDurationMs / 1000).toFixed(1) : null;
+				const summary =
+					count === 0
+						? t("environmentDoctor.recentHangsPass")
+						: worstSeconds
+							? t("environmentDoctor.recentHangsWarnWithDuration", { count, seconds: worstSeconds })
+							: t("environmentDoctor.recentHangsWarn", { count });
+				return {
+					id: item.id,
+					title: t("environmentDoctor.recentHangsTitle"),
+					summary,
+					status: item.status,
+					remediationCommand: item.remediationCommand,
+					remediationUrl: item.remediationUrl,
+				};
+			}
 			const { freeBytes } = item.facts;
 			const free = freeBytes !== null ? formatGiB(freeBytes) : "";
 			const summary =

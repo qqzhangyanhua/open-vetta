@@ -50,7 +50,7 @@ export interface ExternalCliStatusItem {
 	readonly updatePlan: ExternalCliUpdatePlan | null;
 }
 
-export type EnvironmentDoctorCheckId = "git-identity" | "github-cli" | "disk-space";
+export type EnvironmentDoctorCheckId = "git-identity" | "github-cli" | "disk-space" | "recent-hangs";
 
 export type EnvironmentDoctorCheckStatus = "pass" | "warn" | "fail";
 
@@ -71,6 +71,11 @@ export type EnvironmentDoctorCheckFacts =
 			readonly kind: "disk-space";
 			readonly freeBytes: number | null;
 			readonly targetPath: string;
+	  }
+	| {
+			readonly kind: "recent-hangs";
+			readonly count: number;
+			readonly worstDurationMs: number | null;
 	  };
 
 export interface EnvironmentDoctorCheckItem {

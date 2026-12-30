@@ -38,6 +38,7 @@ import {
 } from "./diagnostics.js";
 import { FILE_PROTOCOL_PRIVILEGE, registerFileProtocolHandler } from "./file-protocol.js";
 import { fixPathAsync } from "./fix-path.js";
+import { getDesktopHangWatchdog, stopDesktopHangWatchdog } from "./hang-watchdog/host.js";
 import { initAppLanguage } from "./i18n/index.js";
 import { getImHost } from "./im-host/index.js";
 import { cleanupOldImageCaches } from "./image-cache/image-cache-service.js";
@@ -309,6 +310,7 @@ function ensureAppMonitorInitialized(): Promise<void> {
 }
 
 function attachMainWindowLifecycle(mainWindow: BrowserWindow): void {
+	getDesktopHangWatchdog().attachWindow(mainWindow);
 	const sendWindowMaximizedChanged = () => {
 		mainWindow.webContents.send("vetta:window:maximized-changed", mainWindow.isMaximized());
 	};
@@ -853,8 +855,13 @@ if (!gotSingleLock) {
 		void remoteAccessManager.restore().catch((error: unknown) => {
 			mainLog.error("remote access restore failed", error);
 		});
-		// 睡眠醒来时，之前的中继连接多半已经断了却不自知；立即重连，不等静默超时。
-		powerMonitor.on("resume", () => remoteAccessManager.reconnectRelays());
+		const hangWatchdog = getDesktopHangWatchdog();
+		hangWatchdog.start();
+		powerMonitor.on("suspend", () => hangWatchdog.onPowerSuspend());
+		powerMonitor.on("resume", () => {
+			hangWatchdog.onPowerResume();
+			remoteAccessManager.reconnectRelays();
+		});
 		if (!app.isPackaged) {
 			void startConfiguredPluginDevWatches(appRoot)
 				.then(({ ready, failures }) => {
@@ -1108,6 +1115,7 @@ setQuitCleanup(async () => {
 	} catch (err) {
 		mainLog.warn("app monitor shutdown failed", err);
 	}
+	stopDesktopHangWatchdog();
 	mainLog.info("quit cleanup finished");
 });
 
