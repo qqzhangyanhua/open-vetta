@@ -368,25 +368,27 @@ it("restores the last project in the destination workspace and opens a new chat 
 
 // 回归：agent 提问期间 running 仍为 true，只有 waiting 翻转。列表行曾经因为视图对象
 // 被按 path 复用（比较时漏了 waiting）而继续显示旋转图标，必须切换会话才会刷新。
-it("flips a session row between running and waiting without reselecting it", async () => {
+it("flips a session row between running and waiting without reselecting it while keeping its agent icon visible", async () => {
 	const { store } = renderPanel();
 	const sessionPath = `${DEFAULT_CWD}/chat.jsonl`;
-	const leading = () =>
-		screen.getByRole("button", { name: "Existing conversation" }).querySelector(
-			"[data-session-leading-icon]",
-		);
+	const row = () => screen.getByRole("button", { name: "Existing conversation" });
+	const statusIcon = () => row().querySelector("[data-session-status-icon]");
 	await screen.findByRole("button", { name: "Existing conversation" });
-	expect(leading()).toBeNull();
+	expect(row().querySelector('[data-session-agent-icon="penguin"]')).not.toBeNull();
+	expect(statusIcon()).toBeNull();
 
 	act(() => store.set(runningSessionPathsAtom, new Set([sessionPath])));
-	await waitFor(() => expect(leading()?.classList.contains("project-running-icon")).toBe(true));
+	await waitFor(() => expect(statusIcon()?.classList.contains("project-running-icon")).toBe(true));
+	expect(row().querySelector('[data-session-agent-icon="penguin"]')).not.toBeNull();
 
 	act(() => store.set(pendingInteractionPathsAtom, new Map([[sessionPath, 1]])));
-	await waitFor(() => expect(leading()?.getAttribute("data-session-waiting")).toBe("true"));
+	await waitFor(() => expect(statusIcon()?.getAttribute("data-session-waiting")).toBe("true"));
+	expect(row().querySelector('[data-session-agent-icon="penguin"]')).not.toBeNull();
 
 	act(() => store.set(pendingInteractionPathsAtom, new Map()));
-	await waitFor(() => expect(leading()?.getAttribute("data-session-waiting")).toBeNull());
-	expect(leading()?.classList.contains("project-running-icon")).toBe(true);
+	await waitFor(() => expect(statusIcon()?.getAttribute("data-session-waiting")).toBeNull());
+	expect(statusIcon()?.classList.contains("project-running-icon")).toBe(true);
+	expect(row().querySelector('[data-session-agent-icon="penguin"]')).not.toBeNull();
 });
 
 describe("ProjectsPanel session view settings", () => {
@@ -623,5 +625,60 @@ describe("ProjectsPanel archived sessions", () => {
 		expect(store.get(pinnedSessionPathsAtom).has(chatPath)).toBe(false);
 		await waitFor(() => expect(screen.queryByRole("button", { name: "Archived" })).toBeNull());
 		expect(screen.getByRole("button", { name: "Existing conversation" })).toBeDefined();
+	});
+
+	it("renders each independent external agent session in the sidebar with its corresponding agent icon alongside running status", async () => {
+		const store = createStore();
+		const agyPath = `${DEFAULT_CWD}/agy.jsonl`;
+		const codexPath = `${DEFAULT_CWD}/codex.jsonl`;
+		const builtinPath = `${DEFAULT_CWD}/vetta.jsonl`;
+		store.set(sidebarSessionViewAtom, { scope: "all", grouping: "project" });
+		store.set(projectsAtom, [
+			{ cwd: DEFAULT_CWD, name: "Chat", type: "normal", sessionCount: 3, isDefault: true },
+		]);
+		store.set(projectsInitializedAtom, true);
+		store.set(defaultConversationCwdAtom, DEFAULT_CWD);
+		store.set(
+			sessionsMapAtom,
+			new Map([
+				[
+					DEFAULT_CWD,
+					[
+						{ id: "s-agy", path: agyPath, cwd: `${DEFAULT_CWD}/s-agy`, firstMessage: "hi", modifiedAt: 30 },
+						{ id: "s-codex", path: codexPath, cwd: `${DEFAULT_CWD}/s-codex`, firstMessage: "who are you", modifiedAt: 20 },
+						{ id: "s-vetta", path: builtinPath, cwd: `${DEFAULT_CWD}/s-vetta`, firstMessage: "Builtin chat", modifiedAt: 10 },
+					],
+				],
+			]),
+		);
+		store.set(runningSessionPathsAtom, new Set([agyPath, codexPath]));
+		Object.assign(window.vetta, {
+			externalInvocations: {
+				sessionAgents: async () => [
+					{ sessionId: "s-agy", agentId: "agy", externalSessionId: null },
+					{ sessionId: "s-codex", agentId: "codex", externalSessionId: "cdx-1" },
+				],
+			},
+		});
+
+		render(
+			<I18nextProvider i18n={i18n}>
+				<Provider store={store}>
+					<ProjectsPanel onOpenSession={async () => undefined} />
+				</Provider>
+			</I18nextProvider>,
+		);
+
+		const agyRow = await screen.findByRole("button", { name: "hi" });
+		const codexRow = await screen.findByRole("button", { name: "who are you" });
+		const vettaRow = await screen.findByRole("button", { name: "Builtin chat" });
+
+		await waitFor(() => {
+			expect(agyRow.querySelector('[data-session-agent-icon="agy"]')).not.toBeNull();
+			expect(codexRow.querySelector('[data-session-agent-icon="codex"]')).not.toBeNull();
+		});
+		expect(vettaRow.querySelector('[data-session-agent-icon="penguin"]')).not.toBeNull();
+		expect(agyRow.querySelector('[data-session-status-icon="true"]')?.className).toContain("project-running-icon");
+		expect(codexRow.querySelector('[data-session-status-icon="true"]')?.className).toContain("project-running-icon");
 	});
 });

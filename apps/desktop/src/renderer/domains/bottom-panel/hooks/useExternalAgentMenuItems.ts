@@ -1,22 +1,9 @@
-import {
-	activeSessionAtom,
-	conversationBucketCwd,
-	defaultConversationCwdAtom,
-	dispatchBottomPanelAtomFamily,
-	estimateExternalTerminalSize,
-	formatExternalProjectLabel,
-	getCachedExternalAgents,
-	readCachedExternalAgents,
-	sessionsMapAtom,
-	showToast,
-	upsertLocalSession,
-} from "@shared/store/atoms";
-import { rememberExternalRecipient } from "@shared/store/external-recipient";
+import { launchExternalAgentInNewSession } from "@shared/lib/launch-external-agent-session";
+import { activeSessionAtom, getCachedExternalAgents, readCachedExternalAgents } from "@shared/store/atoms";
 import { isSshProjectUri } from "@vetta/ssh-transport/project-uri";
-import { getDefaultStore, useAtomValue, useSetAtom } from "jotai";
+import { useAtomValue, useStore } from "jotai";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useBottomPanelScopeKey } from "../registry/instance-context";
 
 const AGENT_LABEL_KEY = {
 	grok: "externalInvocation.agent.grok",
@@ -48,15 +35,13 @@ export interface ExternalAgentMenuItem {
 	pick(): void;
 }
 
-export function useExternalAgentMenuItems(explicitScopeKey?: string, enabled = true): readonly ExternalAgentMenuItem[] {
+export function useExternalAgentMenuItems(
+	_explicitScopeKey?: string,
+	enabled = true,
+): readonly ExternalAgentMenuItem[] {
 	const { t } = useTranslation("chat");
+	const store = useStore();
 	const session = useAtomValue(activeSessionAtom);
-	const defaultConversationCwd = useAtomValue(defaultConversationCwdAtom);
-	const panelScopeKey = useBottomPanelScopeKey();
-	const scopeKey =
-		explicitScopeKey ??
-		(panelScopeKey === "bottom-panel:unbound" ? (session?.sessionPath ?? panelScopeKey) : panelScopeKey);
-	const dispatch = useSetAtom(dispatchBottomPanelAtomFamily(scopeKey));
 	const api = window.vetta?.externalInvocations;
 	const [agents, setAgents] = useState<readonly { id: string; label: string }[]>(() =>
 		enabled ? (getCachedExternalAgents(api) ?? []) : [],
@@ -96,58 +81,18 @@ export function useExternalAgentMenuItems(explicitScopeKey?: string, enabled = t
 				disabledReason: remote ? remoteReason : undefined,
 				pick() {
 					if (disabled || !session) return;
-					const client = window.vetta?.externalInvocations;
-					if (!client || startingAgentsRef.current.has(agent.id)) return;
+					if (startingAgentsRef.current.has(agent.id)) return;
 					startingAgentsRef.current.add(agent.id);
-					if (session.sessionPath) {
-						const bucketCwd = conversationBucketCwd(session.cwd, defaultConversationCwd);
-						getDefaultStore().set(sessionsMapAtom, (prev) =>
-							upsertLocalSession(prev, bucketCwd, {
-								id: session.runtimeId,
-								path: session.sessionPath,
-								cwd: session.cwd,
-								firstMessage: label,
-								modifiedAt: Date.now(),
-							}),
-						);
-					}
-					const size = estimateExternalTerminalSize();
-					void client
-						.start({
-							sessionId: session.runtimeId,
-							cwd: session.cwd,
-							prompt: "",
-							agentId: agent.id,
-							newSession: true,
-							...(size ? { cols: size.cols, rows: size.rows } : {}),
-						})
-						.then(({ invocationId }) => {
-							rememberExternalRecipient(scopeKey, agent.id);
-							dispatch({
-								type: "open-external-invocation",
-								tabId: invocationId,
-								newLeafId: `leaf-${invocationId}`,
-								payload: {
-									invocationId,
-									status: "running",
-									agentId: agent.id,
-									agentLabel: label,
-									projectLabel: formatExternalProjectLabel(session.cwd, defaultConversationCwd),
-									sessionId: session.runtimeId,
-								},
-							});
-						})
-						.catch(() => {
-							showToast({
-								variant: "error",
-								message: t("externalInvocation.startFailed", { agent: label }),
-							});
-						})
-						.finally(() => {
-							startingAgentsRef.current.delete(agent.id);
-						});
+					void launchExternalAgentInNewSession({
+						sourceCwd: session.cwd,
+						agentId: agent.id,
+						agentLabel: label,
+						store,
+					}).finally(() => {
+						startingAgentsRef.current.delete(agent.id);
+					});
 				},
 			};
 		});
-	}, [agents, defaultConversationCwd, dispatch, scopeKey, session, t]);
+	}, [agents, session, store, t]);
 }

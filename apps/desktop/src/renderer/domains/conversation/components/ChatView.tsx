@@ -1,14 +1,21 @@
-import { useAtomValue, useSetAtom } from "jotai";
+import { useNavigate } from "@tanstack/react-router";
+import { useAtomValue, useSetAtom, useStore } from "jotai";
 import { memo, useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
+import { launchExternalAgentInNewSession } from "@shared/lib/launch-external-agent-session";
 import {
 	activeInputDraftKeyAtom,
 	bottomPanelStateAtomFamily,
+	chatMessagesAtom,
+	conversationBucketCwd,
+	defaultConversationCwdAtom,
 	dispatchBottomPanelAtomFamily,
+	newSessionInputDraftKey,
 	pageHeaderImmersiveAtom,
 	pageHeaderLeftActionsAtom,
 	pageHeaderLeftSlotAtom,
 	pageHeaderRightSlotAtom,
+	selectedSpaceAtom,
 } from "@shared/store/atoms";
 import { externalHistoryResumeFor } from "@shared/store/external-history-resume";
 import {
@@ -17,7 +24,11 @@ import {
 	rememberExternalRecipient,
 	subscribeExternalRecipient,
 } from "@shared/store/external-recipient";
-import { activeExternalAgentIdOfPanel, resolveRecipientPanelTransition } from "./external-invocation/recipient-surface";
+import {
+	activeExternalAgentIdOfPanel,
+	hasExternalInvocationTabForAgent,
+	resolveRecipientPanelTransition,
+} from "./external-invocation/recipient-surface";
 import { isSshProjectUri } from "@vetta/ssh-transport/project-uri";
 import { useActiveSessionRuntimeIds } from "@shared/workspace/active-session-runtime";
 import { createActivityWorkspace } from "@shared/workspace/activity-workspace";
@@ -65,6 +76,8 @@ export const DefaultChatComposer = memo(function DefaultChatComposer({
 
 export function ChatView(props: ChatViewProps): JSX.Element {
 	const { t } = useTranslation("chat");
+	const store = useStore();
+	const navigate = useNavigate();
 	const { actions, model } = useChatViewModel();
 	const runtimeIds = useActiveSessionRuntimeIds();
 	const pin = useWindowPinAction();
@@ -193,6 +206,46 @@ export function ChatView(props: ChatViewProps): JSX.Element {
 		return () => setHeaderImmersive(false);
 	}, [setHeaderImmersive]);
 
+	const panelRef = useRef(panel);
+	panelRef.current = panel;
+
+	// 全屏外部终端顶栏「发给」切换另一个 Agent 时，新建独立会话而非塞进当前会话的标签栏；
+	// 仅当当前会话已有历史遗留的同名标签（或内置对话消息）时切回原会话内视图。
+	const handleHeaderRecipientSelect = useCallback(
+		(agent: {
+			readonly id: string;
+			readonly label: string;
+			readonly processForm?: "one-shot" | "interactive";
+		}): boolean => {
+			if (agent.id === recipient) return true;
+			const sourceCwd = model.cwd;
+			if (!sourceCwd) return false;
+			const defaultCwd = store.get(defaultConversationCwdAtom);
+			const bucketCwd = conversationBucketCwd(sourceCwd, defaultCwd);
+			const spaceId = store.get(selectedSpaceAtom);
+			if (agent.id === "penguin") {
+				if (store.get(chatMessagesAtom).length > 0) return false;
+				rememberExternalRecipient(newSessionInputDraftKey(bucketCwd, spaceId), "penguin");
+				void navigate({ to: "/new-session/$cwd", params: { cwd: encodeURIComponent(bucketCwd) } });
+				return true;
+			}
+			if (hasExternalInvocationTabForAgent(panelRef.current, agent.id)) return false;
+			if (agent.processForm === "one-shot") {
+				rememberExternalRecipient(newSessionInputDraftKey(bucketCwd, spaceId), agent.id);
+				void navigate({ to: "/new-session/$cwd", params: { cwd: encodeURIComponent(bucketCwd) } });
+				return true;
+			}
+			void launchExternalAgentInNewSession({
+				sourceCwd,
+				agentId: agent.id,
+				agentLabel: agent.label,
+				store,
+			});
+			return true;
+		},
+		[model.cwd, navigate, recipient, store],
+	);
+
 	// 标题前挂「项目 / 分支 /」；铺满外部终端时换成外部智能体切换器。
 	const crumbCwd = model.cwd ?? null;
 	useEffect(() => {
@@ -210,13 +263,14 @@ export function ChatView(props: ChatViewProps): JSX.Element {
 					penguinTools={null}
 					draftKey={draftKey}
 					remote={Boolean(model.cwd && isSshProjectUri(model.cwd))}
+					onSelectRecipient={handleHeaderRecipientSelect}
 				/>
 			) : (
 				<SessionHeaderCrumb cwd={crumbCwd} />
 			),
 		);
 		return () => setHeaderLeftSlot(null);
-	}, [crumbCwd, draftKey, model.cwd, model.sessionId, setHeaderLeftSlot, surface]);
+	}, [crumbCwd, draftKey, handleHeaderRecipientSelect, model.cwd, model.sessionId, setHeaderLeftSlot, surface]);
 
 	useEffect(() => {
 		setHeaderLeftActions(<ChatHeaderNewSessionButton />);
@@ -224,8 +278,6 @@ export function ChatView(props: ChatViewProps): JSX.Element {
 	}, [setHeaderLeftActions]);
 
 	const externalSurface = useRef({ recipient: "penguin", scopeKey: "" });
-	const panelRef = useRef(panel);
-	panelRef.current = panel;
 	useEffect(() => {
 		const previous = externalSurface.current;
 		if (previous.recipient === recipient && previous.scopeKey === scopeKey) return;

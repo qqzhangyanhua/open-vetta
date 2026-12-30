@@ -1,7 +1,8 @@
 import { cn } from "@vetta-org/ui/utils";
 import { memo, type JSX, type ReactNode } from "react";
-import { SessionStatusIcon } from "../sidebar/SessionStatusIcon";
 import { AvatarStackView } from "../shared/AvatarStackView";
+import { AgentBrandIcon, hasAgentBrandIcon } from "../shared/provider-icon";
+import { SessionStatusIcon } from "../sidebar/SessionStatusIcon";
 import { IMMEDIATE_SESSION_SELECTION_STYLE } from "./session-row-transition";
 import { SessionRenameInputView } from "./SessionRenameInputView";
 import { SessionRowMoreButton } from "./SessionRowMoreButton";
@@ -10,6 +11,8 @@ import { prepareSidebarSelection } from "./useActiveSessionAutoScroll";
 
 export interface SessionRowViewProps {
 	active: boolean;
+	/** 会话归属的 Agent 标识（内置为 `penguin`，外部 Agent 为其适配器 id）。提供时行首常驻品牌图标且不被状态遮挡。 */
+	agentId?: string;
 	label: string;
 	/** Optional source-specific icon, used by non-session conversation sources such as Agent Teams. */
 	iconClassName?: string;
@@ -48,6 +51,7 @@ export interface SessionRowViewProps {
  */
 export const SessionRowView = memo(function SessionRowView({
 	active,
+	agentId,
 	label,
 	iconClassName,
 	trailingAvatarUrls,
@@ -70,6 +74,7 @@ export const SessionRowView = memo(function SessionRowView({
 	children,
 }: SessionRowViewProps): JSX.Element {
 	const title = renaming ? undefined : titleExtra ? `${label}\n${titleExtra}` : label;
+	const showAgentIcon = Boolean(agentId && hasAgentBrandIcon(agentId));
 	const showMore = !renaming && groupCount === undefined;
 	return (
 		<div
@@ -107,37 +112,80 @@ export const SessionRowView = memo(function SessionRowView({
 					/>
 				) : (
 					<>
-						<span aria-hidden="true" className="flex items-center justify-end gap-0.5 pr-1">
-							{pinned ? <span className="icon-[solar--pin-linear] h-3.5 w-3.5 shrink-0 text-primary/80" /> : null}
-							{waiting ? (
-								<SessionStatusIcon active={active} running={running} scheduled={scheduled} waiting />
-							) : forked && !running && !scheduled ? (
+						{showAgentIcon && agentId ? (
+							<span aria-hidden="true" className="flex items-center justify-end pr-2">
 								<span
-									data-session-leading-icon="true"
+									data-session-agent-icon={agentId}
 									className={cn(
-										"icon-[mdi--source-fork] h-3.5 w-3.5 shrink-0",
-										active ? "text-primary/80" : "text-muted-foreground/60",
+										"flex h-3.5 w-3.5 shrink-0 items-center justify-center",
+										active ? "text-foreground" : "text-muted-foreground/80",
 									)}
-								/>
-							) : iconClassName && !running && !scheduled ? (
-								<span
-									data-session-leading-icon="true"
-									className={cn(
-										iconClassName,
-										"h-3.5 w-3.5 shrink-0",
-										active ? "text-foreground/70" : "text-muted-foreground/50",
-									)}
-								/>
-							) : running || scheduled ? (
-								<SessionStatusIcon active={active} running={running} scheduled={scheduled} />
-							) : null}
-						</span>
+								>
+									<AgentBrandIcon agentId={agentId} className="h-3.5 w-3.5" />
+								</span>
+							</span>
+						) : (
+							<span aria-hidden="true" className="flex items-center justify-end gap-0.5 pr-1">
+								{pinned ? <span className="icon-[solar--pin-linear] h-3.5 w-3.5 shrink-0 text-primary/80" /> : null}
+								{waiting ? (
+									<SessionStatusIcon active={active} running={running} scheduled={scheduled} waiting />
+								) : forked && !running && !scheduled ? (
+									<span
+										data-session-leading-icon="true"
+										className={cn(
+											"icon-[mdi--source-fork] h-3.5 w-3.5 shrink-0",
+											active ? "text-primary/80" : "text-muted-foreground/60",
+										)}
+									/>
+								) : iconClassName && !running && !scheduled ? (
+									<span
+										data-session-leading-icon="true"
+										className={cn(
+											iconClassName,
+											"h-3.5 w-3.5 shrink-0",
+											active ? "text-foreground/70" : "text-muted-foreground/50",
+										)}
+									/>
+								) : running || scheduled ? (
+									<SessionStatusIcon active={active} running={running} scheduled={scheduled} />
+								) : null}
+							</span>
+						)}
 						<div className="flex min-w-0 items-center gap-2">
 							<SessionTitleMarquee
 								className={cn("text-[13px]", active ? "font-semibold text-foreground" : "text-foreground")}
 								label={label}
 								title={title}
 							/>
+							{showAgentIcon ? (
+								<>
+									{pinned ? (
+										<span aria-hidden="true" className="icon-[solar--pin-linear] h-3 w-3 shrink-0 text-primary/80" />
+									) : null}
+									{waiting ? (
+										<SessionStatusIcon active={active} running={running} scheduled={scheduled} waiting />
+									) : running || scheduled ? (
+										<SessionStatusIcon active={active} running={running} scheduled={scheduled} />
+									) : forked ? (
+										<span
+											aria-hidden="true"
+											className={cn(
+												"icon-[mdi--source-fork] h-3 w-3 shrink-0",
+												active ? "text-primary/80" : "text-muted-foreground/60",
+											)}
+										/>
+									) : iconClassName ? (
+										<span
+											aria-hidden="true"
+											className={cn(
+												iconClassName,
+												"h-3 w-3 shrink-0",
+												active ? "text-foreground/70" : "text-muted-foreground/50",
+											)}
+										/>
+									) : null}
+								</>
+							) : null}
 							{trailingAvatarUrls && trailingAvatarUrls.length > 0 ? (
 								<AvatarStackView avatarUrls={trailingAvatarUrls} />
 							) : null}

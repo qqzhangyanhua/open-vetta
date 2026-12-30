@@ -1,10 +1,8 @@
 import { sessionDisplayLabel, sidebarCompletedOpenAtom } from "@shared/store/atoms";
-import { sessionActivityAtom } from "@shared/store/session-activity-atoms";
-import { useAtom, useAtomValue } from "jotai";
+import { useAtom } from "jotai";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { completedSessionResume, sessionAgent } from "../services/completed-sessions";
-import { activeSessionPaths } from "../services/session-overview";
 import type { SidebarConversationInfo } from "../services/sidebar-conversation-projection";
 import { useCompletedSessionResume } from "./useCompletedSessionResume";
 import { useSessionExternalAgents } from "./useSessionExternalAgents";
@@ -45,10 +43,8 @@ export function useSidebarCompletedFold(
 		setOpen(true);
 	}, [selectedPath, sessions, setOpen]);
 
-	// 收起时用不着归属；展开后有会话进出「进行中」就重读，一轮刚跑完可能换了 Agent。
-	const activity = useAtomValue(sessionActivityAtom);
-	const refreshKey = useMemo(() => activeSessionPaths(activity).join("\n"), [activity]);
-	const externalAgents = useSessionExternalAgents(refreshKey, open);
+	// 收起时用不着归属；展开后与侧栏共用去重后的外部 Agent 归属快照。
+	const externalAgents = useSessionExternalAgents(undefined, open);
 	const { agentLabel, resume: resumeWithAgent } = useCompletedSessionResume();
 	const resumeDescriptions = useMemo(() => {
 		const descriptions = new Map<string, string>();

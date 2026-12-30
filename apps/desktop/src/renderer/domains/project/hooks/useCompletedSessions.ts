@@ -14,7 +14,6 @@ import {
 	collectCompletedSessions,
 	completedSessionSources,
 } from "../services/completed-sessions";
-import { activeSessionPaths } from "../services/session-overview";
 import { useProjectActions } from "./useProjects";
 import { useSessionExternalAgents } from "./useSessionExternalAgents";
 
@@ -51,9 +50,8 @@ export function useCompletedSessions(): CompletedSessionsData {
 		}
 	}, [loadSessions, sessionsByBucket, sources]);
 
-	// 有会话进出「进行中」就重读归属。
-	const activeKey = useMemo(() => activeSessionPaths(activity).join("\n"), [activity]);
-	const externalAgents = useSessionExternalAgents(activeKey);
+	// 与侧栏共用按 store 去重的外部 Agent 归属快照，运行态变化时自动重读。
+	const externalAgents = useSessionExternalAgents();
 	const entries = useMemo(
 		() =>
 			externalAgents

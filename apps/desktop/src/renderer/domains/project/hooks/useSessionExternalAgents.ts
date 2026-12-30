@@ -1,36 +1,26 @@
-import { useEffect, useState } from "react";
+import {
+	ensureSessionExternalAgentsLoaded,
+	externalInvocationAgentsRefreshKeyAtom,
+	sessionExternalAgentsAtom,
+} from "@shared/store/atoms";
+import { useAtomValue, useStore } from "jotai";
+import { useEffect } from "react";
 import type { SessionExternalAgent } from "../services/completed-sessions";
 
 /**
  * 按 Vetta 会话 id 查它最近一次外部调用交给了哪个 Agent；还没读到或 `enabled` 为 false 时为 null。
- * `refreshKey` 变了就重读：一轮刚跑完，归属可能换了 Agent。
+ * 所有侧栏分组、已完成折叠与会话总览共用同一个 Jotai atom 与按 store 去重拉取，避免重复 IPC。
  */
 export function useSessionExternalAgents(
-	refreshKey: string,
+	_refreshKey?: string,
 	enabled = true,
 ): ReadonlyMap<string, SessionExternalAgent> | null {
-	const [agents, setAgents] = useState<ReadonlyMap<string, SessionExternalAgent> | null>(null);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: refetch trigger, not a request input
+	const store = useStore();
+	const refreshKey = useAtomValue(externalInvocationAgentsRefreshKeyAtom);
+	const agents = useAtomValue(sessionExternalAgentsAtom);
 	useEffect(() => {
 		if (!enabled) return;
-		const load = window.vetta?.externalInvocations?.sessionAgents;
-		if (!load) {
-			setAgents(new Map());
-			return;
-		}
-		let cancelled = false;
-		load().then(
-			(rows) => {
-				if (!cancelled) setAgents(new Map(rows.map(({ sessionId, ...agent }) => [sessionId, agent])));
-			},
-			(error: unknown) => {
-				console.error("[session-overview] failed to read which agent each session last used", error);
-				if (!cancelled) setAgents(new Map());
-			},
-		);
-		return () => {
-			cancelled = true;
-		};
-	}, [enabled, refreshKey]);
+		ensureSessionExternalAgentsLoaded(store, refreshKey);
+	}, [enabled, refreshKey, store]);
 	return enabled ? agents : null;
 }

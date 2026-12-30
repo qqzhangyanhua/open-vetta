@@ -2,7 +2,7 @@ import type { JSX } from "react";
 import { BrandMark } from "./brand-mark";
 import { getProviderIcon, isMonochromeProviderIcon } from "./icons";
 
-export { AgentBrandIcon } from "./agent-brand-icons";
+export { AgentBrandIcon, hasAgentBrandIcon } from "./agent-brand-icons";
 export { PROVIDER_ICONS, getProviderIcon } from "./icons";
 
 /**

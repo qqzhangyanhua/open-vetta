@@ -23,6 +23,7 @@ export * from "./plugin-atoms";
 export * from "./project-atoms";
 export * from "./running-sessions-atoms";
 export * from "./scheduler-atoms";
+export * from "./session-external-agents-atoms";
 export * from "./session-input-draft";
 export { selectedSpaceAtom } from "./spaces";
 export * from "./subagents-atoms";

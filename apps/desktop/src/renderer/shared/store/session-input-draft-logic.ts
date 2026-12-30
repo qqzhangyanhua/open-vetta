@@ -13,6 +13,11 @@ export function newSessionInputDraftKey(cwd: string, spaceId?: string): string {
 	return spaceId && spaceId !== "main" ? `new-space:${spaceId}:${cwd}` : `new:${cwd}`;
 }
 
+/** 是否为新会话页的临时草稿 key（`new:` 或 `new-space:`），用于区分真实已有会话路径。 */
+export function isNewSessionInputDraftKey(key: string | null | undefined): boolean {
+	return typeof key === "string" && (key.startsWith("new:") || key.startsWith("new-space:"));
+}
+
 export function isSessionInputDraftEmpty(draft: SessionInputDraftLike): boolean {
 	return (
 		draft.text.trim().length === 0 &&

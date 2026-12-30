@@ -38,6 +38,7 @@ import {
 export {
 	appendInputHistoryEntry,
 	INPUT_HISTORY_MAX,
+	isNewSessionInputDraftKey,
 	isSessionInputDraftEmpty,
 	newSessionInputDraftKey,
 } from "./session-input-draft-logic";

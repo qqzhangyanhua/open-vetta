@@ -6,6 +6,7 @@ import { clearCurrentSessionInputDraft, switchSessionInputDraftScope } from "./s
 import {
 	appendInputHistoryEntry,
 	INPUT_HISTORY_MAX,
+	isNewSessionInputDraftKey,
 	isSessionInputDraftEmpty,
 	newSessionInputDraftKey,
 } from "./session-input-draft-logic";
@@ -53,6 +54,13 @@ describe("isSessionInputDraftEmpty", () => {
 describe("newSessionInputDraftKey", () => {
 	it("prefixes cwd", () => {
 		expect(newSessionInputDraftKey("C:\\proj")).toBe("new:C:\\proj");
+	});
+
+	it("distinguishes new-session draft keys from persisted session paths", () => {
+		expect(isNewSessionInputDraftKey(newSessionInputDraftKey("/repo"))).toBe(true);
+		expect(isNewSessionInputDraftKey(newSessionInputDraftKey("/repo", "work"))).toBe(true);
+		expect(isNewSessionInputDraftKey("/repo/sessions/s1.jsonl")).toBe(false);
+		expect(isNewSessionInputDraftKey(null)).toBe(false);
 	});
 });
 

@@ -62,6 +62,7 @@ const DefaultSessionRow = memo(function DefaultSessionRow({
 	return (
 		<DefaultSessionRowView
 			active={item.active}
+			agentId={item.agentId}
 			contextMenuEnabled={contextMenuEnabled && !groupTaskId}
 			groupCount={item.groupCount}
 			groupExpanded={item.groupExpanded}

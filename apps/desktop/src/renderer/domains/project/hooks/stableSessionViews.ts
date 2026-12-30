@@ -10,6 +10,7 @@ interface SessionRowViewLike {
 	key: string;
 	path: string;
 	label: string;
+	agentId?: string;
 	iconClassName?: string;
 	tagColors?: readonly string[];
 	projectLabel?: string;
@@ -42,6 +43,7 @@ export function reuseUnchangedSessionViews<T extends SessionRowViewLike>(cache: 
 			cached &&
 			cached.key === view.key &&
 			cached.label === view.label &&
+			cached.agentId === view.agentId &&
 			cached.iconClassName === view.iconClassName &&
 			sameTagColors(cached.tagColors, view.tagColors) &&
 			cached.projectLabel === view.projectLabel &&

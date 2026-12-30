@@ -27,6 +27,7 @@ import {
 	defaultConversationCwdAtom,
 	inlineFilePreviewAtom,
 	isCompactingAtom,
+	isNewSessionInputDraftKey,
 	lastActiveSessionAtom,
 	newSessionInputDraftKey,
 	type OpenSessionOptions,
@@ -827,9 +828,17 @@ export function useSessionOpener(): SessionOpenerController {
 			// getState、上下文恢复和侧边栏对账都不再位于首条发送的关键路径。
 			if (sessionPath === undefined) {
 				const fromKey = getDefaultStore().get(activeInputDraftKeyAtom);
-				claimNewSessionInputDraft(cachedKey, options?.newSessionDraftKey ?? newSessionInputDraftKey(cwd));
-				if (fromKey && fromKey !== cachedKey) {
-					getDefaultStore().set(renameBottomPanelScopeAtom, fromKey, cachedKey);
+				const fromExistingSession =
+					options?.newSessionDraftKey === undefined && fromKey !== null && !isNewSessionInputDraftKey(fromKey);
+				if (fromExistingSession) {
+					// 从已有会话内部直接派生全新独立会话（如切换/新增外部 Agent、历史续跑）：
+					// 原会话的草稿、底部面板和接收方必须留在原会话上，新会话从干净草稿开始。
+					adoptExistingSessionInputDraft(cachedKey);
+				} else {
+					claimNewSessionInputDraft(cachedKey, options?.newSessionDraftKey ?? newSessionInputDraftKey(cwd));
+					if (fromKey && fromKey !== cachedKey && isNewSessionInputDraftKey(fromKey)) {
+						getDefaultStore().set(renameBottomPanelScopeAtom, fromKey, cachedKey);
+					}
 				}
 				if (!(await subscribeForPrompt())) return;
 			} else {

@@ -503,3 +503,98 @@ describe("session row title overflow", () => {
 		expect(view.getByText("Short title").className).toContain("truncate");
 	});
 });
+
+describe("session row agent icon with non-occluding status", () => {
+	it.each(["penguin", "codex", "agy", "claude-code", "grok", "omp", "droid"])(
+		"renders the %s agent icon on DefaultSessionRowView and keeps it visible while running or waiting",
+		(agentId) => {
+			const view = render(
+				<DefaultSessionRowView {...props({ agentId, running: true, waiting: false })} />,
+			);
+
+			const agentBadge = view.container.querySelector(`[data-session-agent-icon="${agentId}"]`);
+			expect(agentBadge).not.toBeNull();
+			expect(agentBadge?.querySelector("img, svg, span")).not.toBeNull();
+			const statusIcon = view.container.querySelector('[data-session-status-icon="true"]');
+			expect(statusIcon?.className).toContain("project-running-icon");
+
+			// 等待处理时：琥珀色问号取代旋转，但不遮挡或移除行首 Agent 图标。
+			view.rerender(<DefaultSessionRowView {...props({ agentId, running: true, waiting: true })} />);
+			expect(view.container.querySelector(`[data-session-agent-icon="${agentId}"]`)).not.toBeNull();
+			const waitingIcon = view.container.querySelector('[data-session-waiting="true"]');
+			expect(waitingIcon).not.toBeNull();
+			expect(waitingIcon?.className).not.toContain("animate-spin");
+		},
+	);
+
+	it("renders tag dots without hiding the agent icon when idle, and yields tag dots to running status", () => {
+		const view = render(
+			<DefaultSessionRowView {...props({ agentId: "penguin", tagColors: ["#ff5f57", "#0a84ff"] })} />,
+		);
+
+		expect(view.container.querySelector('[data-session-agent-icon="penguin"]')).not.toBeNull();
+		expect(view.container.querySelector("[data-session-tag-dots]")?.getAttribute("data-session-tag-dots")).toBe("2");
+
+		view.rerender(
+			<DefaultSessionRowView {...props({ agentId: "penguin", running: true, tagColors: ["#ff5f57", "#0a84ff"] })} />,
+		);
+		expect(view.container.querySelector('[data-session-agent-icon="penguin"]')).not.toBeNull();
+		expect(view.container.querySelector("[data-session-tag-dots]")).toBeNull();
+		expect(view.container.querySelector('[data-session-status-icon="true"]')?.className).toContain(
+			"project-running-icon",
+		);
+	});
+
+	it("renders the agent icon on SessionRowView alongside pinned, worktree, running, and waiting indicators", () => {
+		const view = render(
+			<SessionRowView
+				active={false}
+				agentId="codex"
+				iconClassName="icon-[mdi--source-branch]"
+				label="Project codex task"
+				onOpenContextMenu={vi.fn()}
+				onRename={vi.fn()}
+				onRenameDone={vi.fn()}
+				onSelect={vi.fn()}
+				pinned
+				renaming={false}
+				running={false}
+				scheduled={false}
+			/>,
+		);
+
+		expect(view.container.querySelector('[data-session-agent-icon="codex"]')).not.toBeNull();
+		expect(view.container.querySelector(".icon-\\[solar--pin-linear\\]")).not.toBeNull();
+		expect(view.container.querySelector(".icon-\\[mdi--source-branch\\]")).not.toBeNull();
+
+		view.rerender(
+			<SessionRowView
+				active
+				agentId="codex"
+				iconClassName="icon-[mdi--source-branch]"
+				label="Project codex task"
+				onOpenContextMenu={vi.fn()}
+				onRename={vi.fn()}
+				onRenameDone={vi.fn()}
+				onSelect={vi.fn()}
+				pinned
+				renaming={false}
+				running
+				scheduled={false}
+				waiting
+			/>,
+		);
+
+		expect(view.container.querySelector('[data-session-agent-icon="codex"]')).not.toBeNull();
+		expect(view.container.querySelector('[data-session-waiting="true"]')).not.toBeNull();
+	});
+
+	it("falls back to the default leading status slot for an unknown agentId", () => {
+		const view = render(<DefaultSessionRowView {...props({ agentId: "unknown-cli", running: true })} />);
+
+		expect(view.container.querySelector("[data-session-agent-icon]")).toBeNull();
+		expect(view.container.querySelector('[data-session-leading-icon="true"]')?.className).toContain(
+			"project-running-icon",
+		);
+	});
+});

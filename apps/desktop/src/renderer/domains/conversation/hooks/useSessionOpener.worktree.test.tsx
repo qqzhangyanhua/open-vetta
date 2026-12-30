@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
 
 import { act, renderHook } from "@testing-library/react";
-import { pendingSessionCreationAtom } from "@shared/store/atoms";
+import {
+	activeInputDraftKeyAtom,
+	bottomPanelStateAtomFamily,
+	collectBottomPanelTabs,
+	dispatchBottomPanelAtomFamily,
+	pendingSessionCreationAtom,
+} from "@shared/store/atoms";
+import { clearExternalRecipients, externalRecipientFor, rememberExternalRecipient } from "@shared/store/external-recipient";
 import { getDefaultStore } from "jotai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bumpOpenSessionToken } from "../services/chat-service";
@@ -196,5 +203,36 @@ describe("useSessionOpener UI-first worktree preparation", () => {
 		});
 
 		expect(createdSessions).toEqual([]);
+	});
+
+	it("preserves the previous session bottom panel and external recipient when creating a brand-new session from inside an existing session", async () => {
+		clearExternalRecipients();
+		const existingPath = "/sessions/existing-agy.jsonl";
+		store.set(activeInputDraftKeyAtom, existingPath);
+		rememberExternalRecipient(existingPath, "agy");
+		store.set(dispatchBottomPanelAtomFamily(existingPath), {
+			type: "open-external-invocation",
+			tabId: "inv-agy",
+			newLeafId: "leaf-agy",
+			payload: { invocationId: "inv-agy", status: "running", agentId: "agy", agentLabel: "agy", sessionId: "rt-agy" },
+		});
+		store.set(dispatchBottomPanelAtomFamily(existingPath), { type: "set-filled", filled: true });
+
+		const { result } = renderHook(() => useSessionOpener());
+		await act(async () => {
+			await result.current.openSession("/repo", undefined, "sandbox", { navigateBeforeCreate: true });
+		});
+
+		// 原会话的底部面板（agy 标签与全屏状态）和接收方必须完整留在原会话上，不能被新建会话夺走。
+		const existingPanel = store.get(bottomPanelStateAtomFamily(existingPath));
+		expect(existingPanel.filled).toBe(true);
+		expect(collectBottomPanelTabs(existingPanel.root).map((t) => t.tabId)).toEqual(["inv-agy"]);
+		expect(externalRecipientFor(existingPath)).toBe("agy");
+
+		// 新建会话 /sessions/wt-1.jsonl 拥有干净的空底部面板与独立的草稿作用域。
+		const createdPanel = store.get(bottomPanelStateAtomFamily("/sessions/wt-1.jsonl"));
+		expect(createdPanel.root).toBeNull();
+		expect(store.get(activeInputDraftKeyAtom)).toBe("/sessions/wt-1.jsonl");
+		clearExternalRecipients();
 	});
 });

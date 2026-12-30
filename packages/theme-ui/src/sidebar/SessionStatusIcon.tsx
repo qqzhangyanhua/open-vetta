@@ -22,6 +22,7 @@ export function SessionStatusIcon({
 		return (
 			<span
 				data-session-leading-icon="true"
+				data-session-status-icon="true"
 				data-session-waiting="true"
 				className="vetta-live-pulse icon-[solar--question-circle-bold] h-3.5 w-3.5 shrink-0 text-amber-500"
 			/>
@@ -32,6 +33,7 @@ export function SessionStatusIcon({
 		return (
 			<span
 				data-session-leading-icon="true"
+				data-session-status-icon="true"
 				className={cn(
 					"project-running-icon animate-spin motion-reduce:animate-none icon-[solar--refresh-linear] h-3.5 w-3.5 shrink-0",
 					active ? "text-primary" : "text-muted-foreground",
@@ -43,6 +45,7 @@ export function SessionStatusIcon({
 		return (
 			<span
 				data-session-leading-icon="true"
+				data-session-status-icon="true"
 				className="icon-[solar--clock-circle-linear] h-3.5 w-3.5 shrink-0 text-primary/80"
 			/>
 		);
@@ -50,6 +53,7 @@ export function SessionStatusIcon({
 	return (
 		<span
 			data-session-leading-icon="true"
+			data-session-status-icon="true"
 			className={cn(
 				"icon-[solar--chat-round-line-linear] h-3.5 w-3.5 shrink-0",
 				active ? "text-foreground/70" : "text-muted-foreground/50",

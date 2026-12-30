@@ -1,10 +1,12 @@
 import {
+	ensureSessionExternalAgentsLoaded,
+	externalInvocationAgentsRefreshKeyAtom,
 	externalInvocationProgramStatusByInvocationAtom,
 	externalInvocationProgramStatusesAtom,
 	externalInvocationRunningSessionIdsAtom,
 	runningSessionPathsAtom,
-} from "@shared/store/running-sessions-atoms";
-import { useSetAtom } from "jotai";
+} from "@shared/store/atoms";
+import { useSetAtom, useStore } from "jotai";
 import { useEffect } from "react";
 import {
 	normalizeProgramStatusFacet,
@@ -48,14 +50,17 @@ export function useRunningSessionsSync(): void {
 
 /** 外部调用的运行中会话与实时 OSC 7501 状态。挂在 App 根上，切走会话后侧栏/总览指示不会丢。 */
 export function useExternalInvocationRunningSync(): void {
+	const store = useStore();
 	const setRunning = useSetAtom(externalInvocationRunningSessionIdsAtom);
 	const setProgramStatusesBySession = useSetAtom(externalInvocationProgramStatusesAtom);
 	const setProgramStatusesByInvocation = useSetAtom(externalInvocationProgramStatusByInvocationAtom);
 	useEffect(() => {
 		const api = window.vetta?.externalInvocations;
 		if (!api) return;
+		ensureSessionExternalAgentsLoaded(store, store.get(externalInvocationAgentsRefreshKeyAtom));
 		const unsubRunning = api.subscribeRunning((sessionIds) => {
 			setRunning(new Set(sessionIds));
+			ensureSessionExternalAgentsLoaded(store, store.get(externalInvocationAgentsRefreshKeyAtom));
 		});
 		const unsubProgramStatuses = api.subscribeProgramStatuses?.((snapshots) => {
 			const byInvocation = new Map<string, ProgramStatusFacet>();
@@ -76,5 +81,5 @@ export function useExternalInvocationRunningSync(): void {
 			unsubRunning();
 			unsubProgramStatuses?.();
 		};
-	}, [setProgramStatusesByInvocation, setProgramStatusesBySession, setRunning]);
+	}, [setProgramStatusesByInvocation, setProgramStatusesBySession, setRunning, store]);
 }

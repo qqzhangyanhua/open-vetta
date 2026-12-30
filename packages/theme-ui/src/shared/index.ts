@@ -35,7 +35,7 @@ export {
 export type { MultiplierTagProps } from "./MultiplierTag";
 export { fmtMultiplier, MultiplierTag } from "./MultiplierTag";
 export { readTableCells, toCsv, toMarkdown } from "./markdown-table-clipboard";
-export { AgentBrandIcon, getProviderIcon, PROVIDER_ICONS, ProviderIcon } from "./provider-icon";
+export { AgentBrandIcon, getProviderIcon, hasAgentBrandIcon, PROVIDER_ICONS, ProviderIcon } from "./provider-icon";
 export type { ScrollAreaProps } from "./ScrollArea";
 export { ScrollArea } from "./ScrollArea";
 export type { ScrollFadeProps } from "./ScrollFade";

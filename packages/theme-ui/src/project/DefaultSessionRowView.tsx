@@ -1,6 +1,7 @@
 import { cn } from "@vetta-org/ui/utils";
 import { memo, type JSX, type ReactNode } from "react";
 import { AvatarStackView } from "../shared/AvatarStackView";
+import { AgentBrandIcon, hasAgentBrandIcon } from "../shared/provider-icon";
 import { SessionStatusIcon } from "../sidebar/SessionStatusIcon";
 import { ConversationTagDotsView } from "./ConversationTagDotsView";
 import { IMMEDIATE_SESSION_SELECTION_STYLE } from "./session-row-transition";
@@ -11,6 +12,8 @@ import { prepareSidebarSelection } from "./useActiveSessionAutoScroll";
 
 export interface DefaultSessionRowViewProps {
 	active: boolean;
+	/** 会话归属的 Agent 标识（内置为 `penguin`，外部 Agent 为其适配器 id）。提供时行首常驻品牌图标且不被状态遮挡。 */
+	agentId?: string;
 	/** When false, context menu is ignored (e.g. claw filter). */
 	contextMenuEnabled: boolean;
 	label: string;
@@ -54,6 +57,7 @@ export interface DefaultSessionRowViewProps {
 /** memo：理由同 SessionRowView——切换会话只改两行，其余行 props 未变。 */
 export const DefaultSessionRowView = memo(function DefaultSessionRowView({
 	active,
+	agentId,
 	contextMenuEnabled,
 	label,
 	iconClassName,
@@ -80,18 +84,20 @@ export const DefaultSessionRowView = memo(function DefaultSessionRowView({
 	children,
 }: DefaultSessionRowViewProps): JSX.Element {
 	const title = renaming ? undefined : titleExtra ? `${label}\n${titleExtra}` : label;
+	const showAgentIcon = Boolean(agentId && hasAgentBrandIcon(agentId));
 	// 标签色点让位于「等你处理 / 正在运行 / 已排期」这类瞬时状态——它们是需要立刻读到的信号，
 	// 标签则是长期归属，挤掉钉住/分叉图标即可。
 	const showTagDots = !waiting && !running && !scheduled && tagColors !== undefined && tagColors.length > 0;
+	const metaIconClassName = forked
+		? "icon-[mdi--source-fork]"
+		: pinned
+			? "icon-[solar--pin-linear] text-primary/80"
+			: iconClassName;
 	const leadingIconClassName = running
 		? "project-running-icon icon-[solar--refresh-linear] animate-spin motion-reduce:animate-none"
 		: scheduled
 			? "icon-[solar--clock-circle-linear] text-primary/80"
-			: forked
-				? "icon-[mdi--source-fork]"
-				: pinned
-					? "icon-[solar--pin-linear] text-primary/80"
-					: iconClassName;
+			: metaIconClassName;
 	const showMore = !renaming && contextMenuEnabled && groupCount === undefined;
 	return (
 		<div
@@ -131,7 +137,18 @@ export const DefaultSessionRowView = memo(function DefaultSessionRowView({
 					/>
 				) : (
 					<div className="flex min-w-0 flex-1 items-center gap-2">
-						{waiting ? (
+						{showAgentIcon && agentId ? (
+							<span
+								data-session-agent-icon={agentId}
+								aria-hidden="true"
+								className={cn(
+									"flex h-3.5 w-3.5 shrink-0 items-center justify-center",
+									active ? "text-foreground" : "text-muted-foreground/80",
+								)}
+							>
+								<AgentBrandIcon agentId={agentId} className="h-3.5 w-3.5" />
+							</span>
+						) : waiting ? (
 							<SessionStatusIcon active={active} running={running} scheduled={scheduled} waiting />
 						) : showTagDots ? (
 							<ConversationTagDotsView colors={tagColors} />
@@ -154,6 +171,24 @@ export const DefaultSessionRowView = memo(function DefaultSessionRowView({
 							label={label}
 							title={title}
 						/>
+						{showAgentIcon ? (
+							waiting ? (
+								<SessionStatusIcon active={active} running={running} scheduled={scheduled} waiting />
+							) : running || scheduled ? (
+								<SessionStatusIcon active={active} running={running} scheduled={scheduled} />
+							) : showTagDots ? (
+								<ConversationTagDotsView colors={tagColors} />
+							) : metaIconClassName ? (
+								<span
+									aria-hidden="true"
+									className={cn(
+										metaIconClassName,
+										"h-3 w-3 shrink-0",
+										active ? "text-foreground/70" : "text-muted-foreground/50",
+									)}
+								/>
+							) : null
+						) : null}
 						{caption ? (
 							<span className="shrink-0 text-[11px] text-muted-foreground/80">{caption}</span>
 						) : null}

@@ -2,21 +2,31 @@ import { InputBarToolbar } from "./InputBarToolbarActions";
 import { InputBarModelAction } from "./InputBarToolbar";
 import { PluginComposerActions } from "./PluginComposerActions";
 import { useBottomPanelPills } from "@domains/bottom-panel/hooks/useBottomPanelPills";
+import { launchExternalAgentInNewSession } from "@shared/lib/launch-external-agent-session";
 import { pathBasename, toVettaFileUrl } from "@shared/lib/utils";
-import { browserCapturesAtom, currentScenarioAtom } from "@shared/store/atoms";
+import {
+	activeSessionAtom,
+	bottomPanelStateAtomFamily,
+	browserCapturesAtom,
+	chatMessagesAtom,
+	currentScenarioAtom,
+	sessionExternalAgentsAtom,
+} from "@shared/store/atoms";
 import type { InputBarContextMenuViewProps } from "@vetta-org/theme-ui/chat";
 import { inputValueAtom, mentionedFilesAtom } from "@shared/store/atoms";
 import { activeInputDraftKeyAtom } from "@shared/store/session-input-draft";
 import {
 	externalRecipientFor,
 	externalRecipientVersion,
+	rememberExternalRecipient,
 	subscribeExternalRecipient,
 } from "@shared/store/external-recipient";
 import { isSshProjectUri } from "@vetta/ssh-transport/project-uri";
-import { useAtomValue } from "jotai";
+import { useAtomValue, useStore } from "jotai";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { externalAgentLabel } from "../external-invocation/external-agent-label";
 import { openLiveExternalInvocation } from "../external-invocation/open-external-invocation-tab";
+import { shouldForkExternalAgentSession } from "../external-invocation/recipient-surface";
 import { SessionExternalInvocationPage } from "../external-invocation/SessionExternalInvocationPage";
 import { useTranslation } from "react-i18next";
 import { InputBar } from "../InputBar";
@@ -53,6 +63,7 @@ import { useSwarmSkillSendGate } from "../../hooks/useSwarmAvailability";
 /** 普通 Chat 的默认配方；每项能力由独立 source/model 提供，其他 Connector 可自行取舍。 */
 export const DefaultInputBarConnector = memo(function DefaultInputBarConnector(props: ConnectedInputBarProps): JSX.Element {
 	const { t } = useTranslation("chat");
+	const store = useStore();
 	const session = useInputBarSessionSource(props.cwdOverride);
 	const draft = useInputBarDraftSource();
 	const inputValue = useAtomValue(inputValueAtom);
@@ -374,6 +385,56 @@ export const DefaultInputBarConnector = memo(function DefaultInputBarConnector(p
 		},
 	};
 
+	const handleBeforeLaunchInExistingSession = useCallback(
+		async (request: {
+			readonly agentId: string;
+			readonly agentLabel: string;
+			readonly prompt: string;
+			readonly referencedPaths: readonly string[];
+			readonly historyResume?: { readonly externalSessionId: string; readonly cwd: string; readonly title?: string };
+			readonly explicitNewSession: boolean;
+			readonly onRestorePrompt: (prompt: string) => void;
+		}): Promise<boolean> => {
+			const active = session.activeSession;
+			if (!active) return false;
+			const activeSessionPath = store.get(activeSessionAtom)?.sessionPath ?? "";
+			const scopeKey = props.workSurface?.key ?? activeSessionPath;
+			const panel = scopeKey ? store.get(bottomPanelStateAtomFamily(scopeKey)) : null;
+			const hasConversationMessages = store.get(chatMessagesAtom).length > 0;
+			const recordedAgentId = store.get(sessionExternalAgentsAtom)?.get(active.runtimeId)?.agentId ?? null;
+			if (
+				!shouldForkExternalAgentSession({
+					targetAgentId: request.agentId,
+					hasConversationMessages,
+					panel,
+					recordedAgentId,
+					explicitNewSession: request.explicitNewSession,
+				})
+			) {
+				return false;
+			}
+			const sourceDraftKey = activeSessionPath || draftKey;
+			const restoreRecipient = hasConversationMessages ? "penguin" : (recordedAgentId ?? "penguin");
+			const launched = await launchExternalAgentInNewSession({
+				sourceCwd: session.effectiveCwd || active.cwd,
+				agentId: request.agentId,
+				agentLabel: request.agentLabel,
+				prompt: request.prompt,
+				referencedPaths: request.referencedPaths,
+				historyResume: request.historyResume,
+				onRestorePrompt: request.onRestorePrompt,
+				client: window.vetta?.externalInvocations ?? null,
+				store,
+			});
+			// 仅在新会话建好后把原会话的接收方还原回它原本归属的 Agent：失败时保留用户选中的 Agent 与输入方便重试。
+			if (launched) {
+				rememberExternalRecipient(sourceDraftKey, restoreRecipient);
+			}
+			return true;
+		},
+		[draftKey, props.workSurface?.key, session.activeSession, session.effectiveCwd, store],
+	);
+
 	const external = model.externalInvocation;
 	return (
 		<InputBar model={model}>
@@ -393,6 +454,7 @@ export const DefaultInputBarConnector = memo(function DefaultInputBarConnector(p
 						referencedPaths={external.referencedPaths}
 						remote={external.remote}
 						ensureSession={external.ensureSession}
+						onBeforeLaunchInExistingSession={external.session ? handleBeforeLaunchInExistingSession : undefined}
 						onBindSend={external.onBindSend}
 						onHideComposer={external.onHideComposer}
 						onRecipientChange={external.onRecipientChange}

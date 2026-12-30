@@ -5,10 +5,12 @@ import {
 	defaultConversationCwdAtom,
 	estimateExternalTerminalSize,
 	openSessionFnRef,
+	recordOptimisticSessionExternalAgent,
 	sessionsMapAtom,
 	upsertLocalSession,
 } from "@shared/store/atoms";
 import type { ExternalHistoryResume } from "@shared/store/external-history-resume";
+import { rememberExternalRecipient } from "@shared/store/external-recipient";
 import { showToast } from "@shared/store/toast-atoms";
 import { getDefaultStore } from "jotai";
 import { openLiveExternalInvocation } from "./open-external-invocation-tab";
@@ -60,7 +62,9 @@ async function startResumeTerminal(
 		const resumeTitle = resume.title.replace(/\s+/g, " ").trim();
 		const store = getDefaultStore();
 		const active = store.get(activeSessionAtom);
+		recordOptimisticSessionExternalAgent(sessionId, resume.agentId, resume.externalSessionId, store);
 		if (active?.runtimeId === sessionId && active.sessionPath) {
+			rememberExternalRecipient(active.sessionPath, resume.agentId);
 			const bucketCwd = conversationBucketCwd(active.cwd, store.get(defaultConversationCwdAtom));
 			store.set(sessionsMapAtom, (prev) =>
 				upsertLocalSession(prev, bucketCwd, {

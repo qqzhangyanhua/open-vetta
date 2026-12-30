@@ -4,12 +4,15 @@ import { useTranslation } from "react-i18next";
 import { reloadExternalInvocationOrigins } from "@shared/hooks/useExternalInvocationOrigins";
 import {
 	activeSessionAtom,
+	bumpExternalInvocationAgentsVersion,
 	type CachedExternalAgentItem,
 	conversationBucketCwd,
 	defaultConversationCwdAtom,
 	estimateExternalTerminalSize,
 	getCachedExternalAgents,
 	readCachedExternalAgents,
+	recordOptimisticSessionExternalAgent,
+	sessionExternalAgentsAtom,
 	sessionsMapAtom,
 	showToast,
 	upsertLocalSession,
@@ -176,10 +179,12 @@ export function SessionExternalInvocationPage({
 	remote = false,
 	skills = null,
 	onRecipientChange,
+	onSelectRecipient,
 	onProcessFormChange,
 	onViewInTerminal,
 	onInvocationEvent,
 	ensureSession,
+	onBeforeLaunchInExistingSession,
 	onBindSend,
 	onHideComposer,
 }: {
@@ -199,10 +204,29 @@ export function SessionExternalInvocationPage({
 	readonly remote?: boolean;
 	readonly skills?: ReactNode;
 	readonly onRecipientChange?: (recipientId: string) => void;
+	/** 接收方切换时的拦截回调；返回 true 表示宿主已接管（例如新建独立会话），不再改写当前草稿接收方。 */
+	readonly onSelectRecipient?: (agent: {
+		readonly id: string;
+		readonly label: string;
+		readonly processForm?: "one-shot" | "interactive";
+	}) => boolean;
 	readonly onProcessFormChange?: (processForm: "one-shot" | "interactive" | undefined) => void;
 	readonly onViewInTerminal?: (invocationId: string) => void;
 	readonly onInvocationEvent?: (event: ExternalInvocationClientEvent) => void;
 	readonly ensureSession?: () => Promise<{ sessionId: string; cwd: string } | null>;
+	/**
+	 * 在已有会话中发起外部调用前的拆分钩子；返回 true 表示宿主已改为在新建独立会话中发起，
+	 * 不再复用到当前会话里。
+	 */
+	readonly onBeforeLaunchInExistingSession?: (request: {
+		readonly agentId: string;
+		readonly agentLabel: string;
+		readonly prompt: string;
+		readonly referencedPaths: readonly string[];
+		readonly historyResume?: { readonly externalSessionId: string; readonly cwd: string; readonly title?: string };
+		readonly explicitNewSession: boolean;
+		readonly onRestorePrompt: (prompt: string) => void;
+	}) => Promise<boolean> | boolean;
 	readonly onBindSend?: (send: (() => void) | null) => void;
 	readonly onHideComposer?: (hide: boolean) => void;
 }): JSX.Element {
@@ -288,6 +312,7 @@ export function SessionExternalInvocationPage({
 		return client.subscribe(sessionId, (event) => {
 			if (event.externalSessionId) setResumeSessionId(event.externalSessionId);
 			if (event.type === "completed" || event.type === "failed" || event.type === "interrupted") {
+				bumpExternalInvocationAgentsVersion();
 				void reloadExternalInvocationOrigins();
 			}
 			const processForm =
@@ -310,23 +335,50 @@ export function SessionExternalInvocationPage({
 		if (!external || sendBlocked || !client || startingRef.current) return;
 		const text = prompt.trim();
 		if (!allowEmpty && text.length === 0) return;
+		const store = getDefaultStore();
+		const recordedForSession = session
+			? store.get(sessionExternalAgentsAtom)?.get(session.sessionId)
+			: undefined;
+		const knownResumeId =
+			resumeSessionId ??
+			(recordedForSession?.agentId === recipientId ? recordedForSession.externalSessionId : null);
+		const explicitNewSession = canStartNewSession && newSession;
 		// 输入栏没有「开新会话」开关。没有正在续的外部会话时，这一发就是新终端。
-		const opensNewTerminal = !showPrompt && !historyResume && !resumeSessionId;
-		const startNew = opensNewTerminal || (canStartNewSession && newSession);
+		const opensNewTerminal = !showPrompt && !historyResume && !knownResumeId;
+		const startNew = opensNewTerminal || explicitNewSession;
 		const bound = startNew ? null : historyResume;
-		const resumeId = startNew ? null : resumeSessionId;
+		const resumeId = startNew ? null : knownResumeId;
 		const agentLabel = recipient?.label ?? recipientId;
 		if (text.length > 0) onPromptChange("");
 		setNewSession(false);
 		startingRef.current = true;
 		void (async () => {
 			try {
+				if (session && onBeforeLaunchInExistingSession) {
+					const handled = await onBeforeLaunchInExistingSession({
+						agentId: recipientId,
+						agentLabel,
+						prompt: text,
+						referencedPaths,
+						...(bound
+							? {
+									historyResume: {
+										externalSessionId: bound.externalSessionId,
+										cwd: bound.cwd,
+										...(text.length === 0 && bound.title.trim() ? { title: bound.title.trim() } : {}),
+									},
+								}
+							: {}),
+						explicitNewSession,
+						onRestorePrompt: onPromptChange,
+					});
+					if (handled) return;
+				}
 				const target = session ?? (await ensureSession?.()) ?? null;
 				if (!target) {
 					if (text.length > 0) onPromptChange(text);
 					return;
 				}
-				const store = getDefaultStore();
 				const active = store.get(activeSessionAtom);
 				const sessionPath = active?.runtimeId === target.sessionId ? active.sessionPath : "";
 				const sessionCwd = active?.runtimeId === target.sessionId ? active.cwd : target.cwd;
@@ -334,6 +386,12 @@ export function SessionExternalInvocationPage({
 					text.replace(/\s+/g, " ").trim().slice(0, 80) ||
 					bound?.title.replace(/\s+/g, " ").trim().slice(0, 80) ||
 					agentLabel;
+				recordOptimisticSessionExternalAgent(
+					target.sessionId,
+					recipientId,
+					bound?.externalSessionId ?? resumeId,
+					store,
+				);
 				if (sessionPath && optimisticLabel) {
 					const bucketCwd = conversationBucketCwd(sessionCwd, store.get(defaultConversationCwdAtom));
 					store.set(sessionsMapAtom, (prev) =>
@@ -418,6 +476,17 @@ export function SessionExternalInvocationPage({
 				agents,
 				recipientId,
 				onRecipientChange: (next) => {
+					const selectedAgent = agents.find((agent) => agent.id === next);
+					const processForm = detected.find((agent) => agent.id === next)?.processForm;
+					if (
+						onSelectRecipient?.({
+							id: next,
+							label: selectedAgent?.label ?? next,
+							processForm,
+						})
+					) {
+						return;
+					}
 					rememberExternalRecipient(draftKey, next);
 					setRecipientId(next);
 				},

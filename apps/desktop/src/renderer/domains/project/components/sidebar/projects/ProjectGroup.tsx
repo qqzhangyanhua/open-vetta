@@ -51,6 +51,7 @@ const ProjectSessionRow = memo(function ProjectSessionRow({
 	return (
 		<SessionRowView
 			active={item.active}
+			agentId={item.agentId}
 			groupCount={item.groupCount}
 			groupExpanded={item.groupExpanded}
 			nested={item.nested}

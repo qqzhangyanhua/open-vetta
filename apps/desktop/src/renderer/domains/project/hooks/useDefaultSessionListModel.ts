@@ -29,6 +29,7 @@ import {
 	collapseAutomationSessions,
 	expandAutomationGroupRows,
 } from "../services/automation-session-groups";
+import { sessionAgent } from "../services/completed-sessions";
 import {
 	isSidebarConversationActive,
 	type SidebarConversationInfo,
@@ -39,6 +40,7 @@ import type { SidebarConversationOrigin } from "../services/sidebar-flat-convers
 import { buildSidebarSessionOrdering } from "../services/sidebar-session-order";
 import { externalSessionCaption } from "./external-session-caption";
 import { reuseUnchangedSessionViews } from "./stableSessionViews";
+import { useSessionExternalAgents } from "./useSessionExternalAgents";
 import { useSidebarSessionOrder } from "./useSidebarSessionOrder";
 
 const DEFAULT_VISIBLE_DEFAULT_SESSIONS = 5;
@@ -64,6 +66,7 @@ export interface DefaultSessionListItemView extends AutomationGroupRowFields {
 	key: string;
 	path: string;
 	label: string;
+	agentId: string;
 	active: boolean;
 	renaming: boolean;
 	running: boolean;
@@ -107,6 +110,7 @@ export function useDefaultSessionListModel({
 	const { t } = useTranslation("project");
 	const programStatusLabels = useProgramStatusLabels();
 	const invocationOrigins = useExternalInvocationOrigins();
+	const externalAgents = useSessionExternalAgents();
 	const setContextMenu = useSetAtom(sessionContextMenuAtom);
 	const viewCacheRef = useRef(new Map<string, DefaultSessionListItemView>());
 	const [renamingSessionPath, setRenamingSessionPath] = useAtom(renamingSessionPathAtom);
@@ -203,6 +207,7 @@ export function useDefaultSessionListModel({
 	const isReadOnlySource = isClaw || isExternal;
 
 	const { allViews, visibleKeys } = useMemo(() => {
+		const resolvedExternalAgents = externalAgents ?? new Map();
 		const toView = (session: SidebarConversationInfo): DefaultSessionListItemView => {
 			const identity = sidebarConversationIdentity(session, {
 				conversationLabel: sessionDisplayLabel(session),
@@ -223,10 +228,12 @@ export function useDefaultSessionListModel({
 				!isExternal && programStatus && (programStatus.state === "blocked" || programStatus.progress !== undefined)
 					? formatProgramStatusLabel(programStatus, programStatusLabels)
 					: undefined;
+			const { agentId } = sessionAgent(session, resolvedExternalAgents);
 			return {
 				key: identity.key,
 				path: session.path,
 				label: identity.label,
+				agentId,
 				active: isActive,
 				pinned: pinnedSessionPaths.has(session.path),
 				renaming: isRenaming,
@@ -276,6 +283,7 @@ export function useDefaultSessionListModel({
 		activeSessionPath,
 		collapsed.groupsByHeadPath,
 		expandedTaskIds,
+		externalAgents,
 		ordering.visible,
 		renamingSessionPath,
 		externalInvocationProgramStatuses,

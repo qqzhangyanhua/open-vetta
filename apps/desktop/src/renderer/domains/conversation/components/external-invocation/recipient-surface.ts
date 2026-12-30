@@ -67,3 +67,47 @@ export function activeExternalAgentIdOfPanel(panel: BottomPanelSessionState): st
 	if (!activeTab || activeTab.componentId !== EXTERNAL_INVOCATION_COMPONENT_ID) return null;
 	return readExternalPayload(activeTab.payload)?.agentId ?? null;
 }
+
+/** 当前会话底部面板里是否已经有归属该外部 Agent 的标签（兼容历史多标签会话）。 */
+export function hasExternalInvocationTabForAgent(panel: BottomPanelSessionState | null, agentId: string): boolean {
+	if (!panel?.root) return false;
+	for (const leaf of collectBottomPanelLeaves(panel.root)) {
+		for (const tab of leaf.tabs) {
+			if (tab.componentId !== EXTERNAL_INVOCATION_COMPONENT_ID) continue;
+			if (readExternalPayload(tab.payload)?.agentId === agentId) return true;
+		}
+	}
+	return false;
+}
+
+/**
+ * 判断在已有 Vetta 会话中发起一次外部 Agent 调用时，是否应该新建独立的 Vetta 会话，
+ * 而不是把新的外部调用塞进当前会话的底部面板标签栏：
+ *
+ * - 显式要求「开新会话」→ 新建；
+ * - 当前会话已有内置 Vetta 对话消息 → 新建（避免把内置与外部 Agent 混成同一条）；
+ * - 当前会话已有其他外部 Agent 的标签或历史归属 → 新建（每个外部 Agent 对话独立成条）；
+ * - 当前会话尚为空，或原本就属于同一个外部 Agent 且正在续接 → 留在原会话。
+ */
+export function shouldForkExternalAgentSession(input: {
+	readonly targetAgentId: string;
+	readonly hasConversationMessages: boolean;
+	readonly panel: BottomPanelSessionState | null;
+	readonly recordedAgentId: string | null;
+	readonly explicitNewSession?: boolean;
+}): boolean {
+	if (input.targetAgentId === "penguin") return false;
+	if (input.explicitNewSession) return true;
+	if (input.hasConversationMessages) return true;
+	if (input.recordedAgentId !== null && input.recordedAgentId !== input.targetAgentId) return true;
+	if (input.panel?.root) {
+		for (const leaf of collectBottomPanelLeaves(input.panel.root)) {
+			for (const tab of leaf.tabs) {
+				if (tab.componentId !== EXTERNAL_INVOCATION_COMPONENT_ID) continue;
+				const tabAgentId = readExternalPayload(tab.payload)?.agentId;
+				if (tabAgentId && tabAgentId !== input.targetAgentId) return true;
+			}
+		}
+	}
+	return false;
+}

@@ -15,6 +15,8 @@ import {
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { memo, useCallback, useId, useMemo } from "react";
 import { useTranslation } from "react-i18next";
+import { useSessionExternalAgents } from "../../../../hooks/useSessionExternalAgents";
+import { sessionAgent } from "../../../../services/completed-sessions";
 import {
 	isSidebarConversationActive,
 	type SidebarConversationInfo,
@@ -27,6 +29,7 @@ const NOOP = (): void => {};
 const ArchivedSessionRow = memo(function ArchivedSessionRow({
 	entry,
 	active,
+	agentId,
 	running,
 	waiting,
 	scheduled,
@@ -37,6 +40,7 @@ const ArchivedSessionRow = memo(function ArchivedSessionRow({
 }: {
 	entry: ArchivedSidebarSessionEntry;
 	active: boolean;
+	agentId: string;
 	running: boolean;
 	waiting: boolean;
 	scheduled: boolean;
@@ -54,6 +58,7 @@ const ArchivedSessionRow = memo(function ArchivedSessionRow({
 	return (
 		<DefaultSessionRowView
 			active={active}
+			agentId={agentId}
 			contextMenuEnabled
 			label={label}
 			moreLabel={moreLabel}
@@ -85,6 +90,7 @@ export function ArchivedSessionsSection({
 	const { t } = useTranslation("project");
 	const [open, setOpen] = useAtom(sidebarArchivedOpenAtom);
 	const contentId = useId();
+	const externalAgents = useSessionExternalAgents(undefined, open);
 	const setContextMenu = useSetAtom(sessionContextMenuAtom);
 	const setRenamingSessionPath = useSetAtom(renamingSessionPathAtom);
 	const runningSessionPaths = useAtomValue(busySessionPathsAtom);
@@ -120,13 +126,16 @@ export function ArchivedSessionsSection({
 
 	const moreLabel = t("actions.more");
 	const items = useMemo(() => {
+		const resolvedExternalAgents = externalAgents ?? new Map();
 		return entries.map((entry) => {
 			const { session } = entry;
 			const identity = sidebarConversationIdentity(session, { conversationLabel: sessionDisplayLabel(session) });
+			const { agentId } = sessionAgent(session, resolvedExternalAgents);
 			return {
 				entry,
 				key: identity.key,
 				label: identity.label,
+				agentId,
 				active: isSidebarConversationActive(session, activeSessionPath),
 				running: runningSessionPaths.has(session.path),
 				waiting: pendingInteractionPaths.has(session.path),
@@ -138,11 +147,11 @@ export function ArchivedSessionsSection({
 	}, [
 		activeSessionPath,
 		entries,
+		externalAgents,
 		pendingInteractionPaths,
 		runningSessionPaths,
 		scheduledBasenames,
 		scheduledSessionPaths,
-		t,
 	]);
 
 	if (entries.length === 0) return null;
@@ -165,6 +174,7 @@ export function ArchivedSessionsSection({
 							key={item.key}
 							entry={item.entry}
 							active={item.active}
+							agentId={item.agentId}
 							running={item.running}
 							waiting={item.waiting}
 							scheduled={item.scheduled}

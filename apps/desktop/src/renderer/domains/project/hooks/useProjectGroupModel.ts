@@ -26,6 +26,7 @@ import {
 	collapseAutomationSessions,
 	expandAutomationGroupRows,
 } from "../services/automation-session-groups";
+import { sessionAgent } from "../services/completed-sessions";
 import {
 	isSidebarConversationActive,
 	type SidebarConversationInfo,
@@ -34,6 +35,7 @@ import {
 } from "../services/sidebar-conversation-projection";
 import { buildSidebarSessionOrdering } from "../services/sidebar-session-order";
 import { reuseUnchangedSessionViews } from "./stableSessionViews";
+import { useSessionExternalAgents } from "./useSessionExternalAgents";
 import { useSidebarSessionOrder } from "./useSidebarSessionOrder";
 
 /** worktree 会话（ADR-0172）行首的分支图标。 */
@@ -47,6 +49,7 @@ export interface ProjectGroupSessionView extends AutomationGroupRowFields {
 	key: string;
 	path: string;
 	label: string;
+	agentId: string;
 	active: boolean;
 	renaming: boolean;
 	running: boolean;
@@ -88,6 +91,7 @@ export function useProjectGroupModel({
 }: UseProjectGroupModelArgs) {
 	const { t } = useTranslation("project");
 	const programStatusLabels = useProgramStatusLabels();
+	const externalAgents = useSessionExternalAgents();
 	const setContextMenu = useSetAtom(sessionContextMenuAtom);
 	const setProjectContextMenu = useSetAtom(projectContextMenuAtom);
 	const renamingSessionPath = useAtomValue(renamingSessionPathAtom);
@@ -195,6 +199,7 @@ export function useProjectGroupModel({
 	const isRemoteProject = isSshProjectUri(project.cwd);
 
 	const sessionViews: ProjectGroupSessionView[] = useMemo(() => {
+		const resolvedExternalAgents = externalAgents ?? new Map();
 		const toView = (session: SidebarConversationInfo): ProjectGroupSessionView => {
 			const identity = sidebarConversationIdentity(session, {
 				conversationLabel: sessionDisplayLabel(session),
@@ -210,10 +215,12 @@ export function useProjectGroupModel({
 				scheduledSessionPaths.has(session.path) ||
 				scheduledBasenames.has(session.path.slice(session.path.lastIndexOf("/") + 1));
 			const titleExtra = programStatus ? formatProgramStatusLine(programStatus, programStatusLabels) : undefined;
+			const { agentId } = sessionAgent(session, resolvedExternalAgents);
 			return {
 				key: identity.key,
 				path: session.path,
 				label: identity.label,
+				agentId,
 				active: isSessionActive,
 				pinned: pinnedSessionPaths.has(session.path),
 				renaming: renamingSessionPath === session.path,
@@ -237,6 +244,7 @@ export function useProjectGroupModel({
 		activeSessionPath,
 		collapsed.groupsByHeadPath,
 		expandedTaskIds,
+		externalAgents,
 		renamingSessionPath,
 		externalInvocationProgramStatuses,
 		externalInvocationRunningSessionIds,

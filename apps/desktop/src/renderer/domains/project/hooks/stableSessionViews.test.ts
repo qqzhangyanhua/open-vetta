@@ -5,6 +5,7 @@ interface Row {
 	key: string;
 	path: string;
 	label: string;
+	agentId?: string;
 	active: boolean;
 	renaming: boolean;
 	running: boolean;
@@ -21,6 +22,7 @@ function row(overrides: Partial<Row> = {}): Row {
 		key: `conversation:${overrides.path ?? "/p/a.jsonl"}`,
 		path: "/p/a.jsonl",
 		label: "a",
+		agentId: "penguin",
 		active: false,
 		renaming: false,
 		running: true,
@@ -59,5 +61,14 @@ describe("reuseUnchangedSessionViews", () => {
 
 		expect(answered[0]).not.toBe(asked[0]);
 		expect(answered[0].waiting).toBe(false);
+	});
+
+	it("returns a new view when agentId resolves from penguin to an external agent", () => {
+		const cache = new Map<string, Row>();
+		const initial = reuseUnchangedSessionViews(cache, [row({ agentId: "penguin" })]);
+		const resolved = reuseUnchangedSessionViews(cache, [row({ agentId: "codex" })]);
+
+		expect(resolved[0]).not.toBe(initial[0]);
+		expect(resolved[0].agentId).toBe("codex");
 	});
 });

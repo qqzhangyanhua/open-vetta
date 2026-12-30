@@ -4,7 +4,12 @@ import {
 	reduceBottomPanel,
 } from "@shared/store/bottom-panel-layout";
 import { describe, expect, it } from "vitest";
-import { activeExternalAgentIdOfPanel, resolveRecipientPanelTransition } from "./recipient-surface";
+import {
+	activeExternalAgentIdOfPanel,
+	hasExternalInvocationTabForAgent,
+	resolveRecipientPanelTransition,
+	shouldForkExternalAgentSession,
+} from "./recipient-surface";
 
 function withExternalTab(options: {
 	readonly tabId: string;
@@ -155,5 +160,102 @@ describe("resolveRecipientPanelTransition", () => {
 		});
 		expect(activeExternalAgentIdOfPanel(shellPanel)).toBeNull();
 		expect(EXTERNAL_INVOCATION_COMPONENT_ID).toBe("external-invocation");
+	});
+});
+
+describe("hasExternalInvocationTabForAgent", () => {
+	it("detects existing external invocation tabs for a specific agent and ignores shell tabs", () => {
+		let panel = withExternalTab({ tabId: "inv-agy", agentId: "agy", status: "running", filled: true });
+		panel = reduceBottomPanel(panel, {
+			type: "open-tab",
+			tabId: "tab-shell",
+			componentId: "terminal",
+			newLeafId: "leaf-shell",
+		});
+
+		expect(hasExternalInvocationTabForAgent(panel, "agy")).toBe(true);
+		expect(hasExternalInvocationTabForAgent(panel, "codex")).toBe(false);
+		expect(hasExternalInvocationTabForAgent(null, "agy")).toBe(false);
+	});
+});
+
+describe("shouldForkExternalAgentSession", () => {
+	const agyPanel = withExternalTab({ tabId: "inv-agy", agentId: "agy", status: "running", filled: true });
+
+	it.each([
+		{
+			name: "stays in an empty session when no messages or external agents exist yet",
+			input: {
+				targetAgentId: "codex",
+				hasConversationMessages: false,
+				panel: emptyBottomPanelState(),
+				recordedAgentId: null,
+			},
+			expected: false,
+		},
+		{
+			name: "stays in the same session when resuming its own external agent",
+			input: {
+				targetAgentId: "agy",
+				hasConversationMessages: false,
+				panel: agyPanel,
+				recordedAgentId: "agy",
+			},
+			expected: false,
+		},
+		{
+			name: "forks when sending to an external agent from a Vetta conversation that already has messages",
+			input: {
+				targetAgentId: "codex",
+				hasConversationMessages: true,
+				panel: emptyBottomPanelState(),
+				recordedAgentId: null,
+			},
+			expected: true,
+		},
+		{
+			name: "forks when switching from an agy panel to codex",
+			input: {
+				targetAgentId: "codex",
+				hasConversationMessages: false,
+				panel: agyPanel,
+				recordedAgentId: null,
+			},
+			expected: true,
+		},
+		{
+			name: "forks when the session already belonged to another external agent even after its tab was closed",
+			input: {
+				targetAgentId: "codex",
+				hasConversationMessages: false,
+				panel: emptyBottomPanelState(),
+				recordedAgentId: "agy",
+			},
+			expected: true,
+		},
+		{
+			name: "forks when explicitNewSession is requested even for the same external agent",
+			input: {
+				targetAgentId: "agy",
+				hasConversationMessages: false,
+				panel: agyPanel,
+				recordedAgentId: "agy",
+				explicitNewSession: true,
+			},
+			expected: true,
+		},
+		{
+			name: "never forks for built-in penguin target",
+			input: {
+				targetAgentId: "penguin",
+				hasConversationMessages: true,
+				panel: agyPanel,
+				recordedAgentId: "agy",
+				explicitNewSession: true,
+			},
+			expected: false,
+		},
+	])("$name", ({ input, expected }) => {
+		expect(shouldForkExternalAgentSession(input)).toBe(expected);
 	});
 });
