@@ -2,6 +2,7 @@ import { DefaultSidebar as ThemeDefaultSidebar } from "@vetta-org/theme-ui/sideb
 import { useTranslation } from "react-i18next";
 import type { SidebarModel, SidebarProps } from "./types";
 import { SidebarBottomBar } from "./SidebarBottomBar";
+import { SidebarCommandMenuTrigger } from "./SidebarCommandMenuTrigger";
 import { ProjectsPanel } from "./projects/panel/ProjectsPanel";
 import { SidebarTopBar } from "./SidebarTopBar";
 import { useDeferredSidebarProjects } from "./useDeferredSidebarProjects";
@@ -41,8 +42,10 @@ export function DefaultSidebar({ classNames, model, onOpenSession }: DefaultSide
 					}}
 					floating={model.floating}
 					onCollapse={model.actions.collapse}
+					onOpenSession={onOpenSession}
 				/>
 			}
+			searchBar={<SidebarCommandMenuTrigger />}
 			projects={
 				projectsReady ? (
 					<ProjectsPanel

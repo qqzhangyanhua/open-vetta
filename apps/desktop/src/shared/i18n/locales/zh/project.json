@@ -137,6 +137,10 @@
 		},
 		"clawConnected": "Claw 已连接",
 		"hide": "隐藏侧边栏",
+		"history": {
+			"back": "后退",
+			"forward": "前进"
+		},
 		"empty": {
 			"title": "从这里开始",
 			"description": "项目与对话的历史会收在这里。"

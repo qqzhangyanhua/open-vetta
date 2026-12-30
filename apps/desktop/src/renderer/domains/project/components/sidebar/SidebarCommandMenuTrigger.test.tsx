@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { attentionSessionPathsAtom } from "@shared/store/attention-sessions-atoms";
+import { commandMenuOpenAtom } from "@shared/store/atoms";
 import { pendingInteractionPathsAtom } from "@shared/store/pending-interactions-atoms";
 import { runningSessionPathsAtom } from "@shared/store/running-sessions-atoms";
 import common from "@/shared/i18n/locales/en/common.json";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createInstance } from "i18next";
 import { createStore, Provider } from "jotai";
 import { I18nextProvider } from "react-i18next";
@@ -67,5 +68,16 @@ describe("SidebarCommandMenuTrigger indicator", () => {
 			store.set(attentionSessionPathsAtom, new Set());
 		});
 		expect(indicator()).toBeNull();
+	});
+
+	it("renders a persistent search bar trigger that opens the command menu on click", () => {
+		const store = renderTrigger();
+		const trigger = button();
+		expect(trigger.hasAttribute("data-sidebar-search-trigger")).toBe(true);
+		expect(trigger.textContent).toContain("Search");
+		expect(store.get(commandMenuOpenAtom)).toBe(false);
+
+		fireEvent.click(trigger);
+		expect(store.get(commandMenuOpenAtom)).toBe(true);
 	});
 });

@@ -1142,6 +1142,7 @@
 		"overflow": "还有 {{count}} 条",
 		"sessionUnavailable": "当前无法打开这个会话",
 		"searchMarketplace": "在能力市场中搜索",
+		"searchTrigger": "搜索",
 		"trigger": "启动器",
 		"groups": {
 			"activeSessions": "进行中",

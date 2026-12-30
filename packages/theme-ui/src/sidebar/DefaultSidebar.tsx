@@ -14,6 +14,8 @@ export interface DefaultSidebarProps {
 	classNames?: SidebarClassNames;
 	model: SidebarModel;
 	projects: ReactNode;
+	/** 位于顶栏下方、导航区上方的常驻搜索/启动器入口槽位（可选）。 */
+	searchBar?: ReactNode;
 	topBar: ReactNode;
 }
 
@@ -27,6 +29,7 @@ export function DefaultSidebar({
 	model,
 	navCustomizeLabels,
 	projects,
+	searchBar,
 	topBar,
 }: DefaultSidebarProps): JSX.Element {
 	const ThemedSidebarNavigation = useThemeComponent("sidebar.navigation", SidebarNavigation);
@@ -44,6 +47,7 @@ export function DefaultSidebar({
 				<ThemeSurface slot="sidebar.topBar" />
 				<div className="relative z-10 overflow-hidden rounded-[inherit]">{topBar}</div>
 			</div>
+			{searchBar ? <div className="relative shrink-0 px-2 pb-1 pt-0.5">{searchBar}</div> : null}
 			<div className={cn("relative shrink-0", classNames?.navigation)} data-theme-surface-root="sidebar.navigation">
 				<ThemeSurface slot="sidebar.navigation" />
 				<div className="relative z-10 overflow-hidden rounded-[inherit]">

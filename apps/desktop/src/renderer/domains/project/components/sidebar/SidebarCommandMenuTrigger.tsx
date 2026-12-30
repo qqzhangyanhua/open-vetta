@@ -13,13 +13,12 @@ import { useEffect, useMemo, useState, type JSX } from "react";
 import { useTranslation } from "react-i18next";
 
 /**
- * 侧栏顶部的 Command Menu 入口。
+ * 侧栏顶部的 Command Menu（快速搜索/启动器）入口。
  *
- * 主入口是 ⌘T，这个按钮只是可发现性的兜底，因此保持原来的图标按钮形态：顶栏在
- * mac 上要给红绿灯让出 78px，侧栏最窄 180px 时留给 actions 的净宽不足 70px，
- * 放不下「输入框样式」的触发条。快捷键提示挂在 title 上，并跟随用户改键。
+ * 默认以紧凑常驻搜索条（`variant="bar"`）放在侧栏顶栏正下方，点击直达 ⌘T 启动器，
+ * 右侧显示活跃会话角标或当前快捷键；也支持 `variant="icon"` 供紧凑工具栏复用。
  *
- * 面板里「进行中」组有会话时，图标右上角挂一个数字角标（会话数）：等回答为琥珀色、
+ * 面板里「进行中」组有会话时，挂一个数字角标（会话数）：等回答为琥珀色、
  * 跑完未看为主色、只是在跑为低调的中性色——数字已经说明「有事」，颜色只区分要不要动手。
  */
 /** Tailwind 只认字面量类名，所以按状态写成常量表。 */
@@ -29,7 +28,11 @@ const TRIGGER_INDICATOR_TONE = {
 	running: "bg-foreground/15 text-foreground",
 } as const;
 
-export function SidebarCommandMenuTrigger(): JSX.Element {
+export interface SidebarCommandMenuTriggerProps {
+	readonly variant?: "bar" | "icon";
+}
+
+export function SidebarCommandMenuTrigger({ variant = "bar" }: SidebarCommandMenuTriggerProps = {}): JSX.Element {
 	const { t } = useTranslation("common");
 	const setOpen = useSetAtom(commandMenuOpenAtom);
 	const [shortcut, setShortcut] = useState("");
@@ -46,33 +49,65 @@ export function SidebarCommandMenuTrigger(): JSX.Element {
 	}, []);
 
 	const label = t("commandMenu.trigger");
-	const base = shortcut ? `${label} (${formatShortcut(shortcut)})` : label;
+	const formattedShortcut = shortcut ? formatShortcut(shortcut) : "";
+	const base = formattedShortcut ? `${label} (${formattedShortcut})` : label;
 	const hint = indicator ? `${base} · ${t(`commandMenu.sessionStatus.${indicator.status}`)}` : base;
 
+	if (variant === "icon") {
+		return (
+			<Button
+				className="no-drag"
+				aria-label={hint}
+				size="icon-sm"
+				title={hint}
+				type="button"
+				variant="ghost"
+				onClick={() => setOpen(true)}
+			>
+				<span aria-hidden="true" className="relative flex size-3.5 items-center justify-center">
+					<span className="icon-[solar--command-linear] size-3.5" />
+					{indicator ? (
+						<span
+							data-trigger-indicator={indicator.status}
+							className={cn(
+								"absolute -right-2 -top-1.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-[3px] text-[9px] font-semibold leading-none tabular-nums",
+								TRIGGER_INDICATOR_TONE[indicator.status],
+							)}
+						>
+							{formatTriggerIndicatorCount(indicator.count)}
+						</span>
+					) : null}
+				</span>
+			</Button>
+		);
+	}
+
 	return (
-		<Button
-			className="no-drag"
-			aria-label={hint}
-			size="icon-sm"
-			title={hint}
+		<button
 			type="button"
-			variant="ghost"
+			aria-label={hint}
+			title={hint}
+			data-sidebar-search-trigger=""
 			onClick={() => setOpen(true)}
+			className="no-drag flex h-7 w-full items-center gap-1.5 rounded-md border border-border/60 bg-background/60 px-2 text-[12px] text-muted-foreground transition-colors hover:border-border hover:bg-background/90 hover:text-foreground"
 		>
-			<span aria-hidden="true" className="relative flex size-3.5 items-center justify-center">
-				<span className="icon-[solar--command-linear] size-3.5" />
-				{indicator ? (
-					<span
-						data-trigger-indicator={indicator.status}
-						className={cn(
-							"absolute -right-2 -top-1.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-[3px] text-[9px] font-semibold leading-none tabular-nums",
-							TRIGGER_INDICATOR_TONE[indicator.status],
-						)}
-					>
-						{formatTriggerIndicatorCount(indicator.count)}
-					</span>
-				) : null}
-			</span>
-		</Button>
+			<span aria-hidden="true" className="icon-[solar--magnifer-linear] size-3.5 shrink-0 opacity-75" />
+			<span className="min-w-0 flex-1 truncate text-left">{t("commandMenu.searchTrigger")}</span>
+			{indicator ? (
+				<span
+					data-trigger-indicator={indicator.status}
+					className={cn(
+						"flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 text-[10px] font-semibold leading-none tabular-nums",
+						TRIGGER_INDICATOR_TONE[indicator.status],
+					)}
+				>
+					{formatTriggerIndicatorCount(indicator.count)}
+				</span>
+			) : formattedShortcut ? (
+				<kbd className="shrink-0 font-sans text-[10px] leading-none text-muted-foreground/70">
+					{formattedShortcut}
+				</kbd>
+			) : null}
+		</button>
 	);
 }

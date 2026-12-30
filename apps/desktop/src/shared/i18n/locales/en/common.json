@@ -1142,6 +1142,7 @@
 		"overflow": "{{count}} more",
 		"sessionUnavailable": "This session cannot be opened right now",
 		"searchMarketplace": "Search the ability marketplace",
+		"searchTrigger": "Search",
 		"trigger": "Launcher",
 		"groups": {
 			"activeSessions": "In progress",

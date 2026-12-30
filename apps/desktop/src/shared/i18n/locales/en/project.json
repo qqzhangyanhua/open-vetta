@@ -137,6 +137,10 @@
 		},
 		"clawConnected": "Claw connected",
 		"hide": "Hide sidebar",
+		"history": {
+			"back": "Back",
+			"forward": "Forward"
+		},
 		"empty": {
 			"title": "Start here",
 			"description": "Your projects and chat history will live here."

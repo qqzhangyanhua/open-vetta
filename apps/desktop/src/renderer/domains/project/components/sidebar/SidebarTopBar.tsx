@@ -3,8 +3,8 @@ import { SidebarTopBar as ThemeSidebarTopBar } from "@vetta-org/theme-ui/sidebar
 import { useTranslation } from "react-i18next";
 import { useAppIconPreview } from "@domains/settings/useAppIconPreview";
 import { SquircleIcon } from "@domains/settings/components/SquircleIcon";
-import { SidebarCommandMenuTrigger } from "./SidebarCommandMenuTrigger";
-
+import { SidebarHistoryButtons } from "./SidebarHistoryButtons";
+import type { SidebarProps } from "./types";
 import { SidebarUpdateButton } from "./update/SidebarUpdateButton";
 
 interface SidebarTopBarProps {
@@ -16,10 +16,11 @@ interface SidebarTopBarProps {
 	};
 	floating: boolean;
 	onCollapse?: () => void;
+	onOpenSession?: SidebarProps["onOpenSession"];
 }
 
 /** Desktop adapter：注入 i18n 文案，品牌位放当前选中的应用图标（只在 Windows / Linux 显示，macOS 那里是红绿灯）。 */
-export function SidebarTopBar({ className, classNames, floating, onCollapse }: SidebarTopBarProps): JSX.Element {
+export function SidebarTopBar({ className, classNames, floating, onCollapse, onOpenSession }: SidebarTopBarProps): JSX.Element {
 	const { t } = useTranslation("project");
 	const { iconId } = useAppIcon();
 	const iconPreview = useAppIconPreview(iconId);
@@ -28,7 +29,12 @@ export function SidebarTopBar({ className, classNames, floating, onCollapse }: S
 		<ThemeSidebarTopBar
 			className={className}
 			classNames={classNames}
-			actions={<><SidebarUpdateButton /><SidebarCommandMenuTrigger /></>}
+			actions={
+				<>
+					<SidebarUpdateButton />
+					{onOpenSession ? <SidebarHistoryButtons onOpenSession={onOpenSession} /> : null}
+				</>
+			}
 			brandIcon={
 				<span role="img" aria-label="Vetta" title="Vetta" className="flex shrink-0">
 					<SquircleIcon src={iconPreview} className="size-[18px]" />

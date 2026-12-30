@@ -6,7 +6,7 @@ import type {
 	DesktopUserQuestionRequest,
 } from "@preload/api";
 import { MAIN_SPACE, spacesAtom } from "@shared/store/spaces";
-import { useMatches, useNavigate } from "@tanstack/react-router";
+import { useMatches, useNavigate, useRouterState } from "@tanstack/react-router";
 import type { CodingAgentPlanReviewRequest } from "@vetta/coding-agent/function-extensions";
 import { getDefaultStore, useAtom, useAtomValue, useSetAtom } from "jotai";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -51,6 +51,7 @@ import {
 	sidebarCollapsedAtom,
 	sidebarWidthAtom,
 } from "../shared/store/atoms";
+import { recordNavigationHistoryVisitAtom } from "../shared/store/navigation-history-atoms";
 import { recordRecentSessionVisitAtom } from "../shared/store/recent-sessions-atoms";
 import { startSpaceStoreSync } from "../shared/store/space-store-sync";
 import { showToast } from "../shared/store/toast-atoms";
@@ -76,6 +77,7 @@ export function useRootLayoutModel(): RootLayoutModel {
 	const [lastActiveSession, setLastActiveSession] = useAtom(lastActiveSessionAtom);
 	const matchesForGuard = useMatches();
 	const currentPath = matchesForGuard[matchesForGuard.length - 1]?.pathname ?? "/";
+	const locationHref = useRouterState({ select: (state) => state.location.href });
 	const [sidebarCollapsed, setSidebarCollapsed] = useAtom(sidebarCollapsedAtom);
 	// 左栏占位宽度与侧边栏面板读同一个 atom（拖拽改宽时逐帧同步），见 SidebarDock。
 	const sidebarWidth = useAtomValue(sidebarWidthAtom);
@@ -127,6 +129,7 @@ export function useRootLayoutModel(): RootLayoutModel {
 	useExternalInvocationRunningSync();
 	useSwarmWorkingSync();
 	const recordRecentSessionVisit = useSetAtom(recordRecentSessionVisitAtom);
+	const recordNavigationHistoryVisit = useSetAtom(recordNavigationHistoryVisitAtom);
 	useAttentionSessionsSync();
 	// 同上：侧栏的「等你处理」标记也以主进程为真值，挂在会被卸载的侧栏上会漏事件。
 	usePendingInteractionsSync();
@@ -142,6 +145,20 @@ export function useRootLayoutModel(): RootLayoutModel {
 	const switchSpace = useSpaceNavigation();
 	const activePath = activeSession?.sessionPath;
 	const activeCwd = activeSession?.cwd;
+	// 仅在聊天路由下读取待打开/当前会话，避免跨路由切换前中间帧把非聊天路由误记一遍。
+	const trackedSessionPath = currentPath === "/" ? pendingSessionOpen?.sessionPath || activePath || null : null;
+	const trackedSessionCwd = currentPath === "/" ? pendingSessionOpen?.cwd || activeCwd || null : null;
+	useEffect(() => {
+		if (currentPath === "/") {
+			if (trackedSessionPath && trackedSessionCwd) {
+				recordNavigationHistoryVisit({ kind: "session", sessionPath: trackedSessionPath, cwd: trackedSessionCwd });
+			}
+			return;
+		}
+		if (locationHref) {
+			recordNavigationHistoryVisit({ kind: "route", href: locationHref });
+		}
+	}, [currentPath, locationHref, recordNavigationHistoryVisit, trackedSessionCwd, trackedSessionPath]);
 	useEffect(() => {
 		if (!defaultConversationCwd) return;
 		const store = getDefaultStore();
