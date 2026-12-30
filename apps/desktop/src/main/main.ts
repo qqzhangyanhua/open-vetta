@@ -82,7 +82,7 @@ import { migrateLegacyPluginSettings } from "./plugins/plugin-legacy-settings-mi
 import { createDesktopPluginPackageOpenService } from "./plugins/plugin-package-open.js";
 import { PLUGIN_PROTOCOL_PRIVILEGES, registerPluginProtocols } from "./plugins/plugin-protocol.js";
 import { refreshDesktopProxy } from "./proxy/proxy-host.js";
-import { executeBeforeQuit, setQuitCleanup } from "./quit-cleanup.js";
+import { executeBeforeQuit, isAppQuitting, setQuitCleanup } from "./quit-cleanup.js";
 import {
 	getDesktopRemoteAccessManager,
 	shutdownDesktopRemoteAccess,
@@ -321,15 +321,13 @@ function attachMainWindowLifecycle(mainWindow: BrowserWindow): void {
 	// On Windows/Linux: close button hides to tray
 	mainWindow.on("close", (event) => {
 		if (isMac) {
-			const appAny = app as typeof app & { isQuitting?: boolean };
-			if (!appAny.isQuitting) {
+			if (!isAppQuitting()) {
 				event.preventDefault();
 				getMainWindow()?.hide();
 				return;
 			}
 		} else if (getHideToTrayOnClose() && getTray()) {
-			const appAny = app as typeof app & { isQuitting?: boolean };
-			if (!appAny.isQuitting) {
+			if (!isAppQuitting()) {
 				event.preventDefault();
 				getMainWindow()?.hide();
 				rebuildTrayContextMenu();
@@ -1128,9 +1126,6 @@ app.on("before-quit", async (event) => {
 	if (isCliMode) return;
 	await executeBeforeQuit({
 		preventDefault: () => event.preventDefault(),
-		markQuitting: () => {
-			(app as typeof app & { isQuitting?: boolean }).isQuitting = true;
-		},
 		hideWindows: () => {
 			for (const win of BrowserWindow.getAllWindows()) {
 				if (!win.isDestroyed()) win.hide();

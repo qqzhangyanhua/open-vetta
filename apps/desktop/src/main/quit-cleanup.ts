@@ -12,6 +12,9 @@
  *
  * 因此更新路径调用 {@link runQuitCleanup} 自行完成清理，此后 `before-quit` 直通
  * （不 preventDefault、不 exit），进程的终止时机由 Squirrel 决定。
+ *
+ * 「应用正在退出」标记也放在这里：托盘退出、`before-quit` 与更新安装三条退出路径
+ * 都要先置位它，主窗口 close 守卫读它。
  */
 
 export type QuitCleanup = () => Promise<void>;
@@ -21,7 +24,6 @@ export const DEFAULT_QUIT_CLEANUP_TIMEOUT_MS = 5_000;
 
 export interface BeforeQuitDependencies {
 	readonly preventDefault: () => void;
-	readonly markQuitting: () => void;
 	/** 清理开始前立即隐藏所有可见窗口，让用户点击托盘退出后窗口与托盘图标同步消失。 */
 	readonly hideWindows: () => void;
 	readonly exit: (code: number) => void;
@@ -31,6 +33,19 @@ export interface BeforeQuitDependencies {
 
 let cleanup: QuitCleanup | undefined;
 let started = false;
+let quitting = false;
+
+/**
+ * 标记应用正在退出。主窗口 close 守卫只有看到它才放行关闭，否则把关闭改成隐藏；
+ * Squirrel.Mac 走 NSApp terminate 语义，任一窗口拦下 close 都会取消整个终止流程。
+ */
+export function markAppQuitting(): void {
+	quitting = true;
+}
+
+export function isAppQuitting(): boolean {
+	return quitting;
+}
 
 /** main.ts 在启动时注册真正的清理实现。 */
 export function setQuitCleanup(fn: QuitCleanup): void {
@@ -57,7 +72,7 @@ export async function runQuitCleanup(): Promise<void> {
  */
 export async function executeBeforeQuit(dependencies: BeforeQuitDependencies): Promise<void> {
 	if (isQuitCleanupStarted()) return;
-	dependencies.markQuitting();
+	markAppQuitting();
 	dependencies.preventDefault();
 	dependencies.hideWindows();
 
@@ -86,4 +101,5 @@ export async function executeBeforeQuit(dependencies: BeforeQuitDependencies): P
 export function resetQuitCleanupForTest(): void {
 	cleanup = undefined;
 	started = false;
+	quitting = false;
 }

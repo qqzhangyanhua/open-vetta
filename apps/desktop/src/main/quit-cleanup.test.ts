@@ -2,7 +2,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
 	executeBeforeQuit,
+	isAppQuitting,
 	isQuitCleanupStarted,
+	markAppQuitting,
 	resetQuitCleanupForTest,
 	runQuitCleanup,
 	setQuitCleanup,
@@ -70,7 +72,6 @@ describe("quit cleanup", () => {
 				prevented = true;
 				events.push("prevent-default");
 			},
-			markQuitting: () => events.push("mark-quitting"),
 			hideWindows: () => events.push("hide-windows"),
 			exit: (code) => {
 				exitCodes.push(code);
@@ -80,19 +81,38 @@ describe("quit cleanup", () => {
 
 		expect(prevented).toBe(true);
 		// 窗口必须在异步清理结束前就已隐藏。
-		expect(events).toEqual(["mark-quitting", "prevent-default", "hide-windows", "cleanup-started"]);
+		expect(events).toEqual(["prevent-default", "hide-windows", "cleanup-started"]);
 		expect(exitCodes).toEqual([]);
 
 		finishCleanup();
 		await pending;
-		expect(events).toEqual([
-			"mark-quitting",
-			"prevent-default",
-			"hide-windows",
-			"cleanup-started",
-			"cleanup-finished",
-			"exit:0",
-		]);
+		expect(events).toEqual(["prevent-default", "hide-windows", "cleanup-started", "cleanup-finished", "exit:0"]);
+	});
+
+	// 主窗口 close 守卫只认这个标记：没在拦截退出之前置位，窗口会被「关闭改隐藏」拦下。
+	it("接管退出时先标记应用正在退出，再拦截并隐藏窗口", async () => {
+		setQuitCleanup(async () => {});
+		const quittingSeenBy: string[] = [];
+
+		await executeBeforeQuit({
+			preventDefault: () => {
+				if (isAppQuitting()) quittingSeenBy.push("prevent-default");
+			},
+			hideWindows: () => {
+				if (isAppQuitting()) quittingSeenBy.push("hide-windows");
+			},
+			exit: () => {},
+		});
+
+		expect(quittingSeenBy).toEqual(["prevent-default", "hide-windows"]);
+	});
+
+	it("正在退出标记由测试重置一并清掉，不串到下一个用例", () => {
+		markAppQuitting();
+		expect(isAppQuitting()).toBe(true);
+
+		resetQuitCleanupForTest();
+		expect(isAppQuitting()).toBe(false);
 	});
 
 	it("退出清理卡死时在超时上限后强制退出，不会无限停留（#158）", async () => {
@@ -104,7 +124,6 @@ describe("quit cleanup", () => {
 
 			const pending = executeBeforeQuit({
 				preventDefault: () => {},
-				markQuitting: () => {},
 				hideWindows: () => {},
 				exit: (code) => exitCodes.push(code),
 				timeoutMs: 2_000,
@@ -137,7 +156,6 @@ describe("quit cleanup", () => {
 			preventDefault: () => {
 				prevented = true;
 			},
-			markQuitting: () => {},
 			hideWindows: () => {
 				hidden = true;
 			},

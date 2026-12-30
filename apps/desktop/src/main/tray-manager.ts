@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { app, Menu, nativeImage, nativeTheme, Tray } from "electron";
 import { mainT } from "./i18n/index.js";
 import { getAppLogger } from "./logger.js";
+import { markAppQuitting } from "./quit-cleanup.js";
 import { getMainWindow, showMainWindow, trayIconPaths } from "./window-manager.js";
 
 const log = getAppLogger("tray");
@@ -51,7 +52,7 @@ function buildTrayMenu(): Electron.Menu {
 			{
 				label: mainT("tray.quitVetta"),
 				click: () => {
-					(app as typeof app & { isQuitting?: boolean }).isQuitting = true;
+					markAppQuitting();
 					if (tray) {
 						tray.destroy();
 						tray = null;
@@ -67,7 +68,7 @@ function buildTrayMenu(): Electron.Menu {
 		{
 			label: hideToTrayOnClose ? mainT("tray.quit") : mainT("tray.hideToTray"),
 			click: () => {
-				(app as typeof app & { isQuitting?: boolean }).isQuitting = true;
+				markAppQuitting();
 				if (tray) {
 					tray.destroy();
 					tray = null;

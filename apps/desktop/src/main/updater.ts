@@ -14,7 +14,7 @@ import {
 	resolveInnoUpdateStoreRoot,
 } from "./inno-windows-update.js";
 import { handOffToInstaller, MACOS_SHIPIT_JOB_LABEL } from "./mac-installer-handoff.js";
-import { runQuitCleanup } from "./quit-cleanup.js";
+import { markAppQuitting, runQuitCleanup } from "./quit-cleanup.js";
 import { markPendingUpdateRelaunch } from "./update-relaunch-marker.js";
 import { resolveUpdateMode, UpdaterService } from "./updater-service.js";
 
@@ -63,9 +63,9 @@ function configureE2eUpdateFeed(autoUpdater: AppUpdater): boolean {
 	}
 }
 
-// 交棒前：标记 isQuitting（窗口 close 守卫只有看到它才真正销毁窗口），并跑完退出清理。
+// 交棒前：标记应用正在退出（窗口 close 守卫只有看到它才真正销毁窗口），并跑完退出清理。
 const prepareQuit = async () => {
-	(app as typeof app & { isQuitting?: boolean }).isQuitting = true;
+	markAppQuitting();
 	// 安装器会以守护进程身份把应用拉回来，那样起来的窗口不会自动到前台，
 	// 打个标记让下次启动主动抢焦点（见 update-relaunch-marker.ts）。
 	markPendingUpdateRelaunch(getVettaHomePath());

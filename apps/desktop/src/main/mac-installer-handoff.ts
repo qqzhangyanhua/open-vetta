@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
  *
  * 为什么需要这一步，见这条链路上踩过的三个坑：
  *
- *  1. 不标记 `app.isQuitting`：窗口 close 守卫把关闭改成隐藏，而 Squirrel 走
+ *  1. 不标记正在退出（`markAppQuitting()`）：窗口 close 守卫把关闭改成隐藏，而 Squirrel 走
  *     NSApp terminate 语义，任一窗口 preventDefault 就取消整个终止流程 → 应用不退出。
  *  2. 交棒后立刻 `app.exit(0)`：实测 41ms 就把进程打死，Squirrel 连作业都还没提交，
  *     `launchctl print` 里根本没有这个 label → 退出了但版本没变。

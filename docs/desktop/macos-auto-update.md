@@ -408,9 +408,9 @@ tag v<version>
 [window] hide          ← 关键：窗口被隐藏而不是销毁
 ```
 
-**原因**：Squirrel.Mac 走 `NSApp terminate:` 语义——系统逐个询问窗口能否关闭，**任何一个 `preventDefault()` 都会取消整个终止流程**。而 `main.ts` 的窗口 `close` 守卫在 macOS 上默认把关闭改成隐藏（平台惯例），只有 `app.isQuitting` 为真才放行。更新器这条路当时没有设这个标记，于是终止被取消，ShipIt 永远等不到进程退出，也就永远不做替换。
+**原因**：Squirrel.Mac 走 `NSApp terminate:` 语义——系统逐个询问窗口能否关闭，**任何一个 `preventDefault()` 都会取消整个终止流程**。而 `main.ts` 的窗口 `close` 守卫在 macOS 上默认把关闭改成隐藏（平台惯例），只有「应用正在退出」标记（`quit-cleanup.ts` 的 `isAppQuitting()`）为真才放行。更新器这条路当时没有设这个标记，于是终止被取消，ShipIt 永远等不到进程退出，也就永远不做替换。
 
-**修复**：`ElectronUpdaterEngine.quitAndInstall()` 在交给 Squirrel / Inno 之前先调用注入的 `prepareQuit()`，由 `updater.ts` 置 `app.isQuitting = true`——与托盘「退出」菜单用的是同一个标记。
+**修复**：`ElectronUpdaterEngine.quitAndInstall()` 在交给 Squirrel / Inno 之前先调用注入的 `prepareQuit()`，由 `updater.ts` 调用 `markAppQuitting()`——与托盘「退出」菜单用的是同一个标记。
 
 **排查提示**：日志里 `close` 之后如果跟着 `hide`，就是被守卫拦了；正常应该是 `closed` 并且进程随即结束。
 
