@@ -1,6 +1,6 @@
 /**
- * session.ts 四类待处理交互（提问、计划审批、MCP 询问、沙箱授权）与四类插件调用（工具、hook、
- * continuation、system prompt）的测试宿主。
+ * session.ts 四类待处理交互（提问、计划审批、MCP 询问、沙箱授权）、四类插件调用（工具、hook、
+ * continuation、system prompt）与窗口广播的测试宿主。
  *
  * 导入即生效：先在 import 边界截断 session.ts 的依赖，再加载它。Electron、runtime、通知与桌宠给最小假实现；
  * 只在这些流程不经过的 handler 里用到的模块换成空壳，不加载 runtime、插件与配置读写的真实模块图，
@@ -20,6 +20,7 @@ import { registerSessionIpc } from "./session.js";
 
 const state = vi.hoisted(() => {
 	const sessionPaths = new Map<string, string>();
+	const runningListeners = new Set<RunningListener>();
 	const noop = (): undefined => undefined;
 	return {
 		SESSION_ID: "sess-1",
@@ -31,9 +32,16 @@ const state = vi.hoisted(() => {
 		pet: [] as string[],
 		windows: [] as Array<{ isDestroyed(): boolean; webContents: unknown }>,
 		sessionPaths,
+		runningListeners,
+		mcpTaskListeners: new Set<(event: unknown) => void>(),
 		runtime: {
 			getSessionPath: (sessionId: string) => sessionPaths.get(sessionId),
-			onRunningChanged: () => noop,
+			onRunningChanged: (listener: RunningListener) => {
+				runningListeners.add(listener);
+				return () => {
+					runningListeners.delete(listener);
+				};
+			},
 			subscribe: () => noop,
 		},
 		plugins: [] as FakePlugin[],
@@ -42,6 +50,14 @@ const state = vi.hoisted(() => {
 			[kind, pluginId, handlerId, activationId ?? ""].join(" "),
 	};
 });
+
+/** runtime 报告运行态变化：会话文件、是否在跑、会话 id、结束原因。 */
+type RunningListener = (
+	sessionPath: string,
+	running: boolean,
+	sessionId?: string,
+	reason?: "agent_end" | "aborted" | "error",
+) => void;
 
 /** 插件目录里的插件：插件调用只读 id 与权限。 */
 export interface FakePlugin {
@@ -110,7 +126,14 @@ vi.mock("../plugins/plugin-catalog.js", () => ({
 }));
 vi.mock("../mcp/mcp-task-runtime.js", () => ({
 	getDesktopMcpTaskCoordinator: () => ({}),
-	getDesktopMcpTaskRegistry: () => ({ onChanged: () => state.noop }),
+	getDesktopMcpTaskRegistry: () => ({
+		onChanged: (listener: (event: unknown) => void) => {
+			state.mcpTaskListeners.add(listener);
+			return () => {
+				state.mcpTaskListeners.delete(listener);
+			};
+		},
+	}),
 }));
 vi.mock("../mcp/mcp-app-runtime.js", () => ({ getDesktopMcpAppRegistry: () => ({}) }));
 vi.mock("../swarm/swarm-activity.js", () => ({
@@ -184,27 +207,35 @@ export const CANCELLED_QUESTION = { cancelled: true, answers: [] };
 
 type Listener = (...args: unknown[]) => void;
 
-/** 主窗口的 webContents：只保留交互与插件调用流程用到的面。 */
+/** 窗口的 webContents：只保留交互、插件调用与窗口广播用到的面。 */
 export class FakeRendererContents {
 	destroyed = false;
-	/** 这些 channel 的 send 会抛错，模拟 render-process-gone 到重载之间的窗口。 */
+	/**
+	 * 这些 channel 的 send 会抛错，覆盖发送失败的兜底路径。真实的 Electron 37 会自己吞掉
+	 * 「Render frame was disposed」并打日志，只有 webContents 已销毁时 send 才抛错（见 send）。
+	 */
 	readonly failingChannels = new Set<string>();
 	private readonly listeners = new Map<string, Listener[]>();
+
+	/** received 记下收到的消息；主窗口记进 host.log，与系统提醒排在同一条流里。 */
+	constructor(readonly received: Array<readonly [string, unknown]> = state.log) {}
 
 	isDestroyed(): boolean {
 		return this.destroyed;
 	}
 
 	send(channel: string, payload: unknown): void {
+		// 与 Electron 一致：webContents 销毁后再 send 会抛错。
+		if (this.destroyed) throw new Error("Object has been destroyed");
 		if (this.failingChannels.has(channel)) {
 			throw new Error("Render frame was disposed before WebFrameMain could be accessed");
 		}
-		state.log.push([channel, payload]);
+		this.received.push([channel, payload]);
 	}
 
 	/** 插件工具干活期间宿主关掉后台节流：记进同一条消息流，看得出它与请求的先后。 */
 	setBackgroundThrottling(allowed: boolean): void {
-		state.log.push(["background-throttling", allowed]);
+		this.received.push(["background-throttling", allowed]);
 	}
 
 	on(event: string, listener: Listener): this {
@@ -260,6 +291,23 @@ export async function openInteractiveSession(): Promise<InteractiveSession> {
 			handle.teardown();
 		},
 	};
+}
+
+/** 在窗口列表末尾再开一扇窗，返回它的 webContents；它收到的消息记在自己的 received 里。 */
+export function openOtherWindow(): FakeRendererContents {
+	const contents = new FakeRendererContents([]);
+	state.windows.push({ isDestroyed: () => false, webContents: contents });
+	return contents;
+}
+
+/** runtime 报告某个会话开始或停止运行。 */
+export function emitRunningChanged(sessionPath: string, running: boolean, sessionId?: string): void {
+	for (const listener of state.runningListeners) listener(sessionPath, running, sessionId);
+}
+
+/** MCP 任务注册表报告任务列表变化。 */
+export function emitMcpTasksChanged(event: unknown): void {
+	for (const listener of state.mcpTaskListeners) listener(event);
 }
 
 export function pendingChanged(count: number, sessionPath = SESSION_PATH): readonly [string, unknown] {
