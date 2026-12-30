@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { LocalAdvertisedUrl, LocalPortScanResult } from "@preload/api-types/local-ports";
 import type { PortForward } from "@preload/api-types/ssh";
 import { activityPanelTabByProjectAtom, backgroundTasksBySessionAtom, browserUrlByWorkspaceAtom } from "@shared/store/atoms";
 import type { BackgroundTask } from "@shared/store/background-tasks-atoms";
@@ -20,9 +21,19 @@ const REMOTE_CWD = "ssh://host-1/home/me/app";
 let ledger: PortForward[] = [];
 let listeners: (() => void)[] = [];
 let scan: RemoteListenerScan = { tool: "ss", ports: [] };
+let localScan: LocalPortScanResult = { tool: "lsof", ports: [] };
+let localAdvertised: LocalAdvertisedUrl[] = [];
+let localAdvertisedListeners: (() => void)[] = [];
+let stubbornLocalPids = new Set<number>();
+let terminatedLocalRequests: Array<{ pid: number; force?: boolean }> = [];
+let openedExternalUrls: string[] = [];
 
 function notify(): void {
 	for (const listener of listeners) listener();
+}
+
+function notifyLocalAdvertised(): void {
+	for (const listener of localAdvertisedListeners) listener();
 }
 
 const ssh = {
@@ -57,9 +68,33 @@ const ssh = {
 	}),
 };
 
-const openExternal = vi.fn(async () => {});
+const localPorts = {
+	scan: async (_cwd: string) => localScan,
+	listAdvertisedUrls: async (_cwd?: string) => localAdvertised,
+	terminateProcess: async (input: { pid: number; force?: boolean }) => {
+		terminatedLocalRequests.push(input);
+		if (stubbornLocalPids.has(input.pid) && !input.force) {
+			return { exited: false };
+		}
+		localScan = {
+			...localScan,
+			ports: localScan.ports.filter((entry) => entry.pid !== input.pid),
+		};
+		return { exited: true };
+	},
+	onAdvertisedUrlsChanged: (listener: () => void) => {
+		localAdvertisedListeners.push(listener);
+		return () => {
+			localAdvertisedListeners = localAdvertisedListeners.filter((entry) => entry !== listener);
+		};
+	},
+};
 
-vi.stubGlobal("window", Object.assign(globalThis.window, { vetta: { ssh, shell: { openExternal } } }));
+const openExternal = vi.fn(async (url: string) => {
+	openedExternalUrls.push(url);
+});
+
+vi.stubGlobal("window", Object.assign(globalThis.window, { vetta: { ssh, localPorts, shell: { openExternal } } }));
 
 function renderPanel(store = createStore(), cwd = REMOTE_CWD) {
 	const workspace = createActivityWorkspace(cwd, cwd, ["runtime-1"]);
@@ -78,6 +113,12 @@ beforeEach(() => {
 	ledger = [];
 	listeners = [];
 	scan = { tool: "ss", ports: [] };
+	localScan = { tool: "lsof", ports: [] };
+	localAdvertised = [];
+	localAdvertisedListeners = [];
+	stubbornLocalPids = new Set();
+	terminatedLocalRequests = [];
+	openedExternalUrls = [];
 });
 afterEach(cleanup);
 
@@ -519,5 +560,176 @@ describe("端口面板", () => {
 		expect(await screen.findByText("sglang::scheduler_TP1")).toBeTruthy();
 		expect(screen.getAllByText("sglang::scheduler_TP1")).toHaveLength(1);
 		expect(screen.queryByText("sglang::schedul")).toBeNull();
+	});
+});
+
+describe("本机项目端口面板", () => {
+	const LOCAL_CWD = "/Users/me/work/app";
+
+	it("置顶当前项目监听与终端/外部智能体嗅探到的地址，折叠其他本机与系统端口，并支持一键内置浏览器与外部打开", async () => {
+		localScan = {
+			tool: "lsof",
+			ports: [
+				{
+					port: 5173,
+					address: "127.0.0.1",
+					connectHost: "127.0.0.1",
+					protocol: "https",
+					pid: 3001,
+					processName: "node",
+					command: "node /Users/me/work/app/node_modules/.bin/vite",
+					cwd: LOCAL_CWD,
+					attribution: "cwd",
+					advertisedUrl: "https://app.localhost:5173/dashboard",
+					advertisedSourceKind: "external-invocation",
+					advertisedSourceLabel: "Claude Code",
+				},
+				{
+					port: 5432,
+					address: "127.0.0.1",
+					connectHost: "127.0.0.1",
+					protocol: "unknown",
+					pid: 4001,
+					processName: "postgres",
+					cwd: "/var/lib/postgres",
+					attribution: "other",
+				},
+				{
+					port: 22,
+					address: "0.0.0.0",
+					connectHost: "localhost",
+					protocol: "unknown",
+					pid: 100,
+					processName: "sshd",
+					sensitive: true,
+					attribution: "other",
+				},
+			],
+		};
+		localAdvertised = [
+			{
+				url: "http://localhost:6006/story",
+				origin: "http://localhost:6006",
+				host: "localhost",
+				hostKind: "loopback",
+				protocol: "http",
+				port: 6006,
+				cwd: LOCAL_CWD,
+				sourceId: "term-1",
+				sourceKind: "terminal",
+				lastSeenAt: Date.now(),
+			},
+		];
+
+		const user = userEvent.setup();
+		const { store } = renderPanel(createStore(), LOCAL_CWD);
+
+		// 当前项目服务与终端刚吐出的 URL 置顶可见；非当前项目与系统端口默认折叠。
+		expect(await screen.findByText("app.localhost:5173/dashboard")).toBeTruthy();
+		expect(screen.getByText("Claude Code")).toBeTruthy();
+		expect(screen.getByText("localhost:6006/story")).toBeTruthy();
+		expect(screen.getByText("activityPanel.ports.sourceTerminal")).toBeTruthy();
+		expect(screen.queryByText("postgres")).toBeNull();
+		expect(screen.queryByText("sshd")).toBeNull();
+
+		// 点地址胶囊直接在当前工作区内置浏览器预览。
+		const previewButtons = screen.getAllByRole("button", { name: "activityPanel.ports.preview" });
+		await user.click(previewButtons[0]!);
+		await waitFor(() => {
+			expect(store.get(browserUrlByWorkspaceAtom).get(LOCAL_CWD)).toBe("https://app.localhost:5173/dashboard");
+			expect(store.get(activityPanelTabByProjectAtom).get(LOCAL_CWD)).toBe("browser");
+		});
+
+		// 点外部打开调用系统浏览器打开原始 URL。
+		const externalButtons = screen.getAllByRole("button", { name: "activityPanel.ports.openExternal" });
+		await user.click(externalButtons[0]!);
+		expect(openedExternalUrls).toEqual(["https://app.localhost:5173/dashboard"]);
+
+		// 展开其他本机服务与系统端口；系统端口不可终止。
+		await user.click(screen.getByRole("button", { name: "activityPanel.ports.otherLocalToggle" }));
+		expect(screen.getByText("postgres")).toBeTruthy();
+		await user.click(screen.getByRole("button", { name: "activityPanel.ports.sensitiveToggle" }));
+		expect(screen.getByText("sshd")).toBeTruthy();
+		// 仅 5173 和 5432 有终止按钮（6006 尚未拿到 PID，22 是 sensitive）。
+		expect(screen.getAllByRole("button", { name: "activityPanel.ports.terminate" })).toHaveLength(2);
+	});
+
+	it("终端后续嗅探到新地址时实时更新列表并触发重扫补全进程名", async () => {
+		renderPanel(createStore(), LOCAL_CWD);
+
+		expect(await screen.findByText("activityPanel.ports.localEmpty")).toBeTruthy();
+
+		localAdvertised = [
+			{
+				url: "http://localhost:3000",
+				origin: "http://localhost:3000",
+				host: "localhost",
+				hostKind: "loopback",
+				protocol: "http",
+				port: 3000,
+				cwd: LOCAL_CWD,
+				sourceId: "term-2",
+				sourceKind: "terminal",
+				lastSeenAt: Date.now(),
+			},
+		];
+		localScan = {
+			tool: "lsof",
+			ports: [
+				{
+					port: 3000,
+					address: "127.0.0.1",
+					connectHost: "127.0.0.1",
+					protocol: "http",
+					pid: 8888,
+					processName: "next-server",
+					cwd: LOCAL_CWD,
+					attribution: "cwd",
+				},
+			],
+		};
+		notifyLocalAdvertised();
+
+		expect(await screen.findByText("localhost:3000")).toBeTruthy();
+		expect(await screen.findByText("next-server")).toBeTruthy();
+	});
+
+	it("终止本机进程先走确认，顽固进程升级为强制终止并在退出后从列表移除", async () => {
+		stubbornLocalPids = new Set([7001]);
+		localScan = {
+			tool: "lsof",
+			ports: [
+				{
+					port: 3000,
+					address: "127.0.0.1",
+					connectHost: "127.0.0.1",
+					protocol: "http",
+					pid: 7001,
+					processName: "node",
+					cwd: LOCAL_CWD,
+					attribution: "cwd",
+				},
+			],
+		};
+
+		const user = userEvent.setup();
+		renderPanel(createStore(), LOCAL_CWD);
+
+		expect(await screen.findByText("127.0.0.1:3000")).toBeTruthy();
+		await user.click(screen.getByRole("button", { name: "activityPanel.ports.terminate" }));
+		expect(terminatedLocalRequests).toEqual([]);
+
+		await user.click(screen.getByRole("button", { name: "activityPanel.ports.terminate" }));
+		expect(await screen.findByText("activityPanel.ports.terminateStubborn")).toBeTruthy();
+		expect(terminatedLocalRequests).toEqual([{ pid: 7001, force: false }]);
+
+		await user.click(screen.getByRole("button", { name: "activityPanel.ports.forceTerminate" }));
+		await user.click(screen.getByRole("button", { name: "activityPanel.ports.forceTerminate" }));
+
+		expect(terminatedLocalRequests).toEqual([
+			{ pid: 7001, force: false },
+			{ pid: 7001, force: true },
+		]);
+		await waitFor(() => expect(screen.queryByText("127.0.0.1:3000")).toBeNull());
 	});
 });

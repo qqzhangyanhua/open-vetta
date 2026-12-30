@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 
+import type { LocalAdvertisedUrl } from "@preload/api-types/local-ports";
 import {
 	activityPanelOpenAtom,
+	backgroundTasksBySessionAtom,
 	hiddenActivityTabsAtom,
 	openUrlInActivityWorkspaceAtom,
 	planModeStateBySessionAtom,
@@ -97,14 +99,22 @@ describe("activity panel tabs driven by live session state", () => {
 		expect(screen.queryAllByText("browser.tab").length).toBeGreaterThan(0);
 	});
 
-	// 端口只有「远端」才有。本机项目下这个 tab 不该占位，远程项目下它必须在——它同时是
-	// 手动添加端口的唯一入口，没有转发时也要能进去。
-	it("shows the ports tab for a remote project only", async () => {
+	// 本机项目与远程项目均展示端口页签：本机徽章反映当前项目嗅探到的服务数，远程徽章反映已转发数，无目录时隐藏。
+	it("shows the ports tab for both local and remote projects with live badge counts, and hides it without a cwd", async () => {
+		let advertised: LocalAdvertisedUrl[] = [];
+		const advertisedListeners = new Set<() => void>();
 		vi.stubGlobal(
 			"window",
 			Object.assign(globalThis.window, {
 				vetta: {
 					ssh: { listPortForwards: async () => [], onPortForwardsChanged: () => () => {} },
+					localPorts: {
+						listAdvertisedUrls: async () => advertised,
+						onAdvertisedUrlsChanged: (listener: () => void) => {
+							advertisedListeners.add(listener);
+							return () => advertisedListeners.delete(listener);
+						},
+					},
 				},
 			}),
 		);
@@ -115,7 +125,47 @@ describe("activity panel tabs driven by live session state", () => {
 				<ActivityPanel workspace={workspace} pluginScenario="project" />
 			</Provider>,
 		);
-		expect(screen.queryByText("activityPanel.tabs.ports")).toBeNull();
+		expect(await screen.findByText("activityPanel.tabs.ports")).toBeTruthy();
+
+		// 终端嗅探到 URL + 后台任务输出端口合并去重后反映在徽章上。
+		act(() => {
+			advertised = [
+				{
+					url: "http://localhost:5173",
+					origin: "http://localhost:5173",
+					host: "localhost",
+					hostKind: "loopback",
+					protocol: "http",
+					port: 5173,
+					cwd: "/work/project",
+					sourceId: "term-1",
+					sourceKind: "terminal",
+					lastSeenAt: 1000,
+				},
+			];
+			store.set(
+				backgroundTasksBySessionAtom,
+				new Map([
+					[
+						"runtime-1",
+						[
+							{
+								id: "task-1",
+								command: "bun run dev",
+								cwd: "/work/project",
+								status: "running",
+								outputFile: "/tmp/out.log",
+								exitCode: undefined,
+								startedAt: 1000,
+								tail: "http://localhost:5173/ and http://localhost:8000/",
+							},
+						],
+					],
+				]),
+			);
+			for (const listener of advertisedListeners) listener();
+		});
+		expect(await screen.findByText("2")).toBeTruthy();
 		cleanup();
 
 		const remoteCwd = "ssh://host-1/home/me/app";
@@ -128,5 +178,13 @@ describe("activity panel tabs driven by live session state", () => {
 			</Provider>,
 		);
 		expect(await screen.findByText("activityPanel.tabs.ports")).toBeTruthy();
+		cleanup();
+
+		render(
+			<Provider store={store}>
+				<ActivityPanel workspace={createActivityWorkspace("scratch", null, ["runtime-1"])} pluginScenario="project" />
+			</Provider>,
+		);
+		expect(screen.queryByText("activityPanel.tabs.ports")).toBeNull();
 	});
 });
