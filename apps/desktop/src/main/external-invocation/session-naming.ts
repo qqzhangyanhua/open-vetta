@@ -1,3 +1,4 @@
+import { sanitizeExternalSessionTitle } from "../../shared/external-session-title.js";
 import type { ConversationListChangedEvent } from "../conversations/conversation-list-events.js";
 
 const MAX_OPTIMISTIC_TITLE_LENGTH = 80;
@@ -82,7 +83,7 @@ export function createExternalInvocationSessionNaming(
 
 	function hasExplicitName(sessionId: string): boolean {
 		const name = deps.getSessionName(sessionId);
-		return typeof name === "string" && name.trim().length > 0;
+		return typeof name === "string" && sanitizeExternalSessionTitle(name) !== null;
 	}
 
 	async function resolveTarget(
@@ -272,7 +273,5 @@ export function createExternalInvocationSessionNaming(
 }
 
 function normalizeTitle(text: string): string | null {
-	const normalized = text.replace(/\s+/g, " ").trim();
-	if (!normalized) return null;
-	return normalized.slice(0, MAX_OPTIMISTIC_TITLE_LENGTH);
+	return sanitizeExternalSessionTitle(text, MAX_OPTIMISTIC_TITLE_LENGTH);
 }

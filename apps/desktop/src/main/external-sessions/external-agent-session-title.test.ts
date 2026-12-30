@@ -102,6 +102,69 @@ describe("locateExternalSessionTitleAsync", () => {
 		expect(title).toBe("优化侧边栏会话列表渲染");
 	});
 
+	it("skips Codex AGENTS.md instructions and environment_context blocks to extract the real user prompt", async () => {
+		const root = createRoot();
+		const dayDir = join(root, "2026", "12", "30");
+		mkdirSync(dayDir, { recursive: true });
+		const startedAt = Date.now();
+
+		writeFileSync(
+			join(dayDir, "rollout-2026-12-30-1.jsonl"),
+			[
+				JSON.stringify({
+					type: "session_meta",
+					timestamp: new Date(startedAt + 100).toISOString(),
+					payload: { id: "codex-2", cwd: "/work/open-vetta", timestamp: new Date(startedAt + 100).toISOString() },
+				}),
+				JSON.stringify({
+					type: "response_item",
+					timestamp: new Date(startedAt + 200).toISOString(),
+					payload: {
+						type: "message",
+						role: "user",
+						content: [
+							{
+								type: "input_text",
+								text: "# AGENTS.md instructions for /work/open-vetta\n\n<INSTRUCTIONS>\n# OpenVetta Agent Guide\n</INSTRUCTIONS>",
+							},
+						],
+					},
+				}),
+				JSON.stringify({
+					type: "response_item",
+					timestamp: new Date(startedAt + 300).toISOString(),
+					payload: {
+						type: "message",
+						role: "user",
+						content: [
+							{
+								type: "input_text",
+								text: "<environment_context>\n<cwd>/work/open-vetta</cwd>\n</environment_context>",
+							},
+						],
+					},
+				}),
+				JSON.stringify({
+					type: "response_item",
+					timestamp: new Date(startedAt + 400).toISOString(),
+					payload: {
+						type: "message",
+						role: "user",
+						content: [{ type: "input_text", text: "这个项目架构设计如何" }],
+					},
+				}),
+			].join("\n"),
+		);
+
+		const title = await locateExternalSessionTitleAsync({
+			agentId: "codex",
+			sessionsRoot: root,
+			cwd: "/work/open-vetta",
+			startedAt,
+		});
+		expect(title).toBe("这个项目架构设计如何");
+	});
+
 	it("extracts title from Grok summary sidecar", async () => {
 		const root = createRoot();
 		const sessionDir = join(root, "ws", "sess-grok");

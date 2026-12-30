@@ -1,5 +1,6 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { sanitizeExternalSessionTitle } from "../../shared/external-session-title.js";
 import { locateGrokSessionTitleAsync } from "./grok-session-locator.js";
 
 const MAX_TITLE_LENGTH = 80;
@@ -165,9 +166,7 @@ function extractClaudeUserPrompt(record: Record<string, unknown>): string | null
 			})
 			.join(" ");
 	}
-	const unwrapped = unwrapUserQuery(raw);
-	if (!unwrapped || isInternalControlBlock(unwrapped)) return null;
-	return normalizeExternalTitle(unwrapped);
+	return sanitizeExternalSessionTitle(raw, MAX_TITLE_LENGTH);
 }
 
 function parseCodexCandidate(path: string, text: string): LocatedTitleCandidate | null {
@@ -186,12 +185,18 @@ function parseCodexCandidate(path: string, text: string): LocatedTitleCandidate 
 			const innerStamp = readTimestamp(payload.timestamp);
 			if (innerStamp !== undefined && innerStamp >= lastActiveAt) lastActiveAt = innerStamp;
 		}
+		if (
+			!title &&
+			record.type === "event_msg" &&
+			payload.type === "user_message" &&
+			typeof payload.message === "string"
+		) {
+			const normalized = sanitizeExternalSessionTitle(payload.message, MAX_TITLE_LENGTH);
+			if (normalized) title = normalized;
+		}
 		if (!title && record.type === "response_item" && payload.type === "message" && payload.role === "user") {
-			const raw = readTextParts(payload.content).trim();
-			if (raw && !isInternalControlBlock(raw)) {
-				const normalized = normalizeExternalTitle(raw);
-				if (normalized) title = normalized;
-			}
+			const normalized = sanitizeExternalSessionTitle(readTextParts(payload.content), MAX_TITLE_LENGTH);
+			if (normalized) title = normalized;
 		}
 	}
 	if (!id) id = fileStem(path);
@@ -292,17 +297,6 @@ function parseJsonlLines(text: string): Record<string, unknown>[] {
 	return records;
 }
 
-function isInternalControlBlock(text: string): boolean {
-	return /^<(?:command-name|command-message|local-command-|environment_context|system-reminder|AGENTS\.md)/i.test(
-		text.trim(),
-	);
-}
-
-function unwrapUserQuery(text: string): string {
-	const match = /<user_query>\s*([\s\S]*?)\s*<\/user_query>/.exec(text);
-	return (match?.[1] ?? text).trim();
-}
-
 function readTextParts(value: unknown): string {
 	if (typeof value === "string") return value;
 	if (!Array.isArray(value)) return "";
@@ -319,9 +313,7 @@ function readTextParts(value: unknown): string {
 }
 
 function normalizeExternalTitle(text: string): string | null {
-	const normalized = text.replace(/\s+/g, " ").trim();
-	if (!normalized) return null;
-	return normalized.slice(0, MAX_TITLE_LENGTH);
+	return sanitizeExternalSessionTitle(text, MAX_TITLE_LENGTH);
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {

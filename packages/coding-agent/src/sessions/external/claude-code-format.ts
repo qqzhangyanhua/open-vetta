@@ -9,6 +9,7 @@ import type { ExternalSessionFileHost } from "./host-contracts.js";
 import {
 	asRecord,
 	EXTERNAL_HEADER_SCAN_LINES,
+	extractExternalSessionTitle,
 	isJsonlPath,
 	parseJsonlRecords,
 	readNonEmptyString,
@@ -81,9 +82,9 @@ function readClaudeListMeta(records: readonly Record<string, unknown>[], fileNam
 		cwd = readNonEmptyString(record.cwd) ?? cwd;
 		const timestamp = readTimestamp(record.timestamp);
 		if (timestamp !== undefined) lastActiveAt = timestamp;
-		if (!title && record.type === "user") {
-			const text = unwrapUserQuery(readClaudeUserText(record));
-			if (text) title = text.slice(0, 120);
+		if (!title && record.type === "user" && record.isMeta !== true) {
+			const extracted = extractExternalSessionTitle(readClaudeUserText(record), 120);
+			if (extracted) title = extracted;
 		}
 	}
 	return { id: sessionId, cwd, title, lastActiveAt };

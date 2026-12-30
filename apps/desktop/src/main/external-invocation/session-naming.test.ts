@@ -227,4 +227,24 @@ describe("external invocation session naming", () => {
 		});
 		h.naming.dispose();
 	});
+
+	it("treats polluted AGENTS.md instruction titles as unnamed and self-heals to the real external prompt", async () => {
+		const h = createHarness({
+			initialName: "# AGENTS.md instructions for /work/open-vetta <INSTRUCTIONS> #",
+			externalTitle: "这个项目架构设计如何",
+		});
+		h.naming.onExited({
+			sessionId: "sess-polluted",
+			invocationId: "inv-polluted",
+			agentId: "codex",
+			cwd: "/work/open-vetta",
+			startedAt: "2026-12-30T09:00:00.000Z",
+			externalSessionId: "codex-99",
+		});
+
+		await vi.waitFor(() => {
+			expect(h.renames).toEqual([{ sessionId: "sess-polluted", name: "这个项目架构设计如何" }]);
+		});
+		h.naming.dispose();
+	});
 });

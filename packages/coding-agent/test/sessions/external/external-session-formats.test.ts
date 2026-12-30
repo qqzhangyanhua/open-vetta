@@ -310,6 +310,70 @@ describe("external session formats", () => {
 		expect(await catalog.ownsSession(sessionPath)).toBe(true);
 	});
 
+	it("skips injected AGENTS.md instructions and environment_context when extracting Codex session title", async () => {
+		const root = createRoot();
+		const codexRoot = join(root, "codex");
+		const dir = join(codexRoot, "2026", "09", "10");
+		mkdirSync(dir, { recursive: true });
+		const path = join(dir, "rollout-2026-09-10T12-00-00-bbbb.jsonl");
+		writeFileSync(
+			path,
+			[
+				JSON.stringify({
+					type: "session_meta",
+					timestamp: RECENT,
+					payload: { id: "codex-injected", cwd: "/workspace/codex", timestamp: RECENT },
+				}),
+				JSON.stringify({
+					type: "response_item",
+					payload: {
+						type: "message",
+						role: "user",
+						content: [
+							{
+								type: "input_text",
+								text: "# AGENTS.md instructions for /workspace/codex\n\n<INSTRUCTIONS>\n# Repo Rules\n</INSTRUCTIONS>",
+							},
+						],
+					},
+				}),
+				JSON.stringify({
+					type: "response_item",
+					payload: {
+						type: "message",
+						role: "user",
+						content: [
+							{
+								type: "input_text",
+								text: "<environment_context><cwd>/workspace/codex</cwd></environment_context>",
+							},
+						],
+					},
+				}),
+				JSON.stringify({
+					type: "response_item",
+					payload: {
+						type: "message",
+						role: "user",
+						content: [{ type: "input_text", text: "这个项目架构设计如何" }],
+					},
+				}),
+			].join("\n"),
+		);
+
+		const catalog = createCodingAgentExternalSessionCatalog(
+			createTestHost([{ tool: CODEX_TOOL_ID, path: codexRoot }]),
+			{ now: () => NOW },
+		);
+		const sessions = await catalog.listSessions(codexRoot);
+		expect(sessions).toEqual([
+			expect.objectContaining({
+				path,
+				firstMessage: "这个项目架构设计如何",
+			}),
+		]);
+	});
+
 	function createRoot(): string {
 		const root = mkdtempSync(join(tmpdir(), "vetta-external-formats-"));
 		temporaryDirectories.push(root);

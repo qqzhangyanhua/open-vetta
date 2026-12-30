@@ -8,6 +8,7 @@ import type { ExternalSessionFileHost } from "./host-contracts.js";
 import {
 	asRecord,
 	EXTERNAL_HEADER_SCAN_LINES,
+	extractExternalSessionTitle,
 	isJsonlPath,
 	parseJsonlRecords,
 	readNonEmptyString,
@@ -77,9 +78,18 @@ function readCodexListMeta(records: readonly Record<string, unknown>[], fileName
 			cwd = readNonEmptyString(payload.cwd) ?? cwd;
 			lastActiveAt = readTimestamp(payload.timestamp) ?? readTimestamp(record.timestamp) ?? lastActiveAt;
 		}
+		if (
+			!title &&
+			record.type === "event_msg" &&
+			payload.type === "user_message" &&
+			typeof payload.message === "string"
+		) {
+			const extracted = extractExternalSessionTitle(payload.message, 120);
+			if (extracted) title = extracted;
+		}
 		if (!title && record.type === "response_item" && payload.type === "message" && payload.role === "user") {
-			const text = readTextParts(payload.content).trim();
-			if (text) title = text.slice(0, 120);
+			const extracted = extractExternalSessionTitle(readTextParts(payload.content), 120);
+			if (extracted) title = extracted;
 		}
 	}
 	return { id, cwd, title, lastActiveAt };

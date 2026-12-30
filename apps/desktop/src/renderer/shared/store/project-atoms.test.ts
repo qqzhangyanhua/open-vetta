@@ -3,11 +3,14 @@ import { createStore } from "jotai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	DEFAULT_CONVERSATION_CWD_STORAGE_KEY,
+	isUsableFirstMessage,
 	PROJECTS_CACHE_STORAGE_KEY,
 	parseCachedProjects,
 	persistCachedProjects,
 	persistDefaultConversationCwd,
 	readCachedProjects,
+	sessionDisplayLabel,
+	UNNAMED_SESSION_LABEL,
 } from "./project-atoms";
 
 afterEach(() => {
@@ -50,5 +53,28 @@ describe("project-atoms cold-start cache", () => {
 		expect(readCachedProjects()).toBeNull();
 		expect(parseCachedProjects({ schemaVersion: 999, projects: [] })).toBeNull();
 		expect(parseCachedProjects({ schemaVersion: 1, projects: [{ cwd: "" }] })).toBeNull();
+	});
+});
+
+describe("sessionDisplayLabel external instruction sanitization", () => {
+	it("ignores polluted AGENTS.md / environment_context titles and preserves normal prompts mentioning AGENTS.md", () => {
+		expect(
+			sessionDisplayLabel({
+				name: "# AGENTS.md instructions for /Users/zhangyanhua/orca/open-vetta <INSTRUCTIONS> #",
+				firstMessage: "这个项目架构设计如何",
+			}),
+		).toBe("这个项目架构设计如何");
+		expect(
+			sessionDisplayLabel({
+				name: "# AGENTS.md instructions for /Users/zhangyanhua/orca/open-vetta <INSTRUCTIONS> #",
+				firstMessage: "<environment_context><cwd>/repo</cwd></environment_context>",
+			}),
+		).toBe(UNNAMED_SESSION_LABEL);
+		expect(isUsableFirstMessage("# AGENTS.md instructions for /repo <INSTRUCTIONS> #")).toBe(false);
+		expect(
+			sessionDisplayLabel({
+				firstMessage: "帮我检查 AGENTS.md 里的架构规则",
+			}),
+		).toBe("帮我检查 AGENTS.md 里的架构规则");
 	});
 });

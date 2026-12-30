@@ -3,6 +3,7 @@ import { isSubPath, pathBasename, pathJoin } from "@shared/lib/utils";
 import type { RuntimeSessionAccess } from "@vetta/runtime-core";
 import { atom } from "jotai";
 import { atomWithStorage, createJSONStorage } from "jotai/utils";
+import { sanitizeExternalSessionTitle } from "../../../shared/external-session-title";
 import { SCHEDULE_SESSION_MARKER } from "../../../shared/scheduled-session";
 import {
 	removeSessionArchives,
@@ -161,10 +162,11 @@ export const NO_MESSAGES_SENTINEL = "(no messages)";
 /** 既无用户命名、也无首条消息时的展示名。 */
 export const UNNAMED_SESSION_LABEL = "未命名会话";
 
-/** firstMessage 是否可直接当展示名（排除空串与 coding-agent 占位）。 */
+/** firstMessage 是否可直接当展示名（排除空串、coding-agent 占位以及外部 CLI 注入指令块）。 */
 export function isUsableFirstMessage(text: string | undefined): boolean {
 	const t = (text ?? "").trim();
-	return t.length > 0 && t !== NO_MESSAGES_SENTINEL;
+	if (t.length === 0 || t === NO_MESSAGES_SENTINEL) return false;
+	return sanitizeExternalSessionTitle(t) !== null;
 }
 
 /**
@@ -208,15 +210,24 @@ export function upsertLocalSession(
 	return next;
 }
 
+function cleanSessionTitleCandidate(text: string | undefined): string | null {
+	if (!text) return null;
+	const stripped = text.split(SCHEDULE_SESSION_MARKER).join("").trim();
+	if (!stripped || stripped === NO_MESSAGES_SENTINEL) return null;
+	return sanitizeExternalSessionTitle(stripped);
+}
+
 /**
  * 会话在侧边栏 / 标题栏的展示名：优先用户命名，其次首条消息文本；
- * 两者皆空（或仅为 coding-agent 占位串）时回退到「未命名会话」。
+ * 自动过滤外部 CLI 注入的系统指令块（如 `# AGENTS.md instructions for ...`），
+ * 两者皆空或不可用时回退到「未命名会话」。
  */
 export function sessionDisplayLabel(session: Pick<SessionInfo, "name" | "firstMessage">): string {
-	// 兼容旧定时 session：剥离历史遗留的不可见标记前缀（见 scheduled-session）。
-	const raw = (session.name || session.firstMessage || "").split(SCHEDULE_SESSION_MARKER).join("").trim();
-	if (!raw || raw === NO_MESSAGES_SENTINEL) return UNNAMED_SESSION_LABEL;
-	return raw;
+	return (
+		cleanSessionTitleCandidate(session.name) ??
+		cleanSessionTitleCandidate(session.firstMessage) ??
+		UNNAMED_SESSION_LABEL
+	);
 }
 
 export const PROJECTS_CACHE_STORAGE_KEY = "vetta-projects-cache-v1";
