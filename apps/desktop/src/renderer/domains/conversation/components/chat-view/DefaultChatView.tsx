@@ -19,7 +19,7 @@ export interface DefaultChatViewProps {
 	readonly children: ReactNode;
 	/**
 	 * conversation：消息流 + 输入框 + 底部面板。
-	 * external-terminal：主区铺满外部调用终端，不挂底部输入栏。
+	 * external-terminal：主区铺满外部调用终端，不挂底部输入栏；右侧活动面板仍保持挂载，可随时展开查看文件与插件页签。
 	 */
 	readonly surface?: "conversation" | "external-terminal";
 	/** 消息流上方的常驻条（Team 的成员胶囊条就住在这里）。 */
@@ -132,19 +132,12 @@ export function DefaultChatView({
 				{background.kind === "plugin" ? <PluginBackgroundLayer background={background.item} fade="chat" /> : null}
 				{/*
 				 * 沉浸式顶栏（main[data-header-overlay]）浮在整个内容区上：
-				 * - conversation 模式：整行先让出顶栏高度给活动面板，消息列再用负 margin 抵回去，
-				 *   让消息流的渐隐铺到顶栏下面（列表顶部自带 MessageFeedLayoutTopInset 避让）。
-				 * - external-terminal 模式：全屏终端自带 tab 条与工具按钮，不能用负 margin 顶进浮层顶栏；
-				 *   整行让出完整顶栏占位（pt-13 = 8px header padding + 44px PageHeaderFrame），彻底杜绝重叠。
+				 * - 整行固定让出 pt-11 给右侧活动面板，conversation / external-terminal 互切时活动面板不跳动；
+				 * - conversation 模式左列用 -mt-11 抵回去，让消息流的渐隐铺到顶栏下面（顶部靠 MessageFeedLayoutTopInset 避让）；
+				 * - external-terminal 模式左列再补 pt-2（合计 52px = 8px header padding + 44px PageHeaderFrame），
+				 *   防止全屏终端 tab 条与浮层顶栏重叠。
 				 */}
-				<div
-					className={cn(
-						"relative flex min-h-0 flex-1 gap-2 overflow-visible",
-						surface === "external-terminal"
-							? "[[data-header-overlay=true]_&]:pt-13"
-							: "[[data-header-overlay=true]_&]:pt-11",
-					)}
-				>
+				<div className="relative flex min-h-0 flex-1 gap-2 overflow-visible [[data-header-overlay=true]_&]:pt-11">
 					{/*
 					 * 用 clip + clip-margin 代替 overflow-hidden：活动面板收起时底部面板要铺到
 					 * 窗口边缘，右边得越过这一行的 gap-2，而消息流本身仍然需要被裁住。
@@ -152,7 +145,9 @@ export function DefaultChatView({
 					<div
 						className={cn(
 							"relative isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-clip [overflow-clip-margin:16px]",
-							surface === "conversation" && "[[data-header-overlay=true]_&]:-mt-11",
+							surface === "conversation"
+								? "[[data-header-overlay=true]_&]:-mt-11"
+								: "[[data-header-overlay=true]_&]:pt-2",
 						)}
 					>
 						{/*
@@ -191,11 +186,9 @@ export function DefaultChatView({
 						 * 切走会卸掉 xterm，readOutput 回来时 _renderService 已空，报 dimensions。
 						 * 宽度跟着消息列走，不伸到活动面板下方。
 						 */}
-						<BottomPanelHost scope={workSurface} fill={surface === "external-terminal"} />
+						<BottomPanelHost scope={workSurface} workspaceId={workspace.id} fill={surface === "external-terminal"} />
 					</div>
-					{surface === "external-terminal" ? null : (
-						<ActivityColumn workspace={workspace} activity={activity} />
-					)}
+					<ActivityColumn workspace={workspace} activity={activity} />
 				</div>
 			</div>
 		</PerfSendProfiler>

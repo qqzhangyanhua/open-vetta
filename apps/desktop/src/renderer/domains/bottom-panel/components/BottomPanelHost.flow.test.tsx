@@ -3,6 +3,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
+	activityPanelOpenAtom,
 	bottomPanelStateAtomFamily,
 	collectBottomPanelLeaves,
 	collectBottomPanelTabs,
@@ -277,11 +278,13 @@ describe("底部面板：常见使用流程", () => {
 		expect((row as HTMLButtonElement).disabled).toBe(true);
 	});
 
-	it("全屏空态提供可直接点选的启动器与返回对话按钮，且沉浸式顶栏下不叠负外边距裁切按钮", async () => {
+	it("全屏空态提供可直接点选的启动器与返回对话按钮，并按右侧活动面板开合与屏幕宽度正确贴边/收卡", async () => {
 		const user = userEvent.setup();
 		const store = createStore();
 		store.set(pluginBottomPanelsAtom, [makePanel()]);
+		store.set(activityPanelOpenAtom, false);
 		store.set(dispatchBottomPanelAtomFamily(SCOPE.key), { type: "set-filled", filled: true });
+		Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1280 });
 		render(
 			<Provider store={store}>
 				<BottomPanelHost scope={SCOPE} fill />
@@ -289,7 +292,34 @@ describe("底部面板：常见使用流程", () => {
 		);
 
 		const rootEl = document.querySelector<HTMLElement>("[data-bottom-panel-root]");
+		const frameEl = rootEl?.querySelector<HTMLElement>('[data-theme-surface-root="bottomPanel.panel"]');
+		// 桌面端右侧活动面板收起时，沉浸页仅抵消与 0 宽 <aside> 之间的 gap-2，避免按钮被裁切。
+		expect(rootEl?.className).toContain("[[data-header-overlay=true]_&]:-mr-2");
+		expect(frameEl?.className).toContain("border-t");
+		expect(frameEl?.className).not.toContain("rounded-xl");
+
+		// 右侧活动面板展开时收成卡片，去掉右侧负外边距以便与活动面板保持清晰间距。
+		act(() => {
+			store.set(activityPanelOpenAtom, true);
+		});
+		expect(rootEl?.className).not.toContain("-mr-2");
+		expect(rootEl?.className).toContain("[[data-header-overlay=true]_&]:mb-2");
+		expect(frameEl?.className).toContain("rounded-xl");
+
+		// 窄屏下活动面板走底部浮层，同行没有 <aside> 与 gap-2，沉浸页保持零外边距。
+		act(() => {
+			Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 520 });
+			window.dispatchEvent(new Event("resize"));
+		});
 		expect(rootEl?.className).toContain("[[data-header-overlay=true]_&]:m-0");
+		expect(frameEl?.className).toContain("border-t");
+		expect(frameEl?.className).not.toContain("rounded-xl");
+
+		act(() => {
+			Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1280 });
+			window.dispatchEvent(new Event("resize"));
+		});
+
 		expect(screen.getByText("externalInvocation.fullPageEmptyTitle")).toBeTruthy();
 		expect(await screen.findByRole("button", { name: /^日志/ })).toBeTruthy();
 
@@ -421,5 +451,68 @@ describe("底部面板：常见使用流程", () => {
 
 		await waitFor(() => expect(store.get(bottomPanelStateAtomFamily(SCOPE.key)).root).toBeNull());
 		expect(stoppedIds).toEqual(["grok-live"]);
+	});
+
+	it("全屏单个外部智能体标签时合并为单条紧凑栏，分屏后无损展开标签栏且单标签关闭仍触发运行中确认", async () => {
+		const stoppedIds: string[] = [];
+		Object.assign(window, {
+			vetta: {
+				terminal: { capabilities: async () => ({ localPty: false, unavailableReason: "no pty in test" }) },
+				externalInvocations: {
+					stop: async (invocationId: string) => {
+						stoppedIds.push(invocationId);
+					},
+				},
+			},
+		});
+
+		const { user, store } = setup();
+		act(() => {
+			store.set(dispatchBottomPanelAtomFamily(SCOPE.key), {
+				type: "open-external-invocation",
+				tabId: "codex-live",
+				newLeafId: "leaf-codex",
+				payload: {
+					invocationId: "codex-live",
+					status: "running",
+					agentId: "codex",
+					agentLabel: "codex",
+					projectLabel: "open-vetta",
+					sessionId: "rt-1",
+				},
+			});
+			store.set(dispatchBottomPanelAtomFamily(SCOPE.key), { type: "set-filled", filled: true });
+		});
+
+		// 用全屏形态重新挂一个宿主检查合并后的单条顶栏。
+		const { unmount } = render(
+			<Provider store={store}>
+				<BottomPanelHost scope={SCOPE} fill />
+			</Provider>,
+		);
+
+		// 全屏单外部标签：不再额外渲染重复的 tablist，操作按钮并入单条状态栏。
+		const fillRoot = document.querySelector<HTMLElement>('[data-bottom-panel-fill="true"]')!;
+		expect(fillRoot.querySelector('[role="tablist"]')).toBeNull();
+		expect(fillRoot.querySelector('[data-external-compact-bar="true"]')).not.toBeNull();
+		expect(fillRoot.querySelector('button[aria-label="bottomPanel.actions.add"]')).not.toBeNull();
+		expect(fillRoot.querySelector('button[aria-label="bottomPanel.actions.splitRight"]')).not.toBeNull();
+		expect(fillRoot.querySelector('button[aria-label="bottomPanel.actions.exitFill"]')).not.toBeNull();
+		expect(fillRoot.querySelector('button[aria-label^="bottomPanel.closeTab"]')).not.toBeNull();
+
+		// 点击单标签关闭按钮仍走运行中关闭确认守卫。
+		await user.click(fillRoot.querySelector<HTMLButtonElement>('button[aria-label^="bottomPanel.closeTab"]')!);
+		const dialog = await screen.findByRole("dialog", { name: "externalInvocation.closeConfirm.title" });
+		await user.click(screen.getByRole("button", { name: "cancel" }));
+		await waitFor(() => expect(dialog.isConnected).toBe(false));
+		expect(stoppedIds).toEqual([]);
+
+		// 向右分屏后立即展开 tablist 以管理多格，退出分屏后又自动收回单条紧凑栏。
+		await user.click(fillRoot.querySelector<HTMLButtonElement>('button[aria-label="bottomPanel.actions.splitRight"]')!);
+		expect(leafCount(store)).toBe(2);
+		expect(fillRoot.querySelectorAll('[role="tablist"]').length).toBe(2);
+		expect(fillRoot.querySelector('[data-external-compact-bar="true"]')).toBeNull();
+
+		unmount();
 	});
 });

@@ -2,11 +2,14 @@
 
 import { i18n, initI18n } from "@shared/i18n";
 import {
+	activityPanelOpenAtom,
+	activityPanelTabByProjectAtom,
 	bottomPanelStateAtomFamily,
 	defaultConversationCwdAtom,
 	dispatchBottomPanelAtomFamily,
 	type ExternalInvocationPanelPayload,
 	externalInvocationProgramStatusByInvocationAtom,
+	inlineFilePreviewAtom,
 } from "@shared/store/atoms";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -14,15 +17,19 @@ import { createStore, Provider } from "jotai";
 import type { JSX } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+	BottomPanelCompactHeaderActionsProvider,
 	BottomPanelFillProvider,
 	BottomPanelInstanceProvider,
 	BottomPanelScopeKeyProvider,
+	BottomPanelWorkspaceIdProvider,
 } from "../registry/instance-context";
 import type { BottomPanelTabMeta } from "../registry/types";
+import type { TerminalLinkActivateHandler, TerminalLinkActivationEvent, TerminalLinkTarget } from "../terminal/terminal-links";
 import { ExternalInvocationSurface } from "./external-invocation-panel";
 
 const poolMock = vi.hoisted(() => {
 	let lastOnOutputChange: ((hasOutput: boolean) => void) | undefined;
+	let lastOnActivateLink: TerminalLinkActivateHandler | undefined;
 	let clearCount = 0;
 	const clear = () => {
 		clearCount += 1;
@@ -35,6 +42,7 @@ const poolMock = vi.hoisted(() => {
 		reset() {
 			clearCount = 0;
 			lastOnOutputChange = undefined;
+			lastOnActivateLink = undefined;
 		},
 		clearCount() {
 			return clearCount;
@@ -42,8 +50,15 @@ const poolMock = vi.hoisted(() => {
 		emitOutputChange(value: boolean) {
 			lastOnOutputChange?.(value);
 		},
-		attach(options: { onOutputChange?: (hasOutput: boolean) => void }) {
+		emitActivateLink(target: TerminalLinkTarget, event: TerminalLinkActivationEvent = {}) {
+			lastOnActivateLink?.(target, event);
+		},
+		attach(options: {
+			onOutputChange?: (hasOutput: boolean) => void;
+			onActivateLink?: TerminalLinkActivateHandler;
+		}) {
 			lastOnOutputChange = options.onOutputChange;
+			lastOnActivateLink = options.onActivateLink;
 			return { clear, refit, focus, update, detach };
 		},
 	};
@@ -59,6 +74,8 @@ function renderSurface(options: {
 	readonly payload: ExternalInvocationPanelPayload;
 	readonly fill?: boolean;
 	readonly cwd?: string;
+	readonly workspaceId?: string;
+	readonly compactHeaderActions?: JSX.Element | null;
 	readonly onMeta?: (meta: Partial<BottomPanelTabMeta> | null) => void;
 }) {
 	const store = createStore();
@@ -78,26 +95,31 @@ function renderSurface(options: {
 		});
 	});
 	function Wrapper(): JSX.Element {
+		const effectiveCwd = options.cwd ?? "/home/.vetta/conversation/be613745-360e-4390-8dcb-9a482d750f57";
 		return (
 			<Provider store={store}>
 				<BottomPanelScopeKeyProvider value={SCOPE_KEY}>
-					<BottomPanelFillProvider value={options.fill ?? true}>
-						<BottomPanelInstanceProvider
-							value={{
-								tabId: options.payload.invocationId,
-								cwd: options.cwd ?? "/home/.vetta/conversation/be613745-360e-4390-8dcb-9a482d750f57",
-								active: true,
-								payload: options.payload,
-								setMeta,
-								setCloseGuard: () => undefined,
-								setPayload,
-								openTerminal: () => "t-1",
-								revealTab: () => false,
-							}}
-						>
-							<ExternalInvocationSurface />
-						</BottomPanelInstanceProvider>
-					</BottomPanelFillProvider>
+					<BottomPanelWorkspaceIdProvider value={options.workspaceId ?? effectiveCwd}>
+						<BottomPanelFillProvider value={options.fill ?? true}>
+							<BottomPanelCompactHeaderActionsProvider value={options.compactHeaderActions ?? null}>
+								<BottomPanelInstanceProvider
+									value={{
+										tabId: options.payload.invocationId,
+										cwd: effectiveCwd,
+										active: true,
+										payload: options.payload,
+										setMeta,
+										setCloseGuard: () => undefined,
+										setPayload,
+										openTerminal: () => "t-1",
+										revealTab: () => false,
+									}}
+								>
+									<ExternalInvocationSurface />
+								</BottomPanelInstanceProvider>
+							</BottomPanelCompactHeaderActionsProvider>
+						</BottomPanelFillProvider>
+					</BottomPanelWorkspaceIdProvider>
 				</BottomPanelScopeKeyProvider>
 			</Provider>
 		);
@@ -268,5 +290,91 @@ describe("ExternalInvocationSurface", () => {
 				failed: false,
 			});
 		}
+	});
+
+	it("renders merged compact header actions without duplicating the agent label when project label is present", () => {
+		Object.defineProperty(window, "vetta", {
+			configurable: true,
+			value: { externalInvocations: {} },
+		});
+
+		renderSurface({
+			fill: true,
+			cwd: "/work/open-vetta",
+			compactHeaderActions: <button type="button">关闭当前终端</button>,
+			payload: {
+				invocationId: "inv-codex-compact",
+				status: "running",
+				agentId: "codex",
+				agentLabel: "codex",
+				projectLabel: "open-vetta",
+				sessionId: "rt-1",
+			},
+		});
+
+		act(() => {
+			poolMock.emitOutputChange(true);
+		});
+
+		expect(document.querySelector('[data-external-compact-bar="true"]')).not.toBeNull();
+		expect(screen.getByText("open-vetta")).toBeTruthy();
+		expect(screen.queryByText("codex")).toBeNull();
+		expect(screen.getByRole("button", { name: "关闭当前终端" })).toBeTruthy();
+	});
+
+	it("opens clicked terminal file links in the right ActivityPanel file preview", async () => {
+		Object.defineProperty(window, "matchMedia", {
+			configurable: true,
+			value: () => ({
+				matches: false,
+				media: "",
+				onchange: null,
+				addEventListener: () => undefined,
+				removeEventListener: () => undefined,
+				addListener: () => undefined,
+				removeListener: () => undefined,
+				dispatchEvent: () => false,
+			}),
+		});
+		Object.defineProperty(window, "vetta", {
+			configurable: true,
+			value: {
+				externalInvocations: {},
+				fs: {
+					stat: async (filePath: string) =>
+						filePath === "/work/open-vetta/docs/plugins.md"
+							? { size: 256, modifiedAt: 1, createdAt: 1 }
+							: null,
+				},
+			},
+		});
+
+		const { store } = renderSurface({
+			fill: true,
+			cwd: "/work/open-vetta",
+			workspaceId: "ws:open-vetta",
+			payload: {
+				invocationId: "inv-codex-links",
+				status: "running",
+				agentId: "codex",
+				agentLabel: "codex",
+				projectLabel: "open-vetta",
+				sessionId: "rt-1",
+			},
+		});
+		store.set(activityPanelOpenAtom, false);
+
+		act(() => {
+			poolMock.emitActivateLink({ kind: "file", path: "docs/plugins.md", line: 10 });
+		});
+
+		await waitFor(() => {
+			expect(store.get(activityPanelOpenAtom)).toBe(true);
+			expect(store.get(activityPanelTabByProjectAtom).get("ws:open-vetta")).toBe("file");
+			expect(store.get(inlineFilePreviewAtom)).toEqual({
+				name: "plugins.md",
+				path: "/work/open-vetta/docs/plugins.md",
+			});
+		});
 	});
 });

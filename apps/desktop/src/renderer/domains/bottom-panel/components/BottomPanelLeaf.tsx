@@ -4,6 +4,7 @@ import {
 	type BottomPanelSessionState,
 	collectBottomPanelLeaves,
 	collectBottomPanelTabs,
+	EXTERNAL_INVOCATION_COMPONENT_ID,
 	isFinishedExternalInvocation,
 } from "@shared/store/atoms";
 import { BottomPanelTabStripView } from "@vetta-org/theme-ui/bottom-panel";
@@ -15,6 +16,7 @@ import { useTranslation } from "react-i18next";
 import { TERMINAL_PANEL_ID } from "../builtins/terminal-panel";
 import { BottomPanelInstanceHost } from "../registry/BottomPanelInstanceHost";
 import { bottomPanelMetaMapAtom } from "../registry/instance-atoms";
+import { BottomPanelCompactHeaderActionsProvider } from "../registry/instance-context";
 import { resolveBottomPanelTabs } from "../registry/resolve-bottom-panel-tabs";
 import type { BottomPanelComponentDefinition } from "../registry/types";
 import { BottomPanelAddMenu } from "./BottomPanelAddMenu";
@@ -179,105 +181,132 @@ export function BottomPanelLeaf({
 		],
 	);
 
+	const onlyResolved = leafCount === 1 && resolved.length === 1 ? resolved[0] : null;
+	// 全屏单外部终端标签下不再单独占一行 Tab 条，把分屏/新建/全屏/关闭合并进状态栏右侧。
+	const compactSingleExternalTab =
+		filled && onlyResolved !== null && onlyResolved.definition.id === EXTERNAL_INVOCATION_COMPONENT_ID;
+
+	const paneActions = (
+		<>
+			<BottomPanelAddMenu
+				definitions={definitions}
+				state={state}
+				onPick={(definition) => onOpenComponent(definition, leaf.id)}
+			/>
+			<Button
+				variant="ghost"
+				size="icon-xs"
+				disabled={!canSplit}
+				aria-label={t("bottomPanel.actions.splitRight")}
+				title={canSplit ? t("bottomPanel.actions.splitRight") : t("bottomPanel.actions.splitLimit")}
+				onClick={() => onSplit(leaf.id, "row")}
+			>
+				<span aria-hidden className="icon-[solar--sidebar-minimalistic-linear] h-3.5 w-3.5" />
+			</Button>
+			<Button
+				variant="ghost"
+				size="icon-xs"
+				disabled={!canSplit}
+				aria-label={t("bottomPanel.actions.splitDown")}
+				title={canSplit ? t("bottomPanel.actions.splitDown") : t("bottomPanel.actions.splitLimit")}
+				onClick={() => onSplit(leaf.id, "column")}
+			>
+				<span aria-hidden className="icon-[solar--layers-minimalistic-linear] h-3.5 w-3.5" />
+			</Button>
+			{toolbarMenuItems.length > 0 ? (
+				<BottomPanelCloseMenu items={toolbarMenuItems} label={t("bottomPanel.actions.more")} />
+			) : null}
+			{showPanelActions && onToggleFill ? (
+				<Button
+					variant="ghost"
+					size="icon-xs"
+					aria-label={filled ? t("bottomPanel.actions.exitFill") : t("bottomPanel.actions.fill")}
+					title={filled ? t("bottomPanel.actions.exitFill") : t("bottomPanel.actions.fill")}
+					onClick={onToggleFill}
+				>
+					<span
+						aria-hidden
+						className={
+							filled
+								? "icon-[solar--minimize-square-linear] h-3.5 w-3.5"
+								: "icon-[solar--maximize-square-linear] h-3.5 w-3.5"
+						}
+					/>
+				</Button>
+			) : null}
+			{showPanelActions && !hideCollapse ? (
+				<Button
+					variant="ghost"
+					size="icon-xs"
+					aria-label={t("bottomPanel.actions.collapse")}
+					title={t("bottomPanel.actions.collapse")}
+					onClick={onCollapse}
+				>
+					<span aria-hidden className="icon-[solar--alt-arrow-down-linear] h-3.5 w-3.5" />
+				</Button>
+			) : null}
+		</>
+	);
+
+	const compactActions =
+		compactSingleExternalTab && onlyResolved ? (
+			<>
+				{paneActions}
+				<Button
+					variant="ghost"
+					size="icon-xs"
+					title={t("bottomPanel.closeTab")}
+					aria-label={`${t("bottomPanel.closeTab")}: ${onlyResolved.view.label}`}
+					onClick={() => onCloseTab(onlyResolved.tabId)}
+				>
+					<span aria-hidden className="icon-[solar--close-linear] h-3.5 w-3.5" />
+				</Button>
+			</>
+		) : null;
+
 	return (
 		<div
 			className="flex min-h-0 min-w-0 flex-1 flex-col"
 			data-bottom-panel-leaf={leaf.id}
 			onFocusCapture={() => onFocus(leaf.id)}
 		>
-			<BottomPanelTabStripView
-				tabs={resolved.map((entry) => entry.view)}
-				activeTabId={leaf.activeTabId}
-				onSelect={onSelectTab}
-				onClose={onCloseTab}
-				onTabContextMenu={(tabId, point) => {
-					onFocus(leaf.id);
-					setContextMenu({ tabId, x: point.x, y: point.y });
-				}}
-				labels={{ tablist: t("bottomPanel.tablist"), close: t("bottomPanel.closeTab") }}
-				actions={
-					<>
-						<BottomPanelAddMenu
-							definitions={definitions}
-							state={state}
-							onPick={(definition) => onOpenComponent(definition, leaf.id)}
-						/>
-						<Button
-							variant="ghost"
-							size="icon-xs"
-							disabled={!canSplit}
-							aria-label={t("bottomPanel.actions.splitRight")}
-							title={canSplit ? t("bottomPanel.actions.splitRight") : t("bottomPanel.actions.splitLimit")}
-							onClick={() => onSplit(leaf.id, "row")}
-						>
-							<span aria-hidden className="icon-[solar--sidebar-minimalistic-linear] h-3.5 w-3.5" />
-						</Button>
-						<Button
-							variant="ghost"
-							size="icon-xs"
-							disabled={!canSplit}
-							aria-label={t("bottomPanel.actions.splitDown")}
-							title={canSplit ? t("bottomPanel.actions.splitDown") : t("bottomPanel.actions.splitLimit")}
-							onClick={() => onSplit(leaf.id, "column")}
-						>
-							<span aria-hidden className="icon-[solar--layers-minimalistic-linear] h-3.5 w-3.5" />
-						</Button>
-						{toolbarMenuItems.length > 0 ? (
-							<BottomPanelCloseMenu items={toolbarMenuItems} label={t("bottomPanel.actions.more")} />
-						) : null}
-						{showPanelActions && onToggleFill ? (
-							<Button
-								variant="ghost"
-								size="icon-xs"
-								aria-label={filled ? t("bottomPanel.actions.exitFill") : t("bottomPanel.actions.fill")}
-								title={filled ? t("bottomPanel.actions.exitFill") : t("bottomPanel.actions.fill")}
-								onClick={onToggleFill}
-							>
-								<span
-									aria-hidden
-									className={
-										filled
-											? "icon-[solar--minimize-square-linear] h-3.5 w-3.5"
-											: "icon-[solar--maximize-square-linear] h-3.5 w-3.5"
-									}
-								/>
-							</Button>
-						) : null}
-						{showPanelActions && !hideCollapse ? (
-							<Button
-								variant="ghost"
-								size="icon-xs"
-								aria-label={t("bottomPanel.actions.collapse")}
-								title={t("bottomPanel.actions.collapse")}
-								onClick={onCollapse}
-							>
-								<span aria-hidden className="icon-[solar--alt-arrow-down-linear] h-3.5 w-3.5" />
-							</Button>
-						) : null}
-					</>
-				}
-			/>
+			{compactSingleExternalTab ? null : (
+				<BottomPanelTabStripView
+					tabs={resolved.map((entry) => entry.view)}
+					activeTabId={leaf.activeTabId}
+					onSelect={onSelectTab}
+					onClose={onCloseTab}
+					onTabContextMenu={(tabId, point) => {
+						onFocus(leaf.id);
+						setContextMenu({ tabId, x: point.x, y: point.y });
+					}}
+					labels={{ tablist: t("bottomPanel.tablist"), close: t("bottomPanel.closeTab") }}
+					actions={paneActions}
+				/>
+			)}
 			<div className="relative flex min-h-0 flex-1 flex-col">
-				{resolved.map((entry) => {
-					const active = entry.tabId === leaf.activeTabId;
-					return (
-						<div
-							key={entry.tabId}
-							className={active ? "flex min-h-0 flex-1 flex-col" : "hidden"}
-							aria-hidden={active ? undefined : true}
-						>
-							<BottomPanelInstanceHost
-								definition={entry.definition}
-								scopeKey={scopeKey}
-								tabId={entry.tabId}
-								cwd={cwd}
-								active={active && !panelCollapsed}
-								payload={leaf.tabs.find((tab) => tab.tabId === entry.tabId)?.payload}
-								terminalAvailable={terminalAvailable}
-							/>
-						</div>
-					);
-				})}
+				<BottomPanelCompactHeaderActionsProvider value={compactActions}>
+					{resolved.map((entry) => {
+						const active = entry.tabId === leaf.activeTabId;
+						return (
+							<div
+								key={entry.tabId}
+								className={active ? "flex min-h-0 flex-1 flex-col" : "hidden"}
+								aria-hidden={active ? undefined : true}
+							>
+								<BottomPanelInstanceHost
+									definition={entry.definition}
+									scopeKey={scopeKey}
+									tabId={entry.tabId}
+									cwd={cwd}
+									active={active && !panelCollapsed}
+									payload={leaf.tabs.find((tab) => tab.tabId === entry.tabId)?.payload}
+									terminalAvailable={terminalAvailable}
+								/>
+							</div>
+						);
+					})}
+				</BottomPanelCompactHeaderActionsProvider>
 			</div>
 			{validContextMenu && contextMenuItems.length > 0
 				? createPortal(

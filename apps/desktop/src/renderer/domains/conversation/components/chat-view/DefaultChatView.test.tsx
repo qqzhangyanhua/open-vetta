@@ -60,7 +60,7 @@ describe("DefaultChatView layout", () => {
 		expect(bottomPanel).toBeGreaterThan(inputBar);
 		expect(bottomPanel).toBeLessThan(activityPanel);
 	});
-	it("发给外部智能体时终端铺满主区，不挂底部输入栏", () => {
+	it("发给外部智能体时终端铺满主区、不挂底部输入栏，但保留右侧活动面板以便查看目录文件", () => {
 		const html = renderToStaticMarkup(
 			<DefaultChatView surface="external-terminal" messages={[]} workspace={workspace} workSurface={null}>
 				{null}
@@ -69,7 +69,7 @@ describe("DefaultChatView layout", () => {
 
 		expect(html.indexOf('data-testid="bottom-panel"')).toBeGreaterThan(-1);
 		expect(html).not.toContain('data-testid="input-bar"');
-		expect(html).not.toContain('data-testid="activity-panel"');
+		expect(html.indexOf('data-testid="activity-panel"')).toBeGreaterThan(html.indexOf('data-testid="bottom-panel"'));
 	});
 
 	it("can compose a read-only feed without mounting a composer", () => {

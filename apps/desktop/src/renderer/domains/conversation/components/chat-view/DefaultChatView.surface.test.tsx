@@ -25,13 +25,14 @@ vi.mock("../ChatExportHost", () => ({
 }));
 
 describe("DefaultChatView external terminal surface", () => {
-	it("keeps the same bottom panel instance when Grok fills the main area", () => {
+	it("keeps both the bottom panel and activity panel mounted when Grok fills the main area", () => {
 		const { rerender } = render(
 			<DefaultChatView messages={[]} workspace={workspace} workSurface={null}>
 				<div data-testid="message-list" />
 			</DefaultChatView>,
 		);
 		const panel = screen.getByTestId("bottom-panel");
+		const activityPanel = screen.getByTestId("activity-panel");
 		expect(panel.getAttribute("data-fill")).toBe("false");
 
 		rerender(
@@ -42,7 +43,7 @@ describe("DefaultChatView external terminal surface", () => {
 		expect(screen.getByTestId("bottom-panel")).toBe(panel);
 		expect(panel.getAttribute("data-fill")).toBe("true");
 		expect(screen.queryByTestId("input-bar")).toBeNull();
-		expect(screen.queryByTestId("activity-panel")).toBeNull();
+		expect(screen.getByTestId("activity-panel")).toBe(activityPanel);
 	});
 
 	it("keeps the conversation feed mounted but hidden when toggling to external-terminal and back", () => {
@@ -71,7 +72,7 @@ describe("DefaultChatView external terminal surface", () => {
 		expect(feedNode.closest("[hidden]")).toBeNull();
 	});
 
-	it("reserves full overlay header inset and removes negative top margin in external-terminal mode so tab bar never overlaps header", () => {
+	it("reserves full overlay header inset on the terminal column while keeping activity panel aligned in external-terminal mode", () => {
 		const { container, rerender } = render(
 			<DefaultChatView surface="conversation" messages={[]} workspace={workspace} workSurface={null}>
 				<div data-testid="message-list" />
@@ -91,7 +92,8 @@ describe("DefaultChatView external terminal surface", () => {
 		const externalColumn = screen.getByTestId("bottom-panel").parentElement;
 		const externalRow = externalColumn?.parentElement;
 		expect(externalColumn?.className).not.toContain("-mt-11");
-		expect(externalRow?.className).toContain("[[data-header-overlay=true]_&]:pt-13");
+		expect(externalColumn?.className).toContain("[[data-header-overlay=true]_&]:pt-2");
+		expect(externalRow?.className).toContain("[[data-header-overlay=true]_&]:pt-11");
 		expect(container).toBeTruthy();
 	});
 });

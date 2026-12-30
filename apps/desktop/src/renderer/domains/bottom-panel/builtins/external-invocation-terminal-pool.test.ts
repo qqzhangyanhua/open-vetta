@@ -2,6 +2,7 @@
 
 import type { DesktopExternalInvocationEvent, DesktopExternalInvocationsApi } from "@preload/api";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { TerminalLinkActivateHandler } from "../terminal/terminal-links";
 import {
 	createExternalInvocationTerminalPool,
 	type ExternalInvocationTerminalInstance,
@@ -414,6 +415,63 @@ describe("createExternalInvocationTerminalPool", () => {
 			onOutputChange: (hasOutput) => reattachStates.push(hasOutput),
 		});
 		expect(reattachStates).toEqual([true]);
+		pool.clear();
+	});
+
+	it("forwards terminal link activation to the current attach callback across detach and reattach without stale closures", () => {
+		let capturedLinkHandler: TerminalLinkActivateHandler | undefined;
+		const pool = createExternalInvocationTerminalPool({
+			createTerminal: (_container, running, _active, onActivateLink) => {
+				capturedLinkHandler = onActivateLink;
+				return new FakeTerminal(running);
+			},
+		});
+		const { api } = createFakeApi();
+		const firstEvents: string[] = [];
+		const secondEvents: string[] = [];
+
+		const firstHandle = pool.attach({
+			tabId: "tab-links",
+			sessionId: "session-a",
+			invocationId: "inv-1",
+			status: "running",
+			active: true,
+			container: makeMeasurableContainer(),
+			api,
+			formatSeparator: () => "",
+			formatTruncated: () => "",
+			onActivateLink: (target) => {
+				firstEvents.push(target.kind === "file" ? target.path : target.url);
+			},
+		});
+
+		capturedLinkHandler?.({ kind: "file", path: "README.md" }, {});
+		expect(firstEvents).toEqual(["README.md"]);
+
+		// 切走会话后，挂起期间不触发已卸载组件的回调。
+		firstHandle.detach();
+		capturedLinkHandler?.({ kind: "file", path: "ignored.md" }, {});
+		expect(firstEvents).toEqual(["README.md"]);
+
+		// 切回会话后，走最新挂载组件传入的回调，不再触发旧闭包。
+		pool.attach({
+			tabId: "tab-links",
+			sessionId: "session-a",
+			invocationId: "inv-1",
+			status: "running",
+			active: true,
+			container: makeMeasurableContainer(),
+			api,
+			formatSeparator: () => "",
+			formatTruncated: () => "",
+			onActivateLink: (target) => {
+				secondEvents.push(target.kind === "file" ? target.path : target.url);
+			},
+		});
+
+		capturedLinkHandler?.({ kind: "file", path: "docs/plugins.md" }, {});
+		expect(firstEvents).toEqual(["README.md"]);
+		expect(secondEvents).toEqual(["docs/plugins.md"]);
 		pool.clear();
 	});
 });

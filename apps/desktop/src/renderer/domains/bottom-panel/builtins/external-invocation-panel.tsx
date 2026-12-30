@@ -19,8 +19,15 @@ import {
 import { getDefaultStore, useAtomValue, useSetAtom } from "jotai";
 import { type JSX, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useBottomPanelFill, useBottomPanelInstance, useBottomPanelScopeKey } from "../registry/instance-context";
+import {
+	useBottomPanelCompactHeaderActions,
+	useBottomPanelFill,
+	useBottomPanelInstance,
+	useBottomPanelScopeKey,
+	useBottomPanelWorkspaceId,
+} from "../registry/instance-context";
 import { TerminalQuickCommandsPopover } from "../terminal/TerminalQuickCommandsPopover";
+import { useTerminalLinkAction } from "../terminal/useTerminalLinkAction";
 import {
 	type AttachedExternalInvocationTerminal,
 	attachExternalInvocationTerminal,
@@ -41,7 +48,16 @@ export function ExternalInvocationSurface(): JSX.Element {
 	const programStatusLabels = useProgramStatusLabels();
 	const handle = useBottomPanelInstance();
 	const fill = useBottomPanelFill();
+	const compactHeaderActions = useBottomPanelCompactHeaderActions();
 	const scopeKey = useBottomPanelScopeKey();
+	const workspaceId = useBottomPanelWorkspaceId();
+	const onActivateLink = useTerminalLinkAction({
+		cwd: handle.cwd,
+		workspaceCwd: handle.cwd,
+		workspaceId,
+	});
+	const onActivateLinkRef = useRef(onActivateLink);
+	onActivateLinkRef.current = onActivateLink;
 	const layout = useAtomValue(bottomPanelStateAtomFamily(scopeKey));
 	const dispatchBottomPanel = useSetAtom(dispatchBottomPanelAtomFamily(scopeKey));
 	const defaultConversationCwd = useAtomValue(defaultConversationCwdAtom);
@@ -112,6 +128,7 @@ export function ExternalInvocationSurface(): JSX.Element {
 				}),
 			formatTruncated: (discardedBytes) => t("externalInvocation.truncated", { bytes: discardedBytes }),
 			onOutputChange: setHasOutput,
+			onActivateLink: (target, event) => onActivateLinkRef.current(target, event),
 		});
 		attachedRef.current = attached;
 		return () => {
@@ -226,13 +243,22 @@ export function ExternalInvocationSurface(): JSX.Element {
 	const liveStatusMessage = status === "running" ? programStatus?.message : undefined;
 	const canRestart = status !== "running" && Boolean(agentId && sessionId && handle.cwd);
 
+	const showSeparateAgentLabel = !compactHeaderActions || !projectLabel;
+
 	return (
 		<div className="flex min-h-0 flex-1 flex-col">
-			<div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-border/50 bg-card/30 px-2.5 text-[11px]">
+			<div
+				data-external-compact-bar={compactHeaderActions ? "true" : undefined}
+				className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-border/50 bg-card/30 px-2.5 text-[11px]"
+			>
 				<div className="flex min-w-0 items-center gap-2">
 					{agentId ? <ExternalAgentMark agentId={agentId} /> : null}
-					<span className="truncate font-medium text-foreground">{agentLabel}</span>
-					{projectLabel ? <span className="truncate text-muted-foreground">{projectLabel}</span> : null}
+					{showSeparateAgentLabel ? <span className="truncate font-medium text-foreground">{agentLabel}</span> : null}
+					{projectLabel ? (
+						<span className={cn("truncate", showSeparateAgentLabel ? "text-muted-foreground" : "font-medium text-foreground")}>
+							{projectLabel}
+						</span>
+					) : null}
 					<span className={cn("shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium", statusBadgeClass)}>
 						{statusBadgeText}
 					</span>
@@ -242,8 +268,8 @@ export function ExternalInvocationSurface(): JSX.Element {
 						</span>
 					) : null}
 				</div>
-				{status === "running" && invocationId ? (
-					<div className="flex shrink-0 items-center gap-1">
+				<div className="flex shrink-0 items-center gap-1">
+					{status === "running" && invocationId ? (
 						<TerminalQuickCommandsPopover
 							cwd={handle.cwd}
 							compact
@@ -252,29 +278,35 @@ export function ExternalInvocationSurface(): JSX.Element {
 							}}
 							onAfterSend={() => attachedRef.current?.focus()}
 						/>
-					</div>
-				) : (
-					<div className="flex shrink-0 items-center gap-1">
-						{canRestart ? (
-							<Button variant="ghost" size="xs" disabled={restarting} onClick={handleRestart}>
-								<span
-									aria-hidden
-									className={cn(
-										"h-3.5 w-3.5",
-										restarting
-											? "icon-[solar--refresh-linear] animate-spin"
-											: "icon-[solar--restart-linear]",
-									)}
-								/>
-								{externalSessionId ? t("externalInvocation.resumeRun") : t("externalInvocation.restart")}
+					) : (
+						<>
+							{canRestart ? (
+								<Button variant="ghost" size="xs" disabled={restarting} onClick={handleRestart}>
+									<span
+										aria-hidden
+										className={cn(
+											"h-3.5 w-3.5",
+											restarting
+												? "icon-[solar--refresh-linear] animate-spin"
+												: "icon-[solar--restart-linear]",
+										)}
+									/>
+									{externalSessionId ? t("externalInvocation.resumeRun") : t("externalInvocation.restart")}
+								</Button>
+							) : null}
+							<Button variant="ghost" size="xs" onClick={() => attachedRef.current?.clear()}>
+								<span aria-hidden className="icon-[solar--trash-bin-minimalistic-linear] h-3.5 w-3.5" />
+								{t("externalInvocation.clear")}
 							</Button>
-						) : null}
-						<Button variant="ghost" size="xs" onClick={() => attachedRef.current?.clear()}>
-							<span aria-hidden className="icon-[solar--trash-bin-minimalistic-linear] h-3.5 w-3.5" />
-							{t("externalInvocation.clear")}
-						</Button>
-					</div>
-				)}
+						</>
+					)}
+					{compactHeaderActions ? (
+						<>
+							<span aria-hidden className="mx-0.5 h-3.5 w-px bg-border/60" />
+							<div className="flex shrink-0 items-center gap-0.5">{compactHeaderActions}</div>
+						</>
+					) : null}
+				</div>
 			</div>
 			<div className="relative flex min-h-0 flex-1 flex-col">
 				<div ref={containerRef} className="min-h-0 flex-1 px-2.5 py-1.5" />

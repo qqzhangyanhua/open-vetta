@@ -1,11 +1,15 @@
 import type { DesktopExternalInvocationEvent, DesktopExternalInvocationsApi } from "@preload/api";
 import { FitAddon } from "@xterm/addon-fit";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
-import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 import { isWindowResizing, onWindowResizeEnd } from "../../../shared/lib/window-resize";
 import { detectWebgl2Support, selectTerminalRenderer } from "../terminal/select-terminal-renderer";
+import {
+	bindTerminalLinkProviders,
+	createTerminalOscLinkHandler,
+	type TerminalLinkActivateHandler,
+} from "../terminal/terminal-links";
 import { buildTerminalTheme, createDocumentCssVariableReader } from "../terminal/terminal-theme";
 
 const SCROLLBACK = 5000;
@@ -38,6 +42,7 @@ export interface ExternalInvocationTerminalAttachOptions {
 	readonly formatSeparator: (ordinal: number, startedAt: string) => string;
 	readonly formatTruncated: (discardedBytes: number) => string;
 	readonly onOutputChange?: (hasOutput: boolean) => void;
+	readonly onActivateLink?: TerminalLinkActivateHandler;
 }
 
 export interface AttachedExternalInvocationTerminal {
@@ -49,6 +54,7 @@ export interface AttachedExternalInvocationTerminal {
 		readonly externalSessionId?: string | null;
 		readonly status?: "running" | "finished";
 		readonly active?: boolean;
+		readonly onActivateLink?: TerminalLinkActivateHandler;
 	}): void;
 	detach(): void;
 }
@@ -59,6 +65,7 @@ export interface ExternalInvocationTerminalPoolDeps {
 		container: HTMLElement,
 		running: boolean,
 		active: boolean,
+		onActivateLink?: TerminalLinkActivateHandler,
 	) => ExternalInvocationTerminalInstance;
 }
 
@@ -84,6 +91,7 @@ interface PooledEntry {
 	formatSeparator: (ordinal: number, startedAt: string) => string;
 	formatTruncated: (discardedBytes: number) => string;
 	onOutputChange?: (hasOutput: boolean) => void;
+	readonly linkHandlerRef: { current?: TerminalLinkActivateHandler };
 	readonly disposeBase: () => void;
 }
 
@@ -104,7 +112,9 @@ function createXtermInstance(
 	container: HTMLElement,
 	running: boolean,
 	active: boolean,
+	onActivateLink?: TerminalLinkActivateHandler,
 ): ExternalInvocationTerminalInstance {
+	let terminalRef: Terminal | null = null;
 	const terminal = new Terminal({
 		allowProposedApi: true,
 		cursorBlink: running,
@@ -115,10 +125,15 @@ function createXtermInstance(
 		scrollback: SCROLLBACK,
 		convertEol: true,
 		theme: buildTerminalTheme(createDocumentCssVariableReader(document.documentElement)),
+		linkHandler: createTerminalOscLinkHandler(
+			() => onActivateLink,
+			() => terminalRef?.hasSelection() ?? false,
+		),
 	});
+	terminalRef = terminal;
 	const fit = new FitAddon();
 	terminal.loadAddon(fit);
-	terminal.loadAddon(new WebLinksAddon());
+	const linksDisposable = bindTerminalLinkProviders(terminal, () => onActivateLink);
 	const unicode = new Unicode11Addon();
 	terminal.loadAddon(unicode);
 	terminal.unicode.activeVersion = "11";
@@ -182,6 +197,7 @@ function createXtermInstance(
 			return terminal.onData(listener);
 		},
 		dispose() {
+			linksDisposable.dispose();
 			webgl?.dispose();
 			webgl = null;
 			terminal.dispose();
@@ -271,7 +287,13 @@ export function createExternalInvocationTerminalPool(deps: ExternalInvocationTer
 		const host = document.createElement("div");
 		host.className = "h-full w-full";
 		options.container.appendChild(host);
-		const terminal = createTerminal(options.container, options.status === "running", options.active);
+		const linkHandlerRef: { current?: TerminalLinkActivateHandler } = { current: options.onActivateLink };
+		const terminal = createTerminal(
+			options.container,
+			options.status === "running",
+			options.active,
+			(target, event) => linkHandlerRef.current?.(target, event),
+		);
 		terminal.open(host);
 
 		const seenInvocations = new Set<string>([options.invocationId]);
@@ -309,8 +331,10 @@ export function createExternalInvocationTerminalPool(deps: ExternalInvocationTer
 			formatSeparator: options.formatSeparator,
 			formatTruncated: options.formatTruncated,
 			onOutputChange: options.onOutputChange,
+			linkHandlerRef,
 			disposeBase: () => {
 				disposed = true;
+				linkHandlerRef.current = undefined;
 				themeObserver?.disconnect();
 				inputSubscription.dispose();
 				unsubscribe();
@@ -441,6 +465,7 @@ export function createExternalInvocationTerminalPool(deps: ExternalInvocationTer
 			entry.formatSeparator = options.formatSeparator;
 			entry.formatTruncated = options.formatTruncated;
 			entry.onOutputChange = options.onOutputChange;
+			entry.linkHandlerRef.current = options.onActivateLink;
 			if (invocationChanged) {
 				entry.lastCols = 0;
 				entry.lastRows = 0;
@@ -492,6 +517,7 @@ export function createExternalInvocationTerminalPool(deps: ExternalInvocationTer
 					boundEntry.terminal.cursorBlink = patch.status === "running";
 				}
 				if (patch.active !== undefined) boundEntry.active = patch.active;
+				if (patch.onActivateLink !== undefined) boundEntry.linkHandlerRef.current = patch.onActivateLink;
 				if (invocationChanged) {
 					boundEntry.lastCols = 0;
 					boundEntry.lastRows = 0;
@@ -507,6 +533,7 @@ export function createExternalInvocationTerminalPool(deps: ExternalInvocationTer
 				teardownMountListeners(boundEntry);
 				boundEntry.attachedContainer = null;
 				boundEntry.onOutputChange = undefined;
+				boundEntry.linkHandlerRef.current = undefined;
 				boundEntry.host.remove();
 				evictOverflow();
 			},

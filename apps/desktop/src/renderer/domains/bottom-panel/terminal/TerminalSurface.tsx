@@ -1,7 +1,6 @@
 import { FitAddon } from "@xterm/addon-fit";
 import { SerializeAddon } from "@xterm/addon-serialize";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
-import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
@@ -16,11 +15,13 @@ import {
 import type { TerminalEventEnvelope } from "../../../../shared/terminal-ipc";
 import { isWindowResizing, onWindowResizeEnd } from "../../../shared/lib/window-resize";
 import { bottomPanelFocusRequestAtom } from "../registry/instance-atoms";
-import { useBottomPanelInstance } from "../registry/instance-context";
+import { useBottomPanelInstance, useBottomPanelWorkspaceId } from "../registry/instance-context";
 import { detectWebgl2Support, selectTerminalRenderer } from "./select-terminal-renderer";
 import { claimTerminalLaunch, readTerminalLaunchPayload } from "./terminal-launch";
+import { bindTerminalLinkProviders, createTerminalOscLinkHandler } from "./terminal-links";
 import { buildTerminalTheme, createDocumentCssVariableReader } from "./terminal-theme";
 import { TerminalQuickCommandsPopover } from "./TerminalQuickCommandsPopover";
+import { useTerminalLinkAction } from "./useTerminalLinkAction";
 
 /** xterm 自己的回滚历史；主进程那份尾部缓冲只负责补断连期间的输出，不是历史。 */
 const SCROLLBACK = 5000;
@@ -50,10 +51,18 @@ export function TerminalSurface(): JSX.Element {
 	const [reattached, setReattached] = useState(false);
 
 	const { tabId, active } = handle;
+	const workspaceId = useBottomPanelWorkspaceId();
 	// 插件替用户开的终端带着要敲的命令和子目录；普通终端没有载荷，落在会话 cwd。
 	const launch = useMemo(() => readTerminalLaunchPayload(handle.payload, handle.cwd), [handle.payload, handle.cwd]);
 	const cwd = launch?.cwd ?? handle.cwd;
 	const launchLabel = launch?.label;
+	const onActivateLink = useTerminalLinkAction({
+		cwd,
+		workspaceCwd: handle.cwd,
+		workspaceId,
+	});
+	const onActivateLinkRef = useRef(onActivateLink);
+	onActivateLinkRef.current = onActivateLink;
 	// effect 里要用到最新的 handle 方法，但不希望它们变化就重建终端。
 	const handleRef = useRef(handle);
 	handleRef.current = handle;
@@ -75,6 +84,7 @@ export function TerminalSurface(): JSX.Element {
 		let terminalId: string | null = null;
 		const cleanups: Array<() => void> = [];
 
+		let terminalInstance: Terminal | null = null;
 		const terminal = new Terminal({
 			allowProposedApi: true,
 			cursorBlink: true,
@@ -84,12 +94,18 @@ export function TerminalSurface(): JSX.Element {
 			macOptionIsMeta: true,
 			scrollback: SCROLLBACK,
 			theme: buildTerminalTheme(createDocumentCssVariableReader(document.documentElement)),
+			linkHandler: createTerminalOscLinkHandler(
+				() => onActivateLinkRef.current,
+				() => terminalInstance?.hasSelection() ?? false,
+			),
 		});
+		terminalInstance = terminal;
 		const fit = new FitAddon();
 		terminal.loadAddon(fit);
 		const serialize = new SerializeAddon();
 		terminal.loadAddon(serialize);
-		terminal.loadAddon(new WebLinksAddon());
+		const linksDisposable = bindTerminalLinkProviders(terminal, () => onActivateLinkRef.current);
+		cleanups.push(() => linksDisposable.dispose());
 		const unicode = new Unicode11Addon();
 		terminal.loadAddon(unicode);
 		// 不开 unicode11 的话 CJK 宽度按 1 算，中文一多光标位置就全错。
