@@ -29,6 +29,45 @@ export interface BeforeQuitDependencies {
 	readonly exit: (code: number) => void;
 	readonly timeoutMs?: number;
 	readonly onTimeout?: (timeoutMs: number) => void;
+	/** 清理 reject 时上报；之后照常 exit(0)——窗口已经隐藏，不退出进程就会一直留在后台。 */
+	readonly onCleanupError?: (error: unknown) => void;
+}
+
+/** 写步骤失败日志所需的最小 logger 形状；main.ts 直接传主进程 logger。 */
+export interface QuitStepLog {
+	error(message: string, error: unknown): void;
+}
+
+export interface QuitStepRunner {
+	/** 同步步骤：当场执行完，抛错只记日志。 */
+	run(name: string, step: () => void): void;
+	/** 异步步骤：调用时即开始执行；返回的 Promise 不会 reject，可以先发起、稍后再和别的步骤一起等。 */
+	runAsync(name: string, step: () => unknown): Promise<void>;
+}
+
+/**
+ * 退出清理的每一步都经过它：某一步失败只记日志（带步骤名），不打断后面的步骤——
+ * 否则前面一步抛错，终端里拉起的进程、session 文件锁、IM sidecar 都会漏收。
+ * 顺序与并发分组仍由调用方逐行写明：那份顺序是刻意安排的，不交给各模块自注册。
+ */
+export function createQuitStepRunner(log: QuitStepLog): QuitStepRunner {
+	const reportFailure = (name: string, error: unknown) => log.error(`quit cleanup step failed: ${name}`, error);
+	return {
+		run(name, step) {
+			try {
+				step();
+			} catch (error) {
+				reportFailure(name, error);
+			}
+		},
+		async runAsync(name, step) {
+			try {
+				await step();
+			} catch (error) {
+				reportFailure(name, error);
+			}
+		},
+	};
 }
 
 let cleanup: QuitCleanup | undefined;
@@ -65,7 +104,8 @@ export async function runQuitCleanup(): Promise<void> {
 }
 
 /**
- * `before-quit` 的统一编排：先立即隐藏窗口，再在有界时间内跑完退出清理并退出进程。
+ * `before-quit` 的统一编排：先立即隐藏窗口，再在有界时间内跑完退出清理并退出进程；
+ * 清理超时或 reject 都照常退出。
  *
  * 如果清理已由更新安装路径提前启动，必须直通（不 preventDefault、不隐藏、不 exit），
  * 把进程终止时机交回 Squirrel.Mac。
@@ -90,6 +130,8 @@ export async function executeBeforeQuit(dependencies: BeforeQuitDependencies): P
 				timer.unref?.();
 			}),
 		]);
+	} catch (error) {
+		dependencies.onCleanupError?.(error);
 	} finally {
 		if (timer !== undefined) clearTimeout(timer);
 	}

@@ -82,7 +82,7 @@ import { migrateLegacyPluginSettings } from "./plugins/plugin-legacy-settings-mi
 import { createDesktopPluginPackageOpenService } from "./plugins/plugin-package-open.js";
 import { PLUGIN_PROTOCOL_PRIVILEGES, registerPluginProtocols } from "./plugins/plugin-protocol.js";
 import { refreshDesktopProxy } from "./proxy/proxy-host.js";
-import { executeBeforeQuit, isAppQuitting, setQuitCleanup } from "./quit-cleanup.js";
+import { createQuitStepRunner, executeBeforeQuit, isAppQuitting, setQuitCleanup } from "./quit-cleanup.js";
 import {
 	getDesktopRemoteAccessManager,
 	shutdownDesktopRemoteAccess,
@@ -1029,91 +1029,76 @@ app.on("window-all-closed", () => {
 // 之前先调用它——原因见该模块的注释。
 setQuitCleanup(async () => {
 	mainLog.info("quit cleanup started");
+	// 每一步（包括以后新增的）都经过 step：某一步失败只记日志，不跳过后面的步骤。
+	const step = createQuitStepRunner(mainLog);
 	// 远程 SSH 监听、端口转发巡检与连接最先同步中止：既不让本地 ssh / helper / 转发子进程
 	// 残留，也立刻解除可能卡在 SSH I/O 或口令等待上的远程访问、会话创建与 disposeSharedRuntime。
-	disposeAllRemoteDirectoryWatchers();
-	disposeSshPortForwardService();
-	disposeSshRuntime();
-	await shutdownDesktopRemoteAccess();
-	await stopDesktopRemoteDesktopHost();
-	beginSharedRuntimeShutdown();
-	const knowledgeShutdown = shutdownKnowledgePoller();
-	if (teardownSchedulerIpc) {
-		teardownSchedulerIpc();
+	step.run("remote directory watchers", disposeAllRemoteDirectoryWatchers);
+	step.run("ssh port forwarding", disposeSshPortForwardService);
+	step.run("ssh runtime", disposeSshRuntime);
+	await step.runAsync("remote access", shutdownDesktopRemoteAccess);
+	await step.runAsync("remote desktop host", stopDesktopRemoteDesktopHost);
+	step.run("begin shared runtime shutdown", beginSharedRuntimeShutdown);
+	const knowledgeShutdown = step.runAsync("knowledge poller", shutdownKnowledgePoller);
+	step.run("scheduler ipc", () => {
+		teardownSchedulerIpc?.();
 		teardownSchedulerIpc = undefined;
-	}
-	if (teardownBatchTasksIpc) {
-		teardownBatchTasksIpc();
+	});
+	step.run("batch tasks ipc", () => {
+		teardownBatchTasksIpc?.();
 		teardownBatchTasksIpc = undefined;
-	}
-	stopWorktreeAutoCleanup?.();
-	stopWorktreeAutoCleanup = undefined;
-	stopWorkingCopyCleanup?.();
-	stopWorkingCopyCleanup = undefined;
-	if (stopPresetAutoSync) {
-		stopPresetAutoSync();
+	});
+	step.run("worktree auto cleanup", () => {
+		stopWorktreeAutoCleanup?.();
+		stopWorktreeAutoCleanup = undefined;
+	});
+	step.run("working copy cleanup", () => {
+		stopWorkingCopyCleanup?.();
+		stopWorkingCopyCleanup = undefined;
+	});
+	step.run("preset auto sync", () => {
+		stopPresetAutoSync?.();
 		stopPresetAutoSync = undefined;
-	}
+	});
 
 	// 退出前注销全部全局键盘监听消费者（appshot 双键同按）。
 	// 必须等它完成：uiohook worker 要自己跑完 uIOhook.stop()，否则进程退出时
 	// uiohook-napi 的 env cleanup hook 会 SIGTRAP（macOS「意外退出」弹窗）。
-	const uiohookShutdown = stopAllUiohookConsumers();
+	const uiohookShutdown = step.runAsync("uiohook consumers", stopAllUiohookConsumers);
 
 	// 停掉插件开发会话和插件命令拉起的长驻进程。
-	stopAllPluginDevWatches();
-	stopAllPluginSpawns();
+	step.run("plugin dev watches", stopAllPluginDevWatches);
+	step.run("plugin spawns", stopAllPluginSpawns);
 
 	// 终端里跑着的东西同样是我们拉起来的进程，退出时必须收掉：不收的话用户看到应用关了、
 	// 面板没了，dev server 还占着端口在后台跑。同步、且排在所有 await 之前——后面任何
 	// 一步卡住，都不该连累到「关掉我启动的进程」这件事。
-	disposeAllTerminals();
-	externalInvocationService().shutdown();
+	step.run("terminals", disposeAllTerminals);
+	step.run("external invocation", () => externalInvocationService().shutdown());
 
-	const consumerShutdownResults = await Promise.allSettled([
-		shutdownScheduler(),
-		shutdownBatchTaskExecutor(),
-		shutdownBrowserAutomationService(),
-		stopAllOpenMarketplaceMcpRuntimes(),
+	await Promise.all([
+		step.runAsync("scheduler", shutdownScheduler),
+		step.runAsync("batch task executor", shutdownBatchTaskExecutor),
+		step.runAsync("browser automation", shutdownBrowserAutomationService),
+		step.runAsync("marketplace mcp runtimes", stopAllOpenMarketplaceMcpRuntimes),
 		knowledgeShutdown,
 		uiohookShutdown,
 	]);
-	for (const result of consumerShutdownResults) {
-		if (result.status === "rejected") {
-			mainLog.error("agent consumer shutdown failed", result.reason);
-		}
-	}
 
-	const host = getImHost();
-	if (host.getStatus().sidecarPid) {
-		try {
-			await host.shutdownForQuit();
-		} catch (err) {
-			mainLog.error("im-host shutdown failed", err);
-		}
-	}
+	await step.runAsync("im-host", async () => {
+		const host = getImHost();
+		if (host.getStatus().sidecarPid) await host.shutdownForQuit();
+	});
 	// 退出前统一释放共享 RuntimeHost 持有的所有 session 文件锁，
 	// 避免 .lock 残留，下次启动还要靠 stale-detection 才能回收。
-	if (localRpcServer) {
-		try {
-			await localRpcServer.close();
-		} catch (err) {
-			mainLog.error("local RPC server shutdown failed", err);
-		}
-		localRpcServer = undefined;
-	}
-	try {
-		await disposeSharedRuntime();
-	} catch (err) {
-		mainLog.error("disposeSharedRuntime failed", err);
-	}
-	try {
+	await step.runAsync("local rpc server", () => localRpcServer?.close());
+	localRpcServer = undefined;
+	await step.runAsync("shared runtime", disposeSharedRuntime);
+	await step.runAsync("app monitor", async () => {
 		await ensureAppMonitorInitialized();
 		await shutdownAppMonitor();
-	} catch (err) {
-		mainLog.warn("app monitor shutdown failed", err);
-	}
-	stopDesktopHangWatchdog();
+	});
+	step.run("hang watchdog", stopDesktopHangWatchdog);
 	mainLog.info("quit cleanup finished");
 });
 
@@ -1133,6 +1118,9 @@ app.on("before-quit", async (event) => {
 		},
 		onTimeout: (timeoutMs) => {
 			mainLog.warn("quit cleanup timed out; forcing exit", { timeoutMs });
+		},
+		onCleanupError: (error) => {
+			mainLog.error("quit cleanup failed; exiting anyway", error);
 		},
 		exit: (code) => app.exit(code),
 	});
