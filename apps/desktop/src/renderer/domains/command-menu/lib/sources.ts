@@ -1,4 +1,5 @@
 import type { InstalledPlugin, SkillInfo } from "@preload/api";
+import { formatProgramStatusLabel, type ProgramStatusLabels } from "@shared/lib/program-status-presentation";
 import { pathBasename } from "@shared/lib/utils";
 import type { Project, RegisteredWorkspaceView } from "@shared/store/atoms";
 import { projectDisplayName, sessionDisplayLabel } from "@shared/store/atoms";
@@ -38,11 +39,29 @@ const REDIRECTED_SETTINGS_TAB = "mcp";
 export interface CommandMenuSourceLabels {
 	readonly sessionTypes: Readonly<Record<DesktopSessionSearchResult["sourceKind"], string>>;
 	readonly sessionStatus: Readonly<Record<SessionActivityStatus, string>>;
+	readonly programStatus?: ProgramStatusLabels;
 	readonly sessionUnavailable: string;
 	readonly settingsGroupHint: string;
 	readonly abilitySkill: string;
 	readonly abilityPlugin: string;
 	readonly searchMarketplace: string;
+}
+
+const EXTERNAL_TOOL_DISPLAY_NAMES: Readonly<Record<string, string>> = {
+	"claude-code": "Claude Code",
+	codex: "Codex",
+	"cursor-agent": "Cursor",
+	grok: "Grok",
+	pi: "Pi",
+	omp: "OMP",
+};
+
+export interface CommandMenuWorktreeTarget {
+	readonly projectCwd: string;
+	readonly projectName: string;
+	readonly worktreePath: string;
+	readonly sessionCwd: string;
+	readonly branch: string | null;
 }
 
 /** 不展示绝对路径：项目行只有名字，所在工作空间由调用方作为 badge 补上。 */
@@ -56,6 +75,34 @@ export function buildProjectEntries(projects: readonly Project[]): CommandMenuEn
 		order: index,
 		action: { kind: "openProject", cwd: project.cwd },
 	}));
+}
+
+/** Git Worktree 快速跳转条目：按分支名或目录名命中，角标展示所属项目名。 */
+export function buildWorktreeEntries(worktrees: readonly CommandMenuWorktreeTarget[]): CommandMenuEntry[] {
+	return worktrees.map((worktree, index) => {
+		const folderName = pathBasename(worktree.worktreePath);
+		const title = worktree.branch?.trim() || folderName;
+		const subtitle =
+			worktree.branch?.trim() && folderName && folderName !== worktree.branch.trim()
+				? `${worktree.projectName} · ${folderName}`
+				: worktree.projectName;
+		return {
+			id: `worktree:${worktree.worktreePath}`,
+			groupKey: "worktrees",
+			title,
+			subtitle,
+			icon: "icon-[solar--branching-paths-up-linear]",
+			badge: worktree.projectName,
+			order: index,
+			action: {
+				kind: "openWorktree",
+				projectCwd: worktree.projectCwd,
+				worktreePath: worktree.worktreePath,
+				sessionCwd: worktree.sessionCwd,
+				branch: worktree.branch,
+			},
+		};
+	});
 }
 
 /** 没打开过的会话在组内排在所有打开过的会话之后。 */
@@ -84,18 +131,45 @@ export function buildSessionEntries(
 	return results.map((result, index) => {
 		const unavailable = resolveDesktopSessionOpenTarget(result.session.access) === "unavailable";
 		const status = resolveSessionStatus(result.session.path, activity);
+		const facet = activity.programStatuses?.get(result.session.path);
+		const useFacet =
+			facet !== undefined && ((status === "waiting" && facet.state === "blocked") || status === "running");
 		const hasProject = result.sourceKind === "project" || result.sourceKind === "batch";
+		const isExternal = result.sourceKind === "external";
+		const externalTool = result.session.origin?.tool;
+		const externalBadge =
+			(externalTool ? EXTERNAL_TOOL_DISPLAY_NAMES[externalTool] : undefined) ??
+			result.sourceName?.trim() ??
+			labels.sessionTypes.external;
+		const bodySnippet = result.match.field !== "title" ? result.match.snippet.trim() : "";
+		const externalRepoName = isExternal && result.session.cwd ? pathBasename(result.session.cwd) : "";
+		const subtitle =
+			useFacet && facet.message
+				? facet.message
+				: isExternal
+					? externalRepoName && bodySnippet
+						? `${externalRepoName} · ${bodySnippet}`
+						: bodySnippet || externalRepoName || undefined
+					: bodySnippet || undefined;
 		const rank = recentRank.get(result.session.path);
 		return {
 			id: `session:${result.session.path}`,
 			groupKey: status ? "activeSessions" : asRecentGroup ? "recentSessions" : "sessions",
 			title: sessionDisplayLabel(result.session),
-			icon: "icon-[solar--chat-line-linear]",
-			badge: hasProject
-				? result.sourceName?.trim() || pathBasename(result.sourceCwd)
-				: labels.sessionTypes[result.sourceKind],
+			...(subtitle ? { subtitle } : {}),
+			icon: isExternal ? "icon-[solar--history-linear]" : "icon-[solar--chat-line-linear]",
+			badge: isExternal
+				? externalBadge
+				: hasProject
+					? result.sourceName?.trim() || pathBasename(result.sourceCwd)
+					: labels.sessionTypes[result.sourceKind],
+			...(isExternal ? { badgeTone: "accent" as const } : {}),
 			status,
-			statusLabel: status ? labels.sessionStatus[status] : undefined,
+			statusLabel: status
+				? useFacet && labels.programStatus
+					? formatProgramStatusLabel(facet, labels.programStatus)
+					: labels.sessionStatus[status]
+				: undefined,
 			priority: status ? SESSION_STATUS_PRIORITY[status] : (rank ?? NEVER_OPENED_PRIORITY),
 			disabled: unavailable,
 			disabledReason: unavailable ? labels.sessionUnavailable : undefined,

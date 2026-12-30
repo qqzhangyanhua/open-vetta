@@ -1,12 +1,16 @@
+import { newSessionWorktreePresetAtom } from "@domains/conversation/components/new-session/worktree/worktree-choice-atom";
 import { rememberSpaceLocation, revealSpaceItem, spaceDisplayName } from "@domains/project/hooks/useSpaceNavigation";
 import type { InstalledPlugin, SkillInfo } from "@preload/api";
 import { PLUGIN_HOSTED_ROUTE_PATH } from "@shared/hosted-routes/hosted-route-descriptors";
 import { isMac, isWindows } from "@shared/lib/platform";
+import { useProgramStatusLabels } from "@shared/lib/program-status-presentation";
 import { getEffectiveShortcut, loadShortcutBindings } from "@shared/lib/shortcuts";
+import { pathBasename } from "@shared/lib/utils";
 import { useShortcutScope } from "@shared/shortcuts";
 import {
 	commandMenuOpenAtom,
 	defaultConversationCwdAtom,
+	type Project,
 	pluginWorkspaceViewsAtom,
 	projectsAtom,
 	type SessionExecutionMode,
@@ -16,6 +20,7 @@ import { resolveSessionStatus, sessionActivityAtom } from "@shared/store/session
 import type { SpaceItem } from "@shared/store/spaces";
 import { spaceOf, spacesAtom } from "@shared/store/spaces";
 import { useNavigate } from "@tanstack/react-router";
+import { isSshProjectUri } from "@vetta/ssh-transport/project-uri";
 import type { CommandMenuGroupView, CommandMenuViewLabels } from "@vetta-org/theme-ui/overlays";
 import { useAtom, useAtomValue, useStore } from "jotai";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
@@ -35,7 +40,9 @@ import {
 	buildSessionEntries,
 	buildSettingsEntries,
 	buildWorkspaceViewEntries,
+	buildWorktreeEntries,
 	type CommandMenuSourceLabels,
+	type CommandMenuWorktreeTarget,
 } from "../lib/sources";
 import type { CommandMenuAction, CommandMenuEntry } from "../types";
 
@@ -140,6 +147,54 @@ function useInstalledAbilities(enabled: boolean): {
 	return { data, loading };
 }
 
+/**
+ * 本地项目的 Git Worktree 索引：同样延迟到首次输入查询词后加载，
+ * 避免在空查询态产生额外 IPC 或扫描大量仓库。
+ */
+function useProjectWorktrees(enabled: boolean, projects: readonly Project[]): readonly CommandMenuWorktreeTarget[] {
+	const [worktrees, setWorktrees] = useState<readonly CommandMenuWorktreeTarget[]>([]);
+	const localProjects = useMemo(
+		() =>
+			projects.filter((project) => !project.isDefault && project.type !== "batch" && !isSshProjectUri(project.cwd)),
+		[projects],
+	);
+	const projectsKey = useMemo(() => localProjects.map((project) => project.cwd).join("\n"), [localProjects]);
+	const loadedKeyRef = useRef<string | null>(null);
+
+	useEffect(() => {
+		if (!enabled) return;
+		if (loadedKeyRef.current === projectsKey) return;
+		loadedKeyRef.current = projectsKey;
+		const describeProject = window.vetta?.worktrees?.describeProject;
+		if (!describeProject || localProjects.length === 0) {
+			setWorktrees([]);
+			return;
+		}
+		let active = true;
+		void Promise.all(
+			localProjects.map(async (project) => {
+				const described = await describeProject(project.cwd).catch(() => null);
+				if (!described || described.worktrees.length === 0) return [];
+				const projectName = project.name?.trim() || pathBasename(project.cwd);
+				return described.worktrees.map<CommandMenuWorktreeTarget>((wt) => ({
+					projectCwd: project.cwd,
+					projectName,
+					worktreePath: wt.path,
+					sessionCwd: wt.sessionCwd,
+					branch: wt.branch,
+				}));
+			}),
+		).then((nested) => {
+			if (active) setWorktrees(nested.flat());
+		});
+		return () => {
+			active = false;
+		};
+	}, [enabled, localProjects, projectsKey]);
+
+	return worktrees;
+}
+
 export interface UseCommandMenuModelArgs {
 	readonly onOpenSession: (cwd: string, sessionPath?: string, executionMode?: SessionExecutionMode) => Promise<void>;
 }
@@ -148,6 +203,7 @@ export function useCommandMenuModel({ onOpenSession }: UseCommandMenuModelArgs):
 	const { t } = useTranslation("common");
 	const { t: tSettings } = useTranslation("settings");
 	const { t: tProject } = useTranslation("project");
+	const programStatusLabels = useProgramStatusLabels();
 	const spaces = useAtomValue(spacesAtom);
 	const store = useStore();
 	const navigate = useNavigate();
@@ -212,6 +268,7 @@ export function useCommandMenuModel({ onOpenSession }: UseCommandMenuModelArgs):
 	const watchedPaths = useMemo(() => (watchedKey ? watchedKey.split("\n") : []), [watchedKey]);
 
 	const abilities = useInstalledAbilities(open && hasQuery);
+	const projectWorktrees = useProjectWorktrees(open && hasQuery, projects);
 	// 会话是唯一的异步源：有查询词时全文检索；空查询时只为侧栏和缓存里都没有的关注会话发起。
 	const sessionSearch = useSessionSearch(open && hasQuery, { query: deferredQuery, limit: SESSION_RESULT_LIMIT });
 	const watched = useSessionResultsByPath(watchedPaths, open && !hasQuery);
@@ -223,19 +280,21 @@ export function useCommandMenuModel({ onOpenSession }: UseCommandMenuModelArgs):
 				claw: t("commandMenu.sessionTypes.claw"),
 				project: t("commandMenu.sessionTypes.project"),
 				batch: t("commandMenu.sessionTypes.batch"),
+				external: t("commandMenu.sessionTypes.external"),
 			},
 			sessionStatus: {
 				running: t("commandMenu.sessionStatus.running"),
 				waiting: t("commandMenu.sessionStatus.waiting"),
 				unread: t("commandMenu.sessionStatus.unread"),
 			},
+			programStatus: programStatusLabels,
 			sessionUnavailable: t("commandMenu.sessionUnavailable"),
 			settingsGroupHint: t("commandMenu.groups.settings"),
 			abilitySkill: t("commandMenu.badges.skill"),
 			abilityPlugin: t("commandMenu.badges.plugin"),
 			searchMarketplace: t("commandMenu.searchMarketplace"),
 		}),
-		[t],
+		[programStatusLabels, t],
 	);
 
 	const groupLabels = useMemo<CommandMenuGroupLabels>(
@@ -244,6 +303,7 @@ export function useCommandMenuModel({ onOpenSession }: UseCommandMenuModelArgs):
 				activeSessions: t("commandMenu.groups.activeSessions"),
 				recentSessions: t("commandMenu.groups.recentSessions"),
 				projects: t("commandMenu.groups.projects"),
+				worktrees: t("commandMenu.groups.worktrees"),
 				sessions: t("commandMenu.groups.sessions"),
 				abilities: t("commandMenu.groups.abilities"),
 				settings: t("commandMenu.groups.settings"),
@@ -272,6 +332,8 @@ export function useCommandMenuModel({ onOpenSession }: UseCommandMenuModelArgs):
 		[abilities.data, sourceLabels],
 	);
 
+	const worktreeEntries = useMemo(() => buildWorktreeEntries(projectWorktrees), [projectWorktrees]);
+
 	const sessionEntries = useMemo(() => {
 		const results = hasQuery
 			? sessionSearch.results.slice(0, SESSION_RESULT_LIMIT)
@@ -281,17 +343,28 @@ export function useCommandMenuModel({ onOpenSession }: UseCommandMenuModelArgs):
 
 	const entries = useMemo<CommandMenuEntry[]>(() => {
 		if (!open) return [];
-		const all = [...staticEntries, ...abilityEntries, ...sessionEntries].map((entry) => {
+		const all = [...staticEntries, ...worktreeEntries, ...abilityEntries, ...sessionEntries].map((entry) => {
 			const item = commandSpaceItem(entry.action);
 			if (!item) return entry;
 			const label = spaceDisplayName(spaces, spaceOf(spaces, item), tProject("spaces.main"));
-			// 项目行的工作空间放进 badge；会话行的 badge 已经是所属项目，工作空间退到副标题。
+			// 项目行的工作空间放进 badge；会话和 worktree 行的 badge 已经是所属项目，工作空间退到副标题。
 			if (entry.action.kind === "openProject") return { ...entry, badge: label };
 			return { ...entry, subtitle: entry.subtitle ? `${entry.subtitle} · ${label}` : label };
 		});
 		// 逃生行只在有查询词时出现：空态里它没有可携带的搜索词，等于一条噪音。
 		return hasQuery ? [...all, buildMarketplaceEscapeEntry(deferredQuery, sourceLabels)] : all;
-	}, [open, staticEntries, abilityEntries, sessionEntries, spaces, tProject, hasQuery, deferredQuery, sourceLabels]);
+	}, [
+		open,
+		staticEntries,
+		worktreeEntries,
+		abilityEntries,
+		sessionEntries,
+		spaces,
+		tProject,
+		hasQuery,
+		deferredQuery,
+		sourceLabels,
+	]);
 
 	// 空查询只在有进行中的会话还没取到时才在「进行中」占骨架位；最近打开不占，取到了再出现即可。
 	const showActiveSkeleton =
@@ -381,6 +454,36 @@ export function useCommandMenuModel({ onOpenSession }: UseCommandMenuModelArgs):
 						}
 						// 一条会话都没有（或都打不开）时回到项目页——与侧栏点项目的落点一致。
 						await navigate({ to: "/project/$cwd", params: { cwd: encodeURIComponent(action.cwd) } });
+					})();
+					return true;
+				}
+				case "openWorktree": {
+					void (async () => {
+						const sessions = await window.vetta.session.listSessions(action.projectCwd).catch(() => []);
+						const matching = sessions.filter((session) => session.cwd === action.sessionCwd);
+						const latest = pickLatestOpenableSession(matching);
+						if (latest?.target === "interactive") {
+							await onOpenSession(action.projectCwd, latest.session.path);
+							return;
+						}
+						if (latest?.target === "viewer") {
+							rememberSpaceLocation(store, {
+								kind: "conversation",
+								cwd: action.projectCwd,
+								path: latest.session.path,
+								viewer: true,
+							});
+							await navigate({
+								to: "/viewer/$path",
+								params: { path: encodeURIComponent(latest.session.path) },
+							});
+							return;
+						}
+						store.set(newSessionWorktreePresetAtom, {
+							projectCwd: action.projectCwd,
+							choice: { kind: "existing", path: action.worktreePath, branch: action.branch },
+						});
+						await navigate({ to: "/new-session/$cwd", params: { cwd: encodeURIComponent(action.projectCwd) } });
 					})();
 					return true;
 				}
@@ -515,7 +618,10 @@ function commandSpaceItem(action: CommandMenuAction): SpaceItem | undefined {
 	switch (action.kind) {
 		case "openProject":
 			return { kind: "project", key: action.cwd };
+		case "openWorktree":
+			return { kind: "project", key: action.projectCwd };
 		case "openSession":
+			if (action.result.sourceKind === "external") return undefined;
 			return action.result.sourceKind === "conversation"
 				? { kind: "conversation", key: action.result.session.path }
 				: { kind: "project", key: action.result.sourceCwd };

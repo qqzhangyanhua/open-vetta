@@ -53,6 +53,7 @@ export function viewSessionResult(
 }
 
 function revealResultSpace(result: DesktopSessionSearchResult, store: OpenSessionResultDeps["store"]): void {
+	if (result.sourceKind === "external") return;
 	revealSpaceItem(
 		store,
 		result.sourceKind === "conversation"

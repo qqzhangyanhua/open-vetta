@@ -23,6 +23,7 @@ export const COMMAND_MENU_GROUP_ORDER = [
 	"activeSessions",
 	"recentSessions",
 	"projects",
+	"worktrees",
 	"sessions",
 	"abilities",
 	"settings",
@@ -36,6 +37,13 @@ export const COMMAND_MENU_GROUP_LIMIT = 6;
 
 export type CommandMenuAction =
 	| { readonly kind: "openProject"; readonly cwd: string }
+	| {
+			readonly kind: "openWorktree";
+			readonly projectCwd: string;
+			readonly worktreePath: string;
+			readonly sessionCwd: string;
+			readonly branch: string | null;
+	  }
 	| { readonly kind: "openSession"; readonly result: DesktopSessionSearchResult }
 	| { readonly kind: "openSettingsSection"; readonly tab: SettingsTab; readonly section: string }
 	/**

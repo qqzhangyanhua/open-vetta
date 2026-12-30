@@ -7,6 +7,7 @@ const labels: CommandMenuGroupLabels = {
 		activeSessions: "In progress",
 		recentSessions: "Recent",
 		projects: "Projects",
+		worktrees: "Worktrees",
 		sessions: "Sessions",
 		abilities: "Abilities",
 		settings: "Settings",
@@ -34,15 +35,16 @@ function entry(
 
 describe("buildCommandMenuGroups", () => {
 	it("emits groups in the constant order regardless of score", () => {
-		// settings 条目分数更高（前缀命中），但它的组仍排在 projects/sessions 之后。
+		// settings 条目分数更高（前缀命中），但它的组仍排在 projects/worktrees/sessions 之后。
 		const entries = [
 			entry("st", "settings", "alpha"),
 			entry("p", "projects", "an alpha project"),
+			entry("w", "worktrees", "alpha-branch"),
 			entry("s", "sessions", "an alpha session"),
 		];
 		const { groups } = buildCommandMenuGroups({ entries, tokens: ["alpha"], labels });
 
-		expect(groups.map((group) => group.key)).toEqual(["projects", "sessions", "settings"]);
+		expect(groups.map((group) => group.key)).toEqual(["projects", "worktrees", "sessions", "settings"]);
 	});
 
 	it("sorts within a group by score and falls back to the adapter order when tied", () => {

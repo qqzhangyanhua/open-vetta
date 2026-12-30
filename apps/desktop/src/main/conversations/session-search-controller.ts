@@ -80,7 +80,8 @@ export function parseSessionSearchRequest(value: unknown): DesktopSessionSearchR
 		sourceKind !== "conversation" &&
 		sourceKind !== "claw" &&
 		sourceKind !== "project" &&
-		sourceKind !== "batch"
+		sourceKind !== "batch" &&
+		sourceKind !== "external"
 	)
 		throw new Error("Invalid search type");
 	if (projectCwd !== undefined && (typeof projectCwd !== "string" || !projectCwd.trim() || projectCwd.length > 4096))

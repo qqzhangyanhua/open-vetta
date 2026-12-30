@@ -7,6 +7,7 @@ import {
 	DEFAULT_IM_CONVERSATION_CWD,
 	readDesktopConfig,
 } from "../config/desktop-config-store.js";
+import { resolveExternalSessionRoots } from "../external-sessions/resolve-grok-sessions-list-directory.js";
 import { isConversationCwd, resolveSessionDirForCwd } from "./session-paths.js";
 import type { SessionSearchSource } from "./session-search-service.js";
 
@@ -66,6 +67,17 @@ export async function listDesktopSessionSearchSources(): Promise<SessionSearchSo
 			),
 		});
 	}
+	const externalRoots = config.sessionImport ? resolveExternalSessionRoots(config.sessionImport) : [];
+	if (externalRoots.length > 0) {
+		const primaryRoot = externalRoots[0];
+		// ExternalRuntimeSessionCatalog.listSessions aggregates every enabled root on one lookup,
+		// so registering the primary root avoids scanning external directories N times.
+		sources.push({
+			cwd: primaryRoot.path,
+			kind: "external",
+			sessionDir: primaryRoot.path,
+		});
+	}
 	return [...new Map(sources.map((source) => [resolve(source.cwd), source])).values()];
 }
 
@@ -96,6 +108,8 @@ export function narrowSessionSearchSources(
 				return known.some((cwd) => isConversationCwd(cwd));
 			case "claw":
 				return known.some((cwd) => isWithin(cwd, DEFAULT_IM_CONVERSATION_CWD));
+			case "external":
+				return known.some((cwd) => isWithin(cwd, source.cwd));
 			default:
 				return known.some((cwd) => resolve(cwd) === resolve(source.cwd));
 		}

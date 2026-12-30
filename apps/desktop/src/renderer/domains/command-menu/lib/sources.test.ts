@@ -10,6 +10,7 @@ import {
 	buildSessionEntries,
 	buildSettingsEntries,
 	buildWorkspaceViewEntries,
+	buildWorktreeEntries,
 	type CommandMenuSourceLabels,
 } from "./sources";
 
@@ -21,7 +22,7 @@ const idleActivity = {
 const idle = { activity: idleActivity, recentRank: new Map<string, number>(), asRecentGroup: false };
 
 const labels: CommandMenuSourceLabels = {
-	sessionTypes: { conversation: "Chat", claw: "Claw", project: "Project", batch: "Batch" },
+	sessionTypes: { conversation: "Chat", claw: "Claw", project: "Project", batch: "Batch", external: "External" },
 	sessionStatus: { running: "Running", waiting: "Waiting", unread: "Finished" },
 	sessionUnavailable: "No access",
 	settingsGroupHint: "Settings",
@@ -66,7 +67,68 @@ describe("buildProjectEntries", () => {
 	});
 });
 
+describe("buildWorktreeEntries", () => {
+	it("creates jump entries keyed by worktree path with branch title and project badge", () => {
+		const entries = buildWorktreeEntries([
+			{
+				projectCwd: "/work/repo",
+				projectName: "Repo",
+				worktreePath: "/work/repo/.vetta/worktrees/feat-auth",
+				sessionCwd: "/work/repo/.vetta/worktrees/feat-auth",
+				branch: "feat/auth",
+			},
+			{
+				projectCwd: "/work/repo",
+				projectName: "Repo",
+				worktreePath: "/work/repo/.vetta/worktrees/detached-1",
+				sessionCwd: "/work/repo/.vetta/worktrees/detached-1",
+				branch: null,
+			},
+		]);
+
+		expect(entries.map((item) => [item.groupKey, item.title, item.subtitle, item.badge])).toEqual([
+			["worktrees", "feat/auth", "Repo · feat-auth", "Repo"],
+			["worktrees", "detached-1", "Repo", "Repo"],
+		]);
+		expect(entries[0].action).toEqual({
+			kind: "openWorktree",
+			projectCwd: "/work/repo",
+			worktreePath: "/work/repo/.vetta/worktrees/feat-auth",
+			sessionCwd: "/work/repo/.vetta/worktrees/feat-auth",
+			branch: "feat/auth",
+		});
+	});
+});
+
 describe("buildSessionEntries", () => {
+	it("formats external CLI sessions with tool badges and body-match snippets", () => {
+		const entries = buildSessionEntries(
+			[
+				session({
+					sourceKind: "external",
+					sourceCwd: "/home/user/.claude/projects",
+					sourceName: undefined,
+					session: {
+						...session().session,
+						path: "/home/user/.claude/projects/demo/abc.jsonl",
+						cwd: "/work/my-app",
+						name: "Fix oauth timeout",
+						origin: { tool: "claude-code", path: "/home/user/.claude/projects/demo/abc.jsonl" },
+					},
+					match: { field: "assistantMessage", snippet: "Increased token refresh retry window" },
+				}),
+			],
+			labels,
+			idle,
+		);
+
+		expect(entries[0]).toMatchObject({
+			groupKey: "sessions",
+			badge: "Claude Code",
+			badgeTone: "accent",
+			subtitle: "my-app · Increased token refresh retry window",
+		});
+	});
 	it("badges the owning project (or the type for project-less chats) and preserves the backend ordering", () => {
 		const entries = buildSessionEntries(
 			[

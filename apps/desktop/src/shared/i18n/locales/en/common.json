@@ -1129,7 +1129,7 @@
 		}
 	},
 	"commandMenu": {
-		"placeholder": "Search projects, sessions, abilities, settings…",
+		"placeholder": "Search projects, worktrees, sessions, abilities, settings…",
 		"empty": "No matches",
 		"emptyHint": "Try a different keyword",
 		"loading": "Searching sessions",
@@ -1147,6 +1147,7 @@
 			"activeSessions": "In progress",
 			"recentSessions": "Recently opened",
 			"projects": "Projects",
+			"worktrees": "Worktrees",
 			"sessions": "Sessions",
 			"abilities": "Abilities",
 			"settings": "Settings",
@@ -1160,13 +1161,26 @@
 			"conversation": "Chat",
 			"claw": "Claw",
 			"project": "Project",
-			"batch": "Batch"
+			"batch": "Batch",
+			"external": "External"
 		},
 		"sessionStatus": {
 			"running": "Running",
 			"waiting": "Waiting for you",
 			"unread": "Just finished"
 		}
+	},
+	"programStatus": {
+		"working": "Running",
+		"workingProgress": "Running · {{progress}}%",
+		"blocked": "Needs you",
+		"blockedPermission": "Needs approval",
+		"blockedQuestion": "Needs an answer",
+		"blockedAuth": "Sign-in required",
+		"idle": "Idle",
+		"done": "Turn complete",
+		"error": "Error",
+		"lineWithMessage": "{{label}}: {{message}}"
 	},
 	"updateDialog": {
 		"close": "Close",

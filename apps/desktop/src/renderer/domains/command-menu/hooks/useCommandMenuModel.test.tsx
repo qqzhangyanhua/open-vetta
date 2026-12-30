@@ -39,11 +39,16 @@ vi.mock("react-i18next", () => ({
 	useTranslation: () => ({ t: (key: string) => key }),
 }));
 
+import { newSessionWorktreePresetAtom } from "@domains/conversation/components/new-session/worktree/worktree-choice-atom";
 import { commandMenuOpenAtom, defaultConversationCwdAtom, projectsAtom, sessionsMapAtom } from "@shared/store/atoms";
 import { attentionSessionPathsAtom } from "@shared/store/attention-sessions-atoms";
 import { pendingInteractionPathsAtom } from "@shared/store/pending-interactions-atoms";
 import { recentSessionVisitsAtom } from "@shared/store/recent-sessions-atoms";
-import { externalInvocationRunningSessionIdsAtom, runningSessionPathsAtom } from "@shared/store/running-sessions-atoms";
+import {
+	externalInvocationProgramStatusesAtom,
+	externalInvocationRunningSessionIdsAtom,
+	runningSessionPathsAtom,
+} from "@shared/store/running-sessions-atoms";
 import { INITIAL_SPACES, spacesAtom } from "@shared/store/spaces";
 import { useCommandMenuModel } from "./useCommandMenuModel";
 
@@ -93,6 +98,7 @@ beforeEach(() => {
 	sessionSearchCalls.length = 0;
 	store.set(runningSessionPathsAtom, new Set<string>());
 	store.set(externalInvocationRunningSessionIdsAtom, new Set<string>());
+	store.set(externalInvocationProgramStatusesAtom, new Map());
 	store.set(pendingInteractionPathsAtom, new Map<string, number>());
 	store.set(attentionSessionPathsAtom, new Set<string>());
 	store.set(recentSessionVisitsAtom, []);
@@ -388,6 +394,39 @@ it("lists a session as running while an external agent works in it", () => {
 	expect(result.current.groups[0].items.map((item) => [item.title, item.status])).toEqual([["Story", "running"]]);
 });
 
+it("promotes a blocked external agent to waiting in active sessions with its precise status label and live message", () => {
+	store.set(defaultConversationCwdAtom, "/chat");
+	store.set(
+		sessionsMapAtom,
+		new Map([
+			[
+				"/chat",
+				[
+					{ id: "a", path: "/s/a.jsonl", cwd: "/chat/a", name: "Running task", firstMessage: "", modifiedAt: 2 },
+					{ id: "b", path: "/s/b.jsonl", cwd: "/chat/b", name: "Blocked task", firstMessage: "", modifiedAt: 1 },
+				],
+			],
+		]),
+	);
+	store.set(runningSessionPathsAtom, new Set(["/s/a.jsonl"]));
+	store.set(externalInvocationRunningSessionIdsAtom, new Set(["b"]));
+	store.set(
+		externalInvocationProgramStatusesAtom,
+		new Map([
+			["b", { state: "blocked", kind: "permission", message: "approve Write: src/app.ts", observedAt: 10 }],
+		]),
+	);
+	const { result } = render();
+
+	expect(result.current.groups[0].key).toBe("activeSessions");
+	expect(result.current.groups[0].items[0]).toMatchObject({
+		title: "Blocked task",
+		status: "waiting",
+		statusLabel: "programStatus.blockedPermission",
+		subtitle: expect.stringContaining("approve Write: src/app.ts"),
+	});
+});
+
 it("does not search again for a session that a finished search could not find", () => {
 	store.set(recentSessionVisitsAtom, [{ path: "/s/gone.jsonl", openedAt: 1 }]);
 	sessionSearchState.loading = true;
@@ -412,4 +451,104 @@ it("does no catalog work while closed but keeps the last results for the closing
 	// 关着时状态变化不触发会话取数。
 	act(() => store.set(runningSessionPathsAtom, new Set(["/w/run.jsonl"])));
 	expect(sessionSearchCalls.at(-1)?.open).toBe(false);
+});
+
+it("lazily indexes project worktrees on query and jumps straight to a worktree session or preset", async () => {
+	const describedCwds: string[] = [];
+	Object.assign(window.vetta, {
+		worktrees: {
+			describeProject: async (cwd: string) => {
+				describedCwds.push(cwd);
+				if (cwd !== "/w/alpha") return null;
+				return {
+					toplevel: "/w/alpha",
+					currentBranch: "main",
+					branches: ["main", "feat/pr-panel"],
+					suggestedBranch: "vetta/next",
+					worktrees: [
+						{
+							path: "/w/alpha/.vetta/worktrees/feat-pr-panel",
+							branch: "feat/pr-panel",
+							managed: true,
+							sessionCwd: "/w/alpha/.vetta/worktrees/feat-pr-panel",
+						},
+					],
+				};
+			},
+		},
+	});
+	store.set(newSessionWorktreePresetAtom, null);
+	const { result } = render();
+	// Empty query performs zero worktree IPC calls
+	expect(describedCwds).toEqual([]);
+
+	act(() => result.current.onQueryChange("pr-panel"));
+	await waitFor(() => {
+		expect(result.current.groups.some((group) => group.key === "worktrees")).toBe(true);
+	});
+	expect(describedCwds).toEqual(["/w/alpha", "/w/alpine"]);
+
+	const worktreeItem = result.current.groups.find((group) => group.key === "worktrees")?.items[0];
+	expect(worktreeItem).toMatchObject({
+		id: "worktree:/w/alpha/.vetta/worktrees/feat-pr-panel",
+		title: "feat/pr-panel",
+		badge: "alpha",
+	});
+
+	// Activating a worktree with no existing sessions presets it and navigates to /new-session
+	act(() => result.current.onActivateItem(worktreeItem?.id ?? ""));
+	await waitFor(() => {
+		expect(store.get(newSessionWorktreePresetAtom)).toEqual({
+			projectCwd: "/w/alpha",
+			choice: {
+				kind: "existing",
+				path: "/w/alpha/.vetta/worktrees/feat-pr-panel",
+				branch: "feat/pr-panel",
+			},
+		});
+	});
+	expect(navigate.mock.calls.at(-1)?.[0]).toEqual({
+		to: "/new-session/$cwd",
+		params: { cwd: encodeURIComponent("/w/alpha") },
+	});
+});
+
+it("displays external CLI body-matched sessions and opens them in the read-only viewer", async () => {
+	sessionSearchState.results = [
+		{
+			session: {
+				id: "ext-1",
+				path: "/ext/claude/demo.jsonl",
+				cwd: "/work/billing",
+				name: "Debug retries",
+				firstMessage: "",
+				modifiedAt: 100,
+				origin: { tool: "claude-code", path: "/ext/claude/demo.jsonl" },
+				access: { readHistory: true, resume: false, rename: false, delete: false },
+			},
+			sourceCwd: "/ext/claude",
+			sourceKind: "external",
+			match: { field: "assistantMessage", snippet: "webhook signature mismatch fixed" },
+		},
+	];
+	const { result } = render();
+	act(() => result.current.onQueryChange("signature"));
+
+	await waitFor(() => {
+		expect(result.current.groups.find((group) => group.key === "sessions")?.items).toHaveLength(1);
+	});
+	const item = result.current.groups.find((group) => group.key === "sessions")?.items[0];
+	expect(item).toMatchObject({
+		title: "Debug retries",
+		badge: "Claude Code",
+		subtitle: "billing · webhook signature mismatch fixed",
+	});
+
+	act(() => result.current.onActivateItem(item?.id ?? ""));
+	await waitFor(() => {
+		expect(navigate.mock.calls.at(-1)?.[0]).toEqual({
+			to: "/viewer/$path",
+			params: { path: encodeURIComponent("/ext/claude/demo.jsonl") },
+		});
+	});
 });

@@ -1,5 +1,6 @@
 import type { WebContents } from "electron";
 import { SESSION_SEARCH_CHANNELS } from "../../shared/session-search.js";
+import { resolveExternalSessionRoots } from "../external-sessions/resolve-grok-sessions-list-directory.js";
 import { getSharedRuntime } from "../runtime.js";
 import { onConversationListChanged } from "./conversation-list-events.js";
 import { resolveDesktopRuntimeSessionRoots } from "./session-catalog-roots.js";
@@ -34,7 +35,14 @@ export const desktopSessionSearch = new SessionSearchController({
 		await new Promise<void>((done, reject) => {
 			let chain = Promise.resolve();
 			const cancel = worker.start(
-				{ type: "start", requestId, request, sources, roots: resolveDesktopRuntimeSessionRoots() },
+				{
+					type: "start",
+					requestId,
+					request,
+					sources,
+					roots: resolveDesktopRuntimeSessionRoots(),
+					externalRoots: resolveExternalSessionRoots(),
+				},
 				(event) => {
 					// Access checks are owned by the live Runtime, and must finish before the terminal event.
 					chain = chain

@@ -1129,7 +1129,7 @@
 		}
 	},
 	"commandMenu": {
-		"placeholder": "搜索项目、会话、能力、设置…",
+		"placeholder": "搜索项目、Worktree、会话、能力、设置…",
 		"empty": "没有匹配结果",
 		"emptyHint": "换个关键词试试",
 		"loading": "正在搜索会话",
@@ -1147,6 +1147,7 @@
 			"activeSessions": "进行中",
 			"recentSessions": "最近打开",
 			"projects": "项目",
+			"worktrees": "Worktree",
 			"sessions": "会话",
 			"abilities": "能力",
 			"settings": "设置",
@@ -1160,13 +1161,26 @@
 			"conversation": "对话",
 			"claw": "Claw",
 			"project": "项目",
-			"batch": "批量"
+			"batch": "批量",
+			"external": "外部工具"
 		},
 		"sessionStatus": {
 			"running": "运行中",
 			"waiting": "等你回答",
 			"unread": "刚完成"
 		}
+	},
+	"programStatus": {
+		"working": "运行中",
+		"workingProgress": "运行中 · {{progress}}%",
+		"blocked": "等你处理",
+		"blockedPermission": "需要批准",
+		"blockedQuestion": "需要回答",
+		"blockedAuth": "需要登录",
+		"idle": "空闲",
+		"done": "本轮完成",
+		"error": "出错",
+		"lineWithMessage": "{{label}}：{{message}}"
 	},
 	"updateDialog": {
 		"close": "关闭",

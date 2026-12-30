@@ -2,24 +2,43 @@ import { stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { MessagePort } from "node:worker_threads";
 import { CompositeRuntimeSessionCatalog, CompositeRuntimeSessionFileHistoryReader } from "@vetta/runtime-core";
-import { createDesktopHistoricalSessionFormat, DesktopRuntimeSessionCatalog } from "@vetta/runtime-desktop";
+import {
+	createDesktopExternalSessionFormat,
+	createDesktopHistoricalSessionFormat,
+	DesktopRuntimeSessionCatalog,
+} from "@vetta/runtime-desktop";
 import type { RuntimeConversationSessionRoot } from "@vetta/runtime-node/conversation";
 import { FileConversationRuntimeSessionFileHistoryReader } from "@vetta/runtime-node/conversation";
 import { UNAVAILABLE_RUNTIME_SESSION_ACCESS } from "../../shared/session-access.js";
 import type { DesktopSessionSearchEvent } from "../../shared/session-search.js";
+import type { DesktopExternalSessionRoot } from "../external-sessions/resolve-grok-sessions-list-directory.js";
 import { createSessionSearchResultBatcher } from "./session-search-result-batcher.js";
 import { SessionSearchService } from "./session-search-service.js";
 import type { SessionSearchWorkerRequest } from "./session-search-worker-protocol.js";
 
+function externalRootsSignature(roots: readonly DesktopExternalSessionRoot[]): string {
+	return roots.map((root) => `${root.tool}:${resolve(root.path)}`).join("\0");
+}
+
 export function startSessionSearchWorker(port: Pick<MessagePort, "on" | "postMessage">): void {
 	let roots: RuntimeConversationSessionRoot[] = [];
+	let externalRoots: readonly DesktopExternalSessionRoot[] = [];
+	let lastExternalSignature = "";
 	const historical = createDesktopHistoricalSessionFormat();
+	const external = createDesktopExternalSessionFormat({
+		resolveSessionRoots: () => externalRoots,
+	});
 	const catalog = new CompositeRuntimeSessionCatalog(
-		[historical.sessionCatalog, new DesktopRuntimeSessionCatalog({ resolveRoots: () => roots })],
+		[
+			historical.sessionCatalog,
+			external.sessionCatalog,
+			new DesktopRuntimeSessionCatalog({ resolveRoots: () => roots }),
+		],
 		resolve,
 	);
 	const reader = new CompositeRuntimeSessionFileHistoryReader([
 		historical.sessionFileHistoryReader,
+		external.sessionFileHistoryReader,
 		new FileConversationRuntimeSessionFileHistoryReader({ cacheEntries: 0 }),
 	]);
 	const search = new SessionSearchService({
@@ -50,6 +69,13 @@ export function startSessionSearchWorker(port: Pick<MessagePort, "on" | "postMes
 			return;
 		}
 		roots = message.roots;
+		const nextExternalRoots = message.externalRoots ?? [];
+		const nextSignature = externalRootsSignature(nextExternalRoots);
+		if (nextSignature !== lastExternalSignature) {
+			externalRoots = nextExternalRoots;
+			lastExternalSignature = nextSignature;
+			search.invalidate();
+		}
 		const { requestId } = message;
 		const controller = new AbortController();
 		controllers.set(requestId, controller);

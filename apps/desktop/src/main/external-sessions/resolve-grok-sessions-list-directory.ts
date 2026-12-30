@@ -1,6 +1,6 @@
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
-import { readConfigSync } from "../config/desktop-config-store.js";
+import { readConfigSync, type SessionImportConfig } from "../config/desktop-config-store.js";
 import { detectExternalSessionDirectory } from "./detect-external-session-directories.js";
 import { detectGrokSessionsDirectory } from "./grok-session-locator.js";
 import {
@@ -20,9 +20,9 @@ export function resolveGrokSessionsListDirectory(): string | undefined {
 	return resolveExternalSessionRoots().find((root) => root.tool === "grok")?.path;
 }
 
-/** Enabled external session roots. Used by the catalog host. */
-export function resolveExternalSessionRoots(): DesktopExternalSessionRoot[] {
-	const config = readConfigSync().sessionImport;
+/** Enabled external session roots. Used by the catalog host and session search. */
+export function resolveExternalSessionRoots(sessionImport?: SessionImportConfig): DesktopExternalSessionRoot[] {
+	const config = sessionImport !== undefined ? sessionImport : readConfigSync().sessionImport;
 	const roots: DesktopExternalSessionRoot[] = [];
 	for (const tool of SESSION_IMPORT_TOOLS) {
 		if (!isSessionImportToolEnabled(config, tool.id)) continue;

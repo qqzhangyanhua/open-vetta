@@ -1,7 +1,7 @@
 import type { SessionExecutionMode } from "@vetta/runtime-core";
 import type { DesktopSessionHistoryInfo } from "./session-access.js";
 
-export type DesktopSessionSearchSourceKind = "conversation" | "claw" | "project" | "batch";
+export type DesktopSessionSearchSourceKind = "conversation" | "claw" | "project" | "batch" | "external";
 
 export interface DesktopSessionSearchMatch {
 	readonly field: "title" | "userMessage" | "assistantMessage";
