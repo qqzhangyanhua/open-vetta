@@ -164,6 +164,13 @@ const EXPLICIT_SOURCE_TESTS = new Map([
 		"packages/theme-ui/src/settings/index.ts",
 		desktopTests("src/renderer/domains/settings/components/ModelsFetchedModelsDrawer.test.tsx"),
 	],
+	// 目录读取失败的错误视图与知识库 barrel 的导出，由桌面知识库面板测试从 `@vetta-org/theme-ui/knowledge` 真实渲染并点重试。
+	...["packages/theme-ui/src/knowledge/KnowledgeLoadErrorView.tsx", "packages/theme-ui/src/knowledge/index.ts"].map(
+		(source) => [
+			source,
+			desktopTests("src/renderer/domains/knowledge-base/components/KnowledgeContentsPanel.test.tsx"),
+		],
+	),
 	// 技能导入处理器此前没有任何测试；该测试用真实压缩包走完整的导入处理器，由它兜底。
 	["apps/desktop/src/main/ipc/skills.ts", desktopTests("src/main/ipc/skills-import-i18n.test.ts")],
 ]);
