@@ -1,9 +1,9 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getVettaHomePath, VETTA_HOME_ENV } from "@vetta/action-rpc";
 import { setClientVersion } from "@vetta/ai";
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, powerMonitor, protocol, session, shell } from "electron";
+import { app, BrowserWindow, powerMonitor, protocol, session } from "electron";
 import { APP_RUNTIME_NAME } from "../shared/app-identity.js";
 import { HOST_BROWSER_OPEN_CHANNEL } from "../shared/host-browser-ipc.js";
 import { stopAllOpenMarketplaceMcpRuntimes } from "./abilities/open-marketplace/open-marketplace-mcp-runtime-host.js";
@@ -43,6 +43,7 @@ import { initAppLanguage } from "./i18n/index.js";
 import { getImHost } from "./im-host/index.js";
 import { cleanupOldImageCaches } from "./image-cache/image-cache-service.js";
 import { registerAppIconIpc } from "./ipc/app-icon.js";
+import { registerAppShellIpc } from "./ipc/app-shell.js";
 import { syncAppshotGesture } from "./ipc/appshot.js";
 import { externalInvocationService } from "./ipc/external-invocation.js";
 import { disposeAllRemoteDirectoryWatchers, persistVettaCliPaths } from "./ipc/fs.js";
@@ -65,7 +66,6 @@ import { type DesktopLocalRpcServerHandle, startDesktopLocalRpcServer } from "./
 import { getAppLogger } from "./logger.js";
 import { MEDIA_PROTOCOL_PRIVILEGE, registerMediaProtocolHandler } from "./media-protocol.js";
 import { startPresetModelsAutoSync } from "./models/presets/sync.js";
-import { openExternalUrl } from "./open-external.js";
 import { startPetIdleGuard } from "./pet/pet-idle-guard.js";
 import { initializePetWindow } from "./pet-window.js";
 import { stopAllPluginSpawns } from "./plugins/command-spawner.js";
@@ -112,13 +112,7 @@ import { disposeSshRuntime } from "./ssh/ssh-runtime.js";
 import { getDesktopSwarmActivity } from "./swarm/swarm-activity.js";
 import { getDesktopTerminalServiceIfReady } from "./terminal/host.js";
 import { registerThemeProtocol, THEME_PROTOCOL_PRIVILEGE } from "./themes/theme-protocol.js";
-import {
-	createTray,
-	getHideToTrayOnClose,
-	getTray,
-	rebuildTrayContextMenu,
-	setHideToTrayOnClose,
-} from "./tray-manager.js";
+import { createTray, getHideToTrayOnClose, getTray, rebuildTrayContextMenu } from "./tray-manager.js";
 import { stopAllUiohookConsumers } from "./uiohook-gestures.js";
 import { consumePendingUpdateRelaunch } from "./update-relaunch-marker.js";
 import { getAppVersion, runUpgradeE2e, updaterService } from "./updater.js";
@@ -594,118 +588,8 @@ if (!gotSingleLock) {
 			});
 		}
 
-		// Theme IPC
-		ipcMain.handle("vetta:theme:set", (_event, mode: string) => {
-			nativeTheme.themeSource = mode as "system" | "light" | "dark";
-			const mainWindow = getMainWindow();
-			if (mainWindow) {
-				mainWindow.setVibrancy("sidebar");
-			}
-		});
-
-		ipcMain.handle("vetta:theme:get-native", () => {
-			return {
-				source: nativeTheme.themeSource,
-				shouldUseDarkColors: nativeTheme.shouldUseDarkColors,
-			};
-		});
-
-		nativeTheme.on("updated", () => {
-			const mainWindow = getMainWindow();
-			if (mainWindow) {
-				if (!isMac) {
-					mainWindow.setBackgroundColor(nativeTheme.shouldUseDarkColors ? "#161616" : "#f5f5f7");
-				}
-				mainWindow.webContents.send("vetta:theme:native-changed", {
-					shouldUseDarkColors: nativeTheme.shouldUseDarkColors,
-				});
-			}
-		});
-
-		ipcMain.handle("vetta:shell:show-in-folder", async (_event, fullPath: string) => {
-			await shell.openPath(fullPath);
-		});
-
-		ipcMain.handle("vetta:shell:show-item-in-folder", (_event, fullPath: string) => {
-			shell.showItemInFolder(fullPath);
-		});
-
-		ipcMain.handle("vetta:shell:open-external", async (_event, url: string) => {
-			await openExternalUrl(url);
-		});
-
-		ipcMain.handle("vetta:window:minimize", () => {
-			getMainWindow()?.minimize();
-		});
-
-		ipcMain.handle("vetta:window:maximize", () => {
-			const mainWindow = getMainWindow();
-			if (mainWindow?.isMaximized()) {
-				mainWindow.unmaximize();
-			} else {
-				mainWindow?.maximize();
-			}
-		});
-
-		ipcMain.handle("vetta:window:close", () => {
-			getMainWindow()?.close();
-		});
-
-		ipcMain.handle("vetta:window:is-maximized", () => {
-			return getMainWindow()?.isMaximized() ?? false;
-		});
-
-		ipcMain.handle("vetta:window:toggle-always-on-top", () => {
-			const mainWindow = getMainWindow();
-			if (!mainWindow) return false;
-			const next = !mainWindow.isAlwaysOnTop();
-			mainWindow.setAlwaysOnTop(next);
-			return next;
-		});
-
-		ipcMain.handle("vetta:window:is-always-on-top", () => {
-			return getMainWindow()?.isAlwaysOnTop() ?? false;
-		});
-
-		// 截取窗口内指定区域（DIP 坐标）为 PNG 并经保存对话框落盘。
-		// 供「移动UI预览」插件导出渲染图：iframe 内容跨源，渲染端画不出来，
-		// 只能由 Chromium 合成器整体截屏。返回保存路径，取消返回 null。
-		ipcMain.handle(
-			"vetta:window:capture-region",
-			async (
-				event,
-				rect: { x: number; y: number; width: number; height: number },
-				defaultFileName: string,
-			): Promise<string | null> => {
-				const win = getMainWindow();
-				if (!win) return null;
-				const image = await event.sender.capturePage({
-					x: Math.max(0, Math.round(rect.x)),
-					y: Math.max(0, Math.round(rect.y)),
-					width: Math.max(1, Math.round(rect.width)),
-					height: Math.max(1, Math.round(rect.height)),
-				});
-				const { canceled, filePath } = await dialog.showSaveDialog(win, {
-					defaultPath: join(app.getPath("downloads"), defaultFileName),
-					filters: [{ name: "PNG", extensions: ["png"] }],
-				});
-				if (canceled || !filePath) return null;
-				await writeFile(filePath, image.toPNG());
-				return filePath;
-			},
-		);
-
-		ipcMain.handle("vetta:tray:set-quit-behavior", (_event, hideToTray: boolean) => {
-			setHideToTrayOnClose(hideToTray);
-		});
-
-		ipcMain.handle("vetta:tray:get-quit-behavior", () => {
-			return getHideToTrayOnClose();
-		});
-
-		ipcMain.handle("vetta:tray:set-tooltip", (_event, tooltip: string) => {
-			getTray()?.setToolTip(tooltip);
-		});
+		// 原生主题、系统 shell、主窗口控制与托盘的 handler 不跟窗口走：app 级常驻，不并入 registerAllIpc。
+		registerAppShellIpc();
 
 		// Dock 图标按用户在「设置 → 外观 → 应用图标」里的选择套用（开发态默认图标用 icon-dock.png）。
 		if (process.platform === "darwin") applyAppIcon();
