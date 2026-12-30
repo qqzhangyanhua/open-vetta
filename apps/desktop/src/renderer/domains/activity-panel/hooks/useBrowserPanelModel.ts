@@ -8,11 +8,9 @@ import type { BrowserPanelLabels } from "@vetta-org/theme-ui/activity";
 import { useAtomValue, useSetAtom } from "jotai";
 import { type FormEvent, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { BROWSER_PARTITION } from "@/shared/browser-policy";
 import { useActivityWorkspace } from "../registry/context";
 import { browserThemeCss } from "../services/browser-theme-css";
-
-/** 所有会话的内置浏览器共享一份持久 cookie/会话，登录一次到处复用。 */
-const BROWSER_PARTITION = "persist:vetta-browser";
 
 /** Electron <webview> 标签运行时方法的最小接口（仅声明本面板用到的）。 */
 interface WebviewElement extends HTMLElement {
