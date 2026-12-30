@@ -69,9 +69,9 @@ export function useAppInit(): void {
 		void refreshProjects().catch(console.error);
 		void refreshBatchProjects().catch(console.error);
 		// 远程模型 & credits 余额已由 useAuth 在 token 变化时统一拉取，这里不再重复。
-		// 注意：此处之前有一段 cleanup `currentUnsubscribe?.()`，但 useAppInit
+		// 注意：此处之前有一段拆当前会话订阅的 cleanup，但 useAppInit
 		// 挂在 RootLayout 上、与应用同生命周期，cleanup 永远不会触发——已删除。
-		// session 订阅的清理统一由 useSessionManager.openSession 管理。
+		// session 订阅的清理统一由 openSession 经 active-session-stream 管理。
 	}, [
 		setWorkspacePath,
 		setDefaultConversationCwd,

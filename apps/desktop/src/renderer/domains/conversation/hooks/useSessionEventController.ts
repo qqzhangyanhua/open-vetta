@@ -2,7 +2,8 @@ import { activeSessionStreamingAtom, retryProgressAtom } from "@shared/store/ato
 import type { SessionEvent } from "@vetta/runtime-core";
 import { useSetAtom } from "jotai";
 import { type MutableRefObject, useCallback, useEffect, useRef } from "react";
-import { fullHistoryToChat, getChatStreamOwner } from "../services/chat-service";
+import { ownsChatStream } from "../services/active-session-stream";
+import { fullHistoryToChat } from "../services/chat-service";
 import type { ConversationFeedAction } from "../services/conversation-feed";
 import { dispatchConversationFeed, nextConversationHistoryRevision } from "../services/conversation-feed-store";
 import { routeSessionEvent } from "./session-event-routes";
@@ -178,7 +179,7 @@ export function useSessionEventController({ activeSessionRef }: SessionEventCont
 			// switched away. activeSessionRef is this instance's last opened session; the module
 			// level owner is cleared the moment any openSession starts.
 			if (activeSessionRef.current?.runtimeId !== sessionId) return;
-			if (getChatStreamOwner() !== sessionId) return;
+			if (!ownsChatStream(sessionId)) return;
 			switch (routeSessionEvent(event)) {
 				case "conversation-feed":
 					// retry.end only arrives after the whole retried Turn, tool rounds included.

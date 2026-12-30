@@ -39,7 +39,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "reac
 import { useTranslation } from "react-i18next";
 import { snapshotActiveSessionToSwitchCache } from "../../hooks/useSessionOpener";
 import { useSkillList } from "../../hooks/useSkillList";
-import { releaseActiveSessionStream } from "../../services/chat-service";
+import { releaseActiveSessionStream } from "../../services/active-session-stream";
 import { resetConversationFeed } from "../../services/conversation-feed-store";
 import type { SendInteractionContext } from "../input-bar/types";
 import { PANEL_SHIFT_MIN_ITEMS } from "./constants";

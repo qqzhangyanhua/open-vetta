@@ -1,4 +1,4 @@
-import { bumpOpenSessionToken } from "@domains/conversation/services/chat-service";
+import { cancelPendingSessionOpen } from "@domains/conversation/services/active-session-stream";
 import { waitForCommittedPaint } from "@shared/lib/committed-paint";
 import {
 	perfSessionSwitchBegin,
@@ -145,7 +145,7 @@ export function useSpaceNavigation() {
 					return;
 				}
 			}
-			if (store.get(pendingSessionOpenAtom)) bumpOpenSessionToken();
+			if (store.get(pendingSessionOpenAtom)) cancelPendingSessionOpen();
 			const defaultCwd = store.get(defaultConversationCwdAtom);
 			const location = state.locations[id];
 			try {

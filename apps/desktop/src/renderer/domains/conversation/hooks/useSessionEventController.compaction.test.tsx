@@ -8,13 +8,13 @@ import type { ContextCompositionReport, SessionEvent } from "@vetta/runtime-core
 import { createStore, getDefaultStore, Provider } from "jotai";
 import type { ReactNode } from "react";
 import { describe, expect, it } from "vitest";
-import { setChatStreamOwner } from "../services/chat-service";
+import { claimChatStream } from "../services/active-session-stream";
 import { useSessionEventController } from "./useSessionEventController";
 
 describe("useSessionEventController compaction events", () => {
 	it("压缩队列条目被执行时不会生成用户消息气泡", () => {
 		const store = getDefaultStore();
-		setChatStreamOwner("session-1");
+		claimChatStream("session-1");
 		store.set(chatMessagesAtom, []);
 		store.set(
 			messageQueueBySessionAtom,
@@ -52,9 +52,9 @@ describe("useSessionEventController compaction events", () => {
 
 	it("replaces stale usage and composition when compaction succeeds", () => {
 		const store = createStore();
-		// 事件闸门以模块级「消息流归属」为准（见 chat-service.setChatStreamOwner）：
+		// 事件闸门以模块级「消息流归属」为准（见 active-session-stream.claimChatStream）：
 		// 直接驱动 controller 的单测必须先声明当前会话拥有消息流。
-		setChatStreamOwner("session-1");
+		claimChatStream("session-1");
 		store.set(isCompactingAtom, true);
 		store.set(contextUsageAtom, {
 			percent: 91,
@@ -95,7 +95,7 @@ describe("useSessionEventController compaction events", () => {
 
 	it("手动压缩失败时显示可恢复的错误提示", () => {
 		const store = getDefaultStore();
-		setChatStreamOwner("session-1");
+		claimChatStream("session-1");
 		store.set(toastsAtom, []);
 		const activeSessionRef = {
 			current: { runtimeId: "session-1", cwd: "C:/workspace", sessionPath: "C:/sessions/session-1.jsonl" },

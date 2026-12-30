@@ -6,7 +6,7 @@ import type { AssistantMessage } from "@vetta/ai";
 import type { SessionEvent } from "@vetta/runtime-core";
 import { getDefaultStore } from "jotai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { setChatStreamOwner } from "../services/chat-service";
+import { claimChatStream } from "../services/active-session-stream";
 import { useSessionEventController } from "./useSessionEventController";
 
 const base = {
@@ -38,7 +38,7 @@ describe("automatic retry progress", () => {
 	const store = getDefaultStore();
 	beforeEach(() => {
 		vi.useFakeTimers();
-		setChatStreamOwner("session-1");
+		claimChatStream("session-1");
 		store.set(conversationFeedAtom, createConversationFeedState("session-1"));
 		store.set(retryProgressAtom, null);
 		vi.stubGlobal("vetta", {

@@ -1043,51 +1043,6 @@ export function createHistoryChatFold(): HistoryChatFold {
 // Streaming state — module-level to survive React StrictMode double-invoke
 // ═══════════════════════════════════════════════════════════════════════════════
 
-export let currentUnsubscribe: (() => void) | null = null;
-export function setCurrentUnsubscribe(fn: (() => void) | null): void {
-	currentUnsubscribe = fn;
-}
-
-// 谁「拥有」全局唯一的聊天消息流（chatMessagesAtom）。
-// 必须是模块级：生产路径只在 RootLayout 挂一份 useSessionManager，但打开过程中
-// 仍可能有旧订阅尾事件；每份实例的 activeSessionRef 只记得「它自己最后打开的会话」，
-// 代表不了用户当前看到的会话。
-// openSession 一进入就置空，直到新会话真正接管；这段窗口里上一个会话仍在飞的事件
-// （订阅拆除前的路由切换、已排期的 delta flush）就不会写进新会话的消息流。
-let chatStreamOwner: string | null = null;
-export function getChatStreamOwner(): string | null {
-	return chatStreamOwner;
-}
-export function setChatStreamOwner(runtimeId: string | null): void {
-	chatStreamOwner = runtimeId;
-}
-
-// 调用令牌：openSession 是一段串行 await，期间用户可能再次切换 session，
-// 第二个 openSession 会在第一个尚未把 unsub 写入 currentUnsubscribe 时就完成
-// 自己的 teardown（teardown 时 currentUnsubscribe 还是 null，什么都拆不掉），
-// 然后两个 subscribe 都成功 → 后者覆盖前者，前者的 IPC 监听器永远泄漏。
-// 每次进入 openSession 调用 bumpOpenSessionToken() 拿到自己的 token，在 await
-// 完 subscribe() 后再校验一次 token，发现被超越就立刻 unsub 自己创建的订阅。
-let openSessionToken = 0;
-export function bumpOpenSessionToken(): number {
-	return ++openSessionToken;
-}
-export function getOpenSessionToken(): number {
-	return openSessionToken;
-}
-
-/**
- * 离开会话视图（例如进入新会话页）时释放当前会话的事件流：拆掉旧订阅、
- * 释放消息流归属，并作废尚未完成的 openSession。否则旧会话之后到达的事件
- * 或迟到的水合结果会把旧会话的上下文用量等状态写回新页面。
- */
-export function releaseActiveSessionStream(): void {
-	currentUnsubscribe?.();
-	setCurrentUnsubscribe(null);
-	setChatStreamOwner(null);
-	bumpOpenSessionToken();
-}
-
 /** Monotonically increasing counter for unique message IDs. */
 let idCounter = 0;
 export function nextId(prefix: string): string {

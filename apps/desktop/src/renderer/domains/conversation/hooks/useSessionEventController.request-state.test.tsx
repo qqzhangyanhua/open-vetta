@@ -12,7 +12,7 @@ import type { AssistantMessage } from "@vetta/ai";
 import type { SessionEvent } from "@vetta/runtime-core";
 import { getDefaultStore } from "jotai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { setChatStreamOwner } from "../services/chat-service";
+import { claimChatStream } from "../services/active-session-stream";
 import { dispatchConversationFeed } from "../services/conversation-feed-store";
 import { useSessionEventController } from "./useSessionEventController";
 
@@ -28,7 +28,7 @@ describe("conversation request preparation", () => {
 	const store = getDefaultStore();
 	beforeEach(() => {
 		vi.useFakeTimers();
-		setChatStreamOwner("session-1");
+		claimChatStream("session-1");
 		store.set(conversationFeedAtom, createConversationFeedState("session-1"));
 		store.set(activeSessionStreamingAtom, false);
 		vi.stubGlobal("vetta", {

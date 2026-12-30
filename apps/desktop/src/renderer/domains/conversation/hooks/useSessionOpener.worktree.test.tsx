@@ -11,7 +11,7 @@ import {
 import { clearExternalRecipients, externalRecipientFor, rememberExternalRecipient } from "@shared/store/external-recipient";
 import { getDefaultStore } from "jotai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { bumpOpenSessionToken } from "../services/chat-service";
+import { cancelPendingSessionOpen } from "../services/active-session-stream";
 import { useSessionOpener } from "./useSessionOpener";
 
 interface Deferred<T> {
@@ -194,8 +194,8 @@ describe("useSessionOpener UI-first worktree preparation", () => {
 			await Promise.resolve();
 			await Promise.resolve();
 		});
-		// Simulate user switching to another session before worktree preparation completes.
-		bumpOpenSessionToken();
+		// Simulate the user switching away before worktree preparation completes.
+		cancelPendingSessionOpen();
 
 		await act(async () => {
 			worktreeGate.resolve("/repo/.vetta/worktrees/vetta-stale");

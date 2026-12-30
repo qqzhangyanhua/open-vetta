@@ -25,7 +25,7 @@ import { act, renderHook } from "@testing-library/react";
 import type { HistoryEntry, SessionEvent } from "@vetta/runtime-core";
 import { getDefaultStore } from "jotai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { releaseActiveSessionStream } from "../services/chat-service";
+import { releaseActiveSessionStream } from "../services/active-session-stream";
 import { resetConversationFeed } from "../services/conversation-feed-store";
 import { useSessionOpener } from "./useSessionOpener";
 

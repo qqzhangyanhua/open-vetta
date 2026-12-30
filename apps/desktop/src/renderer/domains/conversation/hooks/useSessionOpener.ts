@@ -56,14 +56,12 @@ import { removedWorktreeOf } from "@/shared/worktrees-ipc";
 import { removedWorktreeSessionAtom } from "../components/RemovedWorktreeSessionStage";
 import { sandboxUnavailableSessionAtom } from "../components/SandboxUnavailableStage";
 import {
-	bumpOpenSessionToken,
-	currentUnsubscribe,
-	fullHistoryToChat,
-	getOpenSessionToken,
-	setChatStreamOwner,
-	setCurrentUnsubscribe,
-	turnStatsCache,
-} from "../services/chat-service";
+	beginSessionOpen,
+	claimChatStream,
+	releaseChatStream,
+	teardownSessionSubscription,
+} from "../services/active-session-stream";
+import { fullHistoryToChat, turnStatsCache } from "../services/chat-service";
 import { resolveSessionContextComposition } from "../services/context-composition-cache";
 import {
 	bindConversationFeed,
@@ -198,9 +196,9 @@ export function useSessionOpener(): SessionOpenerController {
 			};
 			perfSendMark("open-session-enter", interactionId);
 			markSessionSwitch("open-session-enter");
-			// 取自己的调用令牌；每个异步边界都执行 newest-wins 校验。
-			// subscribe() 若已完成还会立即释放旧操作刚建好的 IPC 订阅，避免泄漏。
-			const myOpenToken = bumpOpenSessionToken();
+			// 开始本次打开并作废之前未完成的打开；每个异步边界都执行 newest-wins 校验。
+			// 被超越时 adoptSubscription 会立即释放本次刚建好的 IPC 订阅，避免泄漏。
+			const openAttempt = beginSessionOpen();
 			const commitActiveSession = (session: ActiveSession): void => {
 				if (!sameActiveSession(getDefaultStore().get(activeSessionAtom), session)) setActiveSession(session);
 				activeSessionRef.current = session;
@@ -210,7 +208,7 @@ export function useSessionOpener(): SessionOpenerController {
 			// 消息流所有权即刻释放：下面的 navigate / session.create 都是 await，
 			// 期间上一个会话仍在流式输出，而视图（乐观用户气泡 + 路由）已经切到新会话。
 			// 不在这里断开归属，旧会话的 tool.phase / delta 会写进新会话的消息流。
-			setChatStreamOwner(null);
+			releaseChatStream();
 			const shouldNavigate = options?.navigate !== false;
 			const navigateBeforeCreate =
 				sessionPath === undefined && shouldNavigate && options?.navigateBeforeCreate === true;
@@ -231,19 +229,18 @@ export function useSessionOpener(): SessionOpenerController {
 				if (isExistingSessionOpen) perfSessionSwitchComplete("cancelled", interactionId);
 			};
 			const failSessionHydration = (stage: "path" | "history" | "state" | "subscribe", error: unknown): void => {
-				if (myOpenToken !== getOpenSessionToken()) {
+				if (!openAttempt.isCurrent()) {
 					finishCancelledOpen();
 					return;
 				}
 				console.error("[useSessionOpener] session hydration failed", { interactionId, stage, error });
-				currentUnsubscribe?.();
-				setCurrentUnsubscribe(null);
+				teardownSessionSubscription();
 				clearOwnPendingTransition();
 				const message = error instanceof Error ? error.message : String(error);
 				dispatchConversationFeed({ type: "error.appended", message, timestamp: Date.now() });
 				setActiveSession(null);
 				activeSessionRef.current = null;
-				setChatStreamOwner(null);
+				releaseChatStream();
 				if (isExistingSessionOpen) perfSessionSwitchComplete("failed", interactionId);
 			};
 			if (navigateBeforeCreate) {
@@ -258,7 +255,7 @@ export function useSessionOpener(): SessionOpenerController {
 				perfSendMark("session-route-start", interactionId);
 				await navigate({ to: "/" });
 				perfSendMark("session-route-ready", interactionId);
-				if (myOpenToken !== getOpenSessionToken()) {
+				if (!openAttempt.isCurrent()) {
 					finishCancelledOpen();
 					return;
 				}
@@ -275,8 +272,7 @@ export function useSessionOpener(): SessionOpenerController {
 			// ActivityPanel 内部以 cwd 为 key remount，新 session 的数据会重拉。
 			setInlineFilePreview(null);
 			// Teardown previous session
-			currentUnsubscribe?.();
-			setCurrentUnsubscribe(null);
+			teardownSessionSubscription();
 			// Cancel any in-flight flush timer and drop pending deltas — otherwise the
 			// prior session's accumulated delta text gets flushed into the new session's atom.
 			resetEventBuffers();
@@ -318,7 +314,7 @@ export function useSessionOpener(): SessionOpenerController {
 				const paintBarrierResult = await waitForCommittedPaint();
 				perfSendMark("session-route-painted", interactionId);
 				markSessionSwitch(paintBarrierResult === "painted" ? "pending-ui-painted" : "pending-ui-paint-timeout");
-				if (myOpenToken !== getOpenSessionToken()) {
+				if (!openAttempt.isCurrent()) {
 					finishCancelledOpen();
 					return;
 				}
@@ -341,13 +337,13 @@ export function useSessionOpener(): SessionOpenerController {
 					.openViewer(sessionPath)
 					.then(async (snapshot) => {
 						markSessionSwitch("session-preview-history-loaded");
-						if (myOpenToken !== getOpenSessionToken()) {
+						if (!openAttempt.isCurrent()) {
 							markSessionSwitch("session-preview-history-superseded");
 							return;
 						}
 						const previewMessages = fullHistoryToChat(snapshot.history);
 						markSessionSwitch("session-preview-history-mapped");
-						if (myOpenToken !== getOpenSessionToken()) {
+						if (!openAttempt.isCurrent()) {
 							markSessionSwitch("session-preview-history-superseded");
 							return;
 						}
@@ -358,7 +354,7 @@ export function useSessionOpener(): SessionOpenerController {
 						});
 						markSessionSwitch("session-preview-history-committed");
 						const paintBarrierResult = await waitForCommittedPaint();
-						if (myOpenToken === getOpenSessionToken()) {
+						if (openAttempt.isCurrent()) {
 							markSessionSwitch(
 								paintBarrierResult === "painted"
 									? "session-preview-history-painted"
@@ -376,7 +372,7 @@ export function useSessionOpener(): SessionOpenerController {
 			}
 			if (previewPresentation) {
 				await previewPresentation;
-				if (myOpenToken !== getOpenSessionToken()) {
+				if (!openAttempt.isCurrent()) {
 					finishCancelledOpen();
 					return;
 				}
@@ -416,7 +412,7 @@ export function useSessionOpener(): SessionOpenerController {
 			let resolvedWorktreePath = options?.worktreePath;
 			if (!resolvedWorktreePath && options?.prepareWorktree) {
 				const updatePendingStatus = (statusLabel: string | null): void => {
-					if (myOpenToken !== getOpenSessionToken()) return;
+					if (!openAttempt.isCurrent()) return;
 					setPendingSessionCreation((current) =>
 						current?.interactionId === (interactionId ?? "")
 							? {
@@ -434,7 +430,7 @@ export function useSessionOpener(): SessionOpenerController {
 					console.error("[useSessionOpener] prepareWorktree failed:", error);
 					prepared = null;
 				}
-				if (myOpenToken !== getOpenSessionToken()) {
+				if (!openAttempt.isCurrent()) {
 					finishCancelledOpen();
 					return;
 				}
@@ -460,7 +456,7 @@ export function useSessionOpener(): SessionOpenerController {
 			let remoteLoadingToastId: string | null = null;
 			const remoteLoadingTimer = cwd.startsWith("ssh://")
 				? setTimeout(() => {
-						if (myOpenToken !== getOpenSessionToken()) return;
+						if (!openAttempt.isCurrent()) return;
 						remoteLoadingToastId = showToast({
 							variant: "info",
 							message: i18n.t("chat:session.connectingRemote"),
@@ -490,14 +486,14 @@ export function useSessionOpener(): SessionOpenerController {
 				markSessionSwitch("session-create-failed");
 				const message = error instanceof Error ? error.message : String(error);
 				console.error("[useSessionOpener] session.create failed:", error);
-				if (myOpenToken !== getOpenSessionToken()) {
+				if (!openAttempt.isCurrent()) {
 					finishCancelledOpen();
 					return;
 				}
 				const diagnostics = isNoAvailableModelError(message)
 					? await window.vetta?.models?.getDiagnostics?.().catch(() => null)
 					: null;
-				if (myOpenToken !== getOpenSessionToken()) {
+				if (!openAttempt.isCurrent()) {
 					finishCancelledOpen();
 					return;
 				}
@@ -512,7 +508,7 @@ export function useSessionOpener(): SessionOpenerController {
 				}
 				setActiveSession(null);
 				activeSessionRef.current = null;
-				setChatStreamOwner(null);
+				releaseChatStream();
 				const removedWorktree = removedWorktreeOf(message);
 				const sandboxUnavailable = sandboxUnavailableOf(message);
 				const notifyOpenFailure = (): void => {
@@ -587,7 +583,7 @@ export function useSessionOpener(): SessionOpenerController {
 				}
 			}
 			const { sessionId } = createResult;
-			if (myOpenToken !== getOpenSessionToken()) {
+			if (!openAttempt.isCurrent()) {
 				markSessionSwitch("session-create-superseded");
 				finishCancelledOpen();
 				return;
@@ -626,7 +622,7 @@ export function useSessionOpener(): SessionOpenerController {
 			// complete session snapshot once. New sessions still need the early identity to
 			// enter ChatView and dispatch their first prompt immediately.
 			if (!isExistingSessionOpen) commitActiveSession(earlySessionInfo);
-			setChatStreamOwner(sessionId);
+			claimChatStream(sessionId);
 			markSessionSwitch(isExistingSessionOpen ? "runtime-handle-ready" : "active-session-set");
 			if (shouldNavigate && !navigateBeforeCreate && !stageExistingSessionOpen) {
 				void navigate({ to: "/" });
@@ -640,7 +636,7 @@ export function useSessionOpener(): SessionOpenerController {
 				failSessionHydration("path", error);
 				return;
 			}
-			if (myOpenToken !== getOpenSessionToken()) {
+			if (!openAttempt.isCurrent()) {
 				finishCancelledOpen();
 				return;
 			}
@@ -723,7 +719,7 @@ export function useSessionOpener(): SessionOpenerController {
 			// History and the running Turn's replay arrive as one snapshot (ADR-0146). The
 			// Turn is rebuilt from its events alone, so the snapshot has no gap or overlap.
 			const applyAttachSnapshot = (snapshot: DesktopSessionAttachmentSnapshot): void => {
-				if (myOpenToken !== getOpenSessionToken()) return;
+				if (!openAttempt.isCurrent()) return;
 				if (snapshot.state) {
 					attachedState = snapshot.state;
 					// 已有会话在重放事件进入前即完成状态水合，避免单独再等一次 getState IPC。
@@ -771,7 +767,7 @@ export function useSessionOpener(): SessionOpenerController {
 				perfSendMark("session-history-loaded", interactionId);
 				markSessionSwitch("session-history-loaded");
 				scheduleHistoryBackfill(() => {
-					if (myOpenToken !== getOpenSessionToken()) return;
+					if (!openAttempt.isCurrent()) return;
 					attach();
 				});
 			};
@@ -795,13 +791,11 @@ export function useSessionOpener(): SessionOpenerController {
 				markSessionSwitch("session-subscribe-end");
 
 				// 校验令牌：如果 await 期间用户已经切换到下一个 session，本次的
-				// subscribe 已经成了孤儿，必须立即释放，不能覆盖后来者的订阅。
-				if (myOpenToken !== getOpenSessionToken()) {
-					unsubscribeFn();
+				// 订阅已经成了孤儿，adoptSubscription 会立即释放它，不覆盖后来者的订阅。
+				if (!openAttempt.adoptSubscription(unsubscribeFn)) {
 					finishCancelledOpen();
 					return false;
 				}
-				setCurrentUnsubscribe(unsubscribeFn);
 				perfSendMark("open-session-ready", interactionId);
 				if (cachedKey) setLastActiveSession({ cwd, sessionPath: cachedKey });
 				// 只派发首条 Prompt，绝不等它跑完：session.prompt 的 IPC 要到整轮 turn
@@ -861,7 +855,7 @@ export function useSessionOpener(): SessionOpenerController {
 						failSessionHydration("state", error);
 						return;
 					}
-					if (myOpenToken !== getOpenSessionToken()) {
+					if (!openAttempt.isCurrent()) {
 						finishCancelledOpen();
 						return;
 					}
