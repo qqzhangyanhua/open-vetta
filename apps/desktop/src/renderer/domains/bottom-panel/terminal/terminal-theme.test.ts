@@ -66,6 +66,19 @@ describe("buildTerminalTheme", () => {
 
 		expect(ansi.filter(Boolean)).toHaveLength(16);
 	});
+
+	it("允许叠加从外部终端导入的自定义色板，未指定的颜色继续回落到应用主题", () => {
+		const theme = buildTerminalTheme(
+			reader({ "--background": "#ffffff", "--foreground": "#000000", "--term-blue": "#0000ff" }),
+			{ background: "#1a1b26", cursor: "#7aa2f7", red: "#f7768e" },
+		);
+
+		expect(theme.background).toBe("#1a1b26");
+		expect(theme.foreground).toBe("#000000");
+		expect(theme.cursor).toBe("#7aa2f7");
+		expect(theme.red).toBe("#f7768e");
+		expect(theme.blue).toBe("#0000ff");
+	});
 });
 
 describe("selectTerminalRenderer", () => {

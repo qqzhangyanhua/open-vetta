@@ -9,6 +9,10 @@ import { pathBasename } from "@shared/lib/utils";
 import { useAtom } from "jotai";
 import { type JSX, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import {
+	TERMINAL_APPEARANCE_DEFAULTS,
+	type TerminalAppearanceSettings,
+} from "../../../../shared/terminal-appearance";
 import type { TerminalEventEnvelope } from "../../../../shared/terminal-ipc";
 import { isWindowResizing, onWindowResizeEnd } from "../../../shared/lib/window-resize";
 import { bottomPanelFocusRequestAtom } from "../registry/instance-atoms";
@@ -116,11 +120,48 @@ export function TerminalSurface(): JSX.Element {
 			return { cols: terminal.cols, rows: terminal.rows };
 		};
 
+		let currentAppearance: TerminalAppearanceSettings = {};
+		const defaultFontFamily = getComputedStyle(container).getPropertyValue("--font-mono") || "monospace";
+		const applyAppearance = (settings: TerminalAppearanceSettings): void => {
+			currentAppearance = settings;
+			terminal.options.fontFamily = settings.fontFamily
+				? `${settings.fontFamily}, ${defaultFontFamily}`
+				: defaultFontFamily;
+			terminal.options.fontSize = settings.fontSize ?? TERMINAL_APPEARANCE_DEFAULTS.fontSize;
+			terminal.options.lineHeight = settings.lineHeight ?? TERMINAL_APPEARANCE_DEFAULTS.lineHeight;
+			terminal.options.cursorBlink = settings.cursorBlink ?? TERMINAL_APPEARANCE_DEFAULTS.cursorBlink;
+			terminal.options.theme = buildTerminalTheme(
+				createDocumentCssVariableReader(document.documentElement),
+				settings.palette,
+			);
+			refitRef.current?.();
+		};
+
 		const themeObserver = new MutationObserver(() => {
-			terminal.options.theme = buildTerminalTheme(createDocumentCssVariableReader(document.documentElement));
+			terminal.options.theme = buildTerminalTheme(
+				createDocumentCssVariableReader(document.documentElement),
+				currentAppearance.palette,
+			);
 		});
 		themeObserver.observe(document.documentElement, { attributeFilter: ["data-mode", "data-theme"] });
 		cleanups.push(() => themeObserver.disconnect());
+
+		const getAppearanceApi = window.vetta?.terminal?.getAppearance;
+		if (getAppearanceApi) {
+			void getAppearanceApi()
+				.then((settings) => {
+					if (!disposed) applyAppearance(settings);
+				})
+				.catch(() => undefined);
+		}
+		const onAppearanceChanged = window.vetta?.terminal?.onAppearanceChanged;
+		if (onAppearanceChanged) {
+			cleanups.push(
+				onAppearanceChanged((settings) => {
+					if (!disposed) applyAppearance(settings);
+				}),
+			);
+		}
 
 		let snapshotTimer: number | undefined;
 		const flushSnapshot = (): void => {

@@ -1,4 +1,10 @@
 import type {
+	DetectedExternalTerminalConfig,
+	ExternalTerminalConfigKind,
+	ExternalTerminalImportResult,
+	TerminalAppearanceSettings,
+} from "../../shared/terminal-appearance.js";
+import type {
 	OpenTerminalRequest,
 	OpenTerminalResult,
 	TerminalCapabilities,
@@ -28,6 +34,13 @@ export interface DesktopTerminalApi {
 	saveQuickCommand?(input: TerminalQuickCommandInput): Promise<TerminalQuickCommand>;
 	/** 删除自定义快捷命令模板。 */
 	deleteQuickCommand?(id: string): Promise<boolean>;
+	/** 读取/保存终端外观（字体、字号、行高、闪烁与导入配色）。 */
+	getAppearance?(): Promise<TerminalAppearanceSettings>;
+	setAppearance?(settings: TerminalAppearanceSettings): Promise<TerminalAppearanceSettings>;
+	detectExternalConfigs?(): Promise<readonly DetectedExternalTerminalConfig[]>;
+	importExternalConfig?(kind: ExternalTerminalConfigKind, configPath: string): Promise<ExternalTerminalImportResult>;
+	chooseAndImportExternalConfig?(kind: ExternalTerminalConfigKind): Promise<ExternalTerminalImportResult>;
+	onAppearanceChanged?(listener: (settings: TerminalAppearanceSettings) => void): () => void;
 	/** 所有终端的增量共用一个频道，回调里按 terminalId 分发。 */
 	onEvent(listener: (envelope: TerminalEventEnvelope) => void): () => void;
 }

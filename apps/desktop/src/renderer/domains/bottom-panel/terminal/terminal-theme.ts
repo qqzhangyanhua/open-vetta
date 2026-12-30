@@ -1,10 +1,11 @@
 import type { ITheme } from "@xterm/xterm";
+import type { TerminalColorPalette } from "@/shared/terminal-appearance";
 
 /**
- * 把 CSS token 折算成 xterm 的主题。
+ * 把 CSS token 折算成 xterm 的主题，并支持叠加用户从 Ghostty/Kitty/Warp 导入的自定义配色。
  *
- * xterm 只吃具体色值，不认 `var(--x)`，所以必须在挂载时解析一次，并在明暗切换后
- * 重新解析。缺失的变量走 fallback 而不是留空——留空会让 xterm 用它自己的默认配色，
+ * xterm 只吃具体色值，不认 `var(--x)`，所以必须在挂载时解析一次，并在明暗切换或
+ * 外观配置更新后重新解析。缺失的变量走 fallback 而不是留空——留空会让 xterm 用它自己的默认配色，
  * 表现为终端配色和应用整体脱节。
  */
 
@@ -62,34 +63,35 @@ function withOpacity(color: string, opacity: number): string {
 	return withOpacity(FALLBACKS["--primary"], opacity);
 }
 
-export function buildTerminalTheme(read: CssVariableReader): ITheme {
-	const background = readColor(read, "--background");
-	const foreground = readColor(read, "--foreground");
+export function buildTerminalTheme(read: CssVariableReader, palette?: TerminalColorPalette): ITheme {
+	const background = palette?.background ?? readColor(read, "--background");
+	const foreground = palette?.foreground ?? readColor(read, "--foreground");
 	const primary = readColor(read, "--primary");
+	const cursor = palette?.cursor ?? primary;
 	return {
 		background,
 		foreground,
-		cursor: primary,
+		cursor,
 		cursorAccent: background,
 		// xterm 会把 color-mix() 里的 rgb() 误当成不透明色，mono 浅色主题因此会画出纯黑选区。
-		selectionBackground: withOpacity(primary, 0.3),
+		selectionBackground: palette?.selectionBackground ?? withOpacity(cursor, 0.3),
 		selectionForeground: foreground,
-		black: readColor(read, "--term-black"),
-		red: readColor(read, "--term-red"),
-		green: readColor(read, "--term-green"),
-		yellow: readColor(read, "--term-yellow"),
-		blue: readColor(read, "--term-blue"),
-		magenta: readColor(read, "--term-magenta"),
-		cyan: readColor(read, "--term-cyan"),
-		white: readColor(read, "--term-white"),
-		brightBlack: readColor(read, "--term-bright-black"),
-		brightRed: readColor(read, "--term-bright-red"),
-		brightGreen: readColor(read, "--term-bright-green"),
-		brightYellow: readColor(read, "--term-bright-yellow"),
-		brightBlue: readColor(read, "--term-bright-blue"),
-		brightMagenta: readColor(read, "--term-bright-magenta"),
-		brightCyan: readColor(read, "--term-bright-cyan"),
-		brightWhite: readColor(read, "--term-bright-white"),
+		black: palette?.black ?? readColor(read, "--term-black"),
+		red: palette?.red ?? readColor(read, "--term-red"),
+		green: palette?.green ?? readColor(read, "--term-green"),
+		yellow: palette?.yellow ?? readColor(read, "--term-yellow"),
+		blue: palette?.blue ?? readColor(read, "--term-blue"),
+		magenta: palette?.magenta ?? readColor(read, "--term-magenta"),
+		cyan: palette?.cyan ?? readColor(read, "--term-cyan"),
+		white: palette?.white ?? readColor(read, "--term-white"),
+		brightBlack: palette?.brightBlack ?? readColor(read, "--term-bright-black"),
+		brightRed: palette?.brightRed ?? readColor(read, "--term-bright-red"),
+		brightGreen: palette?.brightGreen ?? readColor(read, "--term-bright-green"),
+		brightYellow: palette?.brightYellow ?? readColor(read, "--term-bright-yellow"),
+		brightBlue: palette?.brightBlue ?? readColor(read, "--term-bright-blue"),
+		brightMagenta: palette?.brightMagenta ?? readColor(read, "--term-bright-magenta"),
+		brightCyan: palette?.brightCyan ?? readColor(read, "--term-bright-cyan"),
+		brightWhite: palette?.brightWhite ?? readColor(read, "--term-bright-white"),
 	};
 }
 

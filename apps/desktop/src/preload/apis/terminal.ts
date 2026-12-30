@@ -1,4 +1,5 @@
 import type { IpcRenderer, IpcRendererEvent } from "electron";
+import type { TerminalAppearanceSettings } from "../../shared/terminal-appearance.js";
 import { TERMINAL_CHANNELS, type TerminalEventEnvelope } from "../../shared/terminal-ipc.js";
 import type { DesktopApi } from "../api.js";
 
@@ -16,6 +17,18 @@ export function createTerminalApi(ipc: IpcRenderer): Pick<DesktopApi, "terminal"
 			listQuickCommands: (cwd) => ipc.invoke(TERMINAL_CHANNELS.QUICK_COMMANDS_LIST, cwd),
 			saveQuickCommand: (input) => ipc.invoke(TERMINAL_CHANNELS.QUICK_COMMANDS_SAVE, input),
 			deleteQuickCommand: (id) => ipc.invoke(TERMINAL_CHANNELS.QUICK_COMMANDS_DELETE, id),
+			getAppearance: () => ipc.invoke(TERMINAL_CHANNELS.APPEARANCE_GET),
+			setAppearance: (settings) => ipc.invoke(TERMINAL_CHANNELS.APPEARANCE_SET, settings),
+			detectExternalConfigs: () => ipc.invoke(TERMINAL_CHANNELS.APPEARANCE_DETECT_CONFIGS),
+			importExternalConfig: (kind, configPath) =>
+				ipc.invoke(TERMINAL_CHANNELS.APPEARANCE_IMPORT_CONFIG, kind, configPath),
+			chooseAndImportExternalConfig: (kind) => ipc.invoke(TERMINAL_CHANNELS.APPEARANCE_CHOOSE_IMPORT, kind),
+			onAppearanceChanged: (listener) => {
+				const handler = (_event: IpcRendererEvent, settings: TerminalAppearanceSettings): void =>
+					listener(settings);
+				ipc.on(TERMINAL_CHANNELS.APPEARANCE_CHANGED, handler);
+				return () => ipc.removeListener(TERMINAL_CHANNELS.APPEARANCE_CHANGED, handler);
+			},
 			onEvent: (listener) => {
 				const handler = (_event: IpcRendererEvent, envelope: TerminalEventEnvelope): void => listener(envelope);
 				ipc.on(TERMINAL_CHANNELS.EVENT, handler);

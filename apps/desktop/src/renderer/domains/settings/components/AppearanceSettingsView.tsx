@@ -12,6 +12,7 @@ import { AppIconPicker } from "./AppIconPicker";
 import { ChatAppearanceSettings } from "./ChatAppearanceSettings";
 import { ColorThemePicker } from "./ColorThemePicker";
 import { DecorPicker, OrnamentCard, TextureCard } from "./DecorPicker";
+import { TerminalAppearanceSettingsSection } from "./TerminalAppearanceSettingsSection";
 import type {
 	AppearanceLanguageOption,
 	AppearanceModeOption,
@@ -333,6 +334,8 @@ export function AppearanceSettingsView({ model }: { model: AppearanceSettingsMod
 					</SettingRow>
 				</SettingSection>
 			</div>
+
+			<TerminalAppearanceSettingsSection />
 		</div>
 	);
 }

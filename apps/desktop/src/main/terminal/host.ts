@@ -1,9 +1,13 @@
+import type { TerminalAppearanceSettings } from "../../shared/terminal-appearance.js";
 import { getLocalPortsService } from "../local-ports/host.js";
 import { TerminalQuickCommandsService } from "./quick-commands-service.js";
+import { TerminalAppearanceService } from "./terminal-appearance-service.js";
 import { TerminalService } from "./terminal-service.js";
 
 let service: TerminalService | undefined;
 let quickCommandsService: TerminalQuickCommandsService | undefined;
+let appearanceService: TerminalAppearanceService | undefined;
+let appearanceChangeListener: ((settings: TerminalAppearanceSettings) => void) | undefined;
 
 export function getDesktopTerminalService(): TerminalService {
 	if (!service) {
@@ -44,6 +48,19 @@ export function hasActiveTerminals(): boolean {
 export function getDesktopTerminalQuickCommandsService(): TerminalQuickCommandsService {
 	quickCommandsService ??= new TerminalQuickCommandsService();
 	return quickCommandsService;
+}
+
+export function getDesktopTerminalAppearanceService(): TerminalAppearanceService {
+	appearanceService ??= new TerminalAppearanceService({
+		onChanged: (settings) => appearanceChangeListener?.(settings),
+	});
+	return appearanceService;
+}
+
+export function setTerminalAppearanceChangeListener(
+	listener: ((settings: TerminalAppearanceSettings) => void) | undefined,
+): void {
+	appearanceChangeListener = listener;
 }
 
 /** 仅供测试注入 fake service。 */

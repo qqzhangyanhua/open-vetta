@@ -1,4 +1,11 @@
-import { ipcMain, type WebContents } from "electron";
+import { BrowserWindow, dialog, ipcMain, type WebContents } from "electron";
+import {
+	type DetectedExternalTerminalConfig,
+	type ExternalTerminalConfigKind,
+	type ExternalTerminalImportResult,
+	normalizeTerminalAppearance,
+	type TerminalAppearanceSettings,
+} from "../../shared/terminal-appearance.js";
 import {
 	clampTerminalSize,
 	type OpenTerminalRequest,
@@ -13,9 +20,11 @@ import type {
 } from "../../shared/terminal-quick-commands.js";
 import {
 	disposeAllTerminals,
+	getDesktopTerminalAppearanceService,
 	getDesktopTerminalQuickCommandsService,
 	getDesktopTerminalService,
 	hasActiveTerminals,
+	setTerminalAppearanceChangeListener,
 	setTerminalServiceForTests,
 } from "../terminal/host.js";
 import { TerminalSnapshotStore } from "../terminal/snapshot-store.js";
@@ -68,6 +77,11 @@ function parseQuickCommandInput(value: unknown): TerminalQuickCommandInput {
 		...(projectCwd ? { projectCwd } : {}),
 		appendEnter: input.appendEnter !== false,
 	};
+}
+
+function parseExternalTerminalConfigKind(value: unknown): ExternalTerminalConfigKind {
+	if (value === "ghostty" || value === "kitty" || value === "warp") return value;
+	throw new Error("terminal: external config kind must be 'ghostty', 'kitty', or 'warp'");
 }
 
 /** 单次 write 的上限：正常输入远小于此，超大载荷只可能是坏调用。 */
@@ -221,9 +235,71 @@ export function registerTerminalIpc(): () => void {
 		return await getDesktopTerminalQuickCommandsService().delete(requireString(id, "id"));
 	});
 
+	setTerminalAppearanceChangeListener((settings) => {
+		for (const win of BrowserWindow.getAllWindows()) {
+			if (!win.isDestroyed()) {
+				win.webContents.send(TERMINAL_CHANNELS.APPEARANCE_CHANGED, settings);
+			}
+		}
+	});
+
+	ipcMain.handle(TERMINAL_CHANNELS.APPEARANCE_GET, async (): Promise<TerminalAppearanceSettings> => {
+		return await getDesktopTerminalAppearanceService().get();
+	});
+
+	ipcMain.handle(
+		TERMINAL_CHANNELS.APPEARANCE_SET,
+		async (_event, settings: unknown): Promise<TerminalAppearanceSettings> => {
+			return await getDesktopTerminalAppearanceService().set(normalizeTerminalAppearance(settings));
+		},
+	);
+
+	ipcMain.handle(
+		TERMINAL_CHANNELS.APPEARANCE_DETECT_CONFIGS,
+		async (): Promise<readonly DetectedExternalTerminalConfig[]> => {
+			return await getDesktopTerminalAppearanceService().detectExternalConfigs();
+		},
+	);
+
+	ipcMain.handle(
+		TERMINAL_CHANNELS.APPEARANCE_IMPORT_CONFIG,
+		async (_event, kind: unknown, configPath: unknown): Promise<ExternalTerminalImportResult> => {
+			return await getDesktopTerminalAppearanceService().importFromFile(
+				parseExternalTerminalConfigKind(kind),
+				requireString(configPath, "configPath"),
+			);
+		},
+	);
+
+	ipcMain.handle(
+		TERMINAL_CHANNELS.APPEARANCE_CHOOSE_IMPORT,
+		async (event, kind: unknown): Promise<ExternalTerminalImportResult> => {
+			const parsedKind = parseExternalTerminalConfigKind(kind);
+			const ownerWindow = BrowserWindow.fromWebContents(event.sender) ?? undefined;
+			const filters =
+				parsedKind === "warp"
+					? [{ name: "Warp Theme YAML", extensions: ["yaml", "yml"] }]
+					: parsedKind === "kitty"
+						? [{ name: "Kitty Config", extensions: ["conf", "txt"] }]
+						: undefined;
+			const dialogOptions = {
+				properties: ["openFile" as const, "showHiddenFiles" as const],
+				...(filters ? { filters } : {}),
+			};
+			const picked = ownerWindow
+				? await dialog.showOpenDialog(ownerWindow, dialogOptions)
+				: await dialog.showOpenDialog(dialogOptions);
+			if (picked.canceled || picked.filePaths.length === 0) {
+				return { ok: false, canceled: true };
+			}
+			return await getDesktopTerminalAppearanceService().importFromFile(parsedKind, picked.filePaths[0]!);
+		},
+	);
+
 	return () => {
+		setTerminalAppearanceChangeListener(undefined);
 		for (const channel of Object.values(TERMINAL_CHANNELS)) {
-			if (channel === TERMINAL_CHANNELS.EVENT) continue;
+			if (channel === TERMINAL_CHANNELS.EVENT || channel === TERMINAL_CHANNELS.APPEARANCE_CHANGED) continue;
 			ipcMain.removeHandler(channel);
 		}
 		ownedWebContents.clear();

@@ -27,6 +27,12 @@ export const TERMINAL_CHANNELS = {
 	QUICK_COMMANDS_LIST: "vetta:terminal:quick-commands-list",
 	QUICK_COMMANDS_SAVE: "vetta:terminal:quick-commands-save",
 	QUICK_COMMANDS_DELETE: "vetta:terminal:quick-commands-delete",
+	APPEARANCE_GET: "vetta:terminal:appearance-get",
+	APPEARANCE_SET: "vetta:terminal:appearance-set",
+	APPEARANCE_DETECT_CONFIGS: "vetta:terminal:appearance-detect-configs",
+	APPEARANCE_IMPORT_CONFIG: "vetta:terminal:appearance-import-config",
+	APPEARANCE_CHOOSE_IMPORT: "vetta:terminal:appearance-choose-import",
+	APPEARANCE_CHANGED: "vetta:terminal:appearance-changed",
 	/** main → renderer：单一多路复用频道。 */
 	EVENT: "vetta:terminal:event",
 } as const;
