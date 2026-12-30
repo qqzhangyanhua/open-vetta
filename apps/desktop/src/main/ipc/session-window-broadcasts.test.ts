@@ -15,6 +15,8 @@ import {
 
 const RUNNING_CHANGED = "vetta:session:running-changed";
 const MCP_TASKS_CHANGED = "vetta:session:mcp-tasks-changed";
+const SET_GLOBAL_AGENT_MODE = "vetta:session:set-global-agent-mode";
+const AGENT_MODE_CHANGED = "vetta:session:agent-mode-changed";
 const BACKGROUND_SESSION_PATH = "/sessions/background.jsonl";
 
 let session: InteractiveSession;
@@ -74,6 +76,19 @@ describe("运行态广播", () => {
 
 		expect(on(host.log, RUNNING_CHANGED)).toEqual([]);
 		expect(other.received).toEqual([started]);
+	});
+});
+
+describe("切换新会话默认工作模式", () => {
+	it("写入配置并同步给各窗口；关窗途中的窗口跳过，排在后面的窗口照样收到", async () => {
+		openClosingWindow();
+		const other = openOtherWindow();
+
+		expect(await session.invoke(SET_GLOBAL_AGENT_MODE, "work")).toBeUndefined();
+
+		expect(host.configWrites).toEqual([{ defaultAgentMode: "work" }]);
+		expect(on(host.log, AGENT_MODE_CHANGED)).toEqual([[AGENT_MODE_CHANGED, "work"]]);
+		expect(other.received).toEqual([[AGENT_MODE_CHANGED, "work"]]);
 	});
 });
 

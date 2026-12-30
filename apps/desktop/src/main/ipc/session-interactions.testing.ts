@@ -4,8 +4,9 @@
  *
  * 导入即生效：先在 import 边界截断 session.ts 的依赖，再加载它。Electron、runtime、通知与桌宠给最小假实现；
  * 只在这些流程不经过的 handler 里用到的模块换成空壳，不加载 runtime、插件与配置读写的真实模块图，
- * 也碰不到真实状态目录。四个 broker、待办账本、插件运行时 Source、hook 调用入口、插件 handler 调用规则与
- * system prompt 规范化保持真实；插件目录换成由用例设置的插件列表与 handler 拒绝原因。
+ * 也碰不到真实状态目录。四个 broker、待办账本、插件运行时 Source、hook 调用入口、插件 handler 调用规则、
+ * system prompt 规范化与工作模式注册表保持真实；插件目录换成由用例设置的插件列表与 handler 拒绝原因，
+ * 配置写入只记在内存里。
  */
 import type {
 	CodingAgentPlanReviewRequest,
@@ -30,6 +31,7 @@ const state = vi.hoisted(() => {
 		handlers: new Map<string, (...args: unknown[]) => unknown>(),
 		log: [] as Array<readonly [string, unknown]>,
 		pet: [] as string[],
+		configWrites: [] as Array<Record<string, unknown>>,
 		windows: [] as Array<{ isDestroyed(): boolean; webContents: unknown }>,
 		sessionPaths,
 		runningListeners,
@@ -146,7 +148,6 @@ vi.mock("@vetta/coding-agent/session-extensions", () => ({}));
 vi.mock("@vetta/runtime-core/session-extensions", () => ({}));
 vi.mock("@vetta/runtime-desktop", () => ({}));
 vi.mock("@vetta/runtime-mcp", () => ({}));
-vi.mock("../agent-modes/index.js", () => ({}));
 vi.mock("../agent-runtime/stop-session-work.js", () => ({}));
 vi.mock("../app-monitor/app-monitor-service.js", () => ({}));
 vi.mock("../config/desktop-config-store.js", () => ({}));
@@ -165,13 +166,28 @@ vi.mock("../message-annotations/host.js", () => ({}));
 vi.mock("../plugins/plugin-runtime-config-builder.js", () => ({}));
 vi.mock("../sandbox/capability.js", () => ({}));
 vi.mock("../scheduler/session-deletion.js", () => ({}));
-vi.mock("./fs.js", () => ({}));
+// 从空配置起算，记下每次写入后的配置。
+vi.mock("./fs.js", () => ({
+	updateDesktopConfig: async (update: (current: Record<string, unknown>) => Record<string, unknown>) => {
+		const next = update({});
+		state.configWrites.push(next);
+		return next;
+	},
+}));
 vi.mock("./settings.js", () => ({}));
 
 export const { SESSION_ID, SESSION_PATH, CWD } = state;
 
-/** 主窗口收到的消息与系统提醒（按主进程发出的先后）、桌宠窗口上的等待，以及 runtime 认得的会话文件。 */
-export const host = { log: state.log, pet: state.pet, sessionPaths: state.sessionPaths };
+/**
+ * 主窗口收到的消息与系统提醒（按主进程发出的先后）、桌宠窗口上的等待、runtime 认得的会话文件，
+ * 以及写入过的配置。
+ */
+export const host = {
+	log: state.log,
+	pet: state.pet,
+	sessionPaths: state.sessionPaths,
+	configWrites: state.configWrites,
+};
 
 /** 插件目录：插件列表，与按 rejectionKey 登记的 handler 拒绝原因。openInteractiveSession 会清空两者。 */
 export const pluginCatalog = { plugins: state.plugins, rejections: state.rejections };
@@ -270,6 +286,7 @@ export async function openInteractiveSession(): Promise<InteractiveSession> {
 	state.sessionPaths.set(SESSION_ID, SESSION_PATH);
 	state.plugins.length = 0;
 	state.rejections.clear();
+	state.configWrites.length = 0;
 	const contents = new FakeRendererContents();
 	state.windows.splice(0, state.windows.length, { isDestroyed: () => false, webContents: contents });
 	const handle = registerSessionIpc(contents as unknown as WebContents);

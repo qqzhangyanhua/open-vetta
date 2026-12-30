@@ -926,9 +926,7 @@ export function registerSessionIpc(webContents: WebContents): SessionIpcHandle {
 	ipcMain.handle(CHANNELS.SET_GLOBAL_AGENT_MODE, async (_event, mode: unknown) => {
 		const next = isAgentMode(mode) ? mode : DEFAULT_AGENT_MODE;
 		await updateDesktopConfig((settings) => ({ ...settings, defaultAgentMode: next }));
-		for (const win of BrowserWindow.getAllWindows()) {
-			win.webContents.send(CHANNELS.AGENT_MODE_CHANGED, next);
-		}
+		broadcastToAllWindows(CHANNELS.AGENT_MODE_CHANGED, next);
 	});
 
 	ipcMain.handle(CHANNELS.SET_GLOBAL_THINKING, (_event, level: unknown) => {
