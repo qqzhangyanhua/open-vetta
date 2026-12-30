@@ -8,6 +8,7 @@ import type { CodingAgentGoalState } from "@vetta/coding-agent/session-extension
 import type { BottomPanelTabViewModel } from "@vetta-org/theme-ui/bottom-panel";
 import type { InputBarContextMenuViewProps, SessionDropZoneViewProps } from "@vetta-org/theme-ui/chat";
 import type { ComponentProps, ComponentType, MouseEvent, ReactNode } from "react";
+import type { ProgramStatusFacet } from "@/shared/program-status";
 import type { ContextRingModel } from "../../hooks/useContextRingModel";
 import type { StartNewSessionGoal } from "../../services/goal-mode-entry";
 import type { AtPanelItem, AtPanelSelection } from "../AtPanel";
@@ -270,7 +271,15 @@ export interface InputBarModel {
 			subscribe(
 				sessionId: string,
 				listener: (event: {
-					type: "running" | "queued" | "completed" | "failed" | "interrupted" | "output" | "truncated";
+					type:
+						| "running"
+						| "queued"
+						| "completed"
+						| "failed"
+						| "interrupted"
+						| "output"
+						| "truncated"
+						| "program-status";
 					chunk?: string;
 					discardedBytes?: number;
 					invocationId: string;
@@ -278,11 +287,20 @@ export interface InputBarModel {
 					agentId?: string;
 					exitCode?: number | null;
 					reason?: string;
+					facet?: ProgramStatusFacet | null;
 				}) => void,
 			): () => void;
 		} | null;
 		readonly onInvocationEvent?: (event: {
-			readonly type: "running" | "queued" | "completed" | "failed" | "interrupted" | "output" | "truncated";
+			readonly type:
+				| "running"
+				| "queued"
+				| "completed"
+				| "failed"
+				| "interrupted"
+				| "output"
+				| "truncated"
+				| "program-status";
 			readonly invocationId: string;
 			readonly agentId?: string;
 			readonly processForm?: "one-shot" | "interactive";
@@ -291,6 +309,7 @@ export interface InputBarModel {
 			readonly startedAt?: string;
 			readonly exitCode?: number | null;
 			readonly reason?: string;
+			readonly facet?: ProgramStatusFacet | null;
 		}) => void;
 		readonly onViewInTerminal?: (invocationId: string) => void;
 		readonly prompt: string;

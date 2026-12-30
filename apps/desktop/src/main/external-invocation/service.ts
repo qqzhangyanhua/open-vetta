@@ -3,6 +3,15 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { EXTERNAL_INVOCATION_CUSTOM_TYPE } from "@vetta/runtime-core/conversation";
 import { isSshProjectUri } from "@vetta/ssh-transport/project-uri";
+import {
+	createProgramStatusOscScanner,
+	PROGRAM_STATUS_QUERY_REPLY,
+	type ProgramStatusFacet,
+	ProgramStatusRecordSet,
+	programStatusFacetFromRecord,
+	programStatusFacetsEqual,
+	selectEffectiveProgramStatusRecord,
+} from "../../shared/program-status/index.js";
 import { findExternalAgentAdapter } from "./grok-adapter.js";
 import { type ExternalInvocationOrigin, rebuildExternalInvocationOrigins } from "./origins.js";
 import {
@@ -64,6 +73,13 @@ export interface ExternalInvocationEntryStore {
 	forget(sessionId: string): void;
 }
 
+export interface ExternalInvocationProgramStatusSnapshot {
+	readonly sessionId: string;
+	readonly invocationId: string;
+	readonly agentId: string;
+	readonly facet: ProgramStatusFacet;
+}
+
 export type ExternalInvocationEvent =
 	| {
 			readonly type: "running";
@@ -121,6 +137,13 @@ export type ExternalInvocationEvent =
 			readonly sessionId: string;
 			readonly invocationId: string;
 			readonly discardedBytes: number;
+	  }
+	| {
+			readonly type: "program-status";
+			readonly sessionId: string;
+			readonly invocationId: string;
+			readonly agentId: string;
+			readonly facet: ProgramStatusFacet | null;
 	  };
 
 export interface ExternalInvocationService {
@@ -142,6 +165,9 @@ export interface ExternalInvocationService {
 		options?: { readonly replayOutput?: boolean },
 	): () => void;
 	subscribeRunning(listener: (sessionIds: readonly string[]) => void): () => void;
+	subscribeProgramStatuses(
+		listener: (statuses: readonly ExternalInvocationProgramStatusSnapshot[]) => void,
+	): () => void;
 	writeInput(invocationId: string, data: string): void;
 	resize(invocationId: string, cols: number, rows: number): void;
 	stop(invocationId: string): void;
@@ -153,6 +179,7 @@ export interface ExternalInvocationService {
 	readOutput(sessionId: string, invocationId: string): { head: string; tail: string; discardedBytes: number } | null;
 	readPlainOutput(sessionId: string, invocationId: string, options?: ExtractPlainExternalOutputOptions): string | null;
 	recordedDirectoryExists(cwd: string): boolean;
+	isAgentRunning(agentId: string): boolean;
 }
 
 const INTERRUPT_MESSAGE = {
@@ -201,6 +228,14 @@ export function createExternalInvocationService(deps: {
 		readonly startedAt: string;
 		readonly data: string;
 	}): void;
+	onOutput?(notice: {
+		readonly sessionId: string;
+		readonly invocationId: string;
+		readonly agentId: string;
+		readonly agentLabel: string;
+		readonly cwd: string;
+		readonly chunk: string;
+	}): void;
 	onExited?(notice: {
 		readonly sessionId: string;
 		readonly invocationId: string;
@@ -208,6 +243,15 @@ export function createExternalInvocationService(deps: {
 		readonly cwd: string;
 		readonly startedAt: string;
 		readonly externalSessionId: string | null;
+	}): void;
+	onProgramStatus?(notice: {
+		readonly sessionId: string;
+		readonly invocationId: string;
+		readonly agentId: string;
+		readonly agentLabel: string;
+		readonly cwd: string;
+		readonly previous: ProgramStatusFacet | null;
+		readonly current: ProgramStatusFacet | null;
 	}): void;
 	onSessionDeleted?(sessionId: string): void;
 }): ExternalInvocationService {
@@ -253,7 +297,9 @@ export function createExternalInvocationService(deps: {
 	const open = new Map<string, { sessionId: string; data: ExternalInvocationEntryData }>();
 	const settled = new Set<string>();
 	const statusEvents = new Map<string, ExternalInvocationEvent>();
+	const programStatuses = new Map<string, ExternalInvocationProgramStatusSnapshot>();
 	const runningListeners = new Set<(sessionIds: readonly string[]) => void>();
+	const programStatusListeners = new Set<(statuses: readonly ExternalInvocationProgramStatusSnapshot[]) => void>();
 	const queues = new Map<string, string[]>();
 	const lockOf = new Map<string, string>();
 	const referencedPathsOf = new Map<string, readonly string[]>();
@@ -274,9 +320,65 @@ export function createExternalInvocationService(deps: {
 		for (const listener of runningListeners) listener(ids);
 	}
 
+	function listProgramStatuses(): readonly ExternalInvocationProgramStatusSnapshot[] {
+		return [...programStatuses.values()];
+	}
+
+	function notifyProgramStatuses(): void {
+		const snapshot = listProgramStatuses();
+		for (const listener of programStatusListeners) listener(snapshot);
+	}
+
 	function emit(event: ExternalInvocationEvent): void {
-		if (event.type !== "output" && event.type !== "truncated") statusEvents.set(event.invocationId, event);
+		if (event.type !== "output" && event.type !== "truncated" && event.type !== "program-status") {
+			statusEvents.set(event.invocationId, event);
+		}
 		for (const listener of listeners.get(event.sessionId) ?? []) listener(event);
+	}
+
+	function setProgramStatus(
+		invocationId: string,
+		meta: {
+			readonly sessionId: string;
+			readonly agentId: string;
+			readonly agentLabel: string;
+			readonly cwd: string;
+		},
+		nextFacet: ProgramStatusFacet | null,
+		options?: { readonly broadcast?: boolean; readonly notifyCallback?: boolean },
+	): boolean {
+		const previous = programStatuses.get(invocationId)?.facet ?? null;
+		if (programStatusFacetsEqual(previous, nextFacet)) return false;
+		if (nextFacet === null) {
+			programStatuses.delete(invocationId);
+		} else {
+			programStatuses.set(invocationId, {
+				sessionId: meta.sessionId,
+				invocationId,
+				agentId: meta.agentId,
+				facet: nextFacet,
+			});
+		}
+		emit({
+			type: "program-status",
+			sessionId: meta.sessionId,
+			invocationId,
+			agentId: meta.agentId,
+			facet: nextFacet,
+		});
+		if (options?.broadcast !== false) notifyProgramStatuses();
+		if (options?.notifyCallback !== false) {
+			deps.onProgramStatus?.({
+				sessionId: meta.sessionId,
+				invocationId,
+				agentId: meta.agentId,
+				agentLabel: meta.agentLabel,
+				cwd: meta.cwd,
+				previous,
+				current: nextFacet,
+			});
+		}
+		return true;
 	}
 
 	function timestamp(): string {
@@ -572,16 +674,57 @@ export function createExternalInvocationService(deps: {
 			writing: undefined,
 		};
 		activeCaptures.set(invocationId, activeCapture);
+		const scanProgramStatus = createProgramStatusOscScanner();
+		const programStatusRecords = new ProgramStatusRecordSet();
+		const statusMeta = {
+			sessionId: current.sessionId,
+			agentId: data.agentId,
+			agentLabel: data.agentLabel ?? adapter.label,
+			cwd: data.cwd,
+		};
 		process.onData((chunk) => {
+			let recordsChanged = false;
+			for (const streamEvent of scanProgramStatus(chunk)) {
+				if (streamEvent.type === "query") {
+					// 在渲染端 xterm 收到 DA1 哨兵之前立刻通过 PTY 应答 OSC 7501 探针。
+					try {
+						process.write(PROGRAM_STATUS_QUERY_REPLY);
+					} catch {
+						// 进程正在退出时忽略写回失败。
+					}
+					continue;
+				}
+				if (streamEvent.type === "report") {
+					recordsChanged = programStatusRecords.apply(streamEvent.report) || recordsChanged;
+				} else if (streamEvent.type === "prompt-start") {
+					recordsChanged = programStatusRecords.endProgram() || recordsChanged;
+				} else if (streamEvent.type === "full-reset") {
+					recordsChanged = programStatusRecords.reset() || recordsChanged;
+				}
+			}
+			if (recordsChanged) {
+				const effective = selectEffectiveProgramStatusRecord(programStatusRecords);
+				const nextFacet = effective ? programStatusFacetFromRecord(effective, deps.clock.now()) : null;
+				setProgramStatus(invocationId, statusMeta, nextFacet);
+			}
 			capture.push(chunk);
 			activeCapture.dirty = true;
 			scheduleActiveCaptureFlush(activeCapture);
+			deps.onOutput?.({
+				sessionId: current.sessionId,
+				invocationId,
+				agentId: data.agentId,
+				agentLabel: statusMeta.agentLabel,
+				cwd: data.cwd,
+				chunk,
+			});
 			emit({ type: "output", sessionId: current.sessionId, invocationId, chunk });
 		});
 		process.onExit((event) => {
 			if (settled.has(invocationId)) return;
 			settled.add(invocationId);
 			processes.delete(invocationId);
+			setProgramStatus(invocationId, statusMeta, null);
 			notifyRunning();
 			const snapshot = capture.snapshot();
 			// 若进程退出前仍有未落盘的尾部输出，在终态落盘一次（热路径 onData 全程走异步防抖）。
@@ -681,6 +824,17 @@ export function createExternalInvocationService(deps: {
 			for (const status of statusEvents.values()) {
 				if (status.sessionId === sessionId) listener(status);
 			}
+			for (const snapshot of programStatuses.values()) {
+				if (snapshot.sessionId === sessionId) {
+					listener({
+						type: "program-status",
+						sessionId,
+						invocationId: snapshot.invocationId,
+						agentId: snapshot.agentId,
+						facet: snapshot.facet,
+					});
+				}
+			}
 			if (options?.replayOutput !== false) {
 				const replayed = new Set<string>();
 				for (const active of activeCaptures.values()) {
@@ -726,6 +880,11 @@ export function createExternalInvocationService(deps: {
 			runningListeners.add(listener);
 			listener(runningSessionIds());
 			return () => runningListeners.delete(listener);
+		},
+		subscribeProgramStatuses(listener) {
+			programStatusListeners.add(listener);
+			listener(listProgramStatuses());
+			return () => programStatusListeners.delete(listener);
 		},
 		writeInput(invocationId, data) {
 			const proc = processes.get(invocationId);
@@ -789,6 +948,16 @@ export function createExternalInvocationService(deps: {
 			settled.add(invocationId);
 			proc.kill();
 			processes.delete(invocationId);
+			setProgramStatus(
+				invocationId,
+				{
+					sessionId: current.sessionId,
+					agentId: current.data.agentId,
+					agentLabel: current.data.agentLabel ?? current.data.agentId,
+					cwd: current.data.cwd,
+				},
+				null,
+			);
 			const active = activeCaptures.get(invocationId);
 			if (active) {
 				flushActiveCaptureSync(active);
@@ -842,6 +1011,7 @@ export function createExternalInvocationService(deps: {
 				if (lock) locks.add(lock);
 			}
 			const inFlightWrites: Promise<void>[] = [];
+			let programStatusChanged = false;
 			for (const id of doomed) {
 				settled.add(id);
 				const active = activeCaptures.get(id);
@@ -860,6 +1030,21 @@ export function createExternalInvocationService(deps: {
 					proc.kill();
 					processes.delete(id);
 				}
+				const live = open.get(id);
+				if (live && programStatuses.has(id)) {
+					programStatusChanged =
+						setProgramStatus(
+							id,
+							{
+								sessionId: live.sessionId,
+								agentId: live.data.agentId,
+								agentLabel: live.data.agentLabel ?? live.data.agentId,
+								cwd: live.data.cwd,
+							},
+							null,
+							{ broadcast: false },
+						) || programStatusChanged;
+				}
 				open.delete(id);
 				lockOf.delete(id);
 				referencedPathsOf.delete(id);
@@ -877,6 +1062,7 @@ export function createExternalInvocationService(deps: {
 			deps.entries.forget(sessionId);
 			deps.onSessionDeleted?.(sessionId);
 			rmSync(deps.artifactDirectory(sessionId), { recursive: true, force: true });
+			if (programStatusChanged) notifyProgramStatuses();
 			notifyRunning();
 			for (const lock of locks) pump(lock);
 		},
@@ -892,10 +1078,13 @@ export function createExternalInvocationService(deps: {
 				proc.kill();
 			}
 			processes.clear();
+			const hadStatuses = programStatuses.size > 0;
+			programStatuses.clear();
 			for (const active of activeCaptures.values()) {
 				flushActiveCaptureSync(active);
 			}
 			activeCaptures.clear();
+			if (hadStatuses) notifyProgramStatuses();
 			notifyRunning();
 		},
 		async recover() {
@@ -930,6 +1119,14 @@ export function createExternalInvocationService(deps: {
 		},
 		recordedDirectoryExists(cwd) {
 			return isDirectory(cwd);
+		},
+		isAgentRunning(agentId) {
+			for (const [id, live] of open) {
+				if (settled.has(id)) continue;
+				if (live.data.agentId !== agentId) continue;
+				if (live.data.status === "running" || live.data.status === "queued") return true;
+			}
+			return false;
 		},
 		async start(request) {
 			const history = request.historyResume;

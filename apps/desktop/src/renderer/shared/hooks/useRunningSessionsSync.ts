@@ -1,6 +1,16 @@
-import { externalInvocationRunningSessionIdsAtom, runningSessionPathsAtom } from "@shared/store/running-sessions-atoms";
+import {
+	externalInvocationProgramStatusByInvocationAtom,
+	externalInvocationProgramStatusesAtom,
+	externalInvocationRunningSessionIdsAtom,
+	runningSessionPathsAtom,
+} from "@shared/store/running-sessions-atoms";
 import { useSetAtom } from "jotai";
 import { useEffect } from "react";
+import {
+	normalizeProgramStatusFacet,
+	type ProgramStatusFacet,
+	selectHigherPriorityProgramStatusFacet,
+} from "@/shared/program-status";
 
 /**
  * 同步「后台正在 streaming 的 session 集合」到 runningSessionPathsAtom。
@@ -36,14 +46,35 @@ export function useRunningSessionsSync(): void {
 	}, [setRunningSessionPaths]);
 }
 
-/** 外部调用的运行中会话。挂在 App 根上，切走会话后侧栏指示不会丢。 */
+/** 外部调用的运行中会话与实时 OSC 7501 状态。挂在 App 根上，切走会话后侧栏/总览指示不会丢。 */
 export function useExternalInvocationRunningSync(): void {
 	const setRunning = useSetAtom(externalInvocationRunningSessionIdsAtom);
+	const setProgramStatusesBySession = useSetAtom(externalInvocationProgramStatusesAtom);
+	const setProgramStatusesByInvocation = useSetAtom(externalInvocationProgramStatusByInvocationAtom);
 	useEffect(() => {
 		const api = window.vetta?.externalInvocations;
 		if (!api) return;
-		return api.subscribeRunning((sessionIds) => {
+		const unsubRunning = api.subscribeRunning((sessionIds) => {
 			setRunning(new Set(sessionIds));
 		});
-	}, [setRunning]);
+		const unsubProgramStatuses = api.subscribeProgramStatuses?.((snapshots) => {
+			const byInvocation = new Map<string, ProgramStatusFacet>();
+			const bySession = new Map<string, ProgramStatusFacet>();
+			for (const entry of snapshots) {
+				const facet = normalizeProgramStatusFacet(entry.facet);
+				if (!facet) continue;
+				byInvocation.set(entry.invocationId, facet);
+				bySession.set(
+					entry.sessionId,
+					selectHigherPriorityProgramStatusFacet(bySession.get(entry.sessionId), facet),
+				);
+			}
+			setProgramStatusesByInvocation(byInvocation);
+			setProgramStatusesBySession(bySession);
+		});
+		return () => {
+			unsubRunning();
+			unsubProgramStatuses?.();
+		};
+	}, [setProgramStatusesByInvocation, setProgramStatusesBySession, setRunning]);
 }

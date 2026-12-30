@@ -1,4 +1,5 @@
 import { type OpenSessionResultDeps, openSessionResult } from "@domains/command-menu/lib/open-session-result";
+import { formatProgramStatusLabel, useProgramStatusLabels } from "@shared/lib/program-status-presentation";
 import { pathBasename } from "@shared/lib/utils";
 import { sessionDisplayLabel } from "@shared/store/atoms";
 import { sessionActivityAtom } from "@shared/store/session-activity-atoms";
@@ -28,6 +29,7 @@ export function useSessionOverviewModel(
 ): Omit<SessionOverviewPageViewProps, "tabs"> {
 	const { t } = useTranslation("project");
 	const { t: tCommon } = useTranslation("common");
+	const programStatusLabels = useProgramStatusLabels();
 	const navigate = useNavigate();
 	const store = useStore();
 	const activity = useAtomValue(sessionActivityAtom);
@@ -51,17 +53,26 @@ export function useSessionOverviewModel(
 			label: groupLabel(group, tCommon(`commandMenu.sessionTypes.${group.sourceKind}`)),
 			rows: group.entries.map(({ result, status }) => {
 				const disabled = resolveDesktopSessionOpenTarget(result.session.access) === "unavailable";
+				const facet = activity.programStatuses?.get(result.session.path);
+				const useFacet =
+					facet !== undefined && ((status === "waiting" && facet.state === "blocked") || status === "running");
+				const statusLabel = useFacet ? formatProgramStatusLabel(facet, programStatusLabels) : statusLabels[status];
+				const detail = disabled
+					? unavailable
+					: useFacet && facet.message
+						? facet.message
+						: formatSidebarRelativeTime(result.session.modifiedAt, t, now);
 				return {
 					path: result.session.path,
 					title: sessionDisplayLabel(result.session),
 					status,
-					statusLabel: statusLabels[status],
-					detail: disabled ? unavailable : formatSidebarRelativeTime(result.session.modifiedAt, t, now),
+					statusLabel,
+					detail,
 					disabled,
 				};
 			}),
 		}));
-	}, [overview, t, tCommon]);
+	}, [activity.programStatuses, overview, programStatusLabels, t, tCommon]);
 
 	// 选中的来源没有进行中的会话了就回到「全部」。
 	const activeFilter = groups.some((group) => group.key === filter) ? filter : ALL_SOURCES;

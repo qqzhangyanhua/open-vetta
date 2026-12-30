@@ -2,7 +2,11 @@
 import { createStore } from "jotai";
 import { describe, expect, it } from "vitest";
 import { type SessionInfo, sessionsMapAtom } from "./project-atoms";
-import { externalInvocationRunningSessionIdsAtom, runningSessionPathsAtom } from "./running-sessions-atoms";
+import {
+	externalInvocationProgramStatusesAtom,
+	externalInvocationRunningSessionIdsAtom,
+	runningSessionPathsAtom,
+} from "./running-sessions-atoms";
 import { resolveSessionStatus, sessionActivityAtom } from "./session-activity-atoms";
 
 function session(id: string, path: string, name: string): SessionInfo {
@@ -43,5 +47,37 @@ describe("sessionActivityAtom", () => {
 			new Map([["/chat", [session("a", "/s/a.jsonl", "A"), session("b", "/s/b.jsonl", "B2")]]]),
 		);
 		expect(store.get(sessionActivityAtom)).toBe(before);
+	});
+
+	it("promotes a running external invocation to waiting while its OSC 7501 state is blocked", () => {
+		const store = createStore();
+		store.set(
+			sessionsMapAtom,
+			new Map([["/chat", [session("a", "/s/a.jsonl", "A"), session("b", "/s/b.jsonl", "B")]]]),
+		);
+		store.set(externalInvocationRunningSessionIdsAtom, new Set(["a"]));
+		store.set(
+			externalInvocationProgramStatusesAtom,
+			new Map([
+				["a", { state: "blocked", kind: "permission", message: "approve Write: src/app.ts", observedAt: 1 }],
+			]),
+		);
+
+		const blockedActivity = store.get(sessionActivityAtom);
+		expect(resolveSessionStatus("/s/a.jsonl", blockedActivity)).toBe("waiting");
+		expect(blockedActivity.waitingPaths.get("/s/a.jsonl")).toBe(1);
+		expect(blockedActivity.programStatuses?.get("/s/a.jsonl")).toMatchObject({
+			state: "blocked",
+			kind: "permission",
+			message: "approve Write: src/app.ts",
+		});
+
+		store.set(
+			externalInvocationProgramStatusesAtom,
+			new Map([["a", { state: "working", progress: 60, message: "Running tests", observedAt: 2 }]]),
+		);
+		const workingActivity = store.get(sessionActivityAtom);
+		expect(resolveSessionStatus("/s/a.jsonl", workingActivity)).toBe("running");
+		expect(workingActivity.waitingPaths.has("/s/a.jsonl")).toBe(false);
 	});
 });

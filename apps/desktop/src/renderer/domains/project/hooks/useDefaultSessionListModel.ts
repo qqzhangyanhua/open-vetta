@@ -1,10 +1,16 @@
 import { useExternalInvocationOrigins } from "@shared/hooks/useExternalInvocationOrigins";
+import {
+	formatProgramStatusLabel,
+	formatProgramStatusLine,
+	useProgramStatusLabels,
+} from "@shared/lib/program-status-presentation";
 import type { DefaultConversationFilter } from "@shared/store/atoms";
 import {
 	automationSessionLinksAtom,
 	busySessionPathsAtom,
 	conversationFilterTagId,
 	conversationTagsAtom,
+	externalInvocationProgramStatusesAtom,
 	externalInvocationRunningSessionIdsAtom,
 	pinnedSessionPathsAtom,
 	renamingSessionPathAtom,
@@ -99,12 +105,14 @@ export function useDefaultSessionListModel({
 	sessions,
 }: UseDefaultSessionListModelArgs) {
 	const { t } = useTranslation("project");
+	const programStatusLabels = useProgramStatusLabels();
 	const invocationOrigins = useExternalInvocationOrigins();
 	const setContextMenu = useSetAtom(sessionContextMenuAtom);
 	const viewCacheRef = useRef(new Map<string, DefaultSessionListItemView>());
 	const [renamingSessionPath, setRenamingSessionPath] = useAtom(renamingSessionPathAtom);
 	const runningSessionPaths = useAtomValue(busySessionPathsAtom);
 	const externalInvocationRunningSessionIds = useAtomValue(externalInvocationRunningSessionIdsAtom);
+	const externalInvocationProgramStatuses = useAtomValue(externalInvocationProgramStatusesAtom);
 	const pendingInteractionPaths = useAtomValue(pendingInteractionPathsAtom);
 	const pinnedSessionPaths = useAtomValue(pinnedSessionPathsAtom);
 	const scheduledSessionPaths = useAtomValue(scheduledSessionPathsAtom);
@@ -201,13 +209,20 @@ export function useDefaultSessionListModel({
 			});
 			const isActive = isSidebarConversationActive(session, activeSessionPath);
 			const isRenaming = renamingSessionPath === session.path;
+			const programStatus =
+				session.kind === "conversation" ? externalInvocationProgramStatuses.get(session.id) : undefined;
 			const isRunning =
 				runningSessionPaths.has(session.path) ||
 				(session.kind === "conversation" && externalInvocationRunningSessionIds.has(session.id));
-			const isWaiting = pendingInteractionPaths.has(session.path);
+			const isWaiting = pendingInteractionPaths.has(session.path) || programStatus?.state === "blocked";
 			const isSchedule =
 				scheduledSessionPaths.has(session.path) ||
 				scheduledBasenames.has(session.path.slice(session.path.lastIndexOf("/") + 1));
+			const titleExtra = programStatus ? formatProgramStatusLine(programStatus, programStatusLabels) : undefined;
+			const liveCaption =
+				!isExternal && programStatus && (programStatus.state === "blocked" || programStatus.progress !== undefined)
+					? formatProgramStatusLabel(programStatus, programStatusLabels)
+					: undefined;
 			return {
 				key: identity.key,
 				path: session.path,
@@ -218,6 +233,7 @@ export function useDefaultSessionListModel({
 				running: isRunning,
 				waiting: isWaiting,
 				scheduled: isSchedule,
+				...(titleExtra ? { titleExtra } : {}),
 				caption: isExternal
 					? externalSessionCaption(
 							session,
@@ -225,7 +241,7 @@ export function useDefaultSessionListModel({
 							Date.now(),
 							invocationOrigins.some((origin) => origin.externalSessionId === session.id),
 						)
-					: undefined,
+					: liveCaption,
 				tagColors: tagFilterId === null ? sessionTagColors(tags, tagColorById, session.path) : undefined,
 				projectLabel: projectOrigins.get(identity.key)?.projectLabel,
 				session,
@@ -262,7 +278,9 @@ export function useDefaultSessionListModel({
 		expandedTaskIds,
 		ordering.visible,
 		renamingSessionPath,
+		externalInvocationProgramStatuses,
 		externalInvocationRunningSessionIds,
+		programStatusLabels,
 		runningSessionPaths,
 		pendingInteractionPaths,
 		pinnedSessionPaths,

@@ -3,10 +3,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+	PROGRAM_STATUS_OSC_PREFIX,
+	PROGRAM_STATUS_QUERY_REPLY,
+	type ProgramStatusFacet,
+} from "../../shared/program-status/index.js";
+import {
 	createExternalInvocationService,
 	type ExternalInvocationEntry,
 	type ExternalInvocationEvent,
 	type ExternalInvocationProcess,
+	type ExternalInvocationProgramStatusSnapshot,
 } from "./service.js";
 
 /** Vetta 自己管会话，Grok 启动时关掉它自带的左侧会话侧栏。 */
@@ -818,6 +824,7 @@ describe("external invocation service", () => {
 		const procs: FakeProcess[] = [];
 		const startedNotices: Array<{ agentLabel: string; prompt: string; historyResumeTitle?: string }> = [];
 		const inputNotices: Array<{ data: string }> = [];
+		const outputNotices: Array<{ invocationId: string; cwd: string; agentLabel: string; chunk: string }> = [];
 		const exitedNotices: Array<{ invocationId: string }> = [];
 		const deletedSessions: string[] = [];
 		const directory = mkdtempSync(join(tmpdir(), "vetta-ext-hooks-"));
@@ -842,6 +849,7 @@ describe("external invocation service", () => {
 			ids: { next: () => `id-${entries.length}` },
 			onStarted: (notice) => startedNotices.push(notice),
 			onInput: (notice) => inputNotices.push(notice),
+			onOutput: (notice) => outputNotices.push(notice),
 			onExited: (notice) => exitedNotices.push(notice),
 			onSessionDeleted: (sessionId) => deletedSessions.push(sessionId),
 		});
@@ -861,6 +869,16 @@ describe("external invocation service", () => {
 		service.writeInput(invocationId, "hello\r");
 		expect(inputNotices).toEqual([expect.objectContaining({ data: "hello\r" })]);
 
+		procs[0]?.emitData("Local: http://localhost:5173/\r\n");
+		expect(outputNotices).toEqual([
+			expect.objectContaining({
+				invocationId,
+				cwd: recordedDir,
+				agentLabel: "Claude Code",
+				chunk: "Local: http://localhost:5173/\r\n",
+			}),
+		]);
+
 		procs[0]?.emitExit(0);
 		await viWait();
 		expect(exitedNotices).toEqual([expect.objectContaining({ invocationId })]);
@@ -869,6 +887,118 @@ describe("external invocation service", () => {
 		expect(deletedSessions).toEqual(["session-hooks"]);
 		rmSync(directory, { recursive: true, force: true });
 		rmSync(recordedDir, { recursive: true, force: true });
+	});
+
+	it("replies to OSC 7501 probes immediately, streams program status across chunks, replays to late subscribers, and clears on exit", async () => {
+		const notices: Array<{
+			invocationId: string;
+			previous: ProgramStatusFacet | null;
+			current: ProgramStatusFacet | null;
+		}> = [];
+		const entries: ExternalInvocationEntry[] = [];
+		const procs: FakeProcess[] = [];
+		const directory = mkdtempSync(join(tmpdir(), "vetta-ext-osc7501-"));
+		let clockNow = Date.parse("2026-09-24T06:00:00.000Z");
+		let idSeq = 0;
+		const service = createExternalInvocationService({
+			processes: {
+				async start() {
+					const proc = new FakeProcess();
+					procs.push(proc);
+					return proc;
+				},
+			},
+			entries: {
+				append: (entry) => {
+					entries.push(entry);
+				},
+				list: () => entries,
+				forget: () => undefined,
+			},
+			artifactDirectory: (sessionId) => join(directory, sessionId),
+			clock: { now: () => clockNow },
+			ids: { next: () => `id-${++idSeq}` },
+			outputFlushDebounceMs: 0,
+			onProgramStatus: (notice) => {
+				notices.push({
+					invocationId: notice.invocationId,
+					previous: notice.previous,
+					current: notice.current,
+				});
+			},
+		});
+
+		try {
+			const snapshots: Array<readonly ExternalInvocationProgramStatusSnapshot[]> = [];
+			const sessionEvents: ExternalInvocationEvent[] = [];
+			service.subscribeProgramStatuses((next) => snapshots.push(next));
+			service.subscribe("s-7501", (event) => sessionEvents.push(event));
+
+			const { invocationId } = await service.start({
+				sessionId: "s-7501",
+				cwd: directory,
+				prompt: "fix failing tests",
+				agentId: "claude-code",
+			});
+			const proc = procs[0];
+			expect(proc).toBeDefined();
+
+			// 探针到达后立即写回 OSC 7501 能力应答，不等待渲染端终端挂载。
+			proc.emitData(`${PROGRAM_STATUS_OSC_PREFIX}?\x1b\\`);
+			expect(proc.written).toEqual([PROGRAM_STATUS_QUERY_REPLY]);
+
+			// 跨 chunk 上报 working(progress + msg) 和 blocked(permission + msg)。
+			const workingMsg = Buffer.from("Running vitest", "utf8").toString("base64");
+			const workingSeq = `${PROGRAM_STATUS_OSC_PREFIX}state=working:progress=45:app=claude-code:msg=${workingMsg}\x07`;
+			clockNow += 1000;
+			proc.emitData(workingSeq.slice(0, 12));
+			proc.emitData(workingSeq.slice(12));
+
+			const blockedMsg = Buffer.from("approve Write: src/app.ts", "utf8").toString("base64");
+			clockNow += 1000;
+			proc.emitData(`${PROGRAM_STATUS_OSC_PREFIX}state=blocked:kind=permission:msg=${blockedMsg}\x07`);
+
+			// 晚挂载的订阅者（如切换会话回来打开面板）立刻收到当前实时状态回放。
+			const lateEvents: ExternalInvocationEvent[] = [];
+			service.subscribe("s-7501", (event) => lateEvents.push(event), { replayOutput: false });
+			expect(lateEvents).toContainEqual({
+				type: "program-status",
+				sessionId: "s-7501",
+				invocationId,
+				agentId: "claude-code",
+				facet: expect.objectContaining({
+					state: "blocked",
+					kind: "permission",
+					message: "approve Write: src/app.ts",
+				}),
+			});
+
+			// 进程退出时清理实时状态，防止残留等待态。
+			proc.emitExit(0);
+			await viWait();
+
+			expect(snapshots.at(-1)).toEqual([]);
+			expect(
+				sessionEvents
+					.filter(
+						(event): event is Extract<ExternalInvocationEvent, { type: "program-status" }> =>
+							event.type === "program-status",
+					)
+					.map((event) => ({
+						state: event.facet?.state ?? null,
+						kind: event.facet?.kind,
+						progress: event.facet?.progress,
+						message: event.facet?.message,
+					})),
+			).toEqual([
+				{ state: "working", kind: undefined, progress: 45, message: "Running vitest" },
+				{ state: "blocked", kind: "permission", progress: undefined, message: "approve Write: src/app.ts" },
+				{ state: null, kind: undefined, progress: undefined, message: undefined },
+			]);
+			expect(notices.map((item) => item.current?.state ?? null)).toEqual(["working", "blocked", null]);
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
 	});
 });
 

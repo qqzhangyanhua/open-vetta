@@ -25,6 +25,7 @@ import {
 	rememberExternalRecipient,
 	subscribeExternalRecipient,
 } from "@shared/store/external-recipient";
+import type { ProgramStatusFacet } from "@/shared/program-status";
 import { externalAgentLabel } from "./external-agent-label";
 import {
 	SessionExternalInvocationView,
@@ -44,7 +45,15 @@ const externalInvocationStatusKey = {
 } as const;
 
 export interface ExternalInvocationClientEvent {
-	readonly type: "running" | "queued" | "completed" | "failed" | "interrupted" | "output" | "truncated";
+	readonly type:
+		| "running"
+		| "queued"
+		| "completed"
+		| "failed"
+		| "interrupted"
+		| "output"
+		| "truncated"
+		| "program-status";
 	readonly invocationId: string;
 	readonly prompt?: string;
 	readonly agentId?: string;
@@ -57,6 +66,7 @@ export interface ExternalInvocationClientEvent {
 	readonly ordinal?: number;
 	readonly externalSessionId?: string | null;
 	readonly startedAt?: string;
+	readonly facet?: ProgramStatusFacet | null;
 }
 
 export interface ExternalInvocationClient {
@@ -89,7 +99,7 @@ export function applyExternalInvocationEvent(
 	agentLabel: string,
 	statusLabel: (status: keyof typeof externalInvocationStatusKey) => string,
 ): readonly ExternalInvocationCardModel[] {
-	if (event.type === "output" || event.type === "truncated") return cards;
+	if (event.type === "output" || event.type === "truncated" || event.type === "program-status") return cards;
 	if (event.type === "interrupted") {
 		const status =
 			event.reason === "app-exit"
@@ -283,7 +293,7 @@ export function SessionExternalInvocationPage({
 			const processForm =
 				event.processForm ?? detectedRef.current.find((agent) => agent.id === event.agentId)?.processForm;
 			const stamped = processForm ? { ...event, processForm } : event;
-			if (event.type === "output" || event.type === "truncated") {
+			if (event.type === "output" || event.type === "truncated" || event.type === "program-status") {
 				onInvocationEvent?.(stamped);
 				return;
 			}

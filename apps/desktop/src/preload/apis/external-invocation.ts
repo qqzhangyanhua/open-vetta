@@ -1,5 +1,7 @@
 import type { IpcRenderer, IpcRendererEvent } from "electron";
+import type { ProgramStatusFacet } from "../../shared/program-status/index.js";
 import type { DesktopApi } from "../api.js";
+import type { DesktopExternalInvocationProgramStatus } from "../api-types/external-invocation.js";
 
 const CHANNELS = {
 	listAgents: "external-invocation:list-agents",
@@ -16,10 +18,20 @@ const CHANNELS = {
 	detach: "external-invocation:detach",
 	watchRunning: "external-invocation:watch-running",
 	running: "external-invocation:running",
+	watchProgramStatuses: "external-invocation:watch-program-statuses",
+	programStatuses: "external-invocation:program-statuses",
 } as const;
 
 export interface ExternalInvocationEvent {
-	readonly type: "running" | "queued" | "completed" | "failed" | "interrupted" | "output" | "truncated";
+	readonly type:
+		| "running"
+		| "queued"
+		| "completed"
+		| "failed"
+		| "interrupted"
+		| "output"
+		| "truncated"
+		| "program-status";
 	readonly chunk?: string;
 	readonly sessionId: string;
 	readonly invocationId: string;
@@ -31,6 +43,7 @@ export interface ExternalInvocationEvent {
 	readonly ordinal?: number;
 	readonly externalSessionId?: string | null;
 	readonly startedAt?: string;
+	readonly facet?: ProgramStatusFacet | null;
 }
 
 export function createExternalInvocationApi(ipc: IpcRenderer): Pick<DesktopApi, "externalInvocations"> {
@@ -62,6 +75,17 @@ export function createExternalInvocationApi(ipc: IpcRenderer): Pick<DesktopApi, 
 				ipc.on(CHANNELS.running, handler);
 				void ipc.invoke(CHANNELS.watchRunning);
 				return () => ipc.removeListener(CHANNELS.running, handler);
+			},
+			subscribeProgramStatuses: (listener) => {
+				const handler = (
+					_event: IpcRendererEvent,
+					statuses: readonly DesktopExternalInvocationProgramStatus[],
+				): void => {
+					listener(statuses);
+				};
+				ipc.on(CHANNELS.programStatuses, handler);
+				void ipc.invoke(CHANNELS.watchProgramStatuses);
+				return () => ipc.removeListener(CHANNELS.programStatuses, handler);
 			},
 			writeInput: (invocationId, data) => ipc.invoke(CHANNELS.writeInput, invocationId, data),
 			resize: (invocationId, cols, rows) => ipc.invoke(CHANNELS.resize, invocationId, cols, rows),

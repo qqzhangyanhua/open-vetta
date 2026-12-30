@@ -1,4 +1,5 @@
 import { atom } from "jotai";
+import type { ProgramStatusFacet } from "@/shared/program-status";
 
 /**
  * 后台正在 streaming 的 session 集合（key 为 sessionPath）。
@@ -9,6 +10,16 @@ export const runningSessionPathsAtom = atom<Set<string>>(new Set<string>());
 
 /** 外部调用仍在运行的 Vetta 会话 id。切走会话后侧栏继续显示运行中。 */
 export const externalInvocationRunningSessionIdsAtom = atom<ReadonlySet<string>>(new Set<string>());
+
+/** 外部调用的实时 OSC 7501 状态快照（按 Vetta sessionId 聚合最高优先级状态）。 */
+export const externalInvocationProgramStatusesAtom = atom<ReadonlyMap<string, ProgramStatusFacet>>(
+	new Map<string, ProgramStatusFacet>(),
+);
+
+/** 外部调用的实时 OSC 7501 状态快照（按 invocationId 索引，供底部面板每个外部调用标签精确读取）。 */
+export const externalInvocationProgramStatusByInvocationAtom = atom<ReadonlyMap<string, ProgramStatusFacet>>(
+	new Map<string, ProgramStatusFacet>(),
+);
 
 /** 工蜂还在干活的会话（key 为 sessionPath），主进程在变化时推送整份。蜂后此时可能空闲。 */
 export const swarmWorkingSessionPathsAtom = atom<Set<string>>(new Set<string>());

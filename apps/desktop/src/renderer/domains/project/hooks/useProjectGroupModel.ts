@@ -1,8 +1,10 @@
+import { formatProgramStatusLine, useProgramStatusLabels } from "@shared/lib/program-status-presentation";
 import { pathBasename } from "@shared/lib/utils";
 import type { Project, ProjectType } from "@shared/store/atoms";
 import {
 	automationSessionLinksAtom,
 	busySessionPathsAtom,
+	externalInvocationProgramStatusesAtom,
 	externalInvocationRunningSessionIdsAtom,
 	pinnedSessionPathsAtom,
 	projectContextMenuAtom,
@@ -85,6 +87,7 @@ export function useProjectGroupModel({
 	sessions,
 }: UseProjectGroupModelArgs) {
 	const { t } = useTranslation("project");
+	const programStatusLabels = useProgramStatusLabels();
 	const setContextMenu = useSetAtom(sessionContextMenuAtom);
 	const setProjectContextMenu = useSetAtom(projectContextMenuAtom);
 	const renamingSessionPath = useAtomValue(renamingSessionPathAtom);
@@ -94,6 +97,7 @@ export function useProjectGroupModel({
 	const revealedActiveSessionRef = useRef<string | null>(null);
 	const runningSessionPaths = useAtomValue(busySessionPathsAtom);
 	const externalInvocationRunningSessionIds = useAtomValue(externalInvocationRunningSessionIdsAtom);
+	const externalInvocationProgramStatuses = useAtomValue(externalInvocationProgramStatusesAtom);
 	const pendingInteractionPaths = useAtomValue(pendingInteractionPathsAtom);
 	const pinnedSessionPaths = useAtomValue(pinnedSessionPathsAtom);
 	const scheduledSessionPaths = useAtomValue(scheduledSessionPathsAtom);
@@ -103,13 +107,24 @@ export function useProjectGroupModel({
 		return basenames;
 	}, [scheduledSessionPaths]);
 	const projectHasRunning = useMemo(
-		() => sessions.some((session) => runningSessionPaths.has(session.path)),
-		[sessions, runningSessionPaths],
+		() =>
+			sessions.some(
+				(session) =>
+					runningSessionPaths.has(session.path) ||
+					(session.kind === "conversation" && externalInvocationRunningSessionIds.has(session.id)),
+			),
+		[externalInvocationRunningSessionIds, runningSessionPaths, sessions],
 	);
 	// 有会话在等用户处理时优先报等待，项目行据此把运行点换成问号。
 	const projectHasWaiting = useMemo(
-		() => sessions.some((session) => pendingInteractionPaths.has(session.path)),
-		[sessions, pendingInteractionPaths],
+		() =>
+			sessions.some(
+				(session) =>
+					pendingInteractionPaths.has(session.path) ||
+					(session.kind === "conversation" &&
+						externalInvocationProgramStatuses.get(session.id)?.state === "blocked"),
+			),
+		[externalInvocationProgramStatuses, pendingInteractionPaths, sessions],
 	);
 	// 同一自动化「每次新建会话」产生的会话折叠成一行，排序与「显示更多」都按折叠后的行数算。
 	const automationLinks = useAtomValue(automationSessionLinksAtom);
@@ -185,13 +200,16 @@ export function useProjectGroupModel({
 				conversationLabel: sessionDisplayLabel(session),
 			});
 			const isSessionActive = isSidebarConversationActive(session, activeSessionPath);
+			const programStatus =
+				session.kind === "conversation" ? externalInvocationProgramStatuses.get(session.id) : undefined;
 			const isRunning =
 				runningSessionPaths.has(session.path) ||
 				(session.kind === "conversation" && externalInvocationRunningSessionIds.has(session.id));
-			const isWaiting = pendingInteractionPaths.has(session.path);
+			const isWaiting = pendingInteractionPaths.has(session.path) || programStatus?.state === "blocked";
 			const isSchedule =
 				scheduledSessionPaths.has(session.path) ||
 				scheduledBasenames.has(session.path.slice(session.path.lastIndexOf("/") + 1));
+			const titleExtra = programStatus ? formatProgramStatusLine(programStatus, programStatusLabels) : undefined;
 			return {
 				key: identity.key,
 				path: session.path,
@@ -203,6 +221,7 @@ export function useProjectGroupModel({
 				waiting: isWaiting,
 				scheduled: isSchedule,
 				iconClassName: isWorktreeSession(session, project.cwd) ? WORKTREE_SESSION_ICON : undefined,
+				...(titleExtra ? { titleExtra } : {}),
 				session,
 			};
 		};
@@ -219,7 +238,9 @@ export function useProjectGroupModel({
 		collapsed.groupsByHeadPath,
 		expandedTaskIds,
 		renamingSessionPath,
+		externalInvocationProgramStatuses,
 		externalInvocationRunningSessionIds,
+		programStatusLabels,
 		runningSessionPaths,
 		pendingInteractionPaths,
 		pinnedSessionPaths,

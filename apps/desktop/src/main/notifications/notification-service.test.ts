@@ -260,3 +260,62 @@ describe("session title resolution", () => {
 		}
 	});
 });
+
+describe("external invocation OSC 7501 notifications", () => {
+	let svc: typeof service;
+
+	beforeEach(async () => {
+		vi.resetModules();
+		svc = await import("./notification-service.js");
+		svc.setNotificationWebContents({ isDestroyed: () => false, send: mocks.send } as never);
+		mocks.Notification.instances.length = 0;
+		mocks.dock.label = "";
+		mocks.dock.bounces = 0;
+	});
+
+	it("bounces the Dock and shows a system banner when an external agent is blocked while away", async () => {
+		await svc.notify({
+			type: "external-invocation-blocked",
+			sessionPath: "ext-1.jsonl",
+			cwd: "/work/app",
+			agentLabel: "Claude Code",
+			kind: "permission",
+			message: "approve Write: src/app.ts",
+		});
+
+		expect(mocks.dock).toEqual({ label: "1", bounces: 1 });
+		expect(mocks.Notification.instances).toHaveLength(1);
+		expect(mocks.Notification.instances[0]?.options.body).toBe("notification.externalBlockedPermissionWithMessage");
+	});
+
+	it("suppresses external blocked banner and dock count while the user is focused on that session", async () => {
+		mocks.isFocused.mockReturnValue(true);
+		svc.setForegroundSessionPath("ext-1.jsonl");
+
+		await svc.notify({
+			type: "external-invocation-blocked",
+			sessionPath: "ext-1.jsonl",
+			cwd: "/work/app",
+			agentLabel: "Claude Code",
+			kind: "question",
+		});
+
+		expect(mocks.dock).toEqual({ label: "", bounces: 0 });
+		expect(mocks.Notification.instances).toHaveLength(0);
+	});
+
+	it("records unread Dock attention without bouncing when an external agent completes a turn", async () => {
+		await svc.notify({
+			type: "external-invocation-turn-complete",
+			sessionPath: "ext-2.jsonl",
+			cwd: "/work/app",
+			agentLabel: "Grok",
+			outcome: "completed",
+			message: "Turn complete in 19s.",
+		});
+
+		expect(mocks.dock).toEqual({ label: "1", bounces: 0 });
+		expect(mocks.Notification.instances).toHaveLength(1);
+		expect(mocks.Notification.instances[0]?.options.body).toBe("notification.externalTurnCompleteWithMessage");
+	});
+});

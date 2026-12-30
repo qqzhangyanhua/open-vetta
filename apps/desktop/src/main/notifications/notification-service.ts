@@ -1,6 +1,7 @@
 import { open } from "node:fs/promises";
 import { Notification, shell, type WebContents } from "electron";
 import type { NotificationEventType } from "../../shared/notification-preferences.js";
+import type { ProgramStatusKind } from "../../shared/program-status/index.js";
 import { mainT } from "../i18n/index.js";
 import { readConfigSync } from "../ipc/fs.js";
 import { PANE_URLS } from "../ipc/permission-panes.js";
@@ -39,6 +40,24 @@ export type AppNotification =
 			type: "agent-question-pending";
 			sessionPath: string;
 			cwd: string;
+	  }
+	| {
+			/** 外部 CLI 智能体通过 OSC 7501 报告等待用户批准、回答或登录。 */
+			type: "external-invocation-blocked";
+			sessionPath: string;
+			cwd: string;
+			agentLabel: string;
+			kind?: ProgramStatusKind;
+			message?: string;
+	  }
+	| {
+			/** 外部 CLI 智能体通过 OSC 7501 报告本轮完成或出错。 */
+			type: "external-invocation-turn-complete";
+			sessionPath: string;
+			cwd: string;
+			agentLabel: string;
+			outcome: "completed" | "error";
+			message?: string;
 	  }
 	| {
 			/** 手机手动输入 IP 发起配对，等用户在设置里比对验证码后放行。 */
@@ -137,8 +156,10 @@ export function closeAllNotifications(): void {
 function shouldSuppress(n: AppNotification): boolean {
 	switch (n.type) {
 		case "agent-turn-complete":
-		case "agent-question-pending": {
-			// 用户正聚焦看着该 session 时不打扰——问答面板已在他眼前。
+		case "agent-question-pending":
+		case "external-invocation-blocked":
+		case "external-invocation-turn-complete": {
+			// 用户正聚焦看着该 session 时不打扰——问答面板或外部终端已在他眼前。
 			const win = getMainWindow();
 			const focused = win?.isFocused() ?? false;
 			return focused && foregroundSessionPath === n.sessionPath;
@@ -153,9 +174,33 @@ function shouldSuppress(n: AppNotification): boolean {
 }
 
 function getAgentEvent(n: AppNotification): NotificationEventType | null {
-	if (n.type === "agent-question-pending") return "actionRequired";
-	if (n.type === "agent-turn-complete") return n.outcome === "error" ? "failed" : "completed";
+	if (n.type === "agent-question-pending" || n.type === "external-invocation-blocked") return "actionRequired";
+	if (n.type === "agent-turn-complete" || n.type === "external-invocation-turn-complete") {
+		return n.outcome === "error" ? "failed" : "completed";
+	}
 	return null;
+}
+
+function externalBlockedBody(n: Extract<AppNotification, { type: "external-invocation-blocked" }>): string {
+	const message = n.message?.trim();
+	switch (n.kind) {
+		case "permission":
+			return message
+				? mainT("notification.externalBlockedPermissionWithMessage", { agent: n.agentLabel, message })
+				: mainT("notification.externalBlockedPermission", { agent: n.agentLabel });
+		case "question":
+			return message
+				? mainT("notification.externalBlockedQuestionWithMessage", { agent: n.agentLabel, message })
+				: mainT("notification.externalBlockedQuestion", { agent: n.agentLabel });
+		case "auth":
+			return message
+				? mainT("notification.externalBlockedAuthWithMessage", { agent: n.agentLabel, message })
+				: mainT("notification.externalBlockedAuth", { agent: n.agentLabel });
+		case undefined:
+			return message
+				? mainT("notification.externalBlockedDefaultWithMessage", { agent: n.agentLabel, message })
+				: mainT("notification.externalBlockedDefault", { agent: n.agentLabel });
+	}
 }
 
 async function buildDescriptor(n: AppNotification): Promise<NotificationDescriptor> {
@@ -175,6 +220,31 @@ async function buildDescriptor(n: AppNotification): Promise<NotificationDescript
 				// 与完成通知用不同 key，避免两类事件互相覆盖。
 				coalesceKey: `question:${n.sessionPath}`,
 				navigate: { type: "agent-question-pending", sessionPath: n.sessionPath, cwd: n.cwd },
+			};
+		}
+		case "external-invocation-blocked": {
+			return {
+				title: await resolveSessionTitle(n.sessionPath),
+				body: externalBlockedBody(n),
+				coalesceKey: `external-blocked:${n.sessionPath}`,
+				navigate: { type: "agent-question-pending", sessionPath: n.sessionPath, cwd: n.cwd },
+			};
+		}
+		case "external-invocation-turn-complete": {
+			const message = n.message?.trim();
+			const body =
+				n.outcome === "error"
+					? message
+						? mainT("notification.externalTurnErrorWithMessage", { agent: n.agentLabel, message })
+						: mainT("notification.externalTurnError", { agent: n.agentLabel })
+					: message
+						? mainT("notification.externalTurnCompleteWithMessage", { agent: n.agentLabel, message })
+						: mainT("notification.externalTurnComplete", { agent: n.agentLabel });
+			return {
+				title: await resolveSessionTitle(n.sessionPath),
+				body,
+				coalesceKey: `external-turn:${n.sessionPath}`,
+				navigate: { type: "agent-turn-complete", sessionPath: n.sessionPath, cwd: n.cwd },
 			};
 		}
 		case "remote-pairing-request":
@@ -198,9 +268,28 @@ async function buildDescriptor(n: AppNotification): Promise<NotificationDescript
 	}
 }
 
+function isSessionAttentionNotification(n: AppNotification): n is Extract<
+	AppNotification,
+	{
+		type:
+			| "agent-turn-complete"
+			| "agent-question-pending"
+			| "external-invocation-blocked"
+			| "external-invocation-turn-complete";
+	}
+> {
+	return (
+		n.type === "agent-turn-complete" ||
+		n.type === "agent-question-pending" ||
+		n.type === "external-invocation-blocked" ||
+		n.type === "external-invocation-turn-complete"
+	);
+}
+
 export async function notify(n: AppNotification): Promise<void> {
-	if (n.type === "agent-turn-complete" || n.type === "agent-question-pending") {
-		recordSessionAttention(n.sessionPath, n.type === "agent-question-pending" ? "action-required" : "unread-result");
+	if (isSessionAttentionNotification(n)) {
+		const isAction = n.type === "agent-question-pending" || n.type === "external-invocation-blocked";
+		recordSessionAttention(n.sessionPath, isAction ? "action-required" : "unread-result");
 	}
 	const config = readConfigSync();
 	const agentEvent = getAgentEvent(n);
@@ -208,9 +297,7 @@ export async function notify(n: AppNotification): Promise<void> {
 		const win = getMainWindow();
 		const decision = decideNotificationDelivery(agentEvent, config.notificationPreferences, {
 			windowFocused: win?.isFocused() ?? false,
-			viewingTargetSession:
-				(n.type === "agent-turn-complete" || n.type === "agent-question-pending") &&
-				foregroundSessionPath === n.sessionPath,
+			viewingTargetSession: isSessionAttentionNotification(n) && foregroundSessionPath === n.sessionPath,
 			systemNotificationsEnabled: config.notificationsEnabled !== false,
 			systemNotificationsSupported: Notification.isSupported(),
 		});

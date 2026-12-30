@@ -1,5 +1,22 @@
+import type { ProgramStatusFacet } from "../../shared/program-status/index.js";
+
+export interface DesktopExternalInvocationProgramStatus {
+	readonly sessionId: string;
+	readonly invocationId: string;
+	readonly agentId: string;
+	readonly facet: ProgramStatusFacet;
+}
+
 export interface DesktopExternalInvocationEvent {
-	readonly type: "running" | "queued" | "completed" | "failed" | "interrupted" | "output" | "truncated";
+	readonly type:
+		| "running"
+		| "queued"
+		| "completed"
+		| "failed"
+		| "interrupted"
+		| "output"
+		| "truncated"
+		| "program-status";
 	readonly chunk?: string;
 	readonly sessionId: string;
 	readonly invocationId: string;
@@ -12,6 +29,7 @@ export interface DesktopExternalInvocationEvent {
 	readonly ordinal?: number;
 	readonly externalSessionId?: string | null;
 	readonly startedAt?: string;
+	readonly facet?: ProgramStatusFacet | null;
 }
 
 export interface DesktopExternalInvocationsApi {
@@ -32,6 +50,9 @@ export interface DesktopExternalInvocationsApi {
 	}): Promise<{ invocationId: string }>;
 	subscribe(sessionId: string, listener: (event: DesktopExternalInvocationEvent) => void): () => void;
 	subscribeRunning(listener: (sessionIds: readonly string[]) => void): () => void;
+	subscribeProgramStatuses?(
+		listener: (statuses: readonly DesktopExternalInvocationProgramStatus[]) => void,
+	): () => void;
 	writeInput(invocationId: string, data: string): Promise<void>;
 	resize(invocationId: string, cols: number, rows: number): Promise<void>;
 	stop(invocationId: string): Promise<void>;

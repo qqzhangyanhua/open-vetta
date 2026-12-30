@@ -3,7 +3,11 @@ import { SessionOpenProvider } from "@shared/app-shell/session-open-context";
 import { projectsAtom, type SessionInfo, sessionsMapAtom } from "@shared/store/atoms";
 import { attentionSessionPathsAtom } from "@shared/store/attention-sessions-atoms";
 import { pendingInteractionPathsAtom } from "@shared/store/pending-interactions-atoms";
-import { externalInvocationRunningSessionIdsAtom, runningSessionPathsAtom } from "@shared/store/running-sessions-atoms";
+import {
+	externalInvocationProgramStatusesAtom,
+	externalInvocationRunningSessionIdsAtom,
+	runningSessionPathsAtom,
+} from "@shared/store/running-sessions-atoms";
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createInstance } from "i18next";
@@ -140,6 +144,51 @@ describe("SessionOverviewPage", () => {
 		expect(stat("Active")).toBe("4");
 		expect(stat("Working")).toBe("2");
 		expect(rowsOf("alpha")).toContainEqual(expect.stringMatching(/^Idle chat.*Running/));
+	});
+
+	it("surfaces OSC 7501 blocked approval and live message in the overview and counts it under Needs you", () => {
+		const store = sidebarStore();
+		store.set(externalInvocationRunningSessionIdsAtom, new Set(["a3"]));
+		store.set(
+			externalInvocationProgramStatusesAtom,
+			new Map([
+				[
+					"a3",
+					{
+						state: "blocked",
+						kind: "permission",
+						message: "approve Write: src/app.ts",
+						observedAt: 100,
+					},
+				],
+			]),
+		);
+		renderPage(store);
+
+		expect(stat("Active")).toBe("4");
+		expect(stat("Needs you")).toBe("2");
+		// 阻塞中的外部调用应排在 alpha 组最前面，显示精准状态和实时短语。
+		expect(rowsOf("alpha")[0]).toMatch(/^Idle chat.*Needs approval.*approve Write: src\/app\.ts/);
+
+		act(() => {
+			store.set(
+				externalInvocationProgramStatusesAtom,
+				new Map([
+					[
+						"a3",
+						{
+							state: "working",
+							progress: 60,
+							message: "Running vitest",
+							observedAt: 200,
+						},
+					],
+				]),
+			);
+		});
+		expect(stat("Needs you")).toBe("1");
+		expect(stat("Working")).toBe("2");
+		expect(rowsOf("alpha")).toContainEqual(expect.stringMatching(/^Idle chat.*Running · 60%.*Running vitest/));
 	});
 
 	it("narrows to one project and falls back to all once that project has nothing in progress", async () => {
