@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { InstalledPlugin } from "../../preload/api-types/plugins.js";
-import {
-	normalizeDynamicSystemPromptOperations,
-	tryNormalizeDynamicSystemPromptOperations,
-} from "./system-prompt-operations.js";
+import { normalizeDynamicSystemPromptOperations } from "./system-prompt-operations.js";
 
 function plugin(overrides: Partial<InstalledPlugin> = {}): InstalledPlugin {
 	return {
@@ -43,21 +40,12 @@ describe("dynamic system prompt operation normalization", () => {
 		);
 	});
 
-	it("turns a renderer response validation failure into a Promise-safe rejection value", () => {
-		const result = tryNormalizeDynamicSystemPromptOperations(plugin(), toolEffect);
-
-		expect(result).toEqual({
-			ok: false,
-			error: expect.objectContaining({ message: "Plugin demo cannot change runtime tool availability" }),
-		});
-	});
-
 	it("accepts a runtime tool effect only when the permission is both declared and granted", () => {
-		const result = tryNormalizeDynamicSystemPromptOperations(
+		const result = normalizeDynamicSystemPromptOperations(
 			plugin({ permissions: ["agent.tools.control"], grantedPermissions: ["agent.tools.control"] }),
 			toolEffect,
 		);
 
-		expect(result).toEqual({ ok: true, value: toolEffect });
+		expect(result).toEqual(toolEffect);
 	});
 });

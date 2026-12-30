@@ -240,7 +240,7 @@ export const kinds: readonly PluginCallKind[] = [
 	},
 ];
 
-export const [toolKind, , continuationKind, systemPromptKind] = kinds as [
+export const [toolKind, hookKind, continuationKind, systemPromptKind] = kinds as [
 	PluginCallKind,
 	PluginCallKind,
 	PluginCallKind,

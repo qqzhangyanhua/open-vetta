@@ -1,3 +1,4 @@
+import { getEventListeners } from "node:events";
 import type { AgentPluginSystemPromptInvocation } from "@vetta/coding-agent/plugin-runtime";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -10,6 +11,7 @@ import {
 import {
 	continuationKind,
 	continuationRequest,
+	hookKind,
 	kinds,
 	lastRequestId,
 	MAIN_FRAME_NAVIGATION,
@@ -109,6 +111,13 @@ describe.each(kinds.map((kind) => [kind.name, kind] as const))("插件%s调用",
 	it("渲染端发不出请求：以发送错误 reject", async () => {
 		session.contents.failingChannels.add(kind.requestChannel);
 		expect(await track(kind.call())).toEqual({ rejected: RENDER_FRAME_GONE });
+	});
+
+	it("渲染端发不出请求：不留中断监听", async () => {
+		session.contents.failingChannels.add(kind.requestChannel);
+		const controller = new AbortController();
+		await track(kind.call(controller.signal));
+		expect(getEventListeners(controller.signal, "abort")).toEqual([]);
 	});
 
 	it("页面加载中发起的调用等宿主就绪才发出", async () => {
@@ -327,12 +336,35 @@ describe("插件 system prompt 调用", () => {
 		expect(requestsOn(PLUGIN_CHANNEL.systemPromptRequest)).toEqual([]);
 	});
 
+	it("插件不在目录：不留中断监听；调用前已中断时仍按中断 reject", async () => {
+		pluginCatalog.plugins.length = 0;
+		const live = new AbortController();
+		const aborted = new AbortController();
+		aborted.abort();
+
+		expect(await track(systemPromptKind.call(live.signal))).toEqual({ rejected: "Plugin not found: acme" });
+		expect(await track(systemPromptKind.call(aborted.signal))).toEqual(systemPromptKind.aborted);
+		expect(getEventListeners(live.signal, "abort")).toEqual([]);
+	});
+
 	it("回包 value 不是操作数组：reject", async () => {
 		const result = track(systemPromptKind.call());
 		await tick();
 		await respond(systemPromptKind, { value: "Use metric units." });
 		expect(await result).toEqual({ rejected: "Invalid dynamic system prompt result" });
 	});
+});
+
+it.each([
+	[toolKind.name, toolKind, { resolved: { value: undefined, effects: [] } }],
+	[hookKind.name, hookKind, { resolved: undefined }],
+	[continuationKind.name, continuationKind, { resolved: { value: null, effects: [] } }],
+	[systemPromptKind.name, systemPromptKind, { rejected: "Invalid dynamic system prompt result" }],
+] as const)("插件%s调用的回包为 null：当作空回包读", async (_name, kind, outcome) => {
+	const result = track(kind.call());
+	await tick();
+	await respond(kind, null);
+	expect(await result).toEqual(outcome);
 });
 
 it.each([

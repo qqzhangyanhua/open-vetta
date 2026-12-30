@@ -4,8 +4,8 @@
  *
  * 导入即生效：先在 import 边界截断 session.ts 的依赖，再加载它。Electron、runtime、通知与桌宠给最小假实现；
  * 只在这些流程不经过的 handler 里用到的模块换成空壳，不加载 runtime、插件与配置读写的真实模块图，
- * 也碰不到真实状态目录。四个 broker、待办账本、插件运行时 Source、hook 调用入口与 system prompt
- * 规范化保持真实；插件目录换成由用例设置的插件列表与 handler 拒绝原因。
+ * 也碰不到真实状态目录。四个 broker、待办账本、插件运行时 Source、hook 调用入口、插件 handler 调用规则与
+ * system prompt 规范化保持真实；插件目录换成由用例设置的插件列表与 handler 拒绝原因。
  */
 import type {
 	CodingAgentPlanReviewRequest,
