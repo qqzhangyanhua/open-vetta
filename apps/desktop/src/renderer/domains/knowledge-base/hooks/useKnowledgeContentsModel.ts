@@ -11,7 +11,7 @@ import {
 } from "@shared/store/atoms";
 import type { KnowledgeBase, KnowledgeNode, KnowledgeProcessStatus } from "@shared/types/knowledge-base";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ContextMenuItem } from "../components/KnowledgeContextMenu";
 import {
@@ -55,8 +55,10 @@ export function useKnowledgeContentsModel({ knowledgeBase, search }: UseKnowledg
 	const [anchorId, setAnchorId] = useState<string | null>(null);
 	const [menu, setMenu] = useState<MenuState | null>(null);
 	const [renameNode, setRenameNode] = useState<KnowledgeNode | null>(null);
-	/** 当前面包屑路径链上的某层尚未回填时为 true，用于骨架而非「空目录」闪一下。 */
-	const [levelLoading, setLevelLoading] = useState(false);
+	/** 当前路径链的懒加载：loading 出骨架而非「空目录」闪一下；failed 出错误与重试，不再一直停在骨架。 */
+	const [levelLoad, setLevelLoad] = useState<"idle" | "loading" | "failed">("idle");
+	/** 每次加载加一；换库、换目录或卸载也加一。只有最新一次加载的结果才写入。 */
+	const levelRequestRef = useRef(0);
 	const confirm = useSetAtom(confirmDialogAtom);
 	const refresh = useSetAtom(refreshKnowledgeBasesAtom);
 	const ensurePathLoaded = useSetAtom(ensureKnowledgePathLoadedAtom);
@@ -122,24 +124,33 @@ export function useKnowledgeContentsModel({ knowledgeBase, search }: UseKnowledg
 
 	useEffect(() => window.vetta.knowledge.onStatusesChanged(() => void refresh()), [refresh]);
 
-	// 进入目录 / 深链跳转：按路径链逐层 listDir。依赖 pathKey（内容）而非 path 引用。
+	/** 按路径链逐层 listDir，重试也走这里。依赖 pathKey（内容）而非 path 引用。 */
+	const loadLevel = useCallback(() => {
+		const request = ++levelRequestRef.current;
+		setLevelLoad("loading");
+		const segments = pathKey ? pathKey.split("/") : EMPTY_PATH;
+		void ensurePathLoaded({ kbId: knowledgeBase.id, pathSegments: segments }).then(
+			() => {
+				if (request === levelRequestRef.current) setLevelLoad("idle");
+			},
+			(error: unknown) => {
+				console.warn("[useKnowledgeContentsModel] load directory failed", error);
+				if (request === levelRequestRef.current) setLevelLoad("failed");
+			},
+		);
+	}, [ensurePathLoaded, knowledgeBase.id, pathKey]);
+
+	// 进入目录 / 深链跳转：本层未回填就加载；已回填（含换库、换目录到已加载的层）回到 idle，清掉上一处的失败。
 	useEffect(() => {
 		if (isKnowledgeDirLoaded(knowledgeBase.nodes, pathKey)) {
-			setLevelLoading((prev) => (prev ? false : prev));
+			setLevelLoad("idle");
 			return;
 		}
-		let cancelled = false;
-		setLevelLoading(true);
-		const segments = pathKey ? pathKey.split("/") : EMPTY_PATH;
-		void ensurePathLoaded({ kbId: knowledgeBase.id, pathSegments: segments })
-			.catch(() => {})
-			.finally(() => {
-				if (!cancelled) setLevelLoading(false);
-			});
+		loadLevel();
 		return () => {
-			cancelled = true;
+			levelRequestRef.current += 1;
 		};
-	}, [ensurePathLoaded, knowledgeBase.id, knowledgeBase.nodes, pathKey]);
+	}, [loadLevel, knowledgeBase.nodes, pathKey]);
 
 	const currentNodes = useMemo(() => nodesAtPath(knowledgeBase.nodes, path), [knowledgeBase.nodes, path]);
 	const query = search.trim().toLocaleLowerCase();
@@ -148,9 +159,13 @@ export function useKnowledgeContentsModel({ knowledgeBase, search }: UseKnowledg
 		return query ? currentNodes.filter((node) => knowledgeNodeMatches(node, query)) : currentNodes;
 	}, [currentNodes, query]);
 	const filesAtLevel = useMemo(() => (currentNodes ?? []).filter((node) => node.type === "file"), [currentNodes]);
-	/** 本层未加载完，或本层有文件但加工态未回填：骨架，避免空态/灰闪；不卸载面板。 */
+	const levelFailed = levelLoad === "failed";
+	/** 本层未加载完，或本层有文件但加工态未回填：骨架，避免空态/灰闪；不卸载面板。读取失败不算 pending，改出错误与重试。 */
 	const levelPending =
-		levelLoading || currentNodes === null || shouldHoldForStatuses({ statusesHydrated, levelNodes: currentNodes });
+		!levelFailed &&
+		(levelLoad === "loading" ||
+			currentNodes === null ||
+			shouldHoldForStatuses({ statusesHydrated, levelNodes: currentNodes }));
 
 	const openNode = useCallback(
 		(node: KnowledgeNode) => {
@@ -327,6 +342,7 @@ export function useKnowledgeContentsModel({ knowledgeBase, search }: UseKnowledg
 	return {
 		baseName,
 		clearSelection,
+		levelFailed,
 		levelPending,
 		menu,
 		menuItems,
@@ -338,6 +354,7 @@ export function useKnowledgeContentsModel({ knowledgeBase, search }: UseKnowledg
 		path,
 		query,
 		renameNode,
+		retryLevel: loadLevel,
 		selectedIds,
 		setMenu,
 		setRenameNode,

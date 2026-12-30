@@ -2323,6 +2323,7 @@
   "kbEmptySearchDesc": "Try a different keyword, or clear the search to see everything",
   "kbEmptyDirTitle": "This folder is empty",
   "kbEmptyDirDesc": "Drag in files or folders; new content is organized automatically",
+  "kbDirLoadFailed": "Couldn't load this folder.",
   "kbIndexing": "Building index…",
   "kbDropTitle": "Drop to let penguin organize first",
   "kbDropDesc": "Files are not written to the knowledge base immediately. You can first confirm the target knowledge base, folder structure, and organization suggestions.",

@@ -2323,6 +2323,7 @@
   "kbEmptySearchDesc": "换个关键词，或清空搜索查看全部内容",
   "kbEmptyDirTitle": "这个目录是空的",
   "kbEmptyDirDesc": "拖入文件或文件夹，新增内容会自动整理归类",
+  "kbDirLoadFailed": "读不到这个目录的内容。",
   "kbIndexing": "正在建立索引…",
   "kbDropTitle": "松开，让 penguin 先整理",
   "kbDropDesc": "文件不会立即写入知识库。你可以先确认目标知识库、目录结构和整理建议。",

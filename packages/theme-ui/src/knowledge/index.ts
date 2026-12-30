@@ -32,6 +32,8 @@ export {
 	KnowledgeImportDialogView,
 } from "./KnowledgeImportDialogView";
 export { KnowledgeListView } from "./KnowledgeListView";
+export type { KnowledgeLoadErrorViewProps } from "./KnowledgeLoadErrorView";
+export { KnowledgeLoadErrorView } from "./KnowledgeLoadErrorView";
 export type {
 	KnowledgePendingFileRowView,
 	KnowledgePendingFilesDialogViewLabels,

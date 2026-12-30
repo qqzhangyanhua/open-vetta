@@ -1,5 +1,8 @@
 import { useTranslation } from "react-i18next";
-import { KnowledgeContentsPanelView as ThemeKnowledgeContentsPanelView } from "@vetta-org/theme-ui/knowledge";
+import {
+	KnowledgeLoadErrorView,
+	KnowledgeContentsPanelView as ThemeKnowledgeContentsPanelView,
+} from "@vetta-org/theme-ui/knowledge";
 import type { useKnowledgeContentsModel } from "../hooks/useKnowledgeContentsModel";
 import { KnowledgeBreadcrumb } from "./KnowledgeBreadcrumb";
 import { KnowledgeContextMenu } from "./KnowledgeContextMenu";
@@ -45,7 +48,13 @@ export function KnowledgeContentsPanelView({
 			}
 			skeleton={hasNodes && model.levelPending ? <KnowledgeFilesSkeleton /> : undefined}
 			content={
-				hasNodes && !model.levelPending ? (
+				hasNodes && model.levelFailed ? (
+					<KnowledgeLoadErrorView
+						message={t("kbDirLoadFailed")}
+						retryLabel={t("retry")}
+						onRetry={model.retryLevel}
+					/>
+				) : hasNodes && !model.levelPending ? (
 					<View
 						nodes={model.visibleNodes}
 						searching={model.query.length > 0}
