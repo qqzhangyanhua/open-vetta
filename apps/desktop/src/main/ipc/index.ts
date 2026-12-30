@@ -17,10 +17,13 @@ import { registerDebugIpc } from "./debug.js";
 import { registerDiagnosticsIpc } from "./diagnostics.js";
 import { registerDialogIpc } from "./dialog.js";
 import { registerDownloadsIpc } from "./downloads.js";
+import { registerEnvironmentDoctorIpc } from "./environment-doctor.js";
+import { registerExternalAppsIpc } from "./external-apps.js";
 import { registerExternalInvocationIpc } from "./external-invocation.js";
 import { registerFileTransferIpc } from "./file-transfer.js";
 import { registerFsIpc } from "./fs.js";
 import { registerImIpc } from "./im.js";
+import { registerLocalPortsIpc } from "./local-ports.js";
 import { registerMarkdownIpc } from "./markdown.js";
 import { registerMediaIpc } from "./media.js";
 import { registerMemoryIpc } from "./memory.js";
@@ -86,6 +89,8 @@ interface IpcTeardown {
 	teardownStorage: () => void;
 	teardownWebhook: () => void;
 	teardownRuntimes: () => void;
+	teardownEnvironmentDoctor: () => void;
+	teardownExternalApps: () => void;
 	teardownRuntimeConfiguration: () => void;
 	teardownPermissions: () => void;
 	teardownPlugins: () => void;
@@ -95,6 +100,7 @@ interface IpcTeardown {
 	teardownNotifications: () => void;
 	teardownPet: () => void;
 	teardownTerminal: () => void;
+	teardownLocalPorts: () => void;
 	teardownExternalInvocation: () => void;
 	warmExternalInvocations: () => void;
 	teardownConversationTags: () => void;
@@ -152,6 +158,8 @@ export function registerAllIpc(
 		teardownStorage: registerStorageIpc(),
 		teardownWebhook: registerWebhookIpc(),
 		teardownRuntimes: registerRuntimesIpc(),
+		teardownEnvironmentDoctor: registerEnvironmentDoctorIpc(),
+		teardownExternalApps: registerExternalAppsIpc(),
 		teardownRuntimeConfiguration: registerRuntimeConfigurationIpc(webContents),
 		teardownPermissions: registerPermissionsIpc(),
 		teardownPlugins: registerPluginsIpc(options.pluginActionService, options.remotePluginViews),
@@ -161,6 +169,7 @@ export function registerAllIpc(
 		teardownNotifications: registerNotificationIpc(webContents),
 		teardownPet: registerPetIpc(),
 		teardownTerminal: registerTerminalIpc(),
+		teardownLocalPorts: registerLocalPortsIpc(),
 		teardownExternalInvocation: externalInvocationIpc.teardown,
 		warmExternalInvocations: externalInvocationIpc.warm,
 		teardownConversationTags: registerConversationTagsIpc(webContents),
@@ -205,6 +214,8 @@ export function teardownAllIpc(teardown: IpcTeardown): void {
 	teardown.teardownStorage();
 	teardown.teardownWebhook();
 	teardown.teardownRuntimes();
+	teardown.teardownEnvironmentDoctor();
+	teardown.teardownExternalApps();
 	teardown.teardownRuntimeConfiguration();
 	teardown.teardownPermissions();
 	teardown.teardownPlugins();
@@ -214,6 +225,7 @@ export function teardownAllIpc(teardown: IpcTeardown): void {
 	teardown.teardownNotifications();
 	teardown.teardownPet();
 	teardown.teardownTerminal();
+	teardown.teardownLocalPorts();
 	teardown.teardownExternalInvocation();
 	teardown.teardownConversationTags();
 	teardown.teardownSessionArchives();

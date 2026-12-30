@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { useProjectContextMenuModel } from "../hooks/useProjectContextMenuModel";
 
 import { useMoveSpaceMenu } from "../hooks/useMoveSpaceMenu";
+import { useOpenInExternalAppMenu } from "../hooks/useOpenInExternalAppMenu";
 
 interface ProjectContextMenuProps {
 	x: number;
@@ -53,7 +54,15 @@ export function ProjectContextMenu({
 		clearConversationDisabled,
 		clearClawDisabled,
 	});
+	const openInExternal = useOpenInExternalAppMenu(
+		!project.isDefault && project.type !== "batch" ? project.cwd : undefined,
+		onClose,
+	);
 	const move = useMoveSpaceMenu(!project.isDefault && project.type !== "batch" ? { kind: "project", key: project.cwd } : undefined, onClose);
-	const items = move ? [...extraItems, move] : extraItems;
+	const items = [
+		...(openInExternal ? [openInExternal] : []),
+		...extraItems,
+		...(move ? [move] : []),
+	];
 	return createPortal(<ProjectContextMenuView {...model} extraItems={items} x={x} y={y} />, document.body);
 }

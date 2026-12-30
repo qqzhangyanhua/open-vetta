@@ -280,6 +280,8 @@
 	"contextMenu": {
 		"openInFinder": "Reveal in Finder",
 		"openInExplorer": "Show in Explorer",
+		"openInExternal": "Open in external app",
+		"openInExternalFailed": "Could not open external app",
 		"manageSessions": "Manage sessions",
 		"clearConversation": "Clear sessions",
 		"clearConversationDisabled": "Stop the running session first",

@@ -14,9 +14,11 @@ import { sessionsMapAtom } from "@shared/store/project-atoms";
 import { showToast } from "@shared/store/toast-atoms";
 import { useAtom, useAtomValue, useSetAtom, useStore } from "jotai";
 import { useTranslation } from "react-i18next";
-import type { SessionWorktree } from "@/shared/worktrees-ipc";
+import { type SessionWorktree, worktreeArchiveFailureOf } from "@/shared/worktrees-ipc";
 import type { ProjectsPanelModel } from "../components/sidebar/projects/panel/types";
 import { deletableWorktree, discardSnapshotIfUnused } from "../services/worktree-session-delete";
+
+const ARCHIVE_OUTPUT_TAIL = 1_500;
 
 export function useProjectsPanelMenusModel(model: ProjectsPanelModel) {
 	const [contextMenu, setContextMenu] = useAtom(sessionContextMenuAtom);
@@ -26,6 +28,7 @@ export function useProjectsPanelMenusModel(model: ProjectsPanelModel) {
 	const setManageSessionsProject = useSetAtom(manageSessionsProjectAtom);
 	const automationLinks = useAtomValue(automationSessionLinksAtom);
 	const { t } = useTranslation("project");
+	const { t: tc } = useTranslation("chat");
 	const store = useStore();
 
 	const clearConversationDisabled =
@@ -70,13 +73,39 @@ export function useProjectsPanelMenusModel(model: ProjectsPanelModel) {
 						void discardSnapshotIfUnused(window.vetta.worktrees, session.cwd, remaining);
 					}
 					if (!worktree || !removeWorktree) return;
-					void window.vetta.worktrees.remove(worktree.worktreePath, { force: true }).catch((error: unknown) =>
+					const targetWorktreePath = worktree.worktreePath;
+					void window.vetta.worktrees.remove(targetWorktreePath, { force: true }).catch((error: unknown) => {
+						const archiveFailure = worktreeArchiveFailureOf(error);
+						if (archiveFailure) {
+							setConfirm({
+								title: tc("worktreeCleanup.archiveFailedTitle"),
+								message: tc("worktreeCleanup.archiveFailedMessage", {
+									command: archiveFailure.command,
+									code: archiveFailure.exitCode,
+									output: archiveFailure.output.slice(-ARCHIVE_OUTPUT_TAIL).trim(),
+								}),
+								confirmLabel: tc("worktreeCleanup.archiveFailedConfirm"),
+								variant: "danger",
+								onConfirm: () => {
+									void window.vetta.worktrees
+										.remove(targetWorktreePath, { force: true, skipArchive: true })
+										.catch((retryError: unknown) =>
+											showToast({
+												variant: "error",
+												title: t("sidebar.dialogs.deleteWorktreeFailed"),
+												message: retryError instanceof Error ? retryError.message : String(retryError),
+											}),
+										);
+								},
+							});
+							return;
+						}
 						showToast({
 							variant: "error",
 							title: t("sidebar.dialogs.deleteWorktreeFailed"),
 							message: error instanceof Error ? error.message : String(error),
-						}),
-					);
+						});
+					});
 				};
 				setConfirm({
 					title: t("sidebar.dialogs.deleteSessionTitle"),

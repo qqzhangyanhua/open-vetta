@@ -1,3 +1,4 @@
+import { OpenInExternalAppSubmenu } from "@shared/components/OpenInExternalAppSubmenu";
 import { isMac, isWindows } from "@shared/lib/platform";
 import { cn, pathBasename } from "@shared/lib/utils";
 import { confirmDialogAtom } from "@shared/store/atoms";
@@ -197,6 +198,11 @@ export function WorktreeBadge({
 						</span>
 					</DropdownMenuItem>
 				) : null}
+				<OpenInExternalAppSubmenu
+					targetPath={worktree.worktreePath}
+					label={t("worktreeBadge.openInExternal")}
+					openFailedTitle={t("worktreeBadge.openInExternalFailed")}
+				/>
 				<DropdownMenuItem
 					onSelect={() => void window.vetta.shell.showItemInFolder(worktree.worktreePath)}
 					className="gap-2.5"

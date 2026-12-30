@@ -10,6 +10,7 @@ import { NewWorktreeForm } from "@domains/conversation/components/new-session/wo
 import { useWorktreeLaunchUi } from "@domains/conversation/components/new-session/worktree/useWorktreeLaunchUi";
 import { newSessionWorktreePresetAtom } from "@domains/conversation/components/new-session/worktree/worktree-choice-atom";
 import { prepareWorktreeForSend } from "@domains/conversation/components/new-session/worktree/worktree-launch";
+import { OpenInExternalAppSubmenu } from "@shared/components/OpenInExternalAppSubmenu";
 import { isMac, isWindows } from "@shared/lib/platform";
 import { cn } from "@shared/lib/utils";
 import { confirmDialogAtom } from "@shared/store/atoms";
@@ -240,6 +241,11 @@ export function ProjectWorktreesSection({ projectCwd }: { readonly projectCwd: s
 													<span className="text-[13px]">{tc("worktreeBadge.undoApply")}</span>
 												</DropdownMenuItem>
 											) : null}
+											<OpenInExternalAppSubmenu
+												targetPath={worktree.path}
+												label={t("contextMenu.openInExternal")}
+												openFailedTitle={t("contextMenu.openInExternalFailed")}
+											/>
 											<DropdownMenuItem
 												onSelect={() => void window.vetta.shell.showItemInFolder(worktree.path)}
 												className="gap-2.5"

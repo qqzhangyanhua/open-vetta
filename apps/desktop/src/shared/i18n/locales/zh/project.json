@@ -280,6 +280,8 @@
 	"contextMenu": {
 		"openInFinder": "在访达中打开",
 		"openInExplorer": "从此电脑打开",
+		"openInExternal": "在外部应用中打开",
+		"openInExternalFailed": "无法打开外部应用",
 		"manageSessions": "管理会话",
 		"clearConversation": "清空会话",
 		"clearConversationDisabled": "请先停止运行中的会话",

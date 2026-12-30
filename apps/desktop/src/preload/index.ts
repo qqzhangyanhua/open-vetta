@@ -11,9 +11,12 @@ import { createBatchTasksApi } from "./apis/batch-tasks.js";
 import { createBrowserCaptureApi } from "./apis/browser-capture.js";
 import { createConversationTagsApi } from "./apis/conversation-tags.js";
 import { createDownloadsApi } from "./apis/downloads.js";
+import { createEnvironmentDoctorApi } from "./apis/environment-doctor.js";
+import { createExternalAppsApi } from "./apis/external-apps.js";
 import { createExternalInvocationApi } from "./apis/external-invocation.js";
 import { createI18nApi } from "./apis/i18n.js";
 import { createImApi } from "./apis/im.js";
+import { createLocalPortsApi } from "./apis/local-ports.js";
 import { createMarkdownApi } from "./apis/markdown.js";
 import { createMemoryApi } from "./apis/memory.js";
 import { createMessageAnnotationsApi } from "./apis/message-annotations.js";
@@ -74,6 +77,9 @@ const rawApi: Omit<DesktopApi, "hostAccess"> = {
 	...createSshApi(ipcRenderer),
 	...createStorageApi(ipcRenderer),
 	...createTerminalApi(ipcRenderer),
+	...createLocalPortsApi(ipcRenderer),
+	...createEnvironmentDoctorApi(ipcRenderer),
+	...createExternalAppsApi(ipcRenderer),
 	...createExternalInvocationApi(ipcRenderer),
 	...createRuntimeConfigurationApi(ipcRenderer),
 	remotePairing: createRemotePairingApi(ipcRenderer),

@@ -315,6 +315,18 @@ export const SETTINGS_SECTIONS = [
 	{ tab: "environment", id: "environment-runtime", title: "运行时", titleKey: "section_environment-runtime" },
 	{ tab: "environment", id: "environment-tools", title: "开发工具", titleKey: "section_environment-tools" },
 	{ tab: "environment", id: "environment-mirrors", title: "镜像源", titleKey: "section_environment-mirrors" },
+	{
+		tab: "environment",
+		id: "environment-external-clis",
+		title: "外部智能体 CLI",
+		titleKey: "section_environment-external-clis",
+	},
+	{
+		tab: "environment",
+		id: "environment-doctor",
+		title: "环境诊断",
+		titleKey: "section_environment-doctor",
+	},
 	{ tab: "storage", id: "storage-overview", title: "占用概览", titleKey: "section_storage-overview" },
 	{ tab: "storage", id: "storage-clean", title: "清理", titleKey: "section_storage-clean" },
 	{
