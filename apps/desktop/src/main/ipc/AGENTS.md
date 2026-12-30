@@ -20,6 +20,7 @@
 
 - 使用声明式表、策略对象或小型 resolver 管理可增长的分支逻辑；避免在 IPC handler 中堆叠长 `if`/`switch`。
 - 对外行为保持在 preload/shared 类型中定义；IPC 层不要私自扩展隐式协议。
+- 新增 channel 一律走类型化合同（ADR-0198）：在 `src/shared/<领域>-ipc.ts` 用 `invokeChannel` / `eventChannel` 声明；main 用 `handleIpc` 注册，用 `composeDisposers` 合成注销，推送用 `sendIpc`；preload 用 `invokeIpc` / `onIpc`。不再新增裸字符串 channel 和手写 `removeHandler`，旧模块按模块逐个迁移。
 - 同一类 channel 的校验逻辑可以留在 IPC 层，但校验通过后的动作应交给业务服务。
 - 新增业务能力时先确认模块边界：IPC 是入口，业务模块才是能力所有者。
 
