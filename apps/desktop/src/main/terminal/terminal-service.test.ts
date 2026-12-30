@@ -295,4 +295,35 @@ describe("TerminalService", () => {
 
 		expect(target.capabilities()).toEqual({ localPty: false, unavailableReason: "pty.node not found" });
 	});
+
+	it("仅向 localOutputObserver 转发本机终端生命周期与输出，不触碰远端 SSH 终端", async () => {
+		const localBackend = new FakeBackend();
+		const remoteBackend = new FakeBackend();
+		const events: Array<string> = [];
+		const target = service({
+			localFactory: factoryFor(localBackend),
+			remoteFactory: remoteFactory(remoteBackend, false),
+			localOutputObserver: {
+				onOpen: (terminalId, cwd) => events.push(`open:${terminalId}:${cwd}`),
+				onData: (terminalId, chunk) => events.push(`data:${terminalId}:${chunk}`),
+				onClose: (terminalId) => events.push(`close:${terminalId}`),
+			},
+		});
+
+		const local = await target.open(1, { cwd: "/work/app", cols: 80, rows: 24 });
+		const remote = await target.open(1, { cwd: "ssh://host-1/srv/app", cols: 80, rows: 24 });
+
+		localBackend.emitData("http://localhost:5173/\r\n");
+		remoteBackend.emitData("http://localhost:9000/\r\n");
+		localBackend.emitExit({ exitCode: 0 });
+		// 再次 dispose 已退出终端不应重复触发 onClose
+		target.dispose(local.terminalId);
+		target.dispose(remote.terminalId);
+
+		expect(events).toEqual([
+			`open:${local.terminalId}:/work/app`,
+			`data:${local.terminalId}:http://localhost:5173/\r\n`,
+			`close:${local.terminalId}`,
+		]);
+	});
 });

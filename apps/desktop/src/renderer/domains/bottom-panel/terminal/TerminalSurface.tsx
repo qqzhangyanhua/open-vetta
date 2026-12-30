@@ -16,6 +16,7 @@ import { useBottomPanelInstance } from "../registry/instance-context";
 import { detectWebgl2Support, selectTerminalRenderer } from "./select-terminal-renderer";
 import { claimTerminalLaunch, readTerminalLaunchPayload } from "./terminal-launch";
 import { buildTerminalTheme, createDocumentCssVariableReader } from "./terminal-theme";
+import { TerminalQuickCommandsPopover } from "./TerminalQuickCommandsPopover";
 
 /** xterm 自己的回滚历史；主进程那份尾部缓冲只负责补断连期间的输出，不是历史。 */
 const SCROLLBACK = 5000;
@@ -58,6 +59,7 @@ export function TerminalSurface(): JSX.Element {
 	/** 由建终端的 effect 填上；折叠期间跳过的尺寸变化靠它在展开后补一次。 */
 	const refitRef = useRef<(() => void) | null>(null);
 	const terminalRef = useRef<Terminal | null>(null);
+	const activeTerminalIdRef = useRef<string | null>(null);
 	const [focusRequest, setFocusRequest] = useAtom(bottomPanelFocusRequestAtom);
 
 	useEffect(() => {
@@ -159,6 +161,7 @@ export function TerminalSurface(): JSX.Element {
 					return;
 				}
 				terminalId = result.terminalId;
+				activeTerminalIdRef.current = result.terminalId;
 				if (result.replayTruncated) terminal.writeln(t("bottomPanel.terminal.replayTruncated"));
 				if (result.replay) terminal.write(result.replay);
 				if (result.degraded?.noResize) setDegradedNoResize(true);
@@ -264,6 +267,7 @@ export function TerminalSurface(): JSX.Element {
 		return () => {
 			disposed = true;
 			for (const cleanup of cleanups) cleanup();
+			if (terminalId && activeTerminalIdRef.current === terminalId) activeTerminalIdRef.current = null;
 			if (terminalId) void window.vetta.terminal.close(terminalId);
 			terminal.dispose();
 		};
@@ -292,6 +296,18 @@ export function TerminalSurface(): JSX.Element {
 
 	return (
 		<div className="relative flex min-h-0 flex-1 flex-col">
+			{status === "running" ? (
+				<div className="pointer-events-auto absolute right-2 top-1.5 z-10">
+					<TerminalQuickCommandsPopover
+						cwd={cwd}
+						onSend={(payload) => {
+							const id = activeTerminalIdRef.current;
+							if (id) void window.vetta.terminal.write(id, payload);
+						}}
+						onAfterSend={() => terminalRef.current?.focus()}
+					/>
+				</div>
+			) : null}
 			{/* 内边距放在终端容器自己身上，而不是外面包一层留白：xterm 按容器尺寸算行列，
 			    外边距会让面板底色在终端四周露出一圈，看着像终端没铺满。 */}
 			<div ref={containerRef} className="min-h-0 flex-1 px-2 py-1.5" data-terminal-surface={tabId} />

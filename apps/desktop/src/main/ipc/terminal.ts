@@ -6,17 +6,22 @@ import {
 	TERMINAL_CHANNELS,
 	type TerminalCapabilities,
 } from "../../shared/terminal-ipc.js";
+import type {
+	TerminalQuickCommand,
+	TerminalQuickCommandInput,
+	TerminalQuickCommandsSnapshot,
+} from "../../shared/terminal-quick-commands.js";
+import {
+	disposeAllTerminals,
+	getDesktopTerminalQuickCommandsService,
+	getDesktopTerminalService,
+	hasActiveTerminals,
+	setTerminalServiceForTests,
+} from "../terminal/host.js";
 import { TerminalSnapshotStore } from "../terminal/snapshot-store.js";
-import { TerminalService } from "../terminal/terminal-service.js";
 
-/**
- * 终端 IPC：只做参数校验与转发，会话表、缓冲、忙闲状态都在 `main/terminal/`。
- *
- * 输出走单一 EVENT 频道多路复用，订阅在 open 时随 webContents 一起建立——
- * 渲染进程崩溃或导航时收不到 close，只能靠 webContents 的生命周期兜底回收 PTY。
- */
+export { disposeAllTerminals, hasActiveTerminals, setTerminalServiceForTests };
 
-let service: TerminalService | undefined;
 let snapshots: TerminalSnapshotStore | undefined;
 
 function snapshotStore(): TerminalSnapshotStore {
@@ -24,31 +29,8 @@ function snapshotStore(): TerminalSnapshotStore {
 	return snapshots;
 }
 
-function terminalService(): TerminalService {
-	if (!service) service = new TerminalService();
-	return service;
-}
-
-/**
- * 退出前回收所有 PTY。
- *
- * 不能只靠 `registerTerminalIpc` 返回的 teardown：那个只在窗口 `closed` 时跑，而
- * `before-quit` 是 `preventDefault()` → 清理 → `app.exit(0)`，窗口根本没被关过，
- * `closed` 不会触发。结果是退出时没有任何人给终端里的进程发信号，用户看到应用关了，
- * 服务还在后台跑着。
- */
-export function disposeAllTerminals(): void {
-	service?.disposeAll();
-}
-
-/** 是否还有活动终端（隐藏窗口回收 renderer 前保留它们，避免 PTY 被一起回收）。 */
-export function hasActiveTerminals(): boolean {
-	return (service?.size ?? 0) > 0;
-}
-
-/** 仅供测试注入 fake service。 */
-export function setTerminalServiceForTests(next: TerminalService | undefined): void {
-	service = next;
+function terminalService() {
+	return getDesktopTerminalService();
 }
 
 function requireString(value: unknown, field: string): string {
@@ -64,6 +46,28 @@ function parseOpenRequest(value: unknown): OpenTerminalRequest {
 	const cwd = requireString(input.cwd, "cwd");
 	const size = clampTerminalSize(Number(input.cols), Number(input.rows));
 	return { cwd, cols: size.cols, rows: size.rows };
+}
+
+function parseQuickCommandInput(value: unknown): TerminalQuickCommandInput {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		throw new Error("terminal: quick command input must be an object");
+	}
+	const input = value as Record<string, unknown>;
+	const id = typeof input.id === "string" && input.id.trim() ? input.id.trim() : undefined;
+	const label = requireString(input.label, "label");
+	const command = requireString(input.command, "command");
+	const scope = input.scope === "project" ? "project" : input.scope === "global" ? "global" : null;
+	if (!scope) throw new Error("terminal: quick command scope must be 'global' or 'project'");
+	const projectCwd =
+		typeof input.projectCwd === "string" && input.projectCwd.trim() ? input.projectCwd.trim() : undefined;
+	return {
+		...(id ? { id } : {}),
+		label,
+		command,
+		scope,
+		...(projectCwd ? { projectCwd } : {}),
+		appendEnter: input.appendEnter !== false,
+	};
 }
 
 /** 单次 write 的上限：正常输入远小于此，超大载荷只可能是坏调用。 */
@@ -196,6 +200,25 @@ export function registerTerminalIpc(): () => void {
 	ipcMain.handle(TERMINAL_CHANNELS.SNAPSHOT_LOAD, async (_event, tabId: unknown): Promise<string | null> => {
 		const id = requireString(tabId, "tabId");
 		return (await snapshotStore().load(id)) ?? null;
+	});
+
+	ipcMain.handle(
+		TERMINAL_CHANNELS.QUICK_COMMANDS_LIST,
+		async (_event, cwd?: unknown): Promise<TerminalQuickCommandsSnapshot> => {
+			const cleanCwd = typeof cwd === "string" && cwd.trim() ? cwd.trim() : undefined;
+			return await getDesktopTerminalQuickCommandsService().list(cleanCwd);
+		},
+	);
+
+	ipcMain.handle(
+		TERMINAL_CHANNELS.QUICK_COMMANDS_SAVE,
+		async (_event, input: unknown): Promise<TerminalQuickCommand> => {
+			return await getDesktopTerminalQuickCommandsService().save(parseQuickCommandInput(input));
+		},
+	);
+
+	ipcMain.handle(TERMINAL_CHANNELS.QUICK_COMMANDS_DELETE, async (_event, id: unknown): Promise<boolean> => {
+		return await getDesktopTerminalQuickCommandsService().delete(requireString(id, "id"));
 	});
 
 	return () => {

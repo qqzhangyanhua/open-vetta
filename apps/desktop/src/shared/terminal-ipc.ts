@@ -24,6 +24,9 @@ export const TERMINAL_CHANNELS = {
 	 */
 	SNAPSHOT_SAVE: "vetta:terminal:snapshot-save",
 	SNAPSHOT_LOAD: "vetta:terminal:snapshot-load",
+	QUICK_COMMANDS_LIST: "vetta:terminal:quick-commands-list",
+	QUICK_COMMANDS_SAVE: "vetta:terminal:quick-commands-save",
+	QUICK_COMMANDS_DELETE: "vetta:terminal:quick-commands-delete",
 	/** main → renderer：单一多路复用频道。 */
 	EVENT: "vetta:terminal:event",
 } as const;

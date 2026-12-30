@@ -13,6 +13,9 @@ export function createTerminalApi(ipc: IpcRenderer): Pick<DesktopApi, "terminal"
 			close: (terminalId) => ipc.invoke(TERMINAL_CHANNELS.CLOSE, terminalId),
 			saveSnapshot: (tabId, text) => ipc.invoke(TERMINAL_CHANNELS.SNAPSHOT_SAVE, tabId, text),
 			loadSnapshot: (tabId) => ipc.invoke(TERMINAL_CHANNELS.SNAPSHOT_LOAD, tabId),
+			listQuickCommands: (cwd) => ipc.invoke(TERMINAL_CHANNELS.QUICK_COMMANDS_LIST, cwd),
+			saveQuickCommand: (input) => ipc.invoke(TERMINAL_CHANNELS.QUICK_COMMANDS_SAVE, input),
+			deleteQuickCommand: (id) => ipc.invoke(TERMINAL_CHANNELS.QUICK_COMMANDS_DELETE, id),
 			onEvent: (listener) => {
 				const handler = (_event: IpcRendererEvent, envelope: TerminalEventEnvelope): void => listener(envelope);
 				ipc.on(TERMINAL_CHANNELS.EVENT, handler);

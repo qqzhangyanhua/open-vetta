@@ -32,6 +32,12 @@ export interface RemoteTerminalBackendFactory {
 	open(options: OpenTerminalBackendOptions): Promise<RemoteTerminalOpenResult>;
 }
 
+export interface TerminalLocalOutputObserver {
+	onOpen(terminalId: string, cwd: string): void;
+	onData(terminalId: string, chunk: string): void;
+	onClose(terminalId: string): void;
+}
+
 export interface TerminalServiceOptions {
 	readonly localFactory?: TerminalBackendFactory;
 	readonly remoteFactory?: RemoteTerminalBackendFactory;
@@ -40,6 +46,17 @@ export interface TerminalServiceOptions {
 	readonly probeLocal?: () => { available: boolean; reason?: string };
 	/** 终端 shell；缺省读用户设置。见 `readTerminalShellPath`。 */
 	readonly readShellPath?: () => string | undefined;
+	/** 监听本机终端 PTY 输出（如本机端口 URL 嗅探），远程终端不回调。 */
+	readonly localOutputObserver?: TerminalLocalOutputObserver;
+}
+
+export interface HostedTerminalSessionSummary {
+	readonly terminalId: string;
+	readonly cwd: string;
+	readonly backend: OpenTerminalResult["backend"];
+	readonly busy: boolean;
+	readonly hasExited: boolean;
+	readonly foregroundProcess: string | null;
 }
 
 export class TerminalOpenError extends Error {}
@@ -51,13 +68,22 @@ export class TerminalOpenError extends Error {}
  * close，只能靠 owner 维度整批回收，否则 PTY 会变成孤儿进程一直占着。
  */
 export class TerminalService {
-	private readonly sessions = new Map<string, { session: TerminalSession; ownerId: number }>();
+	private readonly sessions = new Map<
+		string,
+		{
+			session: TerminalSession;
+			ownerId: number;
+			cwd: string;
+			unsubscribeObserver?: () => void;
+		}
+	>();
 	private readonly localFactory: TerminalBackendFactory;
 	private readonly remoteFactory: RemoteTerminalBackendFactory;
 	private readonly maxSessions: number;
 	private readonly newId: () => string;
 	private readonly probeLocalPtyFn: () => { available: boolean; reason?: string };
 	private readonly readShellPath: () => string | undefined;
+	private readonly localOutputObserver?: TerminalLocalOutputObserver;
 
 	constructor(options: TerminalServiceOptions = {}) {
 		this.localFactory = options.localFactory ?? createLocalPtyBackendFactory();
@@ -66,6 +92,7 @@ export class TerminalService {
 		this.newId = options.newId ?? (() => randomUUID());
 		this.probeLocalPtyFn = options.probeLocal ?? probeLocalPty;
 		this.readShellPath = options.readShellPath ?? readTerminalShellPath;
+		this.localOutputObserver = options.localOutputObserver;
 	}
 
 	capabilities(): TerminalCapabilities {
@@ -108,7 +135,34 @@ export class TerminalService {
 		}
 
 		const session = new TerminalSession({ id: this.newId(), backend, backendKind });
-		this.sessions.set(session.id, { session, ownerId });
+		let unsubscribeObserver: (() => void) | undefined;
+		if (backendKind === "local" && this.localOutputObserver && location.kind === "local") {
+			const observer = this.localOutputObserver;
+			const terminalId = session.id;
+			let closed = false;
+			const notifyClose = (): void => {
+				if (closed) return;
+				closed = true;
+				observer.onClose(terminalId);
+			};
+			observer.onOpen(terminalId, location.path);
+			const initialReplay = session.replay().data;
+			if (initialReplay) observer.onData(terminalId, initialReplay);
+			const unsub = session.subscribe((event) => {
+				if (event.kind === "data") observer.onData(terminalId, event.data);
+				else if (event.kind === "exit") notifyClose();
+			});
+			unsubscribeObserver = () => {
+				unsub();
+				notifyClose();
+			};
+		}
+		this.sessions.set(session.id, {
+			session,
+			ownerId,
+			cwd: location.kind === "local" ? location.path : request.cwd,
+			unsubscribeObserver,
+		});
 		const replay = session.replay();
 		return {
 			terminalId: session.id,
@@ -123,10 +177,27 @@ export class TerminalService {
 		return this.sessions.get(terminalId)?.session;
 	}
 
+	listSessions(): readonly HostedTerminalSessionSummary[] {
+		const list: HostedTerminalSessionSummary[] = [];
+		for (const [, entry] of this.sessions) {
+			const { session, cwd } = entry;
+			list.push({
+				terminalId: session.id,
+				cwd,
+				backend: session.backendKind,
+				busy: session.isBusy,
+				hasExited: session.hasExited,
+				foregroundProcess: session.foregroundProcess() ?? null,
+			});
+		}
+		return list;
+	}
+
 	dispose(terminalId: string): void {
 		const entry = this.sessions.get(terminalId);
 		if (!entry) return;
 		this.sessions.delete(terminalId);
+		entry.unsubscribeObserver?.();
 		entry.session.dispose();
 	}
 
@@ -135,13 +206,17 @@ export class TerminalService {
 		for (const [terminalId, entry] of [...this.sessions]) {
 			if (entry.ownerId === ownerId) {
 				this.sessions.delete(terminalId);
+				entry.unsubscribeObserver?.();
 				entry.session.dispose();
 			}
 		}
 	}
 
 	disposeAll(): void {
-		for (const [, entry] of [...this.sessions]) entry.session.dispose();
+		for (const [, entry] of [...this.sessions]) {
+			entry.unsubscribeObserver?.();
+			entry.session.dispose();
+		}
 		this.sessions.clear();
 	}
 

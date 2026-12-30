@@ -1,5 +1,6 @@
 import { ExternalAgentMark } from "@shared/components/external-agent-mark/ExternalAgentMark";
 import { Button } from "@shared/components/ui/button";
+import { formatProgramStatusLabel, useProgramStatusLabels } from "@shared/lib/program-status-presentation";
 import { cn } from "@shared/lib/utils";
 import "@xterm/xterm/css/xterm.css";
 import {
@@ -9,6 +10,7 @@ import {
 	estimateExternalTerminalSize,
 	EXTERNAL_INVOCATION_COMPONENT_ID,
 	type ExternalInvocationPanelPayload,
+	externalInvocationProgramStatusByInvocationAtom,
 	findBottomPanelTab,
 	formatExternalProjectLabel,
 	isOpaqueSessionDirName,
@@ -18,6 +20,7 @@ import { getDefaultStore, useAtomValue, useSetAtom } from "jotai";
 import { type JSX, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useBottomPanelFill, useBottomPanelInstance, useBottomPanelScopeKey } from "../registry/instance-context";
+import { TerminalQuickCommandsPopover } from "../terminal/TerminalQuickCommandsPopover";
 import {
 	type AttachedExternalInvocationTerminal,
 	attachExternalInvocationTerminal,
@@ -35,12 +38,14 @@ function readPayload(payload: unknown): ExternalInvocationPanelPayload | null {
 
 export function ExternalInvocationSurface(): JSX.Element {
 	const { t } = useTranslation("chat");
+	const programStatusLabels = useProgramStatusLabels();
 	const handle = useBottomPanelInstance();
 	const fill = useBottomPanelFill();
 	const scopeKey = useBottomPanelScopeKey();
 	const layout = useAtomValue(bottomPanelStateAtomFamily(scopeKey));
 	const dispatchBottomPanel = useSetAtom(dispatchBottomPanelAtomFamily(scopeKey));
 	const defaultConversationCwd = useAtomValue(defaultConversationCwdAtom);
+	const programStatusesByInvocation = useAtomValue(externalInvocationProgramStatusByInvocationAtom);
 	const payload = readPayload(findBottomPanelTab(layout.root, handle.tabId)?.tab.payload);
 	const containerRef = useRef<HTMLDivElement | null>(null);
 	const attachedRef = useRef<AttachedExternalInvocationTerminal | null>(null);
@@ -52,6 +57,7 @@ export function ExternalInvocationSurface(): JSX.Element {
 	const externalSessionId = payload?.externalSessionId;
 	const agentId = payload?.agentId;
 	const agentLabel = payload?.agentLabel || t("externalInvocation.panel");
+	const programStatus = status === "running" && invocationId ? programStatusesByInvocation.get(invocationId) : undefined;
 	const [hasOutput, setHasOutput] = useState(status !== "running");
 	const [restarting, setRestarting] = useState(false);
 
@@ -189,9 +195,11 @@ export function ExternalInvocationSurface(): JSX.Element {
 	const failed = status !== "running" && (payload?.failed === true || (payload?.exitCode ?? 0) !== 0);
 	const statusBadgeText =
 		status === "running"
-			? hasOutput
-				? t("externalInvocation.status.running")
-				: t("externalInvocation.status.starting")
+			? programStatus
+				? formatProgramStatusLabel(programStatus, programStatusLabels)
+				: hasOutput
+					? t("externalInvocation.status.running")
+					: t("externalInvocation.status.starting")
 			: failed
 				? payload?.exitCode !== null && payload?.exitCode !== undefined
 					? `${t("externalInvocation.status.failed")} · ${t("externalInvocation.exitCode", { code: payload.exitCode })}`
@@ -200,13 +208,22 @@ export function ExternalInvocationSurface(): JSX.Element {
 
 	const statusBadgeClass =
 		status === "running"
-			? hasOutput
-				? "bg-emerald-500/15 text-emerald-400"
-				: "bg-amber-500/15 text-amber-400"
+			? programStatus
+				? programStatus.state === "blocked"
+					? "bg-amber-500/15 text-amber-400"
+					: programStatus.state === "working"
+						? "bg-emerald-500/15 text-emerald-400"
+						: programStatus.state === "error"
+							? "bg-destructive/15 text-destructive"
+							: "bg-muted text-muted-foreground"
+				: hasOutput
+					? "bg-emerald-500/15 text-emerald-400"
+					: "bg-amber-500/15 text-amber-400"
 			: failed
 				? "bg-destructive/15 text-destructive"
 				: "bg-muted text-muted-foreground";
 
+	const liveStatusMessage = status === "running" ? programStatus?.message : undefined;
 	const canRestart = status !== "running" && Boolean(agentId && sessionId && handle.cwd);
 
 	return (
@@ -219,8 +236,24 @@ export function ExternalInvocationSurface(): JSX.Element {
 					<span className={cn("shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium", statusBadgeClass)}>
 						{statusBadgeText}
 					</span>
+					{liveStatusMessage ? (
+						<span className="min-w-0 truncate text-muted-foreground" title={liveStatusMessage}>
+							{liveStatusMessage}
+						</span>
+					) : null}
 				</div>
-				{status !== "running" ? (
+				{status === "running" && invocationId ? (
+					<div className="flex shrink-0 items-center gap-1">
+						<TerminalQuickCommandsPopover
+							cwd={handle.cwd}
+							compact
+							onSend={(data) => {
+								void window.vetta?.externalInvocations?.writeInput(invocationId, data);
+							}}
+							onAfterSend={() => attachedRef.current?.focus()}
+						/>
+					</div>
+				) : (
 					<div className="flex shrink-0 items-center gap-1">
 						{canRestart ? (
 							<Button variant="ghost" size="xs" disabled={restarting} onClick={handleRestart}>
@@ -241,7 +274,7 @@ export function ExternalInvocationSurface(): JSX.Element {
 							{t("externalInvocation.clear")}
 						</Button>
 					</div>
-				) : null}
+				)}
 			</div>
 			<div className="relative flex min-h-0 flex-1 flex-col">
 				<div ref={containerRef} className="min-h-0 flex-1 px-2.5 py-1.5" />

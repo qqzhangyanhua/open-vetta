@@ -6,6 +6,7 @@ import {
 	defaultConversationCwdAtom,
 	dispatchBottomPanelAtomFamily,
 	type ExternalInvocationPanelPayload,
+	externalInvocationProgramStatusByInvocationAtom,
 } from "@shared/store/atoms";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -153,6 +154,62 @@ describe("ExternalInvocationSurface", () => {
 
 		// 运行中不提供「停止」按钮，由用户自行关闭标签或退出终端进程。
 		expect(screen.queryByRole("button", { name: "停止" })).toBeNull();
+	});
+
+	it("renders live OSC 7501 progress, blocked approval badge, and status message in the panel header", () => {
+		Object.defineProperty(window, "vetta", {
+			configurable: true,
+			value: {
+				externalInvocations: {},
+			},
+		});
+
+		const { store } = renderSurface({
+			fill: true,
+			cwd: "/work/my-repo",
+			payload: {
+				invocationId: "inv-claude",
+				status: "running",
+				agentId: "claude-code",
+				agentLabel: "Claude Code",
+				projectLabel: "my-repo",
+				sessionId: "rt-1",
+			},
+		});
+
+		act(() => {
+			poolMock.emitOutputChange(true);
+			store.set(
+				externalInvocationProgramStatusByInvocationAtom,
+				new Map([
+					[
+						"inv-claude",
+						{ state: "working", progress: 65, message: "Running unit tests", observedAt: 1 },
+					],
+				]),
+			);
+		});
+		expect(screen.getByText("运行中 · 65%")).toBeTruthy();
+		expect(screen.getByText("Running unit tests")).toBeTruthy();
+
+		act(() => {
+			store.set(
+				externalInvocationProgramStatusByInvocationAtom,
+				new Map([
+					[
+						"inv-claude",
+						{
+							state: "blocked",
+							kind: "permission",
+							message: "approve Write: src/app.ts",
+							observedAt: 2,
+						},
+					],
+				]),
+			);
+		});
+		expect(screen.getByText("需要批准")).toBeTruthy();
+		expect(screen.getByText("approve Write: src/app.ts")).toBeTruthy();
 	});
 
 	it("shows failure badge with exit code on failed full-screen runs and restarts cleanly on click", async () => {
