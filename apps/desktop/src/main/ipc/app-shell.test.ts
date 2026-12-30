@@ -4,22 +4,17 @@ import { join } from "node:path";
 import type { IpcRenderer, IpcRendererEvent, WebUtils } from "electron";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSystemApi } from "../../preload/apis/system.js";
+import type { CaptureRegionRect } from "../../shared/app-shell-ipc.js";
+import { APP_SHELL_CHANNELS } from "../../shared/app-shell-ipc.js";
 import { registerAppShellIpc } from "./app-shell.js";
 
 type MainHandler = (event: unknown, ...args: unknown[]) => unknown;
 type IpcListener = (event: IpcRendererEvent, ...args: unknown[]) => void;
 type SystemApi = ReturnType<typeof createSystemApi>;
 
-interface CaptureRect {
-	x: number;
-	y: number;
-	width: number;
-	height: number;
-}
-
 interface FakeWebContents {
 	send(channel: string, ...args: unknown[]): void;
-	capturePage(rect: CaptureRect): Promise<{ toPNG(): Buffer }>;
+	capturePage(rect: CaptureRegionRect): Promise<{ toPNG(): Buffer }>;
 }
 
 interface FakeMainWindow {
@@ -44,8 +39,15 @@ interface FakeMainWindow {
 interface Renderer {
 	readonly api: SystemApi;
 	readonly webContents: FakeWebContents;
-	readonly captured: CaptureRect[];
+	readonly captured: CaptureRegionRect[];
 	readonly listenerChannels: () => string[];
+	/** 绕过 preload 类型直接发 invoke：模拟渲染端或插件传来合同之外的实参。 */
+	readonly invoke: (channel: string, ...args: unknown[]) => Promise<unknown>;
+}
+
+interface FakeTray {
+	readonly tooltips: string[];
+	setToolTip(text: string): void;
 }
 
 const fake = vi.hoisted(() => ({
@@ -59,7 +61,7 @@ const fake = vi.hoisted(() => ({
 	},
 	tray: {
 		hideToTrayOnClose: true,
-		instance: null as { readonly tooltips: string[]; setToolTip(text: string): void } | null,
+		instance: null as FakeTray | null,
 	},
 	mainWindow: null as FakeMainWindow | null,
 }));
@@ -144,13 +146,35 @@ const INVOKE_CHANNELS = [
 	"vetta:tray:set-tooltip",
 ];
 
+const THEME_MODE_ERROR = "theme mode must be one of: system, light, dark";
+const VALID_RECT = { x: 0, y: 0, width: 10, height: 10 };
+const CAPTURE = APP_SHELL_CHANNELS.WINDOW_CAPTURE_REGION;
+
+/** 合同之外的实参：每一条都必须在触碰系统之前被拒绝。 */
+const MALFORMED_CALLS: ReadonlyArray<readonly [channel: string, args: unknown[], error: string]> = [
+	[APP_SHELL_CHANNELS.THEME_SET, ["auto"], THEME_MODE_ERROR],
+	[APP_SHELL_CHANNELS.THEME_SET, ["Dark"], THEME_MODE_ERROR],
+	[APP_SHELL_CHANNELS.THEME_SET, [undefined], THEME_MODE_ERROR],
+	[APP_SHELL_CHANNELS.SHELL_SHOW_IN_FOLDER, [42], "fullPath must be a string"],
+	[APP_SHELL_CHANNELS.SHELL_SHOW_ITEM_IN_FOLDER, [null], "fullPath must be a string"],
+	[APP_SHELL_CHANNELS.SHELL_OPEN_EXTERNAL, [{ href: "https://example.com" }], "url must be a string"],
+	[CAPTURE, [null, "shot.png"], "rect must be an object"],
+	[CAPTURE, [{ ...VALID_RECT, x: "0" }, "shot.png"], "rect.x must be a finite number"],
+	[CAPTURE, [{ x: 0, width: 10, height: 10 }, "shot.png"], "rect.y must be a finite number"],
+	[CAPTURE, [{ ...VALID_RECT, width: Number.POSITIVE_INFINITY }, "shot.png"], "rect.width must be a finite number"],
+	[CAPTURE, [{ ...VALID_RECT, height: Number.NaN }, "shot.png"], "rect.height must be a finite number"],
+	[CAPTURE, [VALID_RECT, undefined], "defaultFileName must be a string"],
+	[APP_SHELL_CHANNELS.TRAY_SET_QUIT_BEHAVIOR, ["false"], "hideToTray must be a boolean"],
+	[APP_SHELL_CHANNELS.TRAY_SET_TOOLTIP, [7], "tooltip must be a string"],
+];
+
 const PNG_BYTES = Buffer.from("fake-png-bytes");
 const originalPlatform = process.platform;
 
 /** 一个渲染端：preload 的 IpcRenderer 调到 fake ipcMain，main 推给它的消息回到同一组监听。 */
 function connectRenderer(): Renderer {
 	const listeners = new Map<string, Set<IpcListener>>();
-	const captured: CaptureRect[] = [];
+	const captured: CaptureRegionRect[] = [];
 	const webContents: FakeWebContents = {
 		send: (channel, ...args) => {
 			for (const listener of listeners.get(channel) ?? []) listener({} as IpcRendererEvent, ...args);
@@ -160,12 +184,13 @@ function connectRenderer(): Renderer {
 			return { toPNG: () => PNG_BYTES };
 		},
 	};
+	const invoke = async (channel: string, ...args: unknown[]) => {
+		const handler = fake.handlers.get(channel);
+		if (!handler) throw new Error(`No handler registered for '${channel}'`);
+		return handler({ sender: webContents }, ...args);
+	};
 	const ipc = {
-		invoke: async (channel: string, ...args: unknown[]) => {
-			const handler = fake.handlers.get(channel);
-			if (!handler) throw new Error(`No handler registered for '${channel}'`);
-			return handler({ sender: webContents }, ...args);
-		},
+		invoke,
 		on: (channel: string, listener: IpcListener) => {
 			listeners.set(channel, (listeners.get(channel) ?? new Set<IpcListener>()).add(listener));
 		},
@@ -178,6 +203,7 @@ function connectRenderer(): Renderer {
 		webContents,
 		captured,
 		listenerChannels: () => [...listeners].filter(([, set]) => set.size > 0).map(([channel]) => channel),
+		invoke,
 	};
 }
 
@@ -216,6 +242,17 @@ function openMainWindow(): Renderer & { readonly window: FakeMainWindow } {
 	return { ...renderer, window };
 }
 
+function installTray(): FakeTray {
+	const tray: FakeTray = {
+		tooltips: [],
+		setToolTip: (text) => {
+			tray.tooltips.push(text);
+		},
+	};
+	fake.tray.instance = tray;
+	return tray;
+}
+
 function changeSystemAppearance(dark: boolean): void {
 	fake.theme.systemDark = dark;
 	for (const listener of fake.theme.listeners) listener();
@@ -226,6 +263,8 @@ function setPlatform(platform: NodeJS.Platform): void {
 }
 
 describe("app shell preload/main contract", () => {
+	let dispose: () => void = () => {};
+
 	beforeEach(async () => {
 		fake.theme.source = "system";
 		fake.theme.systemDark = false;
@@ -236,11 +275,10 @@ describe("app shell preload/main contract", () => {
 		fake.tray.hideToTrayOnClose = true;
 		fake.tray.instance = null;
 		fake.mainWindow = null;
-		registerAppShellIpc();
+		dispose = registerAppShellIpc();
 	});
 	afterEach(async () => {
-		fake.handlers.clear();
-		fake.theme.listeners.clear();
+		dispose();
 		setPlatform(originalPlatform);
 		await rm(fake.downloadsDir, { recursive: true, force: true });
 	});
@@ -397,14 +435,56 @@ describe("app shell preload/main contract", () => {
 		expect(await api.tray.getQuitBehavior()).toBe(true);
 
 		await expect(api.tray.setTooltip("before the tray exists")).resolves.toBeUndefined();
-		const tray = {
-			tooltips: [] as string[],
-			setToolTip: (text: string) => {
-				tray.tooltips.push(text);
-			},
-		};
-		fake.tray.instance = tray;
+		const tray = installTray();
 		await api.tray.setTooltip("Vetta · 2 running");
 		expect(tray.tooltips).toEqual(["Vetta · 2 running"]);
+	});
+
+	it("unregisters every handler and the native theme listener, and can register again", () => {
+		dispose();
+		expect(fake.handlers.size).toBe(0);
+		expect(fake.theme.listeners.size).toBe(0);
+
+		dispose = registerAppShellIpc();
+		expect([...fake.handlers.keys()].sort()).toEqual([...INVOKE_CHANNELS].sort());
+		expect(fake.theme.listeners.size).toBe(1);
+	});
+
+	it("rejects arguments outside the contract before touching the system", async () => {
+		const { invoke, window, captured } = openMainWindow();
+		// 可选链会跳过实参求值：没有托盘时坏 tooltip 也必须报错。
+		await expect(invoke(APP_SHELL_CHANNELS.TRAY_SET_TOOLTIP, undefined)).rejects.toThrow("tooltip must be a string");
+		const tray = installTray();
+
+		for (const [channel, args, error] of MALFORMED_CALLS) {
+			await expect(invoke(channel, ...args), `${channel} ${String(args[0])}`).rejects.toThrow(error);
+		}
+
+		expect(fake.theme.source).toBe("system");
+		expect(window.vibrancy).toEqual([]);
+		expect(fake.shell).toEqual({ opened: [], revealed: [], external: [] });
+		expect(captured).toEqual([]);
+		expect(fake.saveDialog.shown).toEqual([]);
+		expect(fake.tray.hideToTrayOnClose).toBe(true);
+		expect(tray.tooltips).toEqual([]);
+	});
+
+	it("still accepts the edge values existing callers can send", async () => {
+		const { api, captured } = openMainWindow();
+		const tray = installTray();
+		fake.saveDialog.result = { canceled: true, filePath: undefined };
+
+		await api.shell.showInFolder("");
+		await api.shell.showItemInFolder("");
+		await api.tray.setTooltip("");
+		// 移动 UI 预览按 getBoundingClientRect 传坐标：元素滚出视口时 x/y 为负，折叠时宽高为 0。
+		expect(await api.window.captureRegion({ x: -20, y: -0.4, width: 0, height: 0 }, "")).toBeNull();
+
+		expect(fake.shell).toEqual({ opened: [""], revealed: [""], external: [] });
+		expect(tray.tooltips).toEqual([""]);
+		expect(captured).toEqual([{ x: 0, y: 0, width: 1, height: 1 }]);
+		expect(fake.saveDialog.shown.map(({ options }) => options)).toEqual([
+			{ defaultPath: join(fake.downloadsDir, ""), filters: [{ name: "PNG", extensions: ["png"] }] },
+		]);
 	});
 });

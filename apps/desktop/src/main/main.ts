@@ -5,7 +5,9 @@ import { getVettaHomePath, VETTA_HOME_ENV } from "@vetta/action-rpc";
 import { setClientVersion } from "@vetta/ai";
 import { app, BrowserWindow, powerMonitor, protocol, session } from "electron";
 import { APP_RUNTIME_NAME } from "../shared/app-identity.js";
+import { APP_SHELL_CHANNELS } from "../shared/app-shell-ipc.js";
 import { HOST_BROWSER_OPEN_CHANNEL } from "../shared/host-browser-ipc.js";
+import { sendIpc } from "../shared/ipc-contract.js";
 import { stopAllOpenMarketplaceMcpRuntimes } from "./abilities/open-marketplace/open-marketplace-mcp-runtime-host.js";
 import { prewarmDesktopApplicationMcp } from "./agent-runtime/composition.js";
 import { whenLegacyAgentDataRetired } from "./agent-team-retirement/agent-team-retirement-startup.js";
@@ -306,7 +308,7 @@ function ensureAppMonitorInitialized(): Promise<void> {
 function attachMainWindowLifecycle(mainWindow: BrowserWindow): void {
 	getDesktopHangWatchdog().attachWindow(mainWindow);
 	const sendWindowMaximizedChanged = () => {
-		mainWindow.webContents.send("vetta:window:maximized-changed", mainWindow.isMaximized());
+		sendIpc(mainWindow.webContents, APP_SHELL_CHANNELS.WINDOW_MAXIMIZED_CHANGED, mainWindow.isMaximized());
 	};
 	mainWindow.on("maximize", sendWindowMaximizedChanged);
 	mainWindow.on("unmaximize", sendWindowMaximizedChanged);

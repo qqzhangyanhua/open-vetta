@@ -1,4 +1,5 @@
 import type { IpcRenderer, IpcRendererEvent, WebUtils } from "electron";
+import { APP_SHELL_CHANNELS } from "../../shared/app-shell-ipc.js";
 import { HOST_BROWSER_OPEN_CHANNEL, type HostBrowserOpenPayload } from "../../shared/host-browser-ipc.js";
 import {
 	PERSIST_IMAGE_FILES_CHANNEL,
@@ -13,7 +14,7 @@ import {
 	FS_READ_TEXT_PREVIEW_CHANNEL,
 	FS_REQUEST_PREVIEW_CONSENT_CHANNEL,
 } from "../fs-types.js";
-import { onIpcEvent, onIpcVoidEvent } from "./helper.js";
+import { invokeIpc, onIpc, onIpcEvent, onIpcVoidEvent } from "./helper.js";
 
 export function createSystemApi(
 	ipc: IpcRenderer,
@@ -73,9 +74,9 @@ export function createSystemApi(
 				ipc.invoke(STAGE_LOCAL_ATTACHMENTS_CHANNEL, sessionId, [...paths]),
 		},
 		theme: {
-			set: (mode) => ipc.invoke("vetta:theme:set", mode),
-			getNative: () => ipc.invoke("vetta:theme:get-native"),
-			onNativeChanged: (handler) => onIpcEvent(ipc, "vetta:theme:native-changed", handler),
+			set: (mode) => invokeIpc(ipc, APP_SHELL_CHANNELS.THEME_SET, mode),
+			getNative: () => invokeIpc(ipc, APP_SHELL_CHANNELS.THEME_GET_NATIVE),
+			onNativeChanged: (handler) => onIpc(ipc, APP_SHELL_CHANNELS.THEME_NATIVE_CHANGED, handler),
 			onModeRequested: (handler) => onIpcEvent(ipc, "vetta:theme:mode-requested", handler),
 			onChangeRequested: (handler) => {
 				const listener = (_event: IpcRendererEvent, data: unknown) => {
@@ -281,9 +282,9 @@ export function createSystemApi(
 			setModelTransport: (transport) => ipc.invoke("vetta:settings:set-model-transport", transport),
 		},
 		shell: {
-			showInFolder: (fullPath) => ipc.invoke("vetta:shell:show-in-folder", fullPath),
-			showItemInFolder: (fullPath) => ipc.invoke("vetta:shell:show-item-in-folder", fullPath),
-			openExternal: (url) => ipc.invoke("vetta:shell:open-external", url),
+			showInFolder: (fullPath) => invokeIpc(ipc, APP_SHELL_CHANNELS.SHELL_SHOW_IN_FOLDER, fullPath),
+			showItemInFolder: (fullPath) => invokeIpc(ipc, APP_SHELL_CHANNELS.SHELL_SHOW_ITEM_IN_FOLDER, fullPath),
+			openExternal: (url) => invokeIpc(ipc, APP_SHELL_CHANNELS.SHELL_OPEN_EXTERNAL, url),
 			onOpenWorkspaceBrowserUrl: (handler) =>
 				onIpcEvent<HostBrowserOpenPayload>(ipc, HOST_BROWSER_OPEN_CHANNEL, handler),
 		},
@@ -293,14 +294,15 @@ export function createSystemApi(
 			pasteUserMessage: (sessionId) => ipc.invoke("vetta:clipboard:paste-user-message", sessionId),
 		},
 		window: {
-			minimize: () => ipc.invoke("vetta:window:minimize"),
-			maximize: () => ipc.invoke("vetta:window:maximize"),
-			close: () => ipc.invoke("vetta:window:close"),
-			isMaximized: () => ipc.invoke("vetta:window:is-maximized"),
-			onMaximizedChanged: (handler) => onIpcEvent(ipc, "vetta:window:maximized-changed", handler),
-			toggleAlwaysOnTop: () => ipc.invoke("vetta:window:toggle-always-on-top"),
-			isAlwaysOnTop: () => ipc.invoke("vetta:window:is-always-on-top"),
-			captureRegion: (rect, defaultFileName) => ipc.invoke("vetta:window:capture-region", rect, defaultFileName),
+			minimize: () => invokeIpc(ipc, APP_SHELL_CHANNELS.WINDOW_MINIMIZE),
+			maximize: () => invokeIpc(ipc, APP_SHELL_CHANNELS.WINDOW_MAXIMIZE),
+			close: () => invokeIpc(ipc, APP_SHELL_CHANNELS.WINDOW_CLOSE),
+			isMaximized: () => invokeIpc(ipc, APP_SHELL_CHANNELS.WINDOW_IS_MAXIMIZED),
+			onMaximizedChanged: (handler) => onIpc(ipc, APP_SHELL_CHANNELS.WINDOW_MAXIMIZED_CHANGED, handler),
+			toggleAlwaysOnTop: () => invokeIpc(ipc, APP_SHELL_CHANNELS.WINDOW_TOGGLE_ALWAYS_ON_TOP),
+			isAlwaysOnTop: () => invokeIpc(ipc, APP_SHELL_CHANNELS.WINDOW_IS_ALWAYS_ON_TOP),
+			captureRegion: (rect, defaultFileName) =>
+				invokeIpc(ipc, APP_SHELL_CHANNELS.WINDOW_CAPTURE_REGION, rect, defaultFileName),
 		},
 		updater: {
 			check: () => ipc.invoke("vetta:updater:check"),
@@ -315,9 +317,9 @@ export function createSystemApi(
 			onStateChanged: (handler) => onIpcEvent(ipc, "vetta:updater:state", handler),
 		},
 		tray: {
-			setQuitBehavior: (hideToTray) => ipc.invoke("vetta:tray:set-quit-behavior", hideToTray),
-			getQuitBehavior: () => ipc.invoke("vetta:tray:get-quit-behavior"),
-			setTooltip: (text) => ipc.invoke("vetta:tray:set-tooltip", text),
+			setQuitBehavior: (hideToTray) => invokeIpc(ipc, APP_SHELL_CHANNELS.TRAY_SET_QUIT_BEHAVIOR, hideToTray),
+			getQuitBehavior: () => invokeIpc(ipc, APP_SHELL_CHANNELS.TRAY_GET_QUIT_BEHAVIOR),
+			setTooltip: (text) => invokeIpc(ipc, APP_SHELL_CHANNELS.TRAY_SET_TOOLTIP, text),
 		},
 		debug: {
 			parseToolCalls: (sessionPath) => ipc.invoke("vetta:debug:parse-tool-calls", sessionPath),
