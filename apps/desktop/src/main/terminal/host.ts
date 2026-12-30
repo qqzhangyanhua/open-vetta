@@ -1,4 +1,5 @@
 import type { TerminalAppearanceSettings } from "../../shared/terminal-appearance.js";
+import { getDesktopAgentAccountsService } from "../agent-accounts/host.js";
 import { getLocalPortsService } from "../local-ports/host.js";
 import {
 	createPersistentLocalPtyBackendFactory,
@@ -25,7 +26,10 @@ export function getDesktopTerminalService(): TerminalService {
 		const localPorts = getLocalPortsService();
 		const client = getDesktopTerminalDaemonClient();
 		service = new TerminalService({
-			localFactory: createPersistentLocalPtyBackendFactory({ daemonClient: client }),
+			localFactory: createPersistentLocalPtyBackendFactory({
+				daemonClient: client,
+				resolveEnvironmentOverlay: (cwd) => getDesktopAgentAccountsService().resolveLaunchOverlay(cwd),
+			}),
 			disposeDetachedBySessionKey: async (sessionKey) => {
 				await client.disposeBySessionKey(sessionKey);
 			},

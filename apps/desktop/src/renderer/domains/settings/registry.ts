@@ -8,6 +8,7 @@ export type SettingsTabLabelKey =
 	| "tabContext"
 	| "tabSwarm"
 	| "tabModels"
+	| "tabAgentAccounts"
 	| "tabIm"
 	| "tabWebhook"
 	| "tabSpaces"
@@ -158,6 +159,14 @@ export const SETTINGS_TABS: readonly SettingsTabRegistration[] = [
 		group: "agent",
 	},
 	{
+		key: "agentAccounts",
+		label: "账号与 Profile",
+		labelKey: "tabAgentAccounts",
+		icon: "icon-[solar--users-group-rounded-linear]",
+		iconBackgroundClass: "bg-settings-icon-2",
+		group: "agent",
+	},
+	{
 		key: "knowledge",
 		label: "知识库设置",
 		labelKey: "tabKnowledge",
@@ -303,6 +312,24 @@ export const SETTINGS_SECTIONS = [
 	{ tab: "models", id: "models-preset-providers", title: "预设服务商", titleKey: "section_models-preset-providers" },
 	{ tab: "models", id: "models-providers", title: "服务商", titleKey: "section_models-providers" },
 	{ tab: "models", id: "models-transport", title: "OpenAI Responses 传输方式", titleKey: "section_models-transport" },
+	{
+		tab: "agentAccounts",
+		id: "agent-accounts-profiles",
+		title: "工作区 Profile 与路由",
+		titleKey: "section_agent-accounts-profiles",
+	},
+	{
+		tab: "agentAccounts",
+		id: "agent-accounts-claude",
+		title: "Claude Code 多账号",
+		titleKey: "section_agent-accounts-claude",
+	},
+	{
+		tab: "agentAccounts",
+		id: "agent-accounts-codex",
+		title: "Codex CLI 多账号",
+		titleKey: "section_agent-accounts-codex",
+	},
 	{ tab: "mcp", id: "mcp-builtin-list", title: "推荐 MCP", titleKey: "section_mcp-builtin-list" },
 	{ tab: "mcp", id: "mcp-builtin-available", title: "可添加的推荐 MCP", titleKey: "section_mcp-builtin-available" },
 	{ tab: "mcp", id: "mcp-server-list", title: "自定义 MCP", titleKey: "section_mcp-server-list" },

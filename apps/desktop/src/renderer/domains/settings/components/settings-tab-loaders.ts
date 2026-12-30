@@ -20,6 +20,7 @@ export const SETTINGS_TAB_LOADERS = {
 	knowledge: async () => ({ default: (await import("./KnowledgeBaseSettings")).KnowledgeBaseSettings }),
 	memory: async () => ({ default: (await import("./MemorySettings")).MemorySettings }),
 	models: async () => ({ default: (await import("./ModelsSettings")).ModelsSettings }),
+	agentAccounts: async () => ({ default: (await import("./AgentAccountsSettings")).AgentAccountsSettings }),
 	permissions: async () => ({ default: (await import("./PermissionsSettings")).PermissionsSettings }),
 	remote: async () => ({ default: (await import("./RemotePairingSettings")).RemotePairingSettings }),
 	pet: async () => ({ default: (await import("./PetSettings")).PetSettings }),

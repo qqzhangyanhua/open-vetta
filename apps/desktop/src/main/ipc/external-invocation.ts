@@ -5,6 +5,7 @@ import { getAgentDir } from "@vetta/coding-agent/config";
 import { CODING_AGENT_SESSION_TITLE_GENERATE } from "@vetta/coding-agent/session-extensions";
 import { EXTERNAL_INVOCATION_CUSTOM_TYPE } from "@vetta/runtime-core/conversation";
 import { ipcMain } from "electron";
+import { getDesktopAgentAccountsService } from "../agent-accounts/host.js";
 import { emitConversationListChanged } from "../conversations/conversation-list-events.js";
 import { readSessionCwdFromHeader, resolveSessionListCwd } from "../conversations/session-paths.js";
 import {
@@ -105,7 +106,10 @@ export function externalInvocationService(): ExternalInvocationService {
 			renameSessionById: (sessionId, name) => getSharedRuntime().renameSessionById(sessionId, name),
 			emitListChanged: emitConversationListChanged,
 			locateExternalTitle: async (input) => {
-				const sessionsRoot = resolveExternalSessionsDirectory(input.agentId);
+				const managedRoot = await getDesktopAgentAccountsService()
+					.resolveExternalSessionsRoot(input.agentId, input.cwd)
+					.catch(() => null);
+				const sessionsRoot = managedRoot ?? resolveExternalSessionsDirectory(input.agentId);
 				if (!sessionsRoot) return null;
 				return locateExternalSessionTitleAsync({ ...input, sessionsRoot });
 			},
@@ -173,6 +177,7 @@ export function externalInvocationService(): ExternalInvocationService {
 						cols: options.cols ?? 80,
 						rows: options.rows ?? 24,
 						env: options.env,
+						unsetEnvKeys: options.unsetEnvKeys,
 					});
 					return {
 						onData: (listener) => backend.onData(listener),
@@ -188,6 +193,16 @@ export function externalInvocationService(): ExternalInvocationService {
 			clock: { now: () => Date.now() },
 			ids: { next: () => crypto.randomUUID() },
 			sessionsDirectory: resolveExternalSessionsDirectory,
+			resolveLaunchEnvironment: async ({ agentId, cwd }) => {
+				const accounts = getDesktopAgentAccountsService();
+				const overlay = await accounts.resolveLaunchOverlay(cwd);
+				const sessionsRoot = await accounts.resolveExternalSessionsRoot(agentId, cwd);
+				return {
+					env: overlay.env,
+					unsetEnvKeys: overlay.unsetKeys,
+					...(sessionsRoot ? { sessionsRoot } : {}),
+				};
+			},
 			onStarted: (notice) => {
 				naming.onStarted(notice);
 				trackPortSource(notice.sessionId, notice.invocationId, notice.cwd, notice.agentLabel);

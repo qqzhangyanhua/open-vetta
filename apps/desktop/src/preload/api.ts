@@ -4,6 +4,7 @@ import type { DesktopMemoryApi } from "../shared/memory.js";
 import type { MessageAnnotationsApi } from "../shared/message-annotations.js";
 import type { DesktopAbilitiesApi } from "./api-types/abilities.js";
 import type { DesktopActionApprovalApi } from "./api-types/action-approval.js";
+import type { DesktopAgentAccountsApi } from "./api-types/agent-accounts.js";
 import type { DesktopAgentTeamRetirementApi } from "./api-types/agent-team-retirement.js";
 import type { DesktopAppIconApi } from "./api-types/app-icon.js";
 import type { DesktopAppLifecycleApi } from "./api-types/app-lifecycle.js";
@@ -60,6 +61,7 @@ import type { DesktopFsApi } from "./fs-types.js";
 
 export type * from "./api-types/abilities.js";
 export type * from "./api-types/action-approval.js";
+export type * from "./api-types/agent-accounts.js";
 export type * from "./api-types/app-icon.js";
 export type * from "./api-types/app-lifecycle.js";
 export type * from "./api-types/app-monitor.js";
@@ -111,6 +113,7 @@ export interface DesktopApi {
 	abilities: DesktopAbilitiesApi;
 	agentTeamRetirement: DesktopAgentTeamRetirementApi;
 	actionApproval: DesktopActionApprovalApi;
+	agentAccounts: DesktopAgentAccountsApi;
 	appLifecycle: DesktopAppLifecycleApi;
 	appMonitor: DesktopAppMonitorApi;
 	session: DesktopSessionApi;

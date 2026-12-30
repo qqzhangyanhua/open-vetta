@@ -66,6 +66,7 @@ export type SettingsTab =
 	| "launcher"
 	| "appearance"
 	| "models"
+	| "agentAccounts"
 	| "mcp"
 	| "environment"
 	| "storage"

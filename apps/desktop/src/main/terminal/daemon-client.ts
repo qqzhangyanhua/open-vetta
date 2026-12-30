@@ -4,6 +4,7 @@ import { connect, type Socket } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getVettaHomePath } from "@vetta/action-rpc";
+import { applyLaunchEnvironmentOverlay } from "../agent-accounts/routing.js";
 import { getAppLogger } from "../logger.js";
 import {
 	isProcessAlive,
@@ -30,6 +31,7 @@ import {
 	augmentHostCliEnvironment,
 	createLocalPtyBackendFactory,
 	type LocalPtyBackendFactory,
+	type TerminalEnvironmentOverlay,
 } from "./local-pty-backend.js";
 import { createTerminalEnvironment, resolveTerminalShellAsync } from "./resolve-terminal-shell.js";
 import type {
@@ -447,6 +449,9 @@ export class TerminalDaemonClient {
 export interface PersistentLocalPtyFactoryOptions {
 	readonly daemonClient: TerminalDaemonClient;
 	readonly fallbackFactory?: LocalPtyBackendFactory;
+	readonly resolveEnvironmentOverlay?: (
+		cwd: string,
+	) => Promise<TerminalEnvironmentOverlay | null> | TerminalEnvironmentOverlay | null;
 }
 
 /**
@@ -456,7 +461,11 @@ export interface PersistentLocalPtyFactoryOptions {
 export function createPersistentLocalPtyBackendFactory(
 	options: PersistentLocalPtyFactoryOptions,
 ): TerminalBackendFactory {
-	const fallback = options.fallbackFactory ?? createLocalPtyBackendFactory();
+	const fallback =
+		options.fallbackFactory ??
+		createLocalPtyBackendFactory({
+			resolveEnvironmentOverlay: options.resolveEnvironmentOverlay,
+		});
 	return {
 		async open(openOptions: OpenTerminalBackendOptions): Promise<TerminalBackend> {
 			if (isTerminalDaemonDisabledByEnv()) {
@@ -464,7 +473,21 @@ export function createPersistentLocalPtyBackendFactory(
 			}
 			try {
 				const shell = await resolveTerminalShellAsync({ customShellPath: openOptions.shellPath });
-				const env = augmentHostCliEnvironment(createTerminalEnvironment(), openOptions.cwd, false);
+				let baseEnv = createTerminalEnvironment();
+				if (options.resolveEnvironmentOverlay) {
+					try {
+						const overlay = await options.resolveEnvironmentOverlay(openOptions.cwd);
+						if (overlay) {
+							baseEnv = applyLaunchEnvironmentOverlay(baseEnv, {
+								env: overlay.env,
+								unsetKeys: overlay.unsetKeys ?? [],
+							});
+						}
+					} catch (overlayError) {
+						log.warn("failed to resolve workspace account environment overlay for daemon terminal", overlayError);
+					}
+				}
+				const env = augmentHostCliEnvironment(baseEnv, openOptions.cwd, false);
 				return await options.daemonClient.openOrAttach({
 					...(openOptions.sessionKey ? { sessionKey: openOptions.sessionKey } : {}),
 					file: shell.file,

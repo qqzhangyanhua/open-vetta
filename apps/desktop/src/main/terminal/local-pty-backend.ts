@@ -4,6 +4,7 @@ import { delimiter, join } from "node:path";
 import type * as NodePty from "@lydell/node-pty";
 import { ACTION_RPC_ENDPOINT_FILE_ENV } from "@vetta/action-rpc";
 import { getAgentDir } from "@vetta/coding-agent/config";
+import { applyLaunchEnvironmentOverlay } from "../agent-accounts/routing.js";
 import { whenPathFixed } from "../fix-path.js";
 import { getLocalRpcServerEndpointFilePath } from "../local-rpc/endpoint-file.js";
 import { getAppLogger } from "../logger.js";
@@ -31,6 +32,18 @@ export class LocalPtyCommandError extends Error {
 	}
 }
 
+export interface TerminalEnvironmentOverlay {
+	readonly env: Readonly<Record<string, string>>;
+	readonly unsetKeys?: readonly string[];
+}
+
+export interface LocalPtyBackendFactoryOptions {
+	/** 打开本地终端时按工作区解析账号与 Profile 环境变量补丁。 */
+	readonly resolveEnvironmentOverlay?: (
+		cwd: string,
+	) => Promise<TerminalEnvironmentOverlay | null> | TerminalEnvironmentOverlay | null;
+}
+
 export interface OpenLocalPtyCommandOptions {
 	/** 绝对路径，或可在本次环境变量 PATH 里解析到的可执行文件名。 */
 	readonly file: string;
@@ -41,6 +54,8 @@ export interface OpenLocalPtyCommandOptions {
 	readonly rows: number;
 	/** 覆盖在终端环境之上；调用方显式给出的键优先。 */
 	readonly env?: Readonly<Record<string, string>>;
+	/** 在合并 `env` 之前需要从继承环境里剥离的环境变量名（如冲突的 OAuth Token / API Key）。 */
+	readonly unsetEnvKeys?: readonly string[];
 }
 
 export interface LocalPtyBackendFactory extends TerminalBackendFactory {
@@ -245,9 +260,14 @@ export function augmentHostCliEnvironment(
 function commandEnvironment(
 	cwd: string,
 	overrides: Readonly<Record<string, string>> | undefined,
+	unsetEnvKeys?: readonly string[],
 ): Record<string, string> {
 	const callerOverrodePath = Boolean(overrides && ("PATH" in overrides || "Path" in overrides));
-	return augmentHostCliEnvironment({ ...createTerminalEnvironment(), ...overrides }, cwd, callerOverrodePath);
+	const merged = applyLaunchEnvironmentOverlay(createTerminalEnvironment(), {
+		env: overrides ?? {},
+		unsetKeys: unsetEnvKeys ?? [],
+	});
+	return augmentHostCliEnvironment(merged, cwd, callerOverrodePath);
 }
 
 export interface SpawnLocalPtyOptions {
@@ -280,22 +300,39 @@ export function spawnLocalPty(options: SpawnLocalPtyOptions): TerminalBackend {
 	return new LocalPtyBackend(spawned, spawned.process);
 }
 
-export function createLocalPtyBackendFactory(): LocalPtyBackendFactory {
+export function createLocalPtyBackendFactory(
+	factoryOptions: LocalPtyBackendFactoryOptions = {},
+): LocalPtyBackendFactory {
 	return {
 		async open(options: OpenTerminalBackendOptions): Promise<TerminalBackend> {
 			const shell = await resolveTerminalShellAsync({ customShellPath: options.shellPath });
+			let env = createTerminalEnvironment();
+			if (factoryOptions.resolveEnvironmentOverlay) {
+				try {
+					const overlay = await factoryOptions.resolveEnvironmentOverlay(options.cwd);
+					if (overlay) {
+						env = applyLaunchEnvironmentOverlay(env, {
+							env: overlay.env,
+							unsetKeys: overlay.unsetKeys ?? [],
+						});
+					}
+				} catch (error) {
+					log.warn("failed to resolve workspace account environment overlay for local terminal", error);
+				}
+			}
 			return spawnLocalPty({
 				file: shell.file,
 				args: shell.args,
 				cwd: options.cwd,
 				cols: options.cols,
 				rows: options.rows,
+				env,
 			});
 		},
 
 		async openCommand(options: OpenLocalPtyCommandOptions): Promise<TerminalBackend> {
 			const pty = loadNodePty();
-			let env = commandEnvironment(options.cwd, options.env);
+			let env = commandEnvironment(options.cwd, options.env, options.unsetEnvKeys);
 			let file: string;
 			try {
 				file = resolveCommandFile(options.file, env);
@@ -311,7 +348,7 @@ export function createLocalPtyBackendFactory(): LocalPtyBackendFactory {
 				}
 				// 冷启动极早期登录 shell PATH 可能尚未写回 process.env：等待单飞修复完成后再解析一次。
 				await whenPathFixed();
-				env = commandEnvironment(options.cwd, options.env);
+				env = commandEnvironment(options.cwd, options.env, options.unsetEnvKeys);
 				file = resolveCommandFile(options.file, env);
 			}
 			const spawned = pty.spawn(file, [...(options.args ?? [])], {

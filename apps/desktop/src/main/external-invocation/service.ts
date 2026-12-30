@@ -38,7 +38,15 @@ export interface ExternalInvocationProcesses {
 		cols?: number;
 		rows?: number;
 		env?: Readonly<Record<string, string>>;
+		unsetEnvKeys?: readonly string[];
 	}): Promise<ExternalInvocationProcess>;
+}
+
+export interface ExternalInvocationLaunchEnvironment {
+	readonly env?: Readonly<Record<string, string>>;
+	readonly unsetEnvKeys?: readonly string[];
+	/** 本次调用对应的外部会话根目录（如托管账号目录），供退出后定位与 `--resume` 使用。 */
+	readonly sessionsRoot?: string | null;
 }
 
 export interface ExternalInvocationEntry {
@@ -210,6 +218,10 @@ export function createExternalInvocationService(deps: {
 	outputLimitBytes?: number;
 	outputFlushDebounceMs?: number;
 	sessionsDirectory?(agentId: string): string | null;
+	resolveLaunchEnvironment?(input: {
+		readonly agentId: string;
+		readonly cwd: string;
+	}): Promise<ExternalInvocationLaunchEnvironment | null> | ExternalInvocationLaunchEnvironment | null;
 	onStarted?(notice: {
 		readonly sessionId: string;
 		readonly invocationId: string;
@@ -304,6 +316,7 @@ export function createExternalInvocationService(deps: {
 	const lockOf = new Map<string, string>();
 	const referencedPathsOf = new Map<string, readonly string[]>();
 	const initialSizeOf = new Map<string, { readonly cols?: number; readonly rows?: number }>();
+	const sessionsRootOf = new Map<string, string | null>();
 	const entryChains = new Map<string, Promise<void>>();
 
 	function runningSessionIds(): readonly string[] {
@@ -483,7 +496,7 @@ export function createExternalInvocationService(deps: {
 	}
 
 	function locatedExternalSessionId(data: ExternalInvocationEntryData): string | null {
-		const root = deps.sessionsDirectory?.(data.agentId) ?? null;
+		const root = sessionsRootOf.get(data.invocationId) ?? deps.sessionsDirectory?.(data.agentId) ?? null;
 		const adapter = findExternalAgentAdapter(data.agentId);
 		if (!root || !adapter) return data.externalSessionId;
 		return (
@@ -616,6 +629,24 @@ export function createExternalInvocationService(deps: {
 		});
 		const paths = referencedPathsOf.get(invocationId) ?? [];
 		const initialSize = initialSizeOf.get(invocationId);
+		let launchOverlay: ExternalInvocationLaunchEnvironment | null = null;
+		if (deps.resolveLaunchEnvironment) {
+			try {
+				launchOverlay = await deps.resolveLaunchEnvironment({
+					agentId: data.agentId,
+					cwd: data.cwd,
+				});
+			} catch {
+				launchOverlay = null;
+			}
+		}
+		if (launchOverlay?.sessionsRoot !== undefined) {
+			sessionsRootOf.set(invocationId, launchOverlay.sessionsRoot);
+		}
+		const mergedEnv =
+			launchOverlay?.env || adapter.env ? { ...(launchOverlay?.env ?? {}), ...(adapter.env ?? {}) } : undefined;
+		const unsetEnvKeys =
+			launchOverlay?.unsetEnvKeys && launchOverlay.unsetEnvKeys.length > 0 ? launchOverlay.unsetEnvKeys : undefined;
 		let process: ExternalInvocationProcess;
 		try {
 			process = await deps.processes.start({
@@ -626,7 +657,8 @@ export function createExternalInvocationService(deps: {
 				cwd: data.cwd,
 				...(initialSize?.cols !== undefined ? { cols: initialSize.cols } : {}),
 				...(initialSize?.rows !== undefined ? { rows: initialSize.rows } : {}),
-				...(adapter.env ? { env: adapter.env } : {}),
+				...(mergedEnv ? { env: mergedEnv } : {}),
+				...(unsetEnvKeys ? { unsetEnvKeys } : {}),
 			});
 		} catch (error) {
 			const reason = error instanceof Error ? error.message : String(error);
