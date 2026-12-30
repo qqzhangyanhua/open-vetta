@@ -6,6 +6,7 @@ import { GitTurnCard } from "./components/GitTurnCard";
 import { useGitHeaderAction } from "./components/HeaderStatusAction";
 import { GitIcon } from "./components/icons";
 import { useGitTabMeta } from "./components/useGitTabMeta";
+import { registerGitFileExplorerDecorations } from "./git/fileExplorerDecorations";
 import {
 	emitRefreshSignal,
 	invalidateGitTabProbe,
@@ -128,7 +129,19 @@ export default definePlugin({
 			scope_use: ["project"],
 		});
 
-		// 运行态广播是宿主的原始订阅，不随 ctx 一起回收，由本次激活的清理函数退订。
-		return stopRunningFeed;
+		// 文件树内联 Git 变更徽标（M / U / A / D / R / C）、目录冒泡着色与 .gitignore 灰显。
+		let stopFileDecorations = (): void => {};
+		try {
+			const registration = registerGitFileExplorerDecorations(ctx);
+			stopFileDecorations = () => registration.dispose();
+		} catch (error) {
+			console.warn("[git] file explorer decorations unavailable", error);
+		}
+
+		// 运行态广播与文件树装饰订阅在本次激活的清理函数里统一释放。
+		return () => {
+			stopFileDecorations();
+			stopRunningFeed();
+		};
 	},
 });

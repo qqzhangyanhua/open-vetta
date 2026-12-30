@@ -12,6 +12,7 @@ import type {
 	FileTransferPlan,
 } from "@preload/fs-types";
 import { useNarrowScreen } from "@shared/hooks/useNarrowScreen";
+import { createFileExplorerVisibility } from "@shared/lib/file-explorer-preferences";
 import { isWindows } from "@shared/lib/platform";
 import { isSubPath, pathBasename, pathDirname } from "@shared/lib/utils";
 import {
@@ -40,7 +41,7 @@ import type {
 } from "@vetta-org/theme-ui/file-explorer";
 import { findFileTreeElement } from "@vetta-org/theme-ui/file-explorer/file-tree-dom";
 import { getDefaultStore, useAtom, useAtomValue, useSetAtom } from "jotai";
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	bindPluginFileExplorerHost,
@@ -55,6 +56,7 @@ import { FileExplorerSettings } from "../components/FileExplorerSettings";
 import { type FileExplorerClipboard, resolvePasteDirectory } from "../services/clipboard";
 import { resolveCreateParentDirectory } from "../services/create-entry";
 import { isProjectInternalDrop } from "../services/file-drop";
+import { type FileTreeFilterIndexRef, filterFileTree } from "../services/filter-tree";
 import { sortFileExplorerActions } from "../services/plugin-contributions";
 import { cacheAppFileDragIcons } from "../services/rasterize-app-file-icon";
 import { useFileExplorerSelection } from "./useFileExplorerSelection";
@@ -83,7 +85,43 @@ export function useFilesPanelModel(cwd?: string | null): FilesPanelViewProps {
 		revealPath,
 	} = useFileTree(cwd);
 
-	const selection = useFileExplorerSelection({ rootDir, cache, expandedDirs });
+	const preferences = useAtomValue(fileExplorerPreferencesAtom);
+	const fileIconThemeId = preferences.iconTheme;
+	const [filterOpen, setFilterOpen] = useState(false);
+	const [filterQuery, setFilterQuery] = useState("");
+	const [filterCollapsedDirs, setFilterCollapsedDirs] = useState<Set<string>>(() => new Set());
+	const [recursiveIndex, setRecursiveIndex] = useState<{
+		readonly rootDir: string;
+		readonly refs: readonly FileTreeFilterIndexRef[];
+	} | null>(null);
+	const isFiltering = filterOpen && filterQuery.trim().length > 0;
+
+	const filtered = useMemo(() => {
+		if (!rootDir || !isFiltering) return null;
+		const visible = createFileExplorerVisibility(rootDir, preferences);
+		return filterFileTree({
+			rootDir,
+			cache,
+			recursiveRefs: recursiveIndex?.rootDir === rootDir ? recursiveIndex.refs : null,
+			query: filterQuery,
+			isVisible: visible,
+		});
+	}, [cache, filterQuery, isFiltering, preferences, recursiveIndex, rootDir]);
+
+	const effectiveCache = filtered ? filtered.cache : cache;
+	const effectiveExpandedDirs = useMemo(() => {
+		if (!filtered) return expandedDirs;
+		if (filterCollapsedDirs.size === 0) return filtered.expandedDirs;
+		const next = new Set(filtered.expandedDirs);
+		for (const dir of filterCollapsedDirs) next.delete(dir);
+		return next;
+	}, [expandedDirs, filterCollapsedDirs, filtered]);
+
+	const selection = useFileExplorerSelection({
+		rootDir,
+		cache: effectiveCache,
+		expandedDirs: effectiveExpandedDirs,
+	});
 
 	const [contextMenu, setContextMenu] = useAtom(fileContextMenuAtom);
 	const setPreview = useSetAtom(inlineFilePreviewAtom);
@@ -103,7 +141,6 @@ export function useFilesPanelModel(cwd?: string | null): FilesPanelViewProps {
 	const imCwd = useAtomValue(defaultImConversationCwdAtom);
 	const setConfirm = useSetAtom(confirmDialogAtom);
 	const pluginToolbarActions = useAtomValue(pluginFileExplorerToolbarActionsAtom);
-	const fileIconThemeId = useAtomValue(fileExplorerPreferencesAtom).iconTheme;
 	const resolvePluginText = usePluginTextResolver();
 	const [creatingEntry, setCreatingEntry] = useState<FileExplorerCreatingEntry | null>(null);
 	const setRenamingPath = useSetAtom(renamingPathAtom);
@@ -140,10 +177,10 @@ export function useFilesPanelModel(cwd?: string | null): FilesPanelViewProps {
 		(entry: FsEntry) => {
 			if (entry.isDirectory) return;
 			const dir = pathDirname(entry.path);
-			let siblings: FsEntry[] = (cache.get(dir) ?? []).filter((e) => !e.isDirectory);
+			let siblings: FsEntry[] = (effectiveCache.get(dir) ?? []).filter((e) => !e.isDirectory);
 
 			if (siblings.length === 0) {
-				for (const entries of cache.values()) {
+				for (const entries of effectiveCache.values()) {
 					if (entries.some((e) => e.path === entry.path)) {
 						siblings = entries.filter((e) => !e.isDirectory);
 						break;
@@ -168,7 +205,7 @@ export function useFilesPanelModel(cwd?: string | null): FilesPanelViewProps {
 				openInlinePreview(ctx);
 			}
 		},
-		[cache, narrow, openInlinePreview, setGlobalPreview],
+		[effectiveCache, narrow, openInlinePreview, setGlobalPreview],
 	);
 
 	const handleSelectEntry = useCallback(
@@ -190,7 +227,53 @@ export function useFilesPanelModel(cwd?: string | null): FilesPanelViewProps {
 		setCreatingEntry(null);
 		setContextMenu(null);
 		setClipboard(null);
+		setFilterOpen(false);
+		setFilterQuery("");
+		setFilterCollapsedDirs(new Set());
+		setRecursiveIndex(null);
 	}, [rootDir, setContextMenu]);
+
+	useEffect(() => {
+		setFilterCollapsedDirs(new Set());
+	}, [filterQuery]);
+
+	useEffect(() => {
+		if (!filterOpen || !rootDir) return;
+		if (recursiveIndex?.rootDir === rootDir) return;
+		const listRecursive = window.vetta?.fs?.listFilesRecursive;
+		if (typeof listRecursive !== "function") return;
+		let cancelled = false;
+		void listRecursive(rootDir, { includeDirectories: true })
+			.then((refs) => {
+				if (!cancelled) setRecursiveIndex({ rootDir, refs });
+			})
+			.catch(() => undefined);
+		return () => {
+			cancelled = true;
+		};
+	}, [filterOpen, recursiveIndex?.rootDir, rootDir]);
+
+	const handleToggleDir = useCallback(
+		(dirPath: string) => {
+			if (isFiltering) {
+				setFilterCollapsedDirs((prev) => {
+					const next = new Set(prev);
+					if (next.has(dirPath)) next.delete(dirPath);
+					else next.add(dirPath);
+					return next;
+				});
+				return;
+			}
+			toggleDir(dirPath);
+		},
+		[isFiltering, toggleDir],
+	);
+
+	const handleRefreshRoot = useCallback(() => {
+		if (!rootDir) return;
+		setRecursiveIndex(null);
+		void refreshDir(rootDir);
+	}, [refreshDir, rootDir]);
 
 	const getCreateNameError = useCallback(
 		(issue: FileExplorerEntryNameIssue): string => {
@@ -638,7 +721,7 @@ export function useFilesPanelModel(cwd?: string | null): FilesPanelViewProps {
 			variant="ghost"
 			size="icon-xs"
 			title={t("fileExplorer.refresh")}
-			onClick={() => void refreshDir(rootDir)}
+			onClick={handleRefreshRoot}
 		>
 			<span className="icon-[solar--refresh-linear] h-3.5 w-3.5" />
 		</Button>
@@ -669,6 +752,22 @@ export function useFilesPanelModel(cwd?: string | null): FilesPanelViewProps {
 	));
 	const toolbarActions = (
 		<>
+			<Button
+				variant="ghost"
+				size="icon-xs"
+				aria-label={t("fileExplorer.filterToggle")}
+				aria-pressed={filterOpen}
+				title={t("fileExplorer.filterToggle")}
+				className={filterOpen ? "bg-accent text-foreground" : undefined}
+				onClick={() => {
+					setFilterOpen((open) => {
+						if (open) setFilterQuery("");
+						return !open;
+					});
+				}}
+			>
+				<span className="icon-[solar--magnifer-linear] h-3.5 w-3.5" />
+			</Button>
 			<DropdownMenu>
 				<DropdownMenuTrigger asChild>
 					<Button variant="ghost" size="icon-xs" title={t("fileExplorer.newMenu")}>
@@ -705,13 +804,14 @@ export function useFilesPanelModel(cwd?: string | null): FilesPanelViewProps {
 	const tree = (
 		<FileTree
 			rootDir={rootDir}
-			cache={cache}
-			expandedDirs={expandedDirs}
+			cache={effectiveCache}
+			expandedDirs={effectiveExpandedDirs}
 			loadingDirs={loadingDirs}
 			selectedPaths={selection.selectedPaths}
 			focusedPath={selection.focusedPath}
-			creatingEntry={creatingEntry}
-			onToggleDir={toggleDir}
+			creatingEntry={isFiltering ? null : creatingEntry}
+			emptyLabelOverride={isFiltering ? t("fileExplorer.filterEmpty") : undefined}
+			onToggleDir={handleToggleDir}
 			onSelectEntry={handleSelectEntry}
 			onSelectPaths={selection.selectPaths}
 			onBackgroundClick={handleBackgroundClick}
@@ -776,7 +876,20 @@ export function useFilesPanelModel(cwd?: string | null): FilesPanelViewProps {
 		rootDir,
 		labels: {
 			selectProject: t("fileExplorer.selectProject"),
-			headerTitle: t("fileExplorer.fileList"),
+			headerTitle: projectName || t("fileExplorer.fileList"),
+		},
+		headerTitleTooltip: rootDir,
+		filter: {
+			open: filterOpen,
+			query: filterQuery,
+			placeholder: t("fileExplorer.filterPlaceholder"),
+			ariaLabel: t("fileExplorer.filterToggle"),
+			clearLabel: t("fileExplorer.filterClear"),
+			onQueryChange: setFilterQuery,
+			onClose: () => {
+				setFilterQuery("");
+				setFilterOpen(false);
+			},
 		},
 		clearArtifactsButton,
 		toolbarActions,

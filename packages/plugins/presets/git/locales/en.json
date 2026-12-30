@@ -303,5 +303,12 @@
 	"pr.sendAllComments": "Send all to Agent ({{count}})",
 	"pr.sentToAgent": "Sent to the active agent conversation",
 	"pr.sentQueued": "Queued for the active agent conversation",
-	"pr.sendToAgentFailed": "Could not send to agent"
+	"pr.sendToAgentFailed": "Could not send to agent",
+	"decoration.modified": "Git: Modified",
+	"decoration.added": "Git: Added",
+	"decoration.deleted": "Git: Deleted",
+	"decoration.renamed": "Git: Renamed",
+	"decoration.untracked": "Git: Untracked",
+	"decoration.conflict": "Git: Merge conflict",
+	"decoration.ignored": "Git: Ignored"
 }

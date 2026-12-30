@@ -277,13 +277,16 @@ export function FileTreeNodeView({
 			)}
 
 			{decoration?.icon ? (
-				<span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">{decoration.icon}</span>
+				<span className={cn("flex h-3.5 w-3.5 shrink-0 items-center justify-center", decoration?.faded && "opacity-50")}>
+					{decoration.icon}
+				</span>
 			) : (
 				<span
 					className={cn(
 						icon,
 						"h-3.5 w-3.5 shrink-0",
 						entry.isDirectory ? "text-primary" : "text-muted-foreground",
+						decoration?.faded && "opacity-50",
 					)}
 				/>
 			)}
@@ -303,7 +306,7 @@ export function FileTreeNodeView({
 				<>
 					<span className={cn("min-w-0 flex-1 truncate", decoration?.color && DECORATION_COLORS[decoration.color], decoration?.faded && "opacity-60", decoration?.strikethrough && "line-through")}>{entry.name}</span>
 					{decoration?.badge ? (
-						<span className={cn("max-w-8 shrink-0 truncate rounded-full bg-accent px-1.5 text-[10px]", decoration?.color ? DECORATION_COLORS[decoration.color] : "text-muted-foreground")}>
+						<span className={cn("max-w-8 shrink-0 truncate rounded-full bg-accent px-1.5 text-[10px] font-semibold", decoration?.color ? DECORATION_COLORS[decoration.color] : "text-muted-foreground")}>
 							{decoration.badge}
 						</span>
 					) : null}

@@ -99,6 +99,19 @@ export async function statusPorcelain(root: string): Promise<string> {
 	return res.stdout;
 }
 
+/**
+ * Raw `git status --porcelain=v2 -z --untracked-files=all --ignored=matching` output.
+ * `--ignored=matching` stops at ignored directories (e.g. `.cache/`, `node_modules/`)
+ * so file-tree decoration stays fast on large repositories.
+ */
+export async function statusPorcelainWithIgnored(root: string): Promise<string> {
+	const res = await git(root, ["status", "--porcelain=v2", "-z", "--untracked-files=all", "--ignored=matching"]);
+	if (res.exitCode !== 0) {
+		throw new Error(res.stderr.trim() || `git status failed (exit ${res.exitCode})`);
+	}
+	return res.stdout;
+}
+
 /** Initialize a repository at the given directory. */
 export function initRepo(cwd: string): Promise<void> {
 	return enqueueWrite(async () => {

@@ -16,6 +16,7 @@ interface FileTreeProps {
 	selectedPaths: ReadonlySet<string>;
 	focusedPath: string | null;
 	creatingEntry: FileExplorerCreatingEntry | null;
+	emptyLabelOverride?: string;
 	onToggleDir: (path: string) => void;
 	onSelectEntry: (entry: FsEntry, options: FileExplorerSelectOptions) => void;
 	onSelectPaths: (paths: readonly string[]) => void;

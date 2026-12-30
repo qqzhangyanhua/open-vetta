@@ -303,5 +303,12 @@
 	"pr.sendAllComments": "全部发给 Agent ({{count}})",
 	"pr.sentToAgent": "已发送给当前会话的 Agent",
 	"pr.sentQueued": "已加入当前会话的排队消息",
-	"pr.sendToAgentFailed": "未能发送给 Agent"
+	"pr.sendToAgentFailed": "未能发送给 Agent",
+	"decoration.modified": "Git: 已修改",
+	"decoration.added": "Git: 已暂存新增",
+	"decoration.deleted": "Git: 已删除",
+	"decoration.renamed": "Git: 已重命名",
+	"decoration.untracked": "Git: 未跟踪",
+	"decoration.conflict": "Git: 合并冲突",
+	"decoration.ignored": "Git: 已忽略"
 }

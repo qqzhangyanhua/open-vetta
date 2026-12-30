@@ -16,6 +16,8 @@
 		"ui.slot.turn-card",
 		"ui.slot.workspace-view",
 		"ui.slot.header-action",
+		"ui.file-explorer.decorations",
+		"workspace.read",
 		"agent.session.read",
 		"agent.session.write",
 		"agent.command.run",

@@ -11,7 +11,7 @@ export type {
 export { FileContextMenuView } from "./FileContextMenuView";
 export type { FileExplorerSettingsViewProps } from "./FileExplorerSettingsView";
 export { FileExplorerSettingsView } from "./FileExplorerSettingsView";
-export type { FilesPanelViewLabels, FilesPanelViewProps } from "./FilesPanelView";
+export type { FilesPanelFilterProps, FilesPanelViewLabels, FilesPanelViewProps } from "./FilesPanelView";
 export { FilesPanelView } from "./FilesPanelView";
 export type { FileTreeCreateRowProps } from "./FileTreeCreateRow";
 export { FileTreeCreateRow } from "./FileTreeCreateRow";
