@@ -148,7 +148,7 @@ export interface PluginCallKind {
 	readonly navigated: Outcome | typeof PENDING;
 	readonly loadingTimedOut: Outcome | "sent";
 	readonly renderGone: Outcome;
-	readonly tornDown: Outcome | typeof PENDING;
+	readonly tornDown: Outcome;
 	readonly afterTeardown: Outcome;
 }
 
@@ -234,8 +234,7 @@ export const kinds: readonly PluginCallKind[] = [
 		navigated: PENDING,
 		loadingTimedOut: "sent",
 		renderGone: { rejected: "Plugin host renderer disposed" },
-		// 拆除不结算进行中的 system prompt 调用：它只等调用方自己的中断。
-		tornDown: PENDING,
+		tornDown: { rejected: "Plugin host renderer disposed" },
 		afterTeardown: { resolved: [] },
 	},
 ];

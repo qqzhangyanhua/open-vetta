@@ -1711,6 +1711,7 @@ export function registerSessionIpc(webContents: WebContents): SessionIpcHandle {
 			// 进行中的工具调用已随上面 dispose 作废租约而结算。
 			pluginHookCalls.respondAll({ error: "Plugin host renderer disposed" });
 			pluginContinuationCalls.respondAll({ value: null });
+			pluginSystemPromptCalls.respondAll({ error: "Plugin host renderer disposed" });
 			unregisterInteractiveQuestionHandler();
 			unregisterPlanReviewPresenter();
 			unregisterQuestionResolved();
