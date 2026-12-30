@@ -464,15 +464,13 @@ export function registerSessionIpc(webContents: WebContents): SessionIpcHandle {
 		cwd?: string;
 	}) => {
 		// 主窗口（订阅方）原样投递，保持既有行为。
-		if (!webContents.isDestroyed()) {
-			webContents.send(CHANNELS.RUNNING_CHANGED, payload);
-		}
+		sendToRenderer(webContents, CHANNELS.RUNNING_CHANGED, payload);
 		// 并行广播给其它窗口，让它们也能跟随运行态。
 		for (const win of BrowserWindow.getAllWindows()) {
 			if (win.isDestroyed()) continue;
 			const wc = win.webContents;
-			if (wc === webContents || wc.isDestroyed()) continue;
-			wc.send(CHANNELS.RUNNING_CHANGED, payload);
+			if (wc === webContents) continue;
+			sendToRenderer(wc, CHANNELS.RUNNING_CHANGED, payload);
 		}
 	};
 
@@ -678,7 +676,7 @@ export function registerSessionIpc(webContents: WebContents): SessionIpcHandle {
 		sendToRenderer(webContents, CHANNELS.MCP_ELICITATION_RESOLVED, event);
 	});
 	const unregisterMcpTasksChanged = mcpTaskRegistry.onChanged((event) => {
-		if (!webContents.isDestroyed()) webContents.send(CHANNELS.MCP_TASKS_CHANGED, event);
+		sendToRenderer(webContents, CHANNELS.MCP_TASKS_CHANGED, event);
 	});
 
 	const sandboxGrants = new RendererInteractionRequests<
