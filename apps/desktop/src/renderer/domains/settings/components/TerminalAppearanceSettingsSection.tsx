@@ -11,6 +11,7 @@ import {
 	TERMINAL_PALETTE_KEYS,
 	type TerminalAppearanceSettings,
 } from "@/shared/terminal-appearance";
+import type { TerminalDaemonStatus } from "@/shared/terminal-ipc";
 import { SETTINGS_SECTION } from "../registry";
 
 const SWATCH_KEYS = TERMINAL_PALETTE_KEYS.filter(
@@ -21,6 +22,7 @@ export function TerminalAppearanceSettingsSection(): JSX.Element | null {
 	const { t } = useTranslation("settings");
 	const [settings, setSettings] = useState<TerminalAppearanceSettings>({});
 	const [detected, setDetected] = useState<readonly DetectedExternalTerminalConfig[]>([]);
+	const [daemonStatus, setDaemonStatus] = useState<TerminalDaemonStatus | null>(null);
 	const [fontDraft, setFontDraft] = useState("");
 	const [busy, setBusy] = useState(false);
 
@@ -29,13 +31,15 @@ export function TerminalAppearanceSettingsSection(): JSX.Element | null {
 
 	const refresh = useCallback(async () => {
 		if (!api?.getAppearance) return;
-		const [loaded, configs] = await Promise.all([
+		const [loaded, configs, status] = await Promise.all([
 			api.getAppearance().catch((): TerminalAppearanceSettings => ({})),
 			api.detectExternalConfigs ? api.detectExternalConfigs().catch(() => []) : Promise.resolve([]),
+			api.daemonStatus ? api.daemonStatus().catch(() => null) : Promise.resolve(null),
 		]);
 		setSettings(loaded);
 		setFontDraft(loaded.fontFamily ?? "");
 		setDetected(configs);
+		setDaemonStatus(status);
 	}, [api]);
 
 	useEffect(() => {
@@ -101,6 +105,18 @@ export function TerminalAppearanceSettingsSection(): JSX.Element | null {
 		try {
 			await persist({});
 			showToast({ variant: "success", message: t("terminalAppearance.resetSuccess") });
+		} finally {
+			setBusy(false);
+		}
+	};
+
+	const handleShutdownDaemon = async () => {
+		if (!api?.shutdownDaemon || busy) return;
+		setBusy(true);
+		try {
+			await api.shutdownDaemon();
+			await refresh();
+			showToast({ variant: "success", message: t("terminalAppearance.daemonStopped") });
 		} finally {
 			setBusy(false);
 		}
@@ -197,7 +213,7 @@ export function TerminalAppearanceSettingsSection(): JSX.Element | null {
 							? t("terminalAppearance.importedFrom", { source: settings.importedFrom.label })
 							: t("terminalAppearance.importHint")
 					}
-					border={paletteEntries.length > 0 || hasCustomization}
+					border={paletteEntries.length > 0 || hasCustomization || daemonStatus !== null}
 				>
 					<div className="flex flex-wrap items-center justify-end gap-1.5">
 						{detected.map((item) => (
@@ -250,7 +266,7 @@ export function TerminalAppearanceSettingsSection(): JSX.Element | null {
 								? t("terminalAppearance.paletteCount", { count: paletteEntries.length })
 								: t("terminalAppearance.followingTheme")
 						}
-						border={false}
+						border={daemonStatus !== null}
 					>
 						<div className="flex items-center gap-2">
 							{paletteEntries.length > 0 ? (
@@ -271,6 +287,35 @@ export function TerminalAppearanceSettingsSection(): JSX.Element | null {
 								</Button>
 							) : null}
 						</div>
+					</SettingRow>
+				) : null}
+
+				{daemonStatus ? (
+					<SettingRow
+						title={t("terminalAppearance.daemonTitle")}
+						description={
+							!daemonStatus.enabled
+								? t("terminalAppearance.daemonDisabled")
+								: daemonStatus.running
+									? t("terminalAppearance.daemonRunning", {
+											pid: daemonStatus.pid ?? 0,
+											live: daemonStatus.liveSessions,
+										})
+									: t("terminalAppearance.daemonStandby")
+						}
+						border={false}
+					>
+						{daemonStatus.running ? (
+							<Button
+								type="button"
+								variant="outline"
+								size="xs"
+								disabled={busy}
+								onClick={() => void handleShutdownDaemon()}
+							>
+								{t("terminalAppearance.daemonStopAction")}
+							</Button>
+						) : null}
 					</SettingRow>
 				) : null}
 			</SettingSection>

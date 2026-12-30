@@ -1493,7 +1493,13 @@
     "paletteCount": "已应用 {{count}} 项自定义色值",
     "followingTheme": "配色跟随当前应用主题",
     "reset": "恢复默认",
-    "resetSuccess": "已恢复内置终端默认外观"
+    "resetSuccess": "已恢复内置终端默认外观",
+    "daemonTitle": "持久化终端守护进程",
+    "daemonRunning": "运行中（PID {{pid}}）· 当前保活 {{live}} 个后台终端，重启或热更新不断连",
+    "daemonStandby": "待命（打开本地终端时按需启动，应用重启后自动无损重连）",
+    "daemonDisabled": "已通过 VETTA_TERMINAL_DAEMON=0 关闭，当前使用进程内终端",
+    "daemonStopAction": "停止后台终端",
+    "daemonStopped": "已停止持久化终端守护进程"
   },
   "textureHint": "新会话页整页背后的底衬",
   "textureNoneTitle": "无",

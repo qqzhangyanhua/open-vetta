@@ -47,6 +47,7 @@ export function TerminalSurface(): JSX.Element {
 	const [status, setStatus] = useState<Status>("starting");
 	const [message, setMessage] = useState<string | null>(null);
 	const [degradedNoResize, setDegradedNoResize] = useState(false);
+	const [reattached, setReattached] = useState(false);
 
 	const { tabId, active } = handle;
 	// 插件替用户开的终端带着要敲的命令和子目录；普通终端没有载荷，落在会话 cwd。
@@ -188,24 +189,41 @@ export function TerminalSurface(): JSX.Element {
 
 		void (async () => {
 			try {
-				// 先回放上次的输出，再接新进程：顺序反了用户会以为回放内容是活的。
-				const snapshot = await window.vetta.terminal.loadSnapshot(tabId);
-				if (disposed) return;
-				if (snapshot) {
-					terminal.write(snapshot);
-					terminal.writeln(`\r\n${t("bottomPanel.terminal.previousOutput")}`);
-				}
 				const size = fitIfMeasurable() ?? { cols: terminal.cols, rows: terminal.rows };
-				const result = await window.vetta.terminal.open({ cwd, cols: size.cols, rows: size.rows });
+				const result = await window.vetta.terminal.open({
+					cwd,
+					cols: size.cols,
+					rows: size.rows,
+					sessionKey: tabId,
+				});
 				if (disposed) {
-					void window.vetta.terminal.close(result.terminalId);
+					if (window.vetta.terminal.detach) void window.vetta.terminal.detach(result.terminalId);
+					else void window.vetta.terminal.close(result.terminalId);
 					return;
 				}
 				terminalId = result.terminalId;
 				activeTerminalIdRef.current = result.terminalId;
+				setReattached(result.reattached === true);
+
+				// 仅在新建 shell 时回放上次静态磁盘快照；无损接管守护进程里的活 PTY 时直接用 4 MiB 实时缓冲。
+				if (!result.reattached) {
+					const snapshot = await window.vetta.terminal.loadSnapshot(tabId);
+					if (disposed) return;
+					if (snapshot) {
+						terminal.write(snapshot);
+						terminal.writeln(`\r\n${t("bottomPanel.terminal.previousOutput")}`);
+					}
+				}
 				if (result.replayTruncated) terminal.writeln(t("bottomPanel.terminal.replayTruncated"));
 				if (result.replay) terminal.write(result.replay);
 				if (result.degraded?.noResize) setDegradedNoResize(true);
+				if (result.exited) {
+					setStatus("exited");
+					handleRef.current.setMeta({ status: "idle" });
+					terminal.writeln(`\r\n${t("bottomPanel.terminal.exited", { code: result.exitCode ?? 0 })}`);
+					flushSnapshot();
+					return;
+				}
 				setStatus("running");
 
 				cleanups.push(
@@ -309,7 +327,11 @@ export function TerminalSurface(): JSX.Element {
 			disposed = true;
 			for (const cleanup of cleanups) cleanup();
 			if (terminalId && activeTerminalIdRef.current === terminalId) activeTerminalIdRef.current = null;
-			if (terminalId) void window.vetta.terminal.close(terminalId);
+			// 卸载（切换会话、窗口重载、应用重启）走 detach 保留守护进程 PTY；显式关标签由 commitCloseTabs 调 closeBySessionKey 终止。
+			if (terminalId) {
+				if (window.vetta.terminal.detach) void window.vetta.terminal.detach(terminalId);
+				else void window.vetta.terminal.close(terminalId);
+			}
 			terminal.dispose();
 		};
 	}, [cwd, tabId, t]);
@@ -338,7 +360,15 @@ export function TerminalSurface(): JSX.Element {
 	return (
 		<div className="relative flex min-h-0 flex-1 flex-col">
 			{status === "running" ? (
-				<div className="pointer-events-auto absolute right-2 top-1.5 z-10">
+				<div className="pointer-events-auto absolute right-2 top-1.5 z-10 flex items-center gap-1.5">
+					{reattached ? (
+						<span
+							className="rounded-md border border-emerald-500/30 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-500 backdrop-blur-xs"
+							title={t("bottomPanel.terminal.reattachedHint")}
+						>
+							{t("bottomPanel.terminal.reattachedBadge")}
+						</span>
+					) : null}
 					<TerminalQuickCommandsPopover
 						cwd={cwd}
 						onSend={(payload) => {

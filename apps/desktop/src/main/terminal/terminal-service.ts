@@ -48,6 +48,10 @@ export interface TerminalServiceOptions {
 	readonly readShellPath?: () => string | undefined;
 	/** 监听本机终端 PTY 输出（如本机端口 URL 嗅探），远程终端不回调。 */
 	readonly localOutputObserver?: TerminalLocalOutputObserver;
+	/** 关闭不在当前内存表中的后台持久终端时回调（例如另一会话里的已脱离 tab）。 */
+	readonly disposeDetachedBySessionKey?: (sessionKey: string) => Promise<void>;
+	/** 退出前与守护进程断开控制端连接，但不终止守护进程中的活终端。 */
+	readonly onDetachAll?: () => void;
 }
 
 export interface HostedTerminalSessionSummary {
@@ -74,9 +78,11 @@ export class TerminalService {
 			session: TerminalSession;
 			ownerId: number;
 			cwd: string;
+			sessionKey?: string;
 			unsubscribeObserver?: () => void;
 		}
 	>();
+	private readonly terminalIdBySessionKey = new Map<string, string>();
 	private readonly localFactory: TerminalBackendFactory;
 	private readonly remoteFactory: RemoteTerminalBackendFactory;
 	private readonly maxSessions: number;
@@ -84,6 +90,8 @@ export class TerminalService {
 	private readonly probeLocalPtyFn: () => { available: boolean; reason?: string };
 	private readonly readShellPath: () => string | undefined;
 	private readonly localOutputObserver?: TerminalLocalOutputObserver;
+	private readonly disposeDetachedBySessionKey?: (sessionKey: string) => Promise<void>;
+	private readonly onDetachAll?: () => void;
 
 	constructor(options: TerminalServiceOptions = {}) {
 		this.localFactory = options.localFactory ?? createLocalPtyBackendFactory();
@@ -93,6 +101,8 @@ export class TerminalService {
 		this.probeLocalPtyFn = options.probeLocal ?? probeLocalPty;
 		this.readShellPath = options.readShellPath ?? readTerminalShellPath;
 		this.localOutputObserver = options.localOutputObserver;
+		this.disposeDetachedBySessionKey = options.disposeDetachedBySessionKey;
+		this.onDetachAll = options.onDetachAll;
 	}
 
 	capabilities(): TerminalCapabilities {
@@ -101,6 +111,11 @@ export class TerminalService {
 	}
 
 	async open(ownerId: number, request: OpenTerminalRequest): Promise<OpenTerminalResult> {
+		const sessionKey = request.sessionKey?.trim() || undefined;
+		if (sessionKey) {
+			const existingId = this.terminalIdBySessionKey.get(sessionKey);
+			if (existingId) this.detach(existingId);
+		}
 		if (this.sessions.size >= this.maxSessions) {
 			throw new TerminalOpenError(`too many terminals open (limit ${this.maxSessions})`);
 		}
@@ -127,6 +142,7 @@ export class TerminalService {
 				cwd: location.path,
 				cols: size.cols,
 				rows: size.rows,
+				...(sessionKey ? { sessionKey } : {}),
 				// 用户配置的 shell 必须真的传下去：`OpenTerminalBackendOptions.shellPath`
 				// 曾经是一个从来没人赋值的参数，终端因此永远拿默认壳。
 				shellPath: this.readShellPath(),
@@ -161,14 +177,19 @@ export class TerminalService {
 			session,
 			ownerId,
 			cwd: location.kind === "local" ? location.path : request.cwd,
+			...(sessionKey ? { sessionKey } : {}),
 			unsubscribeObserver,
 		});
+		if (sessionKey) this.terminalIdBySessionKey.set(sessionKey, session.id);
 		const replay = session.replay();
 		return {
 			terminalId: session.id,
 			backend: backendKind,
 			replay: replay.data,
 			replayTruncated: replay.truncated,
+			...(session.wasReattached ? { reattached: true } : {}),
+			...(session.isPersistent ? { persistent: true } : {}),
+			...(session.hasExited ? { exited: true, exitCode: session.exitEvent?.exitCode ?? null } : {}),
 			degraded,
 		};
 	}
@@ -197,27 +218,62 @@ export class TerminalService {
 		const entry = this.sessions.get(terminalId);
 		if (!entry) return;
 		this.sessions.delete(terminalId);
+		if (entry.sessionKey && this.terminalIdBySessionKey.get(entry.sessionKey) === terminalId) {
+			this.terminalIdBySessionKey.delete(entry.sessionKey);
+		}
 		entry.unsubscribeObserver?.();
 		entry.session.dispose();
 	}
 
-	/** 渲染进程销毁或导航时的兜底回收。 */
+	/** 断开当前视图订阅：持久终端保留在守护进程中继续运行，非持久终端直接释放。 */
+	detach(terminalId: string): void {
+		const entry = this.sessions.get(terminalId);
+		if (!entry) return;
+		this.sessions.delete(terminalId);
+		if (entry.sessionKey && this.terminalIdBySessionKey.get(entry.sessionKey) === terminalId) {
+			this.terminalIdBySessionKey.delete(entry.sessionKey);
+		}
+		entry.unsubscribeObserver?.();
+		entry.session.detach();
+	}
+
+	/** 用户显式关闭某个终端标签时，按稳定 sessionKey 终止对应 PTY（含后台已脱离的会话）。 */
+	async disposeBySessionKey(sessionKey: string): Promise<void> {
+		const key = sessionKey.trim();
+		if (!key) return;
+		const existingId = this.terminalIdBySessionKey.get(key);
+		if (existingId) {
+			this.dispose(existingId);
+			return;
+		}
+		await this.disposeDetachedBySessionKey?.(key);
+	}
+
+	/** 渲染进程销毁或导航时的兜底回收：持久守护进程终端仅 detach 不断连，其余直接释放。 */
 	disposeOwnedBy(ownerId: number): void {
 		for (const [terminalId, entry] of [...this.sessions]) {
 			if (entry.ownerId === ownerId) {
 				this.sessions.delete(terminalId);
+				if (entry.sessionKey && this.terminalIdBySessionKey.get(entry.sessionKey) === terminalId) {
+					this.terminalIdBySessionKey.delete(entry.sessionKey);
+				}
 				entry.unsubscribeObserver?.();
-				entry.session.dispose();
+				if (entry.session.isPersistent) entry.session.detach();
+				else entry.session.dispose();
 			}
 		}
 	}
 
+	/** 桌面端退出/重载时的优雅清理：持久终端仅脱离控制端继续保活，非持久终端直接回收。 */
 	disposeAll(): void {
 		for (const [, entry] of [...this.sessions]) {
 			entry.unsubscribeObserver?.();
-			entry.session.dispose();
+			if (entry.session.isPersistent) entry.session.detach();
+			else entry.session.dispose();
 		}
 		this.sessions.clear();
+		this.terminalIdBySessionKey.clear();
+		this.onDetachAll?.();
 	}
 
 	get size(): number {

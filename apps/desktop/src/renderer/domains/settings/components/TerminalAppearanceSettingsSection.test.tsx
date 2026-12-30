@@ -22,6 +22,8 @@ describe("TerminalAppearanceSettingsSection", () => {
 	it("imports detected Ghostty appearance, renders color swatches, and resets back to default", async () => {
 		const user = userEvent.setup();
 		let persisted: TerminalAppearanceSettings = {};
+		let daemonRunning = true;
+		let daemonShutdownCalls = 0;
 		const detected: DetectedExternalTerminalConfig[] = [
 			{ kind: "ghostty", label: "Ghostty", configPath: "/home/u/.config/ghostty/config" },
 		];
@@ -36,6 +38,18 @@ describe("TerminalAppearanceSettingsSection", () => {
 						return persisted;
 					},
 					detectExternalConfigs: async () => detected,
+					daemonStatus: async () => ({
+						enabled: true,
+						running: daemonRunning,
+						pid: daemonRunning ? 9876 : null,
+						liveSessions: daemonRunning ? 2 : 0,
+						totalSessions: daemonRunning ? 2 : 0,
+					}),
+					shutdownDaemon: async () => {
+						daemonShutdownCalls += 1;
+						daemonRunning = false;
+						return true;
+					},
 					importExternalConfig: async (kind: ExternalTerminalConfigKind, configPath: string) => {
 						persisted = {
 							fontFamily: "JetBrains Mono",
@@ -71,5 +85,13 @@ describe("TerminalAppearanceSettingsSection", () => {
 			expect(screen.queryByTestId("terminal-palette-swatches")).toBeNull();
 		});
 		expect(persisted).toEqual({});
+
+		// Daemon status row allows stopping persistent background terminals
+		const stopDaemonBtn = screen.getByRole("button", { name: "terminalAppearance.daemonStopAction" });
+		await user.click(stopDaemonBtn);
+		await waitFor(() => {
+			expect(screen.queryByRole("button", { name: "terminalAppearance.daemonStopAction" })).toBeNull();
+		});
+		expect(daemonShutdownCalls).toBe(1);
 	});
 });

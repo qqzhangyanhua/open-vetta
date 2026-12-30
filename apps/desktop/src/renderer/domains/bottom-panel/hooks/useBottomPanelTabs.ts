@@ -15,6 +15,7 @@ import { useAtomValue, useSetAtom, useStore } from "jotai";
 import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { releaseExternalInvocationTerminal } from "../builtins/external-invocation-terminal-pool";
+import { TERMINAL_PANEL_ID } from "../builtins/terminal-panel";
 import { bottomPanelCloseGuardsAtom } from "../registry/instance-atoms";
 import { canOpenBottomPanelComponent } from "../registry/resolve-bottom-panel-tabs";
 import { resolveBatchCloseDecision } from "../registry/resolve-close-decision";
@@ -83,6 +84,10 @@ export function useBottomPanelTabs(
 			}
 
 			for (const tab of foundTabs) {
+				if (tab.componentId === TERMINAL_PANEL_ID) {
+					void window.vetta?.terminal?.closeBySessionKey?.(tab.tabId);
+					continue;
+				}
 				if (tab.componentId !== EXTERNAL_INVOCATION_COMPONENT_ID) continue;
 				releaseExternalInvocationTerminal(tab.tabId);
 				if (stopGuardedIds?.has(tab.tabId)) {

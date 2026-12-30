@@ -8,6 +8,7 @@ import type {
 	OpenTerminalRequest,
 	OpenTerminalResult,
 	TerminalCapabilities,
+	TerminalDaemonStatus,
 	TerminalEventEnvelope,
 } from "../../shared/terminal-ipc.js";
 import type {
@@ -24,7 +25,14 @@ export interface DesktopTerminalApi {
 	resize(terminalId: string, cols: number, rows: number): Promise<void>;
 	/** 前台进程名；null 表示没有或问不出来。关闭确认用。 */
 	foregroundProcess(terminalId: string): Promise<string | null>;
+	/** 仅断开当前视图订阅，不终止脱离式守护进程中的 PTY。 */
+	detach?(terminalId: string): Promise<void>;
 	close(terminalId: string): Promise<void>;
+	/** 按稳定 sessionKey（如 tabId）显式终止对应 PTY。 */
+	closeBySessionKey?(sessionKey: string): Promise<void>;
+	/** 查询或手动停止脱离式持久终端守护进程。 */
+	daemonStatus?(): Promise<TerminalDaemonStatus>;
+	shutdownDaemon?(): Promise<boolean>;
 	/** 按 tab 保存/读取回滚缓冲快照；tabId 跨会话稳定。 */
 	saveSnapshot(tabId: string, text: string): Promise<void>;
 	loadSnapshot(tabId: string): Promise<string | null>;

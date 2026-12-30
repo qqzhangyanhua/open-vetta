@@ -44,6 +44,10 @@ export class OutputRingBuffer {
 		return this.truncated;
 	}
 
+	markTruncated(): void {
+		this.truncated = true;
+	}
+
 	get length(): number {
 		return this.size;
 	}

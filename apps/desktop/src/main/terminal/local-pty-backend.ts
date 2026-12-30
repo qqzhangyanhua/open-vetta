@@ -219,7 +219,7 @@ function resolveCommandFile(file: string, env: Record<string, string>): string {
 	throw new LocalPtyCommandError(file);
 }
 
-function augmentHostCliEnvironment(
+export function augmentHostCliEnvironment(
 	baseEnv: Record<string, string>,
 	cwd: string,
 	callerOverrodePath: boolean,

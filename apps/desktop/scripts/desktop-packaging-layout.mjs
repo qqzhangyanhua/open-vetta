@@ -22,7 +22,7 @@ export const DESKTOP_BUILD_OUTPUTS = Object.freeze([
  * dist/main 里除 index.js 外必须存在的运行时文件。codemode 沙箱的 worker 与 wasm 由
  * src/main/agent-runtime/codemode-assets.ts 按同目录路径读取，缺任何一个都会让功能开关打开后每次调用失败。
  */
-export const DESKTOP_MAIN_REQUIRED_OUTPUTS = Object.freeze(["codemode-worker.js", "quickjs.wasm"]);
+export const DESKTOP_MAIN_REQUIRED_OUTPUTS = Object.freeze(["codemode-worker.js", "quickjs.wasm", "terminal-daemon.js"]);
 
 export function findMissingMainOutputs(mainOutputDir) {
 	return DESKTOP_MAIN_REQUIRED_OUTPUTS.filter((fileName) => !existsSync(join(mainOutputDir, fileName)));
@@ -39,6 +39,7 @@ export const VETTA_PLUGIN_FILE_ASSOCIATION = Object.freeze({
 export const DESKTOP_REQUIRED_SOURCE_FILES = Object.freeze([
 	"src/main/main.ts",
 	"src/main/codemode-worker.ts",
+	"src/main/terminal-daemon.ts",
 	"src/preload/index.ts",
 	"src/preload/remote-desktop.ts",
 	"src/renderer/index.html",

@@ -1,18 +1,37 @@
 import type { TerminalAppearanceSettings } from "../../shared/terminal-appearance.js";
 import { getLocalPortsService } from "../local-ports/host.js";
+import {
+	createPersistentLocalPtyBackendFactory,
+	TerminalDaemonClient,
+	type TerminalDaemonStatusSnapshot,
+} from "./daemon-client.js";
 import { TerminalQuickCommandsService } from "./quick-commands-service.js";
 import { TerminalAppearanceService } from "./terminal-appearance-service.js";
 import { TerminalService } from "./terminal-service.js";
 
 let service: TerminalService | undefined;
+let daemonClient: TerminalDaemonClient | undefined;
 let quickCommandsService: TerminalQuickCommandsService | undefined;
 let appearanceService: TerminalAppearanceService | undefined;
 let appearanceChangeListener: ((settings: TerminalAppearanceSettings) => void) | undefined;
 
+export function getDesktopTerminalDaemonClient(): TerminalDaemonClient {
+	daemonClient ??= new TerminalDaemonClient();
+	return daemonClient;
+}
+
 export function getDesktopTerminalService(): TerminalService {
 	if (!service) {
 		const localPorts = getLocalPortsService();
+		const client = getDesktopTerminalDaemonClient();
 		service = new TerminalService({
+			localFactory: createPersistentLocalPtyBackendFactory({ daemonClient: client }),
+			disposeDetachedBySessionKey: async (sessionKey) => {
+				await client.disposeBySessionKey(sessionKey);
+			},
+			onDetachAll: () => {
+				client.disconnect();
+			},
 			localOutputObserver: {
 				onOpen: (terminalId, cwd) => {
 					localPorts.registerOutputSource({
@@ -31,6 +50,15 @@ export function getDesktopTerminalService(): TerminalService {
 		});
 	}
 	return service;
+}
+
+export async function getDesktopTerminalDaemonStatus(): Promise<TerminalDaemonStatusSnapshot> {
+	return await getDesktopTerminalDaemonClient().getStatus();
+}
+
+export async function shutdownDesktopTerminalDaemon(): Promise<boolean> {
+	service?.disposeAll();
+	return await getDesktopTerminalDaemonClient().shutdown(true);
 }
 
 export function getDesktopTerminalServiceIfReady(): TerminalService | undefined {

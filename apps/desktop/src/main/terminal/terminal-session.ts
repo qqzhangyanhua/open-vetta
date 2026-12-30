@@ -36,6 +36,7 @@ export class TerminalSession {
 	private readonly setTimeoutFn: typeof setTimeout;
 	private readonly clearTimeoutFn: typeof clearTimeout;
 
+	private readonly reattached: boolean;
 	private busy = false;
 	private idleTimer: ReturnType<typeof setTimeout> | undefined;
 	private exited: { exitCode: number | null; signal?: number } | undefined;
@@ -47,6 +48,11 @@ export class TerminalSession {
 		this.backendKind = options.backendKind;
 		this.setTimeoutFn = options.setTimeoutFn ?? setTimeout;
 		this.clearTimeoutFn = options.clearTimeoutFn ?? clearTimeout;
+		const initial = options.backend.initialReplay;
+		this.reattached = initial?.reattached === true;
+		if (initial?.data) this.buffer.push(initial.data);
+		if (initial?.truncated) this.buffer.markTruncated();
+		if (initial?.exited) this.exited = initial.exited;
 
 		this.disposers.push(
 			this.backend.onData((chunk) => {
@@ -66,6 +72,18 @@ export class TerminalSession {
 
 	get hasExited(): boolean {
 		return this.exited !== undefined;
+	}
+
+	get exitEvent(): { exitCode: number | null; signal?: number } | undefined {
+		return this.exited;
+	}
+
+	get isPersistent(): boolean {
+		return this.backend.persistent === true;
+	}
+
+	get wasReattached(): boolean {
+		return this.reattached;
 	}
 
 	get isBusy(): boolean {
@@ -98,6 +116,26 @@ export class TerminalSession {
 	foregroundProcess(): string | undefined {
 		if (this.disposed || this.exited) return undefined;
 		return this.backend.foregroundProcess();
+	}
+
+	/** 断开当前订阅而不杀掉持久守护进程中的 PTY；非持久后端退回 dispose。 */
+	detach(): void {
+		if (!this.backend.detach) {
+			this.dispose();
+			return;
+		}
+		if (this.disposed) return;
+		this.disposed = true;
+		this.clearIdleTimer();
+		for (const dispose of this.disposers) dispose();
+		this.disposers.length = 0;
+		try {
+			this.backend.detach();
+		} catch {
+			// Best effort detach.
+		}
+		this.listeners.clear();
+		this.buffer.clear();
 	}
 
 	dispose(): void {

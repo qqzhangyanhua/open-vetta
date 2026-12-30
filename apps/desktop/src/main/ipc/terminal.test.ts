@@ -6,6 +6,13 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("electron", () => ({
+	BrowserWindow: {
+		getAllWindows: () => [],
+		fromWebContents: () => null,
+	},
+	dialog: {
+		showOpenDialog: async () => ({ canceled: true, filePaths: [] }),
+	},
 	ipcMain: {
 		handle: (channel: string, handler: (...args: unknown[]) => unknown) => mocks.handlers.set(channel, handler),
 		removeHandler: mocks.removeHandler,
@@ -78,7 +85,9 @@ function fakeSession() {
 function fakeService(session: ReturnType<typeof fakeSession>) {
 	return {
 		opened: [] as unknown[],
+		detached: [] as string[],
 		disposed: [] as string[],
+		disposedKeys: [] as string[],
 		disposedOwners: [] as number[],
 		disposeAllCalls: 0,
 		capabilities: () => ({ localPty: true }),
@@ -87,8 +96,14 @@ function fakeService(session: ReturnType<typeof fakeSession>) {
 			return { terminalId: "t1", backend: "local" as const, replay: "boot\n", replayTruncated: false };
 		},
 		get: () => session,
+		detach(terminalId: string) {
+			this.detached.push(terminalId);
+		},
 		dispose(terminalId: string) {
 			this.disposed.push(terminalId);
+		},
+		async disposeBySessionKey(sessionKey: string) {
+			this.disposedKeys.push(sessionKey);
 		},
 		disposeOwnedBy(ownerId: number) {
 			this.disposedOwners.push(ownerId);
@@ -119,10 +134,10 @@ beforeEach(() => {
 });
 
 describe("terminal ipc 合同", () => {
-	it("注册除 EVENT 之外的全部 channel（EVENT 是 main→renderer 推送）", () => {
+	it("注册除推送频道之外的全部 channel（EVENT 与 APPEARANCE_CHANGED 是 main→renderer 推送）", () => {
 		const registered = [...mocks.handlers.keys()].sort();
 		const expected = Object.values(TERMINAL_CHANNELS)
-			.filter((channel) => channel !== TERMINAL_CHANNELS.EVENT)
+			.filter((channel) => channel !== TERMINAL_CHANNELS.EVENT && channel !== TERMINAL_CHANNELS.APPEARANCE_CHANGED)
 			.sort();
 
 		expect(registered).toEqual(expected);

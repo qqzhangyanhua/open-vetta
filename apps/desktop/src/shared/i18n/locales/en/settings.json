@@ -1493,7 +1493,13 @@
     "paletteCount": "{{count}} custom color tokens applied",
     "followingTheme": "Colors follow the current app theme",
     "reset": "Reset to default",
-    "resetSuccess": "Built-in terminal appearance reset to default"
+    "resetSuccess": "Built-in terminal appearance reset to default",
+    "daemonTitle": "Persistent terminal daemon",
+    "daemonRunning": "Running (PID {{pid}}) · {{live}} live background terminal(s) survive restarts",
+    "daemonStandby": "Standby (starts on demand when a local terminal opens and survives restarts)",
+    "daemonDisabled": "Disabled via VETTA_TERMINAL_DAEMON=0; using in-process terminals",
+    "daemonStopAction": "Stop background terminals",
+    "daemonStopped": "Persistent terminal daemon stopped"
   },
   "textureHint": "The backdrop behind the whole new session page",
   "textureNoneTitle": "None",

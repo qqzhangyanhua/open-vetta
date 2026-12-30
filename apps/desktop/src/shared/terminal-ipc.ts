@@ -13,9 +13,13 @@ export const TERMINAL_CHANNELS = {
 	OPEN: "vetta:terminal:open",
 	WRITE: "vetta:terminal:write",
 	RESIZE: "vetta:terminal:resize",
+	DETACH: "vetta:terminal:detach",
 	CLOSE: "vetta:terminal:close",
+	CLOSE_BY_KEY: "vetta:terminal:close-by-key",
 	/** 查前台是否还有活进程，关闭确认用。 */
 	FOREGROUND: "vetta:terminal:foreground",
+	DAEMON_STATUS: "vetta:terminal:daemon-status",
+	DAEMON_SHUTDOWN: "vetta:terminal:daemon-shutdown",
 	/**
 	 * 渲染进程防抖上报 serialize 结果；tabId 为键，跨会话保留。
 	 *
@@ -48,6 +52,8 @@ export interface OpenTerminalRequest {
 	readonly cwd: string;
 	readonly cols: number;
 	readonly rows: number;
+	/** 稳定标签键（如 tabId），存在时优先无损重连守护进程中的既有终端。 */
+	readonly sessionKey?: string;
 }
 
 export interface OpenTerminalResult {
@@ -60,8 +66,23 @@ export interface OpenTerminalResult {
 	readonly replay: string;
 	/** replay 之前还有内容被缓冲上限丢掉了，界面应如实提示省略。 */
 	readonly replayTruncated: boolean;
+	/** 是否无损接管了独立终端守护进程中仍在运行的既有 PTY。 */
+	readonly reattached?: boolean;
+	/** 是否由独立守护进程托管（应用重启/刷新不断连）。 */
+	readonly persistent?: boolean;
+	/** 接管时进程是否已于断连期间退出。 */
+	readonly exited?: boolean;
+	readonly exitCode?: number | null;
 	/** 降级路径的能力缺口，如 `ssh -tt` 无法自适应尺寸。 */
 	readonly degraded?: TerminalDegradation;
+}
+
+export interface TerminalDaemonStatus {
+	readonly enabled: boolean;
+	readonly running: boolean;
+	readonly pid: number | null;
+	readonly liveSessions: number;
+	readonly totalSessions: number;
 }
 
 export interface TerminalDegradation {

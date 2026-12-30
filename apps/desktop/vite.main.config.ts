@@ -139,6 +139,7 @@ export default defineConfig(({ mode }) => {
 					"storage-scan-worker": resolve(process.cwd(), "src/main/storage-scan-worker.ts"),
 					"png-encode-worker": resolve(process.cwd(), "src/main/png-encode-worker.ts"),
 					"codemode-worker": resolve(process.cwd(), "src/main/codemode-worker.ts"),
+					"terminal-daemon": resolve(process.cwd(), "src/main/terminal-daemon.ts"),
 					...(speechInputBuildConfig.enabled
 						? { "speech-input-host": resolve(process.cwd(), "src/main/speech-input-host.ts") }
 						: {}),

@@ -12,6 +12,7 @@ import {
 	type OpenTerminalResult,
 	TERMINAL_CHANNELS,
 	type TerminalCapabilities,
+	type TerminalDaemonStatus,
 } from "../../shared/terminal-ipc.js";
 import type {
 	TerminalQuickCommand,
@@ -21,11 +22,13 @@ import type {
 import {
 	disposeAllTerminals,
 	getDesktopTerminalAppearanceService,
+	getDesktopTerminalDaemonStatus,
 	getDesktopTerminalQuickCommandsService,
 	getDesktopTerminalService,
 	hasActiveTerminals,
 	setTerminalAppearanceChangeListener,
 	setTerminalServiceForTests,
+	shutdownDesktopTerminalDaemon,
 } from "../terminal/host.js";
 import { TerminalSnapshotStore } from "../terminal/snapshot-store.js";
 
@@ -54,7 +57,11 @@ function parseOpenRequest(value: unknown): OpenTerminalRequest {
 	const input = value as Record<string, unknown>;
 	const cwd = requireString(input.cwd, "cwd");
 	const size = clampTerminalSize(Number(input.cols), Number(input.rows));
-	return { cwd, cols: size.cols, rows: size.rows };
+	const sessionKey =
+		typeof input.sessionKey === "string" && input.sessionKey.trim().length > 0
+			? input.sessionKey.trim().slice(0, 160)
+			: undefined;
+	return { cwd, cols: size.cols, rows: size.rows, ...(sessionKey ? { sessionKey } : {}) };
 }
 
 function parseQuickCommandInput(value: unknown): TerminalQuickCommandInput {
@@ -200,8 +207,24 @@ export function registerTerminalIpc(): () => void {
 		return terminalService().get(id)?.foregroundProcess() ?? null;
 	});
 
+	ipcMain.handle(TERMINAL_CHANNELS.DETACH, (_event, terminalId: unknown) => {
+		terminalService().detach(requireString(terminalId, "terminalId"));
+	});
+
 	ipcMain.handle(TERMINAL_CHANNELS.CLOSE, (_event, terminalId: unknown) => {
 		terminalService().dispose(requireString(terminalId, "terminalId"));
+	});
+
+	ipcMain.handle(TERMINAL_CHANNELS.CLOSE_BY_KEY, async (_event, sessionKey: unknown) => {
+		await terminalService().disposeBySessionKey(requireString(sessionKey, "sessionKey"));
+	});
+
+	ipcMain.handle(TERMINAL_CHANNELS.DAEMON_STATUS, async (): Promise<TerminalDaemonStatus> => {
+		return await getDesktopTerminalDaemonStatus();
+	});
+
+	ipcMain.handle(TERMINAL_CHANNELS.DAEMON_SHUTDOWN, async (): Promise<boolean> => {
+		return await shutdownDesktopTerminalDaemon();
 	});
 
 	ipcMain.handle(TERMINAL_CHANNELS.SNAPSHOT_SAVE, async (_event, tabId: unknown, text: unknown) => {

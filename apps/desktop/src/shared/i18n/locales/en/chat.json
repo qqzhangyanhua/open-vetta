@@ -514,6 +514,8 @@
 			"unavailable": "A terminal cannot be started in this environment",
 			"noResize": "This host has no helper installed, so the terminal size is fixed and will not follow the window.",
 			"replayTruncated": "[earlier output omitted]",
+			"reattachedBadge": "Reattached",
+			"reattachedHint": "Seamlessly reattached to a live session in the detached terminal daemon",
 			"closeConfirm": {
 				"title": "Close the terminal?",
 				"message": "“{{process}}” is still running; closing the terminal ends it.",
