@@ -1,6 +1,6 @@
 import { StagePickerListView, type StagePickerOptionView } from "@vetta-org/theme-ui/chat/StagePickerListView";
 import type { TFunction } from "i18next";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { PullRequestListing, PullRequestSummary } from "@/shared/worktrees-ipc";
 
@@ -25,27 +25,26 @@ export function PullRequestPicker({ projectCwd, onBack, onPick }: PullRequestPic
 	const [listing, setListing] = useState<PullRequestListing | null | "loading">("loading");
 	const [query, setQuery] = useState("");
 	const [manual, setManual] = useState("");
+	/** 每次读取加一；卸载或换了 projectCwd 也加一。只有最新一次读取的结果才写入。 */
+	const requestRef = useRef(0);
 
 	const load = useCallback(() => {
+		const request = ++requestRef.current;
 		setListing("loading");
-		return window.vetta.worktrees
-			.listPullRequests(projectCwd)
-			.catch(() => null)
-			.then((next) => setListing(next));
-	}, [projectCwd]);
-
-	useEffect(() => {
-		let cancelled = false;
 		void window.vetta.worktrees
 			.listPullRequests(projectCwd)
 			.catch(() => null)
 			.then((next) => {
-				if (!cancelled) setListing(next);
+				if (request === requestRef.current) setListing(next);
 			});
-		return () => {
-			cancelled = true;
-		};
 	}, [projectCwd]);
+
+	useEffect(() => {
+		load();
+		return () => {
+			requestRef.current += 1;
+		};
+	}, [load]);
 
 	const pulls = listing !== "loading" && listing?.status === "ok" ? listing.pulls : [];
 	const normalized = query.trim().toLowerCase();
@@ -138,7 +137,7 @@ export function PullRequestPicker({ projectCwd, onBack, onPick }: PullRequestPic
 				{listing !== "loading" && listing?.status === "unavailable" ? (
 					<button
 						type="button"
-						onClick={() => void load()}
+						onClick={load}
 						className="text-[13px] text-muted-foreground transition-colors hover:text-foreground"
 					>
 						{t("newSession.worktree.prRetry")}
