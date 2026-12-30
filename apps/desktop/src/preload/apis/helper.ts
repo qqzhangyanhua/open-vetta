@@ -1,4 +1,31 @@
 import type { IpcRenderer, IpcRendererEvent } from "electron";
+import type {
+	IpcEventArgs,
+	IpcEventChannel,
+	IpcInvokeArgs,
+	IpcInvokeChannel,
+	IpcInvokeResult,
+} from "../../shared/ipc-contract.js";
+
+/** 按合同发起 invoke（ADR-0198）：实参与返回值都从通道声明推导。 */
+export function invokeIpc<C extends IpcInvokeChannel>(
+	ipc: IpcRenderer,
+	channel: C,
+	...args: IpcInvokeArgs<C>
+): Promise<IpcInvokeResult<C>> {
+	return ipc.invoke(channel, ...args);
+}
+
+/** 按合同订阅 main 推送（ADR-0198）：原样转交 main 发来的实参，无载荷事件的处理器不带参数调用。 */
+export function onIpc<C extends IpcEventChannel>(
+	ipc: IpcRenderer,
+	channel: C,
+	handler: (...args: IpcEventArgs<C>) => void,
+): () => void {
+	const listener = (_event: IpcRendererEvent, ...args: IpcEventArgs<C>) => handler(...args);
+	ipc.on(channel, listener);
+	return () => ipc.removeListener(channel, listener);
+}
 
 export function onIpcEvent<T>(ipc: IpcRenderer, channel: string, handler: (data: T) => void): () => void {
 	const listener = (_event: IpcRendererEvent, data: unknown) => {
