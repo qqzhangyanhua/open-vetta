@@ -1,4 +1,57 @@
 {
+	"subscription": {
+		"title": "Subscription usage",
+		"device": "This device",
+		"refresh": "Refresh subscription usage",
+		"configure": "Choose providers",
+		"done": "Done",
+		"manage": "Manage accounts",
+		"history": "Usage details and history",
+		"historyNote": "Up to 12 successful readings per provider in this window.",
+		"loading": "Checking…",
+		"choose": "Choose which AI accounts to show. Enabled providers use local sign-ins and refresh every 5 minutes while this window is visible.",
+		"storageError": "Could not save your selection. Check local storage.",
+		"loginCursor": "Sign in to Cursor",
+		"openChat": "Open this panel in a conversation to sign in with the built-in browser.",
+		"loginClaude": "Sign in to Claude",
+		"openModels": "Manage models",
+		"updated": "Updated at {{time}}",
+		"reset": "Resets in {{time}}",
+		"due": "Awaiting reset",
+		"days": "{{days}}d {{hours}}h",
+		"hours": "{{hours}}h {{minutes}}m",
+		"minutes": "{{minutes}}m",
+		"period": {
+			"fiveHour": "5h",
+			"weekly": "Week",
+			"monthly": "Month",
+			"daily": "Day",
+			"cycle": "Cycle"
+		},
+		"provider": {
+			"grok": "Grok",
+			"cursor": "Cursor",
+			"agy": "Antigravity",
+			"codex": "Codex",
+			"claude": "Claude"
+		},
+		"source": {
+			"grok": "Grok subscription in model settings",
+			"cursor": "Sign in to cursor.com in the built-in browser",
+			"agy": "Signed-in local agy CLI 1.5.22 or later",
+			"codex": "Current project’s Codex CLI account",
+			"claude": "Sign in to claude.ai in the built-in browser with the project’s organization"
+		},
+		"error": {
+			"login": "Sign in and refresh",
+			"apiKey": "No subscription quota for API keys",
+			"organization": "Sign in to the matching Claude organization",
+			"limited": "Rate limited. Try again later.",
+			"unsupported": "No quota reported",
+			"cli": "Check agy version and sign-in",
+			"failed": "Unable to load. Try refreshing."
+		}
+	},
 	"spaces": {
 		"main": "Main workspace",
 		"more": "More workspaces",

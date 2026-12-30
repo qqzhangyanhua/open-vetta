@@ -7,6 +7,8 @@ import type {
 	ImportSystemAccountInput,
 	StartClaudeSignInInput,
 	StartCodexSignInInput,
+	SubscriptionProvider,
+	SubscriptionUsage,
 	UpdateWorkspaceProfileInput,
 } from "../../shared/agent-accounts-ipc.js";
 
@@ -33,6 +35,11 @@ export type {
 } from "../../shared/agent-accounts-ipc.js";
 
 export interface DesktopAgentAccountsApi {
+	getSubscriptionUsage(
+		provider: SubscriptionProvider,
+		cwd: string | null,
+		spaceId: string,
+	): Promise<SubscriptionUsage>;
 	getSnapshot(): Promise<AgentAccountsSnapshot>;
 	refresh(): Promise<AgentAccountsSnapshot>;
 	resolveForWorkspace(cwd: string, spaceId?: string | null): Promise<EffectiveWorkspaceAccountsResolution>;

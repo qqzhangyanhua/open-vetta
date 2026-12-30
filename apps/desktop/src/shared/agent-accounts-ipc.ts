@@ -180,7 +180,28 @@ export interface UpdateWorkspaceProfileInput {
 	readonly envOverrides?: Readonly<Record<string, string>>;
 }
 
+export const SUBSCRIPTION_PROVIDERS = ["grok", "cursor", "agy", "codex", "claude"] as const;
+export type SubscriptionProvider = (typeof SUBSCRIPTION_PROVIDERS)[number];
+
+export interface SubscriptionWindow {
+	readonly period: "weekly" | "monthly" | "fiveHour" | "daily" | "cycle";
+	readonly usedPercent: number;
+	readonly resetsAt: number | null;
+	readonly model?: string;
+}
+
+export type SubscriptionUsage =
+	| {
+			readonly status: "ok";
+			readonly plan: string | null;
+			readonly account: string | null;
+			readonly windows: readonly SubscriptionWindow[];
+			readonly updatedAt: number;
+	  }
+	| { readonly status: "login" | "organization" | "apiKey" | "limited" | "unsupported" | "cli" | "failed" };
+
 export const AGENT_ACCOUNTS_CHANNELS = {
+	GET_SUBSCRIPTION_USAGE: "vetta:agent-accounts:get-subscription-usage",
 	GET_SNAPSHOT: "vetta:agent-accounts:get-snapshot",
 	REFRESH: "vetta:agent-accounts:refresh",
 	RESOLVE_WORKSPACE: "vetta:agent-accounts:resolve-workspace",

@@ -105,6 +105,27 @@ Open **Settings → Workspaces** to create, rename, reorder, or remove a workspa
 
 Removing a workspace moves its contents to the main workspace. **Remove workspace and projects** asks you to type the workspace name, removes active projects from Vetta, and deletes standalone conversations and their dedicated working directories. Project files, project conversations, and archived projects are kept. Workspace settings are saved on the desktop device.
 
+### AI subscription usage
+
+Open **Subscription usage** next to Settings at the bottom of the desktop sidebar. Turn on the
+providers you want, then choose **Done**. The sidebar shows each provider's icon and percentage
+used, preferring weekly quotas; hover it to see the quota window. Open a row for other limits,
+the reset date and the last successful update. Use the refresh button in the usage panel after
+signing in. Successful readings refresh every five minutes while
+the window is visible. Only provider choices are saved. History holds up to 12 recent readings
+per provider in memory and is separate from local conversation token statistics.
+
+- Codex uses the current project’s Codex CLI subscription login. API keys do not report quotas.
+- Grok uses the subscription configured under **Settings → Models**.
+- Cursor and Claude use their dashboard sessions in the built-in browser. Open a conversation
+  and choose **Sign in to Cursor** or **Sign in to Claude** in the usage panel. For Claude, use
+  the organization linked to the current project’s Claude Code account. With no linked account,
+  the browser session must have a single organization.
+- Antigravity requires a signed-in local `agy` CLI with `agy usage` support (1.5.22 or later).
+
+Each enabled provider is queried independently on this device. Missing or unavailable limits
+appear as a dash. Reauthenticate in the relevant CLI or account settings if a login expires.
+
 ### Sidebar conversation search
 
 Use the search button in the sidebar's top action row to open the floating panel. It searches titles,

@@ -1,0 +1,134 @@
+import type { SubscriptionProvider, SubscriptionWindow } from "../../shared/agent-accounts-ipc.js";
+import { formatCodexPlanLabel } from "./codex-account.js";
+
+type Period = SubscriptionWindow["period"];
+
+export function record(value: unknown): Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value)
+		? (value as Record<string, unknown>)
+		: {};
+}
+
+export function nonEmpty(value: unknown): string | null {
+	return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+function timestamp(raw: unknown): number | null {
+	const value = typeof raw === "string" && /^\d+$/.test(raw) ? Number(raw) : raw;
+	const ms = typeof value === "number" ? (value < 1e10 ? value * 1000 : value) : Date.parse(nonEmpty(value) ?? "");
+	return ms > 0 && Number.isFinite(new Date(ms).getTime()) ? ms : null;
+}
+
+function quota(period: Period, used: unknown, reset: unknown, model?: string): SubscriptionWindow[] {
+	if (typeof used !== "number" || !Number.isFinite(used) || used < 0) return [];
+	return [
+		{
+			period,
+			usedPercent: Math.min(100, used),
+			resetsAt: timestamp(reset),
+			...(model ? { model: model.slice(0, 60) } : {}),
+		},
+	];
+}
+
+function codexWindow(value: unknown): SubscriptionWindow[] {
+	const window = record(value);
+	const seconds = window.limit_window_seconds;
+	const period =
+		seconds === 604800 ? "weekly" : seconds === 18000 ? "fiveHour" : seconds === 86400 ? "daily" : "cycle";
+	return quota(period, window.used_percent, window.reset_at);
+}
+
+function claudeWindow(value: unknown, period: Period): SubscriptionWindow[] {
+	const window = record(value);
+	return quota(period, window.utilization ?? window.used_percentage, window.resets_at);
+}
+
+function antigravityWindows(data: Record<string, unknown>): SubscriptionWindow[] {
+	const command = record(data.command);
+	const groups = record(command.data).groups;
+	if (data.status !== "SUCCESS" || command.name !== "usage" || !Array.isArray(groups)) return [];
+	return groups.flatMap((item: unknown) => {
+		const group = record(item);
+		const model = nonEmpty(group.name);
+		if (!model || !Array.isArray(group.buckets)) return [];
+		return group.buckets.flatMap((raw: unknown) => {
+			const bucket = record(raw);
+			const left = bucket.remaining_fraction;
+			if (bucket.disabled === true || typeof left !== "number" || left < 0 || left > 1) return [];
+			const period = bucket.window === "weekly" ? "weekly" : bucket.window === "5h" ? "fiveHour" : "cycle";
+			return quota(period, (1 - left) * 100, bucket.reset_time, model);
+		});
+	});
+}
+
+function cursorWindow(data: Record<string, unknown>): SubscriptionWindow[] {
+	const usage = record(data.individualUsage);
+	const plan = record(usage.plan);
+	const pool = !usage.plan || plan.enabled === false ? record(usage.overall) : plan;
+	if (pool.enabled === false) return [];
+	const { used, limit } = pool;
+	const ratio = typeof used === "number" && typeof limit === "number" && limit > 0 ? (used / limit) * 100 : null;
+	const start = timestamp(data.billingCycleStart);
+	const end = timestamp(data.billingCycleEnd);
+	const days = start && end ? Math.round((end - start) / 86400000) : 0;
+	const period = days === 7 ? "weekly" : days >= 28 && days <= 31 ? "monthly" : "cycle";
+	return quota(period, pool.totalPercentUsed ?? ratio, end);
+}
+
+function amount(value: unknown): number | null {
+	const raw = record(value).val;
+	const parsed = typeof raw === "number" ? raw : Number(nonEmpty(raw) ?? NaN);
+	return Number.isFinite(parsed) ? parsed : null;
+}
+
+function grokWindows(data: Record<string, unknown>): SubscriptionWindow[] {
+	const period = record(data.currentPeriod);
+	const reset = period.end ?? data.billingPeriodEnd;
+	if (data.creditUsagePercent !== undefined) {
+		return quota(period.type === "USAGE_PERIOD_TYPE_MONTHLY" ? "monthly" : "weekly", data.creditUsagePercent, reset);
+	}
+	const used = amount(data.used);
+	const limit = amount(data.monthlyLimit);
+	if (used === null || limit === null || limit <= 0) return [];
+	return quota("monthly", (used / limit) * 100, reset);
+}
+
+export function parseSubscriptionWindows(
+	provider: SubscriptionProvider,
+	raw: unknown,
+	fallbackPlan: string | null = null,
+) {
+	const data = record(raw);
+	let plan: string | null = fallbackPlan;
+	let windows: SubscriptionWindow[];
+	switch (provider) {
+		case "codex": {
+			const limits = record(data.rate_limit);
+			plan = formatCodexPlanLabel(nonEmpty(data.plan_type)) ?? plan;
+			windows = [...codexWindow(limits.secondary_window), ...codexWindow(limits.primary_window)];
+			break;
+		}
+		case "claude":
+			windows = [...claudeWindow(data.seven_day, "weekly"), ...claudeWindow(data.five_hour, "fiveHour")];
+			break;
+		case "grok": {
+			const config = record(data.config ?? data);
+			plan = nonEmpty(config.subscriptionTier)?.replace(/^SUBSCRIPTION_TIER_/i, "") ?? null;
+			windows = grokWindows(config);
+			break;
+		}
+		case "cursor":
+			plan = nonEmpty(data.membershipType);
+			windows = cursorWindow(data);
+			break;
+		case "agy":
+			windows = antigravityWindows(data);
+			break;
+	}
+	// The compact row favors the weekly budget, then the most used pool within the same window.
+	windows.sort(
+		(a, b) => Number(b.period === "weekly") - Number(a.period === "weekly") || b.usedPercent - a.usedPercent,
+	);
+	return { plan: plan?.slice(0, 48) ?? null, windows: windows.slice(0, 32) };
+}

@@ -82,7 +82,8 @@ export function SpaceSwitcher(): JSX.Element {
 		return label ? `${name} · ${label}` : name;
 	}
 	return (
-		<div ref={row} className="flex min-w-0 flex-1 items-center">
+		// 底栏右侧还有额度和设置，至少给两格（32px × 2 + 4px 内边距）留位，避免被挤到 0 宽后按钮组溢出叠住它们。
+		<div ref={row} className="flex min-w-[68px] flex-1 items-center">
 			<ButtonGroup blur={false} data-chrome-group aria-label={t("spaces.settingsTitle")}>
 				<ButtonGroupItem
 					active={state.selected === MAIN_SPACE}

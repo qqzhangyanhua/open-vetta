@@ -9,6 +9,8 @@ import type { DesktopApi } from "../api.js";
 export function createAgentAccountsApi(ipc: IpcRenderer): Pick<DesktopApi, "agentAccounts"> {
 	return {
 		agentAccounts: {
+			getSubscriptionUsage: (provider, cwd, spaceId) =>
+				ipc.invoke(AGENT_ACCOUNTS_CHANNELS.GET_SUBSCRIPTION_USAGE, provider, cwd, spaceId),
 			getSnapshot: () => ipc.invoke(AGENT_ACCOUNTS_CHANNELS.GET_SNAPSHOT),
 			refresh: () => ipc.invoke(AGENT_ACCOUNTS_CHANNELS.REFRESH),
 			resolveForWorkspace: (cwd, spaceId) => ipc.invoke(AGENT_ACCOUNTS_CHANNELS.RESOLVE_WORKSPACE, cwd, spaceId),

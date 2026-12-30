@@ -1,14 +1,18 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { IpcRenderer } from "electron";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createAgentAccountsApi } from "../../preload/apis/agent-accounts.js";
 
 const ipcMocks = vi.hoisted(() => ({
 	handlers: new Map<string, (...args: unknown[]) => unknown>(),
 	removed: [] as string[],
+	dashboard: vi.fn(),
 }));
 
 vi.mock("electron", () => ({
+	session: { fromPartition: () => ({ fetch: ipcMocks.dashboard }) },
 	BrowserWindow: {
 		getAllWindows: () => [],
 	},
@@ -43,6 +47,7 @@ async function invoke<T = unknown>(channel: string, ...args: unknown[]): Promise
 }
 
 beforeEach(() => {
+	ipcMocks.dashboard.mockReset();
 	ipcMocks.handlers.clear();
 	ipcMocks.removed.length = 0;
 	tempRoot = mkdtempSync(join(tmpdir(), "vetta-accounts-ipc-"));
@@ -72,6 +77,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	vi.unstubAllGlobals();
 	teardown?.();
 	teardown = undefined;
 	setDesktopAgentAccountsServiceForTests(undefined);
@@ -94,6 +100,97 @@ describe("registerAgentAccountsIpc", () => {
 		teardown?.();
 		teardown = undefined;
 		expect(ipcMocks.removed.sort()).toEqual([...expectedChannels].sort());
+	});
+
+	it("uses the project profile through preload and returns only quota data", async () => {
+		const api = createAgentAccountsApi({ invoke } as IpcRenderer).agentAccounts;
+		const home = join(tempRoot, "home", ".codex");
+		mkdirSync(home, { recursive: true });
+		writeFileSync(
+			join(home, "auth.json"),
+			JSON.stringify({ tokens: { access_token: "fixture-access", account_id: "team" } }),
+		);
+		const { accountId } = await api.importSystemAccount({ provider: "codex", label: "Work" });
+		const { profileId } = await api.createProfile({ name: "Work", codexAccountId: accountId });
+		await api.setWorkspaceBinding("/work", profileId);
+		const fetcher = vi
+			.fn()
+			.mockResolvedValueOnce(
+				Response.json({
+					plan_type: "plus",
+					rate_limit: {
+						primary_window: { used_percent: 90, limit_window_seconds: 18000 },
+						secondary_window: { used_percent: 22, limit_window_seconds: 604800, reset_at: 1900000000 },
+					},
+					extra: "private",
+				}),
+			)
+			.mockResolvedValueOnce(new Response("private", { status: 401 }))
+			.mockResolvedValueOnce(new Response("private", { status: 429 }))
+			.mockRejectedValueOnce(new Error("private"));
+		vi.stubGlobal("fetch", (url: string, options: RequestInit) => {
+			const headers = new Headers(options.headers);
+			if (
+				url !== "https://chatgpt.com/backend-api/wham/usage" ||
+				options.redirect !== "error" ||
+				headers.get("Authorization") !== "Bearer fixture-access" ||
+				headers.get("ChatGPT-Account-Id") !== "team" ||
+				!headers.get("User-Agent")?.startsWith("Vetta")
+			)
+				return new Response(null, { status: 403 });
+			return fetcher();
+		});
+		const read = () => api.getSubscriptionUsage("codex", "/work/sub", "main");
+		expect(await read()).toEqual({
+			status: "ok",
+			plan: "Plus",
+			account: "Work",
+			updatedAt: expect.any(Number),
+			windows: [
+				{ period: "weekly", usedPercent: 22, resetsAt: 1900000000000 },
+				{ period: "fiveHour", usedPercent: 90, resetsAt: null },
+			],
+		});
+		expect(await read()).toEqual({ status: "login" });
+		expect(await read()).toEqual({ status: "limited" });
+		expect(await read()).toEqual({ status: "failed" });
+		await expect(invoke(AGENT_ACCOUNTS_CHANNELS.GET_SUBSCRIPTION_USAGE, "file:///x", null, "main")).rejects.toThrow(
+			/unknown subscription/,
+		);
+		await expect(invoke(AGENT_ACCOUNTS_CHANNELS.GET_SUBSCRIPTION_USAGE, "codex", {}, "main")).rejects.toThrow(/cwd/);
+	});
+
+	it("only reads the managed Claude organization, coalesces refreshes and excludes API keys", async () => {
+		const api = createAgentAccountsApi({ invoke } as IpcRenderer).agentAccounts;
+		await api.importSystemAccount({ provider: "claude", label: "Design", activate: true });
+		ipcMocks.dashboard
+			.mockResolvedValueOnce(Response.json([{ uuid: "other" }, { uuid: "org-ipc", name: "Design" }]))
+			.mockImplementationOnce((url: string) =>
+				url === "https://claude.ai/api/organizations/org-ipc/usage"
+					? Response.json({ seven_day: { utilization: 0 }, five_hour: { utilization: 50 } })
+					: new Response(null, { status: 403 }),
+			)
+			.mockResolvedValueOnce(Response.json([{ uuid: "other" }]));
+		const read = () => api.getSubscriptionUsage("claude", null, "main");
+		const [first, second] = await Promise.all([read(), read()]);
+		expect(first).toMatchObject({
+			account: "Design",
+			plan: null,
+			windows: [
+				{ period: "weekly", usedPercent: 0 },
+				{ period: "fiveHour", usedPercent: 50 },
+			],
+		});
+		expect(first).toEqual(second);
+		expect(await read()).toEqual({ status: "organization" });
+		const requests: string[] = [];
+		vi.stubGlobal("fetch", (url: string) => requests.push(url));
+		const home = join(tempRoot, "home", ".codex");
+		mkdirSync(home, { recursive: true });
+		writeFileSync(join(home, "auth.json"), JSON.stringify({ auth_mode: "apikey", OPENAI_API_KEY: "fixture" }));
+		await api.importSystemAccount({ provider: "codex", activate: true });
+		expect(await api.getSubscriptionUsage("codex", null, "main")).toEqual({ status: "apiKey" });
+		expect(requests).toEqual([]);
 	});
 
 	it("端到端完成导入账号、创建 Profile、绑定工作区并解析最终路由", async () => {

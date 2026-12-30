@@ -1,4 +1,57 @@
 {
+	"subscription": {
+		"title": "订阅用量",
+		"device": "本机",
+		"refresh": "刷新订阅用量",
+		"configure": "选择服务商",
+		"done": "完成",
+		"manage": "管理账户",
+		"history": "使用详情与历史",
+		"historyNote": "仅在当前窗口保留每个服务商最近 12 次成功查询。",
+		"loading": "查询中…",
+		"choose": "选择要显示的 AI 账户。启用后会使用本机登录状态查询额度，窗口可见时每 5 分钟刷新。",
+		"storageError": "无法保存选择，请检查本地存储。",
+		"loginCursor": "登录 Cursor",
+		"openChat": "请在对话中打开此面板，以便在内置浏览器登录。",
+		"loginClaude": "登录 Claude",
+		"openModels": "管理模型",
+		"updated": "更新于 {{time}}",
+		"reset": "{{time}} 后重置",
+		"due": "等待额度更新",
+		"days": "{{days}} 天 {{hours}} 小时",
+		"hours": "{{hours}} 小时 {{minutes}} 分钟",
+		"minutes": "{{minutes}} 分钟",
+		"period": {
+			"fiveHour": "5 小时",
+			"weekly": "周",
+			"monthly": "月",
+			"daily": "日",
+			"cycle": "本周期"
+		},
+		"provider": {
+			"grok": "Grok",
+			"cursor": "Cursor",
+			"agy": "Antigravity",
+			"codex": "Codex",
+			"claude": "Claude"
+		},
+		"source": {
+			"grok": "设置中的 Grok 订阅登录",
+			"cursor": "在内置浏览器登录 cursor.com",
+			"agy": "本机已登录的 agy CLI 1.5.22 或更新版本",
+			"codex": "当前项目的 Codex CLI 账号",
+			"claude": "在内置浏览器登录与当前项目组织匹配的 claude.ai 账号"
+		},
+		"error": {
+			"login": "请登录订阅账户后刷新",
+			"apiKey": "API 密钥不提供订阅额度",
+			"organization": "请登录与项目匹配的 Claude 组织",
+			"limited": "查询过于频繁，请稍后刷新",
+			"unsupported": "服务商未提供可用额度",
+			"cli": "请检查 agy 版本和登录状态",
+			"failed": "查询失败，请刷新重试"
+		}
+	},
 	"spaces": {
 		"main": "主工作空间",
 		"more": "更多工作空间",

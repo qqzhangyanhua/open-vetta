@@ -6,10 +6,12 @@ import {
 	type ImportSystemAccountInput,
 	type StartClaudeSignInInput,
 	type StartCodexSignInInput,
+	SUBSCRIPTION_PROVIDERS,
 	type UpdateWorkspaceProfileInput,
 	type WorkspaceProfileColor,
 } from "../../shared/agent-accounts-ipc.js";
 import { getDesktopAgentAccountsService } from "../agent-accounts/host.js";
+import { getSubscriptionUsage } from "../agent-accounts/subscription-usage.js";
 
 function assertRecord(value: unknown, label: string): Record<string, unknown> {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -59,6 +61,7 @@ function parseEnvOverrides(value: unknown): Record<string, string> | undefined {
 }
 
 const HANDLED_CHANNELS = [
+	AGENT_ACCOUNTS_CHANNELS.GET_SUBSCRIPTION_USAGE,
 	AGENT_ACCOUNTS_CHANNELS.GET_SNAPSHOT,
 	AGENT_ACCOUNTS_CHANNELS.REFRESH,
 	AGENT_ACCOUNTS_CHANNELS.RESOLVE_WORKSPACE,
@@ -78,6 +81,18 @@ const HANDLED_CHANNELS = [
 ] as const;
 
 export function registerAgentAccountsIpc(): () => void {
+	ipcMain.handle(
+		AGENT_ACCOUNTS_CHANNELS.GET_SUBSCRIPTION_USAGE,
+		(_event, raw: unknown, cwd: unknown, spaceId: unknown) => {
+			const provider = SUBSCRIPTION_PROVIDERS.find((id) => id === raw);
+			if (!provider) throw new Error("agent-accounts: unknown subscription provider");
+			return getSubscriptionUsage(
+				provider,
+				cwd === null ? "" : assertNonEmptyString(cwd, "cwd"),
+				assertNonEmptyString(spaceId, "spaceId"),
+			);
+		},
+	);
 	ipcMain.handle(AGENT_ACCOUNTS_CHANNELS.GET_SNAPSHOT, () => getDesktopAgentAccountsService().getSnapshot());
 	ipcMain.handle(AGENT_ACCOUNTS_CHANNELS.REFRESH, () => getDesktopAgentAccountsService().refresh());
 
