@@ -39,7 +39,11 @@ import { assertProjectSupportsExecutionMode, isUnavailableModel } from "@vetta/r
 import { isMcpJsonValue, type McpJsonObject } from "@vetta/runtime-mcp";
 import { BrowserWindow, ipcMain, type WebContents } from "electron";
 import type { DesktopMcpAppResourceRead, DesktopMcpAppToolCall } from "../../shared/mcp-app.js";
-import type { DesktopMcpElicitationResponse, DesktopMcpElicitationValue } from "../../shared/mcp-interaction.js";
+import type {
+	DesktopMcpElicitationRequest,
+	DesktopMcpElicitationResponse,
+	DesktopMcpElicitationValue,
+} from "../../shared/mcp-interaction.js";
 import { PLUGIN_CONTRIBUTION_CHANNELS } from "../../shared/plugin-ipc.js";
 import { SESSION_SEARCH_CHANNELS } from "../../shared/session-search.js";
 import { DEFAULT_AGENT_MODE, isAgentMode, MODE_PROMPTS } from "../agent-modes/index.js";
@@ -72,13 +76,14 @@ import { getDesktopMcpElicitationBroker } from "../conversations/mcp-elicitation
 import { PendingInteractions } from "../conversations/pending-interactions.js";
 import { getDesktopPlanReviewBroker } from "../conversations/plan-review-broker.js";
 import { parsePromptRequest } from "../conversations/prompt-request-schema.js";
+import { RendererInteractionRequests, sendToRenderer } from "../conversations/renderer-interaction-requests.js";
 import type { DesktopCodingAgentSessionConfig } from "../conversations/resolve-session-config.js";
 import { getDesktopSandboxAuthorizationBroker } from "../conversations/sandbox-authorization-broker.js";
-import { SandboxGrantPendingRegistry } from "../conversations/sandbox-grant-pending.js";
 import { forgetInteractiveSessionOwned, markInteractiveSessionOwned } from "../conversations/session-activity.js";
 import { openSessionHistoryViewer, type SessionHistoryViewer } from "../conversations/session-history-viewer.js";
 import { isConversationSubCwd, readSessionCwdFromHeader } from "../conversations/session-paths.js";
 import { listRuntimeSessionProjects, listSessionHistory } from "../conversations/session-query-service.js";
+import { SessionWaitingPresentation } from "../conversations/session-waiting-presentation.js";
 import { slimSessionEventForIpc } from "../conversations/slim-session-event-for-ipc.js";
 import { getDesktopUserQuestionBroker } from "../conversations/user-question-broker.js";
 import { type DebugRequestData, writeDebugRequest } from "../debug-writer.js";
@@ -522,9 +527,6 @@ export function registerSessionIpc(webContents: WebContents): SessionIpcHandle {
 		broadcastToAllWindows(CHANNELS.SESSIONS_CHANGED, event);
 	});
 	const subscriptionMap = new Map<string, () => void>();
-	const questionMap = new Map<string, (result: CodingAgentQuestionResult) => void>();
-	const mcpElicitationMap = new Map<string, (result: DesktopMcpElicitationResponse) => void>();
-	const sandboxGrants = new SandboxGrantPendingRegistry();
 	const pluginToolMap = new Map<string, (result: unknown) => void>();
 	const pluginToolRendererHost = new PluginToolRendererHostLifecycle({
 		// 插件工具干活期间主窗口不节流，窗口在后台（切到别的应用、最小化）也照常推进。
@@ -616,55 +618,31 @@ export function registerSessionIpc(webContents: WebContents): SessionIpcHandle {
 		});
 	};
 
-	const CANCELLED_QUESTION: CodingAgentQuestionResult = { cancelled: true, answers: [] };
+	// 提问、计划审批、MCP 询问、沙箱授权都会让会话停下来等用户，共用同一套等待呈现：桌宠进入等待、
+	// 侧栏待办标记，以及「有问题待确认」系统提醒（点击跳转该 session；前台看着该 session 时自动抑制）。
+	const waiting = new SessionWaitingPresentation({
+		pet: petPresentationController,
+		getSessionPath: (sessionId) => getRuntime().getSessionPath(sessionId),
+		getSessionCwd: (sessionId) => sessionCwdMap.get(sessionId),
+		setPending: setPendingInteraction,
+		notifyPending: (sessionPath, cwd) => {
+			void notify({ type: "agent-question-pending", sessionPath, cwd });
+		},
+	});
 
-	// ask_user_question 后端：把请求送到渲染端「问答面板」，阻塞等用户提交/取消。
-	// 镜像 confirm 的 requestId map 模式；abort（中断/窗口销毁）一律视为取消。
-	const questionHandler = (
-		request: CodingAgentQuestionFunctionRequest,
-		signal?: AbortSignal,
-	): Promise<CodingAgentQuestionResult> => {
-		if (webContents.isDestroyed()) return Promise.resolve(CANCELLED_QUESTION);
-		return new Promise<CodingAgentQuestionResult>((resolve) => {
-			const sessionPath = getRuntime().getSessionPath(request.sessionId);
-			const waitingKey = `question:${request.requestId}`;
-			const finish = (result: CodingAgentQuestionResult): void => {
-				questionMap.delete(request.requestId);
-				if (signal) signal.removeEventListener("abort", onAbort);
-				petPresentationController.endWaiting(request.sessionId, waitingKey);
-				// 问答结束（提交/取消/中断）后清掉「待答」标记并广播。
-				if (sessionPath) setPendingInteraction(sessionPath, waitingKey, false);
-				resolve(result);
-			};
-			const onAbort = (): void => finish(CANCELLED_QUESTION);
-			if (signal?.aborted) {
-				resolve(CANCELLED_QUESTION);
-				return;
-			}
-			if (signal) signal.addEventListener("abort", onAbort, { once: true });
-			questionMap.set(request.requestId, finish);
-			petPresentationController.beginWaiting(request.sessionId, waitingKey);
-			webContents.send(CHANNELS.QUESTION_REQUEST, request);
-			// 广播「待答」给所有窗口。
-			if (sessionPath) setPendingInteraction(sessionPath, waitingKey, true);
-			// 同时发系统通知「有问题待确认」（点击跳转该 session）；前台看着该 session 时自动抑制。
-			const cwd = sessionCwdMap.get(request.sessionId);
-			if (sessionPath && cwd) {
-				void notify({ type: "agent-question-pending", sessionPath, cwd });
-			}
-		});
-	};
-
+	// ask_user_question 后端：把请求送到渲染端「问答面板」，阻塞等用户提交/取消；中断、窗口销毁一律视为取消。
+	const questions = new RendererInteractionRequests<CodingAgentQuestionFunctionRequest, CodingAgentQuestionResult>({
+		target: webContents,
+		channel: CHANNELS.QUESTION_REQUEST,
+		cancelled: { cancelled: true, answers: [] },
+		onPresented: (request) => waiting.begin("question", request),
+		onSettled: (request) => waiting.end("question", request),
+	});
 	// 提问用户面板不再是用户开关：问答 handler 恒注入（能力始终在）。是否向 agent 暴露
 	// ask_user_question 改由该工具的 scope_use（仅 conversation/project 场景）决定。
-	const unregisterInteractiveQuestionHandler = questionBroker.setInteractiveHandler(questionHandler);
+	const unregisterInteractiveQuestionHandler = questionBroker.setInteractiveHandler(questions.request);
 	const unregisterQuestionResolved = questionBroker.onQuestionResolved((event) => {
-		if (webContents.isDestroyed()) return;
-		try {
-			webContents.send(CHANNELS.QUESTION_RESOLVED, event);
-		} catch {
-			// Renderer may be between render-process-gone and reload; snapshot sync will recover.
-		}
+		sendToRenderer(webContents, CHANNELS.QUESTION_RESOLVED, event);
 	});
 
 	// exit_plan_mode 后端：审批的挂起与应答由 broker 拥有，这里只把它接到本窗口。
@@ -672,104 +650,54 @@ export function registerSessionIpc(webContents: WebContents): SessionIpcHandle {
 	const planReviewBroker = getDesktopPlanReviewBroker();
 	const unregisterPlanReviewPresenter = planReviewBroker.setPresenter({
 		present: (request) => {
-			if (webContents.isDestroyed()) {
+			if (!sendToRenderer(webContents, CHANNELS.PLAN_REVIEW_REQUEST, request)) {
 				planReviewBroker.respond(request.requestId, undefined);
 				return;
 			}
-			petPresentationController.beginWaiting(request.sessionId, `plan-review:${request.requestId}`);
-			webContents.send(CHANNELS.PLAN_REVIEW_REQUEST, request);
-			const sessionPath = getRuntime().getSessionPath(request.sessionId);
-			const cwd = sessionCwdMap.get(request.sessionId);
-			if (sessionPath) setPendingInteraction(sessionPath, `plan-review:${request.requestId}`, true);
-			if (sessionPath && cwd) void notify({ type: "agent-question-pending", sessionPath, cwd });
+			waiting.begin("plan-review", request);
 		},
 		resolved: (event) => {
-			petPresentationController.endWaiting(event.sessionId, `plan-review:${event.requestId}`);
-			const sessionPath = getRuntime().getSessionPath(event.sessionId);
-			if (sessionPath) setPendingInteraction(sessionPath, `plan-review:${event.requestId}`, false);
-			if (!webContents.isDestroyed()) webContents.send(CHANNELS.PLAN_REVIEW_RESOLVED, event);
+			waiting.end("plan-review", event);
+			sendToRenderer(webContents, CHANNELS.PLAN_REVIEW_RESOLVED, event);
 		},
 	});
 
-	const unregisterMcpElicitationHandler = mcpElicitationBroker.setInteractiveHandler((request, signal) => {
-		if (webContents.isDestroyed()) return Promise.resolve({ action: "cancel" });
-		return new Promise<DesktopMcpElicitationResponse>((resolve) => {
-			const waitingKey = `mcp-elicitation:${request.requestId}`;
-			const finish = (result: DesktopMcpElicitationResponse): void => {
-				mcpElicitationMap.delete(request.requestId);
-				signal?.removeEventListener("abort", onAbort);
-				petPresentationController.endWaiting(request.sessionId, waitingKey);
-				const path = getRuntime().getSessionPath(request.sessionId);
-				if (path) setPendingInteraction(path, waitingKey, false);
-				resolve(result);
-			};
-			const onAbort = (): void => finish({ action: "cancel" });
-			if (signal?.aborted) {
-				resolve({ action: "cancel" });
-				return;
-			}
-			signal?.addEventListener("abort", onAbort, { once: true });
-			mcpElicitationMap.set(request.requestId, finish);
-			petPresentationController.beginWaiting(request.sessionId, waitingKey);
-			webContents.send(CHANNELS.MCP_ELICITATION_REQUEST, request);
-			const sessionPath = getRuntime().getSessionPath(request.sessionId);
-			if (sessionPath) setPendingInteraction(sessionPath, waitingKey, true);
-			const cwd = sessionCwdMap.get(request.sessionId);
-			if (sessionPath && cwd) void notify({ type: "agent-question-pending", sessionPath, cwd });
-		});
-	});
+	const mcpElicitations = new RendererInteractionRequests<DesktopMcpElicitationRequest, DesktopMcpElicitationResponse>(
+		{
+			target: webContents,
+			channel: CHANNELS.MCP_ELICITATION_REQUEST,
+			cancelled: { action: "cancel" },
+			onPresented: (request) => waiting.begin("mcp-elicitation", request),
+			onSettled: (request) => waiting.end("mcp-elicitation", request),
+		},
+	);
+	const unregisterMcpElicitationHandler = mcpElicitationBroker.setInteractiveHandler(mcpElicitations.request);
 	const unregisterMcpElicitationResolved = mcpElicitationBroker.onResolved((event) => {
-		if (!webContents.isDestroyed()) webContents.send(CHANNELS.MCP_ELICITATION_RESOLVED, event);
+		sendToRenderer(webContents, CHANNELS.MCP_ELICITATION_RESOLVED, event);
 	});
 	const unregisterMcpTasksChanged = mcpTaskRegistry.onChanged((event) => {
 		if (!webContents.isDestroyed()) webContents.send(CHANNELS.MCP_TASKS_CHANGED, event);
 	});
 
-	const sandboxAuthorizationHandler = (
-		request: CodingAgentSandboxAuthorizationFunctionRequest,
-		signal?: AbortSignal,
-	): Promise<CodingAgentSandboxAuthorizationDecision> => {
-		if (webContents.isDestroyed()) return Promise.resolve("deny");
-		return new Promise<CodingAgentSandboxAuthorizationDecision>((resolve) => {
-			const waitingKey = `sandbox:${request.requestId}`;
-			let settled = false;
-			const finish = (decision: CodingAgentSandboxAuthorizationDecision): void => {
-				if (settled) return;
-				settled = true;
-				sandboxGrants.remove(request.requestId);
-				if (signal) signal.removeEventListener("abort", onAbort);
-				petPresentationController.endWaiting(request.sessionId, waitingKey);
-				const path = getRuntime().getSessionPath(request.sessionId);
-				if (path) setPendingInteraction(path, waitingKey, false);
-				resolve(decision);
-				if (!webContents.isDestroyed()) {
-					try {
-						webContents.send(CHANNELS.SANDBOX_GRANT_RESOLVED, {
-							requestId: request.requestId,
-							sessionId: request.sessionId,
-						});
-					} catch {
-						// Renderer may be between reloads; the pending snapshot recovers the real state.
-					}
-				}
-			};
-			const onAbort = (): void => finish("deny");
-			if (signal?.aborted) {
-				resolve("deny");
-				return;
-			}
-			if (signal) signal.addEventListener("abort", onAbort, { once: true });
-			sandboxGrants.add({ request, finish });
-			petPresentationController.beginWaiting(request.sessionId, waitingKey);
-			webContents.send(CHANNELS.SANDBOX_GRANT_REQUEST, request);
-			const sessionPath = getRuntime().getSessionPath(request.sessionId);
-			if (sessionPath) setPendingInteraction(sessionPath, waitingKey, true);
-			const cwd = sessionCwdMap.get(request.sessionId);
-			if (sessionPath && cwd) void notify({ type: "agent-question-pending", sessionPath, cwd });
-		});
-	};
-	const unregisterSandboxAuthorizationHandler =
-		sandboxAuthorizationBroker.setInteractiveHandler(sandboxAuthorizationHandler);
+	const sandboxGrants = new RendererInteractionRequests<
+		CodingAgentSandboxAuthorizationFunctionRequest,
+		CodingAgentSandboxAuthorizationDecision
+	>({
+		target: webContents,
+		channel: CHANNELS.SANDBOX_GRANT_REQUEST,
+		cancelled: "deny",
+		onPresented: (request) => waiting.begin("sandbox", request),
+		onSettled: (request) => {
+			waiting.end("sandbox", request);
+			sendToRenderer(webContents, CHANNELS.SANDBOX_GRANT_RESOLVED, {
+				requestId: request.requestId,
+				sessionId: request.sessionId,
+			});
+		},
+	});
+	const unregisterSandboxAuthorizationHandler = sandboxAuthorizationBroker.setInteractiveHandler(
+		sandboxGrants.request,
+	);
 
 	ipcMain.handle(CHANNELS.PLUGIN_HOST_READY, (event) => {
 		if (event.sender !== webContents) return;
@@ -1544,9 +1472,7 @@ export function registerSessionIpc(webContents: WebContents): SessionIpcHandle {
 
 	ipcMain.handle(CHANNELS.QUESTION_RESPONSE, (_event, requestId: unknown, result: unknown) => {
 		assertNonEmptyString(requestId, "requestId");
-		const resolve = questionMap.get(requestId);
-		if (!resolve) return;
-		resolve(normalizeQuestionResult(result));
+		questions.respond(requestId, normalizeQuestionResult(result));
 	});
 
 	ipcMain.handle(CHANNELS.PLAN_REVIEW_LIST_PENDING, () => planReviewBroker.listPending());
@@ -1590,7 +1516,7 @@ export function registerSessionIpc(webContents: WebContents): SessionIpcHandle {
 
 	ipcMain.handle(CHANNELS.MCP_ELICITATION_RESPONSE, (_event, requestId: unknown, result: unknown) => {
 		assertNonEmptyString(requestId, "requestId");
-		mcpElicitationMap.get(requestId)?.(normalizeMcpElicitationResponse(result));
+		mcpElicitations.respond(requestId, normalizeMcpElicitationResponse(result));
 	});
 	ipcMain.handle(CHANNELS.MCP_TASKS_LIST, (_event, sessionId: unknown) => {
 		if (sessionId === undefined) return mcpTaskRegistry.listPublic();
@@ -1631,7 +1557,7 @@ export function registerSessionIpc(webContents: WebContents): SessionIpcHandle {
 		assertNonEmptyString(requestId, "requestId");
 		const value: CodingAgentSandboxAuthorizationDecision =
 			decision === "allow_once" || decision === "allow_session" ? decision : "deny";
-		sandboxGrants.settle(requestId, value);
+		sandboxGrants.respond(requestId, value);
 	});
 
 	ipcMain.handle(CHANNELS.PLUGIN_TOOL_RESPONSE, (_event, requestId: unknown, result: unknown) => {
@@ -1916,14 +1842,10 @@ export function registerSessionIpc(webContents: WebContents): SessionIpcHandle {
 			viewer.close();
 		}
 		viewerSubs.clear();
-		for (const resolve of questionMap.values()) {
-			resolve(CANCELLED_QUESTION);
-		}
-		questionMap.clear();
+		questions.cancelAll();
 		planReviewBroker.cancelAll();
-		for (const resolve of mcpElicitationMap.values()) resolve({ action: "cancel" });
-		mcpElicitationMap.clear();
-		sandboxGrants.cancelAll("deny");
+		mcpElicitations.cancelAll();
+		sandboxGrants.cancelAll();
 		for (const resolve of pluginToolMap.values()) {
 			resolve({ error: "Plugin host renderer is unavailable" });
 		}
@@ -2038,14 +1960,10 @@ export function registerSessionIpc(webContents: WebContents): SessionIpcHandle {
 				unsubscribe();
 			}
 			subscriptionMap.clear();
-			for (const resolve of questionMap.values()) {
-				resolve(CANCELLED_QUESTION);
-			}
-			questionMap.clear();
+			questions.cancelAll();
 			planReviewBroker.cancelAll();
-			for (const resolve of mcpElicitationMap.values()) resolve({ action: "cancel" });
-			mcpElicitationMap.clear();
-			sandboxGrants.cancelAll("deny");
+			mcpElicitations.cancelAll();
+			sandboxGrants.cancelAll();
 			for (const resolve of pluginToolMap.values()) {
 				resolve({ error: "Plugin host renderer disposed" });
 			}
