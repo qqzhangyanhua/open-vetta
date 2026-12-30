@@ -218,7 +218,8 @@ export const ActivityPanelHeader = forwardRef<HTMLDivElement, ActivityPanelHeade
 			<div
 				ref={forwardedRef}
 				className={cn(
-					"group/activity-tabs relative z-20 flex shrink-0 items-end pt-3",
+					// 与沉浸式主区（pt-2）保持同一顶边（8px），既在 44px 顶栏按钮下方留出空隙，又与左侧全屏终端栏齐平。
+					"group/activity-tabs relative z-20 flex shrink-0 items-end pt-2",
 					className,
 				)}
 				{...props}

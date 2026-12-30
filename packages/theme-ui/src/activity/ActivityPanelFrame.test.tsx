@@ -21,12 +21,13 @@ describe("ActivityPanelFrame", () => {
 });
 
 describe("ActivityPanel header", () => {
-	it("leaves room between the tab row and the window header buttons", () => {
+	it("aligns the tab row below the window header buttons without extra offset", () => {
 		const markup = renderToStaticMarkup(
 			<ActivityPanel.Root isOpen width={360} minWidth={200} maxWidth={800} onOpenChange={() => undefined}>
 				<ActivityPanel.Header>标签</ActivityPanel.Header>
 			</ActivityPanel.Root>,
 		);
-		expect(markup).toContain("pt-3");
+		expect(markup).toContain("pt-2");
+		expect(markup).not.toContain("pt-3");
 	});
 });

@@ -11,6 +11,7 @@ import {
 	type RefObject,
 } from "react";
 import { createConnectedTabOutlineGeometry } from "./connected-tab-outline";
+import { computeTabBarLayout } from "./tab-bar-layout";
 import { hasReachedTabDragDistance, moveTabKey } from "./tab-drag";
 
 function cn(...parts: Array<string | false | null | undefined>): string {
@@ -68,6 +69,8 @@ export interface TabBarProps<T extends string> {
 	 * 由父级渲染到"下拉"菜单里。传了此回调即开启响应式收纳。
 	 */
 	onOverflowChange?: (overflowKeys: T[]) => void;
+	/** 宽度不足时先将非激活的带图标页签收成紧凑图标态，放不下再溢出进下拉菜单（默认 true，仅在开启响应式时生效）。 */
+	compactWhenCrowded?: boolean;
 	/** 文件拖拽悬停到非激活页签时切换页签，供内容区接管后续 drop。 */
 	activateOnFileDragHover?: boolean;
 }
@@ -75,42 +78,15 @@ export interface TabBarProps<T extends string> {
 /** 左侧需避开内容卡片的 12px 圆角和激活页签向外延伸的连接弧。 */
 const ROW_PADDING_LEFT = 20;
 const ROW_PADDING_RIGHT = 12;
+/** 紧凑图标态页签的自然宽度：border-box 下 1px×2 边框 + 8px×2 内边距 + 14px 图标 = 32px（对应 min-w-8）。 */
+const COMPACT_ICON_TAB_WIDTH = 32;
+/** 紧凑图标态图标与角标之间的间距（对应 gap-1 = 4px）。 */
+const COMPACT_BADGE_GAP = 4;
 const FILE_DRAG_HOVER_DELAY_MS = 300;
 
 function isFileDrag(event: ReactDragEvent<HTMLElement>): boolean {
 	const types = Array.from(event.dataTransfer.types);
 	return types.includes("Files") || types.includes("application/vetta-path");
-}
-
-/**
- * 贪心计算溢出 key：始终保证激活页签可见（优先占位），再按顺序从头容纳，放不下即收纳其后全部。
- * 返回保持原顺序的溢出 key 列表。
- */
-function computeOverflow<T extends string>(
-	items: TabBarItem<T>[],
-	activeKey: T,
-	avail: number,
-	widthOf: (key: T) => number,
-): T[] {
-	if (items.length === 0) return [];
-	const visible = new Set<T>();
-	let used = 0;
-	const take = (key: T): void => {
-		used += widthOf(key);
-		visible.add(key);
-	};
-	if (items.some((it) => it.key === activeKey)) take(activeKey);
-	for (const it of items) {
-		if (visible.has(it.key)) continue;
-		const add = widthOf(it.key);
-		if (used + add <= avail) {
-			used += add;
-			visible.add(it.key);
-		} else {
-			break;
-		}
-	}
-	return items.filter((it) => !visible.has(it.key)).map((it) => it.key);
 }
 
 function sameKeys<T>(a: T[], b: T[]): boolean {
@@ -197,14 +173,21 @@ function TabInner({
 	label,
 	badge,
 	active,
+	iconOnly = false,
 }: {
 	icon?: ReactNode;
 	label: string;
 	badge?: number;
 	active: boolean;
+	iconOnly?: boolean;
 }): JSX.Element {
 	return (
-		<span className="relative z-10 flex min-w-0 flex-1 items-center gap-1.5">
+		<span
+			className={cn(
+				"relative z-10 flex min-w-0 items-center",
+				iconOnly ? "justify-center gap-1" : "flex-1 gap-1.5",
+			)}
+		>
 			{icon != null &&
 				(typeof icon === "string" ? (
 					<span className={cn(icon, "h-3.5 w-3.5 shrink-0", active ? "text-primary" : "opacity-70")} />
@@ -218,9 +201,12 @@ function TabInner({
 						{icon}
 					</span>
 				))}
-			<span className="min-w-0 flex-1 truncate">{label}</span>
+			{iconOnly ? null : <span className="min-w-0 flex-1 truncate">{label}</span>}
 			{badge && badge > 0 ? (
-				<span className="inline-flex h-3.5 min-w-3.5 shrink-0 items-center justify-center rounded-full bg-primary/15 px-1 text-[10px] font-semibold leading-none text-primary">
+				<span
+					data-tab-badge=""
+					className="inline-flex h-3.5 min-w-3.5 shrink-0 items-center justify-center rounded-full bg-primary/15 px-1 text-[10px] font-semibold leading-none text-primary"
+				>
 					{badge > 99 ? "99+" : badge}
 				</span>
 			) : null}
@@ -252,6 +238,7 @@ export function TabBar<T extends string>({
 	onTabDragMove,
 	onTabDragEnd,
 	onOverflowChange,
+	compactWhenCrowded = true,
 	activateOnFileDragHover = false,
 }: TabBarProps<T>): JSX.Element {
 	// 拖拽中：dragKey 为被拖动的页签，order 为拖拽过程中的临时顺序（提交前不触碰 props）
@@ -515,7 +502,7 @@ export function TabBar<T extends string>({
 		continuePointerDrag(event.clientX, event.clientY);
 	};
 
-	// 响应式收纳：用隐藏测量层量出每个页签自然宽度，按可用宽度贪心算出溢出 key。
+	// 响应式收纳：用单份隐藏测量层量出完整宽度与角标宽度，推算紧凑图标态宽度，避免拉宽/收窄震荡或重复隐藏节点。
 	const rowRef = useRef<HTMLDivElement>(null);
 	const setRowRef = useCallback(
 		(node: HTMLDivElement | null): void => {
@@ -527,6 +514,7 @@ export function TabBar<T extends string>({
 	const measureRef = useRef<HTMLDivElement>(null);
 	const rafRef = useRef<number | undefined>(undefined);
 	const [overflowKeys, setOverflowKeys] = useState<T[]>([]);
+	const [compact, setCompact] = useState(false);
 	const responsive = onOverflowChange != null;
 
 	const recompute = useCallback(() => {
@@ -534,15 +522,38 @@ export function TabBar<T extends string>({
 		const mz = measureRef.current;
 		if (!row || !mz) return;
 		const avail = row.clientWidth - ROW_PADDING_LEFT - ROW_PADDING_RIGHT;
-		const widths = new Map<string, number>();
+		const fullWidths = new Map<string, number>();
+		const badgeWidths = new Map<string, number>();
 		for (const c of Array.from(mz.children) as HTMLElement[]) {
 			const k = c.dataset.tabkey;
-			if (k != null) widths.set(k, c.offsetWidth);
+			if (k == null) continue;
+			fullWidths.set(k, c.offsetWidth);
+			const badgeEl = c.querySelector<HTMLElement>("[data-tab-badge]");
+			if (badgeEl) badgeWidths.set(k, badgeEl.offsetWidth);
 		}
-		const widthOf = (key: T) => widths.get(key) ?? 0;
-		const next = computeOverflow(renderItems, value, avail, widthOf);
-		setOverflowKeys((prev) => (sameKeys(prev, next) ? prev : next));
-	}, [renderItems, value]);
+		const layout = computeTabBarLayout(
+			renderItems.map((item) => {
+				const fullWidth = fullWidths.get(item.key) ?? 0;
+				const hasIcon = item.icon != null;
+				const badgeWidth = badgeWidths.get(item.key) ?? 0;
+				const estimatedCompactWidth =
+					fullWidth > 0
+						? Math.min(fullWidth, COMPACT_ICON_TAB_WIDTH + (badgeWidth > 0 ? badgeWidth + COMPACT_BADGE_GAP : 0))
+						: 0;
+				return {
+					key: item.key,
+					hasIcon,
+					fullWidth,
+					compactWidth: hasIcon ? estimatedCompactWidth : fullWidth,
+				};
+			}),
+			value,
+			avail,
+			compactWhenCrowded,
+		);
+		setCompact((prev) => (prev === layout.compact ? prev : layout.compact));
+		setOverflowKeys((prev) => (sameKeys(prev, layout.overflowKeys) ? prev : layout.overflowKeys));
+	}, [compactWhenCrowded, renderItems, value]);
 
 	useEffect(() => {
 		if (!responsive) return;
@@ -580,14 +591,21 @@ export function TabBar<T extends string>({
 
 	const overflowSet = responsive ? new Set(overflowKeys) : null;
 	const visibleItems = overflowSet ? renderItems.filter((it) => !overflowSet.has(it.key)) : renderItems;
+	const isCompact = responsive && compact;
 	return (
 		<div className={cn("group/tabbar relative z-10 min-w-0", className)}>
-			<div ref={setRowRef} role="tablist" className="flex h-8 items-end overflow-visible pl-5 pr-3">
+			<div
+				ref={setRowRef}
+				role="tablist"
+				data-tabbar-compact={isCompact ? "true" : undefined}
+				className="flex h-8 items-end overflow-visible pl-5 pr-3"
+			>
 				{visibleItems.map(({ key, label, icon, badge, removable }, index) => {
 					const active = value === key;
+					const iconOnly = isCompact && !active && icon != null;
 					const isDragged = dragKey === key;
 					const fileDragHovered = fileDragHoverKey === key;
-					const canRemove = removable && onRemove != null && removeLabel != null;
+					const canRemove = !iconOnly && removable && onRemove != null && removeLabel != null;
 					const nextItem = visibleItems[index + 1];
 					const showSeparator =
 						!active &&
@@ -599,6 +617,7 @@ export function TabBar<T extends string>({
 						<div
 							key={key}
 							data-tabkey={key}
+							data-tab-compact={iconOnly ? "true" : undefined}
 							data-file-drag-hover={fileDragHovered ? "" : undefined}
 							onPointerDown={(event) => onTabPointerDown(event, key)}
 							onPointerMove={onTabPointerMove}
@@ -609,7 +628,8 @@ export function TabBar<T extends string>({
 							onDragOver={onFileDragOver}
 							onDrop={(event) => onFileDrop(event, key)}
 							className={cn(
-								"group/tab relative min-w-[72px] max-w-[160px] shrink-0 touch-none",
+								"group/tab relative shrink-0 touch-none",
+								iconOnly ? "min-w-8" : "min-w-[72px] max-w-[160px]",
 								active ? "z-10" : "z-0",
 								isDragged && "opacity-60",
 							)}
@@ -618,6 +638,8 @@ export function TabBar<T extends string>({
 								type="button"
 								role="tab"
 								aria-selected={active}
+								aria-label={iconOnly ? label : undefined}
+								title={iconOnly ? label : undefined}
 								onClick={(event) => {
 									if (suppressClickRef.current === key) {
 										suppressClickRef.current = null;
@@ -627,8 +649,8 @@ export function TabBar<T extends string>({
 									onChange(key);
 								}}
 								className={cn(
-									"relative flex h-8 w-full select-none items-center gap-1.5 whitespace-nowrap rounded-t-lg border border-b-0 border-transparent pl-3 text-[11px] font-medium leading-none transition-colors",
-									canRemove ? "pr-7" : "pr-3",
+									"relative flex h-8 w-full select-none items-center gap-1.5 whitespace-nowrap rounded-t-lg border border-b-0 border-transparent text-[11px] font-medium leading-none transition-colors",
+									iconOnly ? "justify-center px-2" : cn("pl-3", canRemove ? "pr-7" : "pr-3"),
 									isDragged ? "cursor-grabbing" : "cursor-pointer",
 									active ? "text-foreground" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
 									fileDragHovered && !active && "border-primary/50 bg-primary/10 text-foreground",
@@ -638,7 +660,7 @@ export function TabBar<T extends string>({
 								{active && (
 									<ActiveTabIndicator suppressLayoutAnimation={suppressLayoutAnimation} />
 								)}
-								<TabInner icon={icon} label={label} badge={badge} active={active} />
+								<TabInner icon={icon} label={label} badge={badge} active={active} iconOnly={iconOnly} />
 							</button>
 							{showSeparator && (
 								<span
@@ -666,11 +688,12 @@ export function TabBar<T extends string>({
 				})}
 			</div>
 
-			{/* 隐藏测量层：渲染全部页签（非激活样式）量自然宽度，供 recompute 计算容纳数量。 */}
+			{/* 隐藏测量层：渲染全部页签（完整非激活样式）量自然宽度与角标宽度，供 recompute 计算紧凑切换与溢出集合。 */}
 			{responsive && (
 				<div
 					ref={measureRef}
 					aria-hidden
+					data-tabbar-measure="full"
 					className="pointer-events-none absolute left-0 top-0 flex items-end opacity-0"
 				>
 					{renderItems.map(({ key, label, icon, badge, removable }) => (
