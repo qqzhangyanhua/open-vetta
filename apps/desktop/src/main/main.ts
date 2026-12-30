@@ -599,8 +599,7 @@ if (!gotSingleLock) {
 			nativeTheme.themeSource = mode as "system" | "light" | "dark";
 			const mainWindow = getMainWindow();
 			if (mainWindow) {
-				const isDark = mode === "dark" || (mode === "system" && nativeTheme.shouldUseDarkColors);
-				mainWindow.setVibrancy(isDark ? "sidebar" : "sidebar");
+				mainWindow.setVibrancy("sidebar");
 			}
 		});
 
