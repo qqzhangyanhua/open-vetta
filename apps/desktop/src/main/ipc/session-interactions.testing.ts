@@ -1,9 +1,11 @@
 /**
- * session.ts 四类待处理交互（提问、计划审批、MCP 询问、沙箱授权）的测试宿主。
+ * session.ts 四类待处理交互（提问、计划审批、MCP 询问、沙箱授权）与四类插件调用（工具、hook、
+ * continuation、system prompt）的测试宿主。
  *
  * 导入即生效：先在 import 边界截断 session.ts 的依赖，再加载它。Electron、runtime、通知与桌宠给最小假实现；
- * 只在交互流程不经过的 handler 里用到的模块换成空壳，不加载 runtime、插件与配置读写的真实模块图，
- * 也碰不到真实状态目录。四个 broker 与待办账本保持真实。
+ * 只在这些流程不经过的 handler 里用到的模块换成空壳，不加载 runtime、插件与配置读写的真实模块图，
+ * 也碰不到真实状态目录。四个 broker、待办账本、插件运行时 Source、hook 调用入口与 system prompt
+ * 规范化保持真实；插件目录换成由用例设置的插件列表与 handler 拒绝原因。
  */
 import type {
 	CodingAgentPlanReviewRequest,
@@ -13,6 +15,7 @@ import type {
 import type { WebContents } from "electron";
 import { vi } from "vitest";
 import { getDesktopMcpElicitationBroker } from "../conversations/mcp-elicitation-broker.js";
+import { getDesktopCodingAgentPluginRuntimeSource } from "../plugins/plugin-runtime-service.js";
 import { registerSessionIpc } from "./session.js";
 
 const state = vi.hoisted(() => {
@@ -33,8 +36,19 @@ const state = vi.hoisted(() => {
 			onRunningChanged: () => noop,
 			subscribe: () => noop,
 		},
+		plugins: [] as FakePlugin[],
+		rejections: new Map<string, string>(),
+		rejectionKey: (kind: string, pluginId: string, handlerId: string, activationId?: string): string =>
+			[kind, pluginId, handlerId, activationId ?? ""].join(" "),
 	};
 });
+
+/** 插件目录里的插件：插件调用只读 id 与权限。 */
+export interface FakePlugin {
+	readonly id: string;
+	readonly permissions: readonly string[];
+	readonly grantedPermissions: readonly string[];
+}
 
 vi.mock("electron", () => ({
 	BrowserWindow: { getAllWindows: () => state.windows },
@@ -75,14 +89,25 @@ vi.mock("../conversations/desktop-conversation-service.js", () => ({
 vi.mock("../logger.js", () => ({
 	getAppLogger: () => ({ debug: state.noop, info: state.noop, warn: state.noop, error: state.noop }),
 }));
-vi.mock("../plugins/plugin-runtime-service.js", () => ({
-	getDesktopCodingAgentPluginRuntimeSource: () => ({
-		setToolInvoker: state.noop,
-		setContinuationInvoker: state.noop,
-		setSystemPromptInvoker: state.noop,
-	}),
+// 真实的运行时 Source，只是不接插件目录与内置技能：用例经它的 invoke* 入口发起插件调用。
+vi.mock("../plugins/plugin-runtime-service.js", async () => {
+	const { DesktopCodingAgentPluginRuntimeSource } = await import("../plugins/coding-agent-plugin-runtime-source.js");
+	const source = new DesktopCodingAgentPluginRuntimeSource({
+		build: () => undefined,
+		additionalSkillPaths: [],
+		handlerLeaseProvider: { bindForTurn: () => ({ release: state.noop }) },
+	});
+	return { getDesktopCodingAgentPluginRuntimeSource: () => source };
+});
+vi.mock("../plugins/plugin-catalog.js", () => ({
+	listPlugins: () => state.plugins,
+	pluginAgentContributionService: {
+		readHandlerInvocationRejection: (kind: string, pluginId: string, handlerId: string, activationId?: string) =>
+			state.rejections.get(state.rejectionKey(kind, pluginId, handlerId, activationId)),
+		readHookInvocationRejection: (pluginId: string, handlerId: string, activationId?: string) =>
+			state.rejections.get(state.rejectionKey("hook", pluginId, handlerId, activationId)),
+	},
 }));
-vi.mock("../plugins/coding-agent-hook-invocation.js", () => ({ setDesktopPluginHookInvoker: state.noop }));
 vi.mock("../mcp/mcp-task-runtime.js", () => ({
 	getDesktopMcpTaskCoordinator: () => ({}),
 	getDesktopMcpTaskRegistry: () => ({ onChanged: () => state.noop }),
@@ -114,9 +139,7 @@ vi.mock("../conversations/slim-session-event-for-ipc.js", () => ({}));
 vi.mock("../debug-writer.js", () => ({}));
 vi.mock("../external-sessions/desktop-external-session-continue-from-host.js", () => ({}));
 vi.mock("../message-annotations/host.js", () => ({}));
-vi.mock("../plugins/plugin-catalog.js", () => ({}));
 vi.mock("../plugins/plugin-runtime-config-builder.js", () => ({}));
-vi.mock("../plugins/system-prompt-operations.js", () => ({}));
 vi.mock("../sandbox/capability.js", () => ({}));
 vi.mock("../scheduler/session-deletion.js", () => ({}));
 vi.mock("./fs.js", () => ({}));
@@ -126,6 +149,15 @@ export const { SESSION_ID, SESSION_PATH, CWD } = state;
 
 /** 主窗口收到的消息与系统提醒（按主进程发出的先后）、桌宠窗口上的等待，以及 runtime 认得的会话文件。 */
 export const host = { log: state.log, pet: state.pet, sessionPaths: state.sessionPaths };
+
+/** 插件目录：插件列表，与按 rejectionKey 登记的 handler 拒绝原因。openInteractiveSession 会清空两者。 */
+export const pluginCatalog = { plugins: state.plugins, rejections: state.rejections };
+
+/** 拒绝原因的登记键；hook 的种类写 "hook"。 */
+export const { rejectionKey } = state;
+
+/** Coding Agent 调插件工具、continuation、system prompt 的入口。 */
+export const pluginRuntime = getDesktopCodingAgentPluginRuntimeSource();
 
 export const CHANNEL = {
 	pendingChanged: "vetta:session:pending-question-changed",
@@ -150,9 +182,9 @@ export const CHANNEL = {
 
 export const CANCELLED_QUESTION = { cancelled: true, answers: [] };
 
-type Listener = () => void;
+type Listener = (...args: unknown[]) => void;
 
-/** 主窗口的 webContents：只保留交互流程用到的面。 */
+/** 主窗口的 webContents：只保留交互与插件调用流程用到的面。 */
 export class FakeRendererContents {
 	destroyed = false;
 	/** 这些 channel 的 send 会抛错，模拟 render-process-gone 到重载之间的窗口。 */
@@ -170,6 +202,11 @@ export class FakeRendererContents {
 		state.log.push([channel, payload]);
 	}
 
+	/** 插件工具干活期间宿主关掉后台节流：记进同一条消息流，看得出它与请求的先后。 */
+	setBackgroundThrottling(allowed: boolean): void {
+		state.log.push(["background-throttling", allowed]);
+	}
+
 	on(event: string, listener: Listener): this {
 		this.listeners.set(event, [...(this.listeners.get(event) ?? []), listener]);
 		return this;
@@ -183,8 +220,8 @@ export class FakeRendererContents {
 		return this;
 	}
 
-	emit(event: string): void {
-		for (const listener of this.listeners.get(event) ?? []) listener();
+	emit(event: string, ...args: unknown[]): void {
+		for (const listener of this.listeners.get(event) ?? []) listener(...args);
 	}
 }
 
@@ -200,6 +237,8 @@ export async function openInteractiveSession(): Promise<InteractiveSession> {
 	state.handlers.clear();
 	state.sessionPaths.clear();
 	state.sessionPaths.set(SESSION_ID, SESSION_PATH);
+	state.plugins.length = 0;
+	state.rejections.clear();
 	const contents = new FakeRendererContents();
 	state.windows.splice(0, state.windows.length, { isDestroyed: () => false, webContents: contents });
 	const handle = registerSessionIpc(contents as unknown as WebContents);
