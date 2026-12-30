@@ -1,11 +1,13 @@
 import type { Transport } from "@vetta/ai";
 import type { GitToolStatus, RuntimeStatus, RuntimesStatus, RuntimeType } from "../../main/runtimes/types.js";
 import type { UserMessageClipboardPasteResult, UserMessageClipboardWriteRequest } from "../../shared/clipboard.js";
+import type { HostBrowserOpenPayload } from "../../shared/host-browser-ipc.js";
 
 export interface DesktopShellApi {
 	showInFolder(fullPath: string): Promise<void>;
 	showItemInFolder(fullPath: string): Promise<void>;
 	openExternal(url: string): Promise<void>;
+	onOpenWorkspaceBrowserUrl?(handler: (payload: HostBrowserOpenPayload) => void): () => void;
 }
 
 export interface DesktopClipboardApi {

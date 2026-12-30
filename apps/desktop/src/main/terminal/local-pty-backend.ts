@@ -1,8 +1,11 @@
-import { accessSync, constants, statSync } from "node:fs";
+import { accessSync, constants, existsSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { delimiter, join } from "node:path";
 import type * as NodePty from "@lydell/node-pty";
+import { ACTION_RPC_ENDPOINT_FILE_ENV } from "@vetta/action-rpc";
+import { getAgentDir } from "@vetta/coding-agent/config";
 import { whenPathFixed } from "../fix-path.js";
+import { getLocalRpcServerEndpointFilePath } from "../local-rpc/endpoint-file.js";
 import { getAppLogger } from "../logger.js";
 import { createTerminalEnvironment, resolveTerminalShellAsync } from "./resolve-terminal-shell.js";
 import type {
@@ -216,8 +219,35 @@ function resolveCommandFile(file: string, env: Record<string, string>): string {
 	throw new LocalPtyCommandError(file);
 }
 
-function commandEnvironment(overrides: Readonly<Record<string, string>> | undefined): Record<string, string> {
-	return { ...createTerminalEnvironment(), ...overrides };
+function augmentHostCliEnvironment(
+	baseEnv: Record<string, string>,
+	cwd: string,
+	callerOverrodePath: boolean,
+): Record<string, string> {
+	const result: Record<string, string> = { ...baseEnv };
+	if (!callerOverrodePath) {
+		const agentBinDir = join(getAgentDir(), "bin");
+		if (existsSync(agentBinDir)) {
+			const pathKey = Object.keys(result).find((k) => k.toLowerCase() === "path") ?? "PATH";
+			const currentPath = result[pathKey] ?? "";
+			const segments = currentPath.split(delimiter).filter(Boolean);
+			if (!segments.includes(agentBinDir)) {
+				result[pathKey] = [...segments, agentBinDir].join(delimiter);
+			}
+		}
+	}
+	result.VETTA_HOST ??= "1";
+	result.VETTA_HOST_CWD ??= cwd;
+	result[ACTION_RPC_ENDPOINT_FILE_ENV] ??= getLocalRpcServerEndpointFilePath();
+	return result;
+}
+
+function commandEnvironment(
+	cwd: string,
+	overrides: Readonly<Record<string, string>> | undefined,
+): Record<string, string> {
+	const callerOverrodePath = Boolean(overrides && ("PATH" in overrides || "Path" in overrides));
+	return augmentHostCliEnvironment({ ...createTerminalEnvironment(), ...overrides }, cwd, callerOverrodePath);
 }
 
 export interface SpawnLocalPtyOptions {
@@ -238,11 +268,13 @@ export interface SpawnLocalPtyOptions {
  */
 export function spawnLocalPty(options: SpawnLocalPtyOptions): TerminalBackend {
 	const pty = loadNodePty();
+	const callerOverrodePath = Boolean(options.env && ("PATH" in options.env || "Path" in options.env));
+	const env = augmentHostCliEnvironment(options.env ?? createTerminalEnvironment(), options.cwd, callerOverrodePath);
 	const spawned = pty.spawn(options.file, [...options.args], {
 		cwd: options.cwd,
 		cols: options.cols,
 		rows: options.rows,
-		env: options.env ?? createTerminalEnvironment(),
+		env,
 		name: "xterm-256color",
 	});
 	return new LocalPtyBackend(spawned, spawned.process);
@@ -263,7 +295,7 @@ export function createLocalPtyBackendFactory(): LocalPtyBackendFactory {
 
 		async openCommand(options: OpenLocalPtyCommandOptions): Promise<TerminalBackend> {
 			const pty = loadNodePty();
-			let env = commandEnvironment(options.env);
+			let env = commandEnvironment(options.cwd, options.env);
 			let file: string;
 			try {
 				file = resolveCommandFile(options.file, env);
@@ -279,7 +311,7 @@ export function createLocalPtyBackendFactory(): LocalPtyBackendFactory {
 				}
 				// 冷启动极早期登录 shell PATH 可能尚未写回 process.env：等待单飞修复完成后再解析一次。
 				await whenPathFixed();
-				env = commandEnvironment(options.env);
+				env = commandEnvironment(options.cwd, options.env);
 				file = resolveCommandFile(options.file, env);
 			}
 			const spawned = pty.spawn(file, [...(options.args ?? [])], {

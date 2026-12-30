@@ -1,4 +1,4 @@
-export { createActionRpcClient, createDebugRpcClient } from "./client.js";
+export { createActionRpcClient, createDebugRpcClient, createHostRpcClient } from "./client.js";
 export {
 	ACTION_RPC_ENDPOINT_FILE_ENV,
 	DEFAULT_CONFIG_DIR_NAME,
@@ -10,7 +10,7 @@ export {
 	VETTA_HOME_ENV,
 } from "./endpoint-file.js";
 export { ActionRpcError } from "./errors.js";
-export { parseActionRpcRequest, parseDebugRpcRequest, parseLocalRpcRequest } from "./protocol.js";
+export { parseActionRpcRequest, parseDebugRpcRequest, parseHostRpcRequest, parseLocalRpcRequest } from "./protocol.js";
 export type {
 	ActionRpcServerHandle,
 	LocalRpcServerHandle,
@@ -29,6 +29,9 @@ export type {
 	DebugRpcMethod,
 	DebugRpcRequest,
 	DebugRpcRuntime,
+	HostRpcMethod,
+	HostRpcRequest,
+	HostRpcRuntime,
 	JsonPrimitive,
 	JsonValue,
 	LocalRpcMethod,

@@ -88,6 +88,15 @@ async function dispatch(
 			signal,
 		});
 	}
+	if (request.method === "host.call") {
+		if (!runtime.host) {
+			throw new ActionRpcError("HOST_RPC_NOT_AVAILABLE", "Host RPC commands are not available on this server.");
+		}
+		return await runtime.host.call(request.params.command, request.params.input ?? {}, {
+			requestId: request.id,
+			signal,
+		});
+	}
 	if (!runtime.debug) {
 		throw new ActionRpcError("DEBUG_NOT_AVAILABLE", "Vetta Debug is only available in development mode.");
 	}

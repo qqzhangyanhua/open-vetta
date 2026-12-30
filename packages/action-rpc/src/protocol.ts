@@ -1,5 +1,5 @@
 import { ActionRpcError } from "./errors.js";
-import type { ActionRpcRequest, DebugRpcRequest, LocalRpcRequest } from "./types.js";
+import type { ActionRpcRequest, DebugRpcRequest, HostRpcRequest, LocalRpcRequest } from "./types.js";
 
 function asRecord(value: unknown): Record<string, unknown> {
 	if (!value || typeof value !== "object" || Array.isArray(value)) {
@@ -33,7 +33,8 @@ export function parseLocalRpcRequest(value: unknown): LocalRpcRequest {
 		method !== "actions.run" &&
 		method !== "debug.search" &&
 		method !== "debug.describe" &&
-		method !== "debug.run"
+		method !== "debug.run" &&
+		method !== "host.call"
 	) {
 		throw new ActionRpcError("INVALID_REQUEST", "Unsupported request method", {
 			method: typeof method === "string" ? method : "unknown",
@@ -74,6 +75,17 @@ export function parseLocalRpcRequest(value: unknown): LocalRpcRequest {
 		};
 	}
 
+	if (method === "host.call") {
+		return {
+			id,
+			method,
+			params: {
+				command: requireStringParam(params, "command"),
+				input: params?.input,
+			},
+		};
+	}
+
 	const actionId = requireStringParam(params, "actionId");
 	if (method === "actions.describe") {
 		return {
@@ -111,4 +123,14 @@ export function parseDebugRpcRequest(value: unknown): DebugRpcRequest {
 		});
 	}
 	return request as DebugRpcRequest;
+}
+
+export function parseHostRpcRequest(value: unknown): HostRpcRequest {
+	const request = parseLocalRpcRequest(value);
+	if (request.method !== "host.call") {
+		throw new ActionRpcError("INVALID_REQUEST", "Unsupported host request method", {
+			method: request.method,
+		});
+	}
+	return request;
 }

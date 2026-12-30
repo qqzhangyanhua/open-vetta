@@ -3,7 +3,8 @@ export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue
 
 export type ActionRpcMethod = "actions.search" | "actions.describe" | "actions.run";
 export type DebugRpcMethod = "debug.search" | "debug.describe" | "debug.run";
-export type LocalRpcMethod = ActionRpcMethod | DebugRpcMethod;
+export type HostRpcMethod = "host.call";
+export type LocalRpcMethod = ActionRpcMethod | DebugRpcMethod | HostRpcMethod;
 
 export type ActionRpcRequest =
 	| {
@@ -55,7 +56,16 @@ export type DebugRpcRequest =
 			};
 	  };
 
-export type LocalRpcRequest = ActionRpcRequest | DebugRpcRequest;
+export type HostRpcRequest = {
+	id: string;
+	method: "host.call";
+	params: {
+		command: string;
+		input?: unknown;
+	};
+};
+
+export type LocalRpcRequest = ActionRpcRequest | DebugRpcRequest | HostRpcRequest;
 
 export interface ActionRpcErrorBody {
 	code: string;
@@ -98,7 +108,12 @@ export interface DebugRpcRuntime {
 	run: (debugId: string, input: unknown, context: ActionRpcInvocationContext) => JsonValue | Promise<JsonValue>;
 }
 
+export interface HostRpcRuntime {
+	call: (command: string, input: unknown, context: ActionRpcInvocationContext) => JsonValue | Promise<JsonValue>;
+}
+
 export interface LocalRpcRuntime {
 	actions: ActionRpcRuntime;
 	debug?: DebugRpcRuntime;
+	host?: HostRpcRuntime;
 }

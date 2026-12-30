@@ -117,3 +117,16 @@ export function createDebugRpcClient(endpoint: ActionRpcEndpoint) {
 		},
 	};
 }
+
+export function createHostRpcClient(endpoint: ActionRpcEndpoint) {
+	return {
+		call: async (command: string, input: unknown = {}) => {
+			const response = await send(endpoint, {
+				id: crypto.randomUUID(),
+				method: "host.call",
+				params: { command, input },
+			});
+			return response.result;
+		},
+	};
+}

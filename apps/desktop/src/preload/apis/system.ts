@@ -1,4 +1,5 @@
 import type { IpcRenderer, IpcRendererEvent, WebUtils } from "electron";
+import { HOST_BROWSER_OPEN_CHANNEL, type HostBrowserOpenPayload } from "../../shared/host-browser-ipc.js";
 import {
 	PERSIST_IMAGE_FILES_CHANNEL,
 	PERSIST_PASTED_TEXT_CHANNEL,
@@ -283,6 +284,8 @@ export function createSystemApi(
 			showInFolder: (fullPath) => ipc.invoke("vetta:shell:show-in-folder", fullPath),
 			showItemInFolder: (fullPath) => ipc.invoke("vetta:shell:show-item-in-folder", fullPath),
 			openExternal: (url) => ipc.invoke("vetta:shell:open-external", url),
+			onOpenWorkspaceBrowserUrl: (handler) =>
+				onIpcEvent<HostBrowserOpenPayload>(ipc, HOST_BROWSER_OPEN_CHANNEL, handler),
 		},
 		clipboard: {
 			writeImage: (dataUrl) => ipc.invoke("vetta:clipboard:write-image", dataUrl),

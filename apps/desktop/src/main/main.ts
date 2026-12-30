@@ -5,6 +5,7 @@ import { getVettaHomePath, VETTA_HOME_ENV } from "@vetta/action-rpc";
 import { setClientVersion } from "@vetta/ai";
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, powerMonitor, protocol, session, shell } from "electron";
 import { APP_RUNTIME_NAME } from "../shared/app-identity.js";
+import { HOST_BROWSER_OPEN_CHANNEL } from "../shared/host-browser-ipc.js";
 import { stopAllOpenMarketplaceMcpRuntimes } from "./abilities/open-marketplace/open-marketplace-mcp-runtime-host.js";
 import { prewarmDesktopApplicationMcp } from "./agent-runtime/composition.js";
 import { whenLegacyAgentDataRetired } from "./agent-team-retirement/agent-team-retirement-startup.js";
@@ -56,7 +57,9 @@ import { disposeAllTerminals, hasActiveTerminals } from "./ipc/terminal.js";
 import { registerUiZoomIpc } from "./ipc/ui-zoom.js";
 import { registerKnowledgeIpc } from "./knowledge/ipc.js";
 import { reloadKnowledgePoller, shutdownKnowledgePoller } from "./knowledge/poller.js";
+import { getLocalPortsService } from "./local-ports/host.js";
 import { getLocalRpcServerEndpointFilePath } from "./local-rpc/endpoint-file.js";
+import { createDesktopHostRpcRuntime } from "./local-rpc/host-runtime.js";
 import { type DesktopLocalRpcServerHandle, startDesktopLocalRpcServer } from "./local-rpc/server.js";
 import { getAppLogger } from "./logger.js";
 import { MEDIA_PROTOCOL_PRIVILEGE, registerMediaProtocolHandler } from "./media-protocol.js";
@@ -106,6 +109,7 @@ import { initializeDesktopSchedulerService } from "./scheduler/scheduler-service
 import { disposeSshPortForwardService } from "./ssh/port-forward-service.js";
 import { disposeSshRuntime } from "./ssh/ssh-runtime.js";
 import { getDesktopSwarmActivity } from "./swarm/swarm-activity.js";
+import { getDesktopTerminalServiceIfReady } from "./terminal/host.js";
 import { registerThemeProtocol, THEME_PROTOCOL_PRIVILEGE } from "./themes/theme-protocol.js";
 import {
 	createTray,
@@ -886,6 +890,16 @@ if (!gotSingleLock) {
 				debug: app.isPackaged
 					? undefined
 					: createDebugRpcRuntime(createAppDebugRuntime({ rendererCdp, requestQuit: () => app.quit() })),
+				host: createDesktopHostRpcRuntime({
+					getTerminals: () => getDesktopTerminalServiceIfReady(),
+					getLocalPorts: () => getLocalPortsService(),
+					openBrowserUrl: (payload) => {
+						const win = getMainWindow();
+						if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return false;
+						win.webContents.send(HOST_BROWSER_OPEN_CHANNEL, payload);
+						return true;
+					},
+				}),
 			},
 			{
 				endpointFilePath: getLocalRpcServerEndpointFilePath(),
