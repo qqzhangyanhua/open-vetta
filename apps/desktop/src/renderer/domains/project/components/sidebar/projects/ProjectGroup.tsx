@@ -1,19 +1,28 @@
 import type { Project } from "@shared/store/atoms";
-import { ProjectSessionsView, SessionFoldTrigger, SessionRowResumeButton } from "@vetta-org/theme-ui/project";
+import {
+	ProjectSessionsView,
+	SessionFoldTrigger,
+	SessionRowResumeButton,
+	WorktreeGroupView,
+} from "@vetta-org/theme-ui/project";
 import { ProjectGroupView } from "@vetta-org/theme-ui/project/ProjectGroupView";
 import { SessionRowView } from "@vetta-org/theme-ui/project/SessionRowView";
-import { memo, useCallback, useId } from "react";
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	type ProjectGroupSessionView,
 	useProjectGroupModel,
+	WORKTREE_SESSION_ICON,
 } from "../../../hooks/useProjectGroupModel";
+import { useProjectWorktreeLabels } from "../../../hooks/useProjectWorktreeLabels";
 import { useSidebarCompletedFold } from "../../../hooks/useSidebarCompletedFold";
 import { useSidebarScopedSessions } from "../../../hooks/useSidebarScopedSessions";
 import type { SidebarConversationInfo } from "../../../services/sidebar-conversation-projection";
+import { groupSessionsByWorktree, hasWorktreeSessions } from "../../../services/worktree-session-groups";
 
 /** 每行一个 memo 组件，per-row 回调在这里固定引用（理由同 DefaultSessionRow）。 */
 const ProjectSessionRow = memo(function ProjectSessionRow({
+	inWorktreeGroup = false,
 	item,
 	onOpenContextMenu,
 	onRename,
@@ -24,6 +33,7 @@ const ProjectSessionRow = memo(function ProjectSessionRow({
 	resumeDescription,
 	resumeLabel,
 }: {
+	inWorktreeGroup?: boolean;
 	item: ProjectGroupSessionView;
 	onOpenContextMenu: (event: React.MouseEvent, session: SidebarConversationInfo) => void;
 	onRename: (session: SidebarConversationInfo, name: string) => void;
@@ -47,6 +57,8 @@ const ProjectSessionRow = memo(function ProjectSessionRow({
 		[groupTaskId, onSelect, onToggleGroup, session],
 	);
 	const handleResume = useCallback(() => onResume?.(session), [onResume, session]);
+	// 已按 worktree 子组归类时，子组头已经给出分支图标与分支名，行内不再重复画分支图标。
+	const iconClassName = inWorktreeGroup && item.iconClassName === WORKTREE_SESSION_ICON ? undefined : item.iconClassName;
 
 	return (
 		<SessionRowView
@@ -54,8 +66,8 @@ const ProjectSessionRow = memo(function ProjectSessionRow({
 			agentId={item.agentId}
 			groupCount={item.groupCount}
 			groupExpanded={item.groupExpanded}
-			nested={item.nested}
-			iconClassName={item.iconClassName}
+			nested={item.nested || inWorktreeGroup}
+			iconClassName={iconClassName}
 			label={item.label}
 			pinned={item.pinned}
 			renaming={item.renaming}
@@ -94,9 +106,92 @@ interface ProjectGroupProps {
 }
 
 export const ProjectGroup = memo(function ProjectGroup(props: ProjectGroupProps): JSX.Element {
+	const { t } = useTranslation("project");
 	const scoped = useSidebarScopedSessions(props.sessions);
 	const model = useProjectGroupModel({ ...props, sessions: scoped.sessions });
 	const hasCompleted = scoped.completed.length > 0;
+	const needsWorktreeGrouping = useMemo(
+		() => hasWorktreeSessions(model.sessionViews, model.project.cwd),
+		[model.project.cwd, model.sessionViews],
+	);
+	const worktreeLabels = useProjectWorktreeLabels(model.project.cwd, model.expanded && needsWorktreeGrouping);
+	const worktreeBuckets = useMemo(
+		() =>
+			needsWorktreeGrouping
+				? groupSessionsByWorktree(model.sessionViews, {
+						projectCwd: model.project.cwd,
+						mainBranch: worktreeLabels.mainBranch,
+						worktreeBranches: worktreeLabels.worktreeBranches,
+						mainFallbackLabel: t("sidebar.projects.mainWorktree"),
+					})
+				: null,
+		[
+			model.project.cwd,
+			model.sessionViews,
+			needsWorktreeGrouping,
+			t,
+			worktreeLabels.mainBranch,
+			worktreeLabels.worktreeBranches,
+		],
+	);
+	const [collapsedWorktrees, setCollapsedWorktrees] = useState<ReadonlySet<string>>(() => new Set());
+	const revealedActiveRef = useRef<string>("");
+
+	useEffect(() => {
+		if (!worktreeBuckets || !props.activeSessionPath) {
+			revealedActiveRef.current = "";
+			return;
+		}
+		if (revealedActiveRef.current === props.activeSessionPath) return;
+		const activeBucket = worktreeBuckets.find((bucket) => bucket.hasActive);
+		if (!activeBucket) return;
+		revealedActiveRef.current = props.activeSessionPath;
+		setCollapsedWorktrees((prev) => {
+			if (!prev.has(activeBucket.key)) return prev;
+			const next = new Set(prev);
+			next.delete(activeBucket.key);
+			return next;
+		});
+	}, [props.activeSessionPath, worktreeBuckets]);
+
+	const toggleWorktreeBucket = useCallback((bucketKey: string) => {
+		setCollapsedWorktrees((prev) => {
+			const next = new Set(prev);
+			if (!next.delete(bucketKey)) next.add(bucketKey);
+			return next;
+		});
+	}, []);
+
+	const worktreeContent = worktreeBuckets ? (
+		<div className="space-y-0.5">
+			{worktreeBuckets.map((bucket) => (
+				<WorktreeGroupView
+					key={bucket.key}
+					cwd={bucket.cwd}
+					label={bucket.label}
+					count={bucket.items.length}
+					isMain={bucket.isMain}
+					expanded={!collapsedWorktrees.has(bucket.key)}
+					hasRunning={bucket.hasRunning}
+					hasWaiting={bucket.hasWaiting}
+					onToggle={() => toggleWorktreeBucket(bucket.key)}
+				>
+					{bucket.items.map((session) => (
+						<ProjectSessionRow
+							key={session.key}
+							inWorktreeGroup
+							item={session}
+							onOpenContextMenu={model.actions.openSessionContextMenu}
+							onRename={model.actions.renameSession}
+							onRenameDone={model.actions.renameDone}
+							onSelect={model.actions.selectSession}
+							onToggleGroup={model.actions.toggleGroup}
+						/>
+					))}
+				</WorktreeGroupView>
+			))}
+		</div>
+	) : undefined;
 
 	return (
 		<ProjectGroupView
@@ -123,6 +218,7 @@ export const ProjectGroup = memo(function ProjectGroup(props: ProjectGroupProps)
 				)
 			}
 			sessions={{
+				customContent: worktreeContent,
 				expanded: model.expanded,
 				hasMore: model.hasMoreSessions,
 				loading: props.sessionsLoading,
@@ -155,7 +251,12 @@ function ProjectCompletedSessions(props: ProjectGroupProps): JSX.Element {
 	const contentId = useId();
 	const fold = useSidebarCompletedFold(props.project.cwd, props.sessions, props.activeSessionPath);
 	// 折叠里的行与上面同一套排序、会话组与「展开更多」，所以再用一份分组模型：展开跟着折叠，点一行改成只读查看。
-	const model = useProjectGroupModel({ ...props, isExpanded: fold.open, onSelectSession: props.onViewSession });
+	const model = useProjectGroupModel({
+		...props,
+		completed: true,
+		isExpanded: fold.open,
+		onSelectSession: props.onViewSession,
+	});
 	const { onSelectSession, project } = props;
 	const { resume } = fold;
 	const resumeSession = useCallback(

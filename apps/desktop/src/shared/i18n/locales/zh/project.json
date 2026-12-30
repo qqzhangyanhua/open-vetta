@@ -147,6 +147,7 @@
 		},
 		"projects": {
 			"title": "项目",
+			"mainWorktree": "主目录",
 			"noSessions": "暂无会话",
 			"collapseSessions": "折叠会话",
 			"expandMore": "展开更多（{{count}}）",

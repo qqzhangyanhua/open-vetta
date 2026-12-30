@@ -26,6 +26,8 @@ export interface ProjectSessionsViewProps<T extends ProjectSessionsViewItem> {
 	sessions: readonly T[];
 	showAll: boolean;
 	renderSession: (session: T) => ReactNode;
+	/** 可选自定义列表体（如项目内存在 worktree 子分组时替代平铺渲染）。 */
+	customContent?: ReactNode;
 	/** 列表之后、随列表一起显隐的内容，如分组底部的「已完成」。 */
 	children?: ReactNode;
 }
@@ -41,9 +43,10 @@ export function ProjectSessionsView<T extends ProjectSessionsViewItem>({
 	sessions,
 	showAll,
 	renderSession,
+	customContent,
 	children,
 }: ProjectSessionsViewProps<T>): JSX.Element {
-	const useVirtual = showAll && sessions.length > 0 && scrollParent != null;
+	const useVirtual = !customContent && showAll && sessions.length > 0 && scrollParent != null;
 	const virtuosoRef = useRef<VirtuosoHandle>(null);
 	const showSessions = expanded && !loading;
 	const activeIndex = showSessions ? sessions.findIndex((session) => session.active) : -1;
@@ -55,7 +58,9 @@ export function ProjectSessionsView<T extends ProjectSessionsViewItem>({
 		<div className="overflow-clip" hidden={!showSessions}>
 			{showSessions && (
 				<div className="mt-px space-y-px animate-in fade-in slide-in-from-top-1 duration-150 ease-out motion-reduce:animate-none">
-					{sessions.length === 0 ? (
+					{customContent != null ? (
+						customContent
+					) : sessions.length === 0 ? (
 						empty
 					) : useVirtual ? (
 						<Virtuoso

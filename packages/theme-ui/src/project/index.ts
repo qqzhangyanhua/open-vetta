@@ -120,3 +120,5 @@ export {
 	VIRTUAL_SESSION_OVERSCAN,
 	VIRTUAL_SESSION_ROW_HEIGHT,
 } from "./types";
+export type { WorktreeGroupViewProps } from "./WorktreeGroupView";
+export { WorktreeGroupView } from "./WorktreeGroupView";

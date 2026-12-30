@@ -1885,5 +1885,13 @@
 		"movedToProject": "Session moved back to the project directory",
 		"applied": "Applied {{count}} files",
 		"leftToMerge": "{{count}} files were changed on both sides and are left to merge in the project directory; this session can merge them."
+	},
+	"workspaceStatusBar": {
+		"region": "Workspace status bar",
+		"ports": "{{count}} active ports",
+		"backgroundTasks": "{{count}} running background tasks",
+		"todos": "Todos {{done}}/{{total}}",
+		"context": "Context usage {{percent}}% ({{tokens}} / {{window}})",
+		"contextCompacting": "Compacting context…"
 	}
 }

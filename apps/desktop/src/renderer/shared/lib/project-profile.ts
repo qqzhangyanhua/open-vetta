@@ -11,6 +11,7 @@ export type ActivityTabKey =
 	| "schedule-records"
 	| "plan"
 	| "todo"
+	| "ports"
 	| "background-tasks"
 	| "workflow"
 	| "debug"

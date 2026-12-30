@@ -147,6 +147,7 @@
 		},
 		"projects": {
 			"title": "Projects",
+			"mainWorktree": "Main",
 			"noSessions": "No sessions",
 			"collapseSessions": "Collapse sessions",
 			"expandMore": "Show more ({{count}})",

@@ -1877,5 +1877,13 @@
 		"movedToProject": "会话已搬回项目目录",
 		"applied": "应用了 {{count}} 个文件",
 		"leftToMerge": "{{count}} 个文件两边都改过，留在项目目录里待合并，可以让这个会话接着合并。"
+	},
+	"workspaceStatusBar": {
+		"region": "工作区状态栏",
+		"ports": "{{count}} 个活跃端口",
+		"backgroundTasks": "{{count}} 个运行中任务",
+		"todos": "待办 {{done}}/{{total}}",
+		"context": "上下文占用 {{percent}}%（{{tokens}} / {{window}}）",
+		"contextCompacting": "正在压缩上下文…"
 	}
 }

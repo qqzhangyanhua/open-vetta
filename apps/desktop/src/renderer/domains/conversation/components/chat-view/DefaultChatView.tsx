@@ -14,6 +14,7 @@ import type { ConversationScenario } from "@vetta-org/plugin-sdk";
 import { useAtomValue } from "jotai";
 import { memo, type ReactNode } from "react";
 import { ChatExportHost } from "../ChatExportHost";
+import { WorkspaceStatusBar } from "./WorkspaceStatusBar";
 
 export interface DefaultChatViewProps {
 	readonly children: ReactNode;
@@ -190,6 +191,7 @@ export function DefaultChatView({
 					</div>
 					<ActivityColumn workspace={workspace} activity={activity} />
 				</div>
+				<WorkspaceStatusBar workspace={workspace} surface={surface} />
 			</div>
 		</PerfSendProfiler>
 	);
