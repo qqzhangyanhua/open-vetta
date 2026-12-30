@@ -5,6 +5,7 @@ import { probeModelProvider } from "../models/probe.js";
 import { electronProxyResolver, resolveSystemProxyEnv } from "../proxy/system-proxy-env.js";
 import { addAllowedUser, generatePairingCode, isAllowlistEmpty, PAIRING_TTL_SECONDS } from "./access-pairing.js";
 import { resolveImGatewayBinary } from "./binary-resolver.js";
+import { BindFlows } from "./bind-flows.js";
 import { getImChannelDescriptor } from "./channels.js";
 import { buildCodingAgentSpec } from "./coding-agent-spec.js";
 import {
@@ -21,31 +22,15 @@ import {
 import { defaultCredentialsPath, type ImCredentials, loadCredentials, saveCredentials } from "./credential-store.js";
 import type {
 	DiscordConfig,
-	FeishuBindStatusEvent,
-	FeishuBoundEvent,
 	FeishuConfig,
-	FeishuQREvent,
-	FeishuUnboundEvent,
 	IMessageConfig,
 	LogEvent,
 	SessionStateEntry,
-	SignalBindStatusEvent,
-	SignalBoundEvent,
 	SignalConfig,
-	SignalQREvent,
-	SignalUnboundEvent,
 	SlackConfig,
 	TelegramConfig,
-	WechatBindStatusEvent,
-	WechatBoundEvent,
 	WechatConfig,
-	WechatQREvent,
-	WechatUnboundEvent,
-	WhatsappBindStatusEvent,
-	WhatsappBoundEvent,
 	WhatsappConfig,
-	WhatsappQREvent,
-	WhatsappUnboundEvent,
 } from "./host-protocol.js";
 import { LogBuffer } from "./log-buffer.js";
 import { archiveLegacyFiles, detectLegacyImGateway, type LegacyDetection } from "./migration.js";
@@ -61,6 +46,7 @@ import {
 	saveImState,
 } from "./state-store.js";
 import { type ImBridgeStatus, StatusStore } from "./status-store.js";
+import type { BindResult, FeishuBindEvent, SignalBindEvent, WechatBindEvent, WhatsappBindEvent } from "./types.js";
 
 /**
  * Host used to ask Electron which proxy the sidecar should take; its own
@@ -211,51 +197,15 @@ export interface SetConfigResult {
 	error?: string;
 }
 
-/**
- * Public union of bind-flow events the renderer can subscribe to. The
- * IPC layer maps each onWechat* hook from SidecarManager into this
- * tagged union and pushes it through one observable.
- */
-export type WechatBindEvent =
-	| ({ kind: "qr" } & WechatQREvent)
-	| ({ kind: "status" } & WechatBindStatusEvent)
-	| ({ kind: "bound" } & WechatBoundEvent)
-	| ({ kind: "unbound" } & WechatUnboundEvent);
+// Bind-flow event types live in types.ts; the IPC layer imports them from here.
+export type { FeishuBindEvent, SignalBindEvent, WechatBindEvent, WhatsappBindEvent } from "./types.js";
 
-/** Whatsapp counterpart of WechatBindEvent, same dispatch shape. */
-export type WhatsappBindEvent =
-	| ({ kind: "qr" } & WhatsappQREvent)
-	| ({ kind: "status" } & WhatsappBindStatusEvent)
-	| ({ kind: "bound" } & WhatsappBoundEvent)
-	| ({ kind: "unbound" } & WhatsappUnboundEvent);
-
-/**
- * Signal counterpart of WechatBindEvent. The "qr" variant carries the
- * `sgnl://linkdevice?...` URI signal-cli printed rather than an image.
- */
-/**
- * Feishu one-click registration events. "bound" carries the credentials
- * the platform minted; they are persisted before the event is dispatched,
- * so subscribers only need it to close the dialog.
- */
 /**
  * API host for apps created inside a Lark (international) tenant. Pinned
  * on the config when the registration reports that brand, so the transport
  * does not call open.feishu.cn with credentials it does not know.
  */
 const LARK_OPEN_BASE_URL = "https://open.larksuite.com";
-
-export type FeishuBindEvent =
-	| ({ kind: "qr" } & FeishuQREvent)
-	| ({ kind: "status" } & FeishuBindStatusEvent)
-	| ({ kind: "bound" } & FeishuBoundEvent)
-	| ({ kind: "unbound" } & FeishuUnboundEvent);
-
-export type SignalBindEvent =
-	| ({ kind: "qr" } & SignalQREvent)
-	| ({ kind: "status" } & SignalBindStatusEvent)
-	| ({ kind: "bound" } & SignalBoundEvent)
-	| ({ kind: "unbound" } & SignalUnboundEvent);
 
 export class ImHost {
 	readonly statusStore = new StatusStore();
@@ -267,16 +217,8 @@ export class ImHost {
 	private state: ImStateFile = { version: 3, sessions: [] };
 
 	private manager: SidecarManager;
+	private readonly bindFlows: BindFlows;
 	private binaryPath?: string;
-
-	// Wechat bind subscribers. Multiple renderer windows may subscribe;
-	// each gets every event in arrival order.
-	private wechatBindHandlers: Set<(event: WechatBindEvent) => void> = new Set();
-
-	// Whatsapp bind subscribers, same semantics as wechatBindHandlers.
-	private whatsappBindHandlers: Set<(event: WhatsappBindEvent) => void> = new Set();
-	private signalBindHandlers: Set<(event: SignalBindEvent) => void> = new Set();
-	private feishuBindHandlers: Set<(event: FeishuBindEvent) => void> = new Set();
 
 	// Listeners notified after every state_patch is applied. The IPC layer
 	// uses this to broadcast "im session list changed" to the renderer so
@@ -381,10 +323,10 @@ export class ImHost {
 					this.appendLog("error", reason);
 				},
 				onWechatQR: (event) => {
-					this.dispatchWechatBindEvent({ kind: "qr", ...event });
+					this.bindFlows.dispatch("wechat", { kind: "qr", ...event });
 				},
 				onWechatBindStatus: (event) => {
-					this.dispatchWechatBindEvent({ kind: "status", ...event });
+					this.bindFlows.dispatch("wechat", { kind: "status", ...event });
 				},
 				onWechatBound: (event) => {
 					// Persist the bound state into im-config so the
@@ -408,7 +350,7 @@ export class ImHost {
 					} catch (err) {
 						this.appendLog("warn", `save wechat bound state failed: ${(err as Error).message}`);
 					}
-					this.dispatchWechatBindEvent({ kind: "bound", ...event });
+					this.bindFlows.dispatch("wechat", { kind: "bound", ...event });
 				},
 				onWechatUnbound: (event) => {
 					// 解绑不清空白名单：换绑同一账号时可直接复用。
@@ -421,13 +363,13 @@ export class ImHost {
 					} catch (err) {
 						this.appendLog("warn", `save wechat unbound state failed: ${(err as Error).message}`);
 					}
-					this.dispatchWechatBindEvent({ kind: "unbound", ...event });
+					this.bindFlows.dispatch("wechat", { kind: "unbound", ...event });
 				},
 				onWhatsappQR: (event) => {
-					this.dispatchWhatsappBindEvent({ kind: "qr", ...event });
+					this.bindFlows.dispatch("whatsapp", { kind: "qr", ...event });
 				},
 				onWhatsappBindStatus: (event) => {
-					this.dispatchWhatsappBindEvent({ kind: "status", ...event });
+					this.bindFlows.dispatch("whatsapp", { kind: "status", ...event });
 				},
 				onWhatsappBound: (event) => {
 					// Same convenience-cache persistence as the wechat path:
@@ -442,7 +384,7 @@ export class ImHost {
 					} catch (err) {
 						this.appendLog("warn", `save whatsapp bound state failed: ${(err as Error).message}`);
 					}
-					this.dispatchWhatsappBindEvent({ kind: "bound", ...event });
+					this.bindFlows.dispatch("whatsapp", { kind: "bound", ...event });
 				},
 				onWhatsappUnbound: (event) => {
 					this.config = {
@@ -454,10 +396,10 @@ export class ImHost {
 					} catch (err) {
 						this.appendLog("warn", `save whatsapp unbound state failed: ${(err as Error).message}`);
 					}
-					this.dispatchWhatsappBindEvent({ kind: "unbound", ...event });
+					this.bindFlows.dispatch("whatsapp", { kind: "unbound", ...event });
 				},
 				onFeishuQR: (event) => {
-					this.dispatchFeishuBindEvent({ kind: "qr", ...event });
+					this.bindFlows.dispatch("feishu", { kind: "qr", ...event });
 				},
 				onFeishuBindStatus: (event) => {
 					// The registration dialog closes itself moments after a
@@ -470,7 +412,7 @@ export class ImHost {
 						this.appendLog("warn", `feishu: ${event.error}`);
 						this.statusStore.patch({ lastError: event.error, lastErrorAt: new Date().toISOString() });
 					}
-					this.dispatchFeishuBindEvent({ kind: "status", ...event });
+					this.bindFlows.dispatch("feishu", { kind: "status", ...event });
 				},
 				onFeishuBound: (event) => {
 					// The sidecar keeps no copy on disk: this is the only
@@ -498,7 +440,7 @@ export class ImHost {
 						this.appendLog("error", `save feishu credentials failed: ${(err as Error).message}`);
 					}
 					this.appendLog("info", `feishu app registered: ${event.appId}`);
-					this.dispatchFeishuBindEvent({ kind: "bound", ...event });
+					this.bindFlows.dispatch("feishu", { kind: "bound", ...event });
 				},
 				onFeishuUnbound: (event) => {
 					this.config = { ...this.config, feishu: { ...this.config.feishu, appId: "" } };
@@ -509,13 +451,13 @@ export class ImHost {
 					} catch (err) {
 						this.appendLog("warn", `clear feishu credentials failed: ${(err as Error).message}`);
 					}
-					this.dispatchFeishuBindEvent({ kind: "unbound", ...event });
+					this.bindFlows.dispatch("feishu", { kind: "unbound", ...event });
 				},
 				onSignalQR: (event) => {
-					this.dispatchSignalBindEvent({ kind: "qr", ...event });
+					this.bindFlows.dispatch("signal", { kind: "qr", ...event });
 				},
 				onSignalBindStatus: (event) => {
-					this.dispatchSignalBindEvent({ kind: "status", ...event });
+					this.bindFlows.dispatch("signal", { kind: "status", ...event });
 				},
 				onSignalBound: (event) => {
 					// Cache both the linked flag and the discovered number:
@@ -530,7 +472,7 @@ export class ImHost {
 					} catch (err) {
 						this.appendLog("warn", `save signal bound state failed: ${(err as Error).message}`);
 					}
-					this.dispatchSignalBindEvent({ kind: "bound", ...event });
+					this.bindFlows.dispatch("signal", { kind: "bound", ...event });
 				},
 				onSignalUnbound: (event) => {
 					this.config = {
@@ -542,9 +484,20 @@ export class ImHost {
 					} catch (err) {
 						this.appendLog("warn", `save signal unbound state failed: ${(err as Error).message}`);
 					}
-					this.dispatchSignalBindEvent({ kind: "unbound", ...event });
+					this.bindFlows.dispatch("signal", { kind: "unbound", ...event });
 				},
 			},
+		});
+		this.bindFlows = new BindFlows({
+			sidecar: this.manager,
+			config: () => this.config,
+			saveConfig: (next) => {
+				this.config = next;
+				saveImConfig(next);
+			},
+			activate: (transport) => this.setConfig({ enabled: true, transport }),
+			transportStatus: () => this.statusStore.get().transport,
+			warn: (message) => this.appendLog("warn", message),
 		});
 	}
 
@@ -574,7 +527,7 @@ export class ImHost {
 	}
 
 	// =========================================================================
-	// wechat bind flow API
+	// access pairing
 	// =========================================================================
 
 	/** Open a short-lived pairing window on the active channel. */
@@ -600,255 +553,52 @@ export class ImHost {
 		return isAllowlistEmpty(this.config, this.config.transport);
 	}
 
-	/**
-	 * Begin (or restart) a wechat QR scan flow. The sidecar must already
-	 * be running with wechat as the active transport (handled by the
-	 * UI clicking "扫码绑定" → setConfig({transport:"wechat",enabled:true}) →
-	 * sidecar boots into awaiting_bind → this method).
-	 */
-	async startWechatBind(): Promise<{ ok: boolean; error?: string }> {
-		// Make sure the sidecar is running and configured for wechat. If
-		// not, transparently flip the config so the bind dialog "just works"
-		// from any starting state.
-		if (this.config.transport !== "wechat" || !this.config.enabled) {
-			const flip = await this.setConfig({
-				enabled: true,
-				transport: "wechat",
-			});
-			if (!flip.ok) {
-				return { ok: false, error: flip.error ?? mainT("imBridge.switchFailedWechat") };
-			}
-		}
-		// Wait briefly for the sidecar to actually be running. The
-		// SidecarManager spawn → ready handshake takes a few hundred ms.
-		const deadline = Date.now() + 5000;
-		while (Date.now() < deadline) {
-			if (this.statusStore.get().transport === "awaiting_bind" || this.config.wechat.bound) {
-				break;
-			}
-			await new Promise((r) => setTimeout(r, 100));
-		}
-		this.manager.startWechatBind();
-		return { ok: true };
+	// =========================================================================
+	// QR / device-link bind flows — the logic lives in bind-flows.ts
+	// =========================================================================
+
+	startWechatBind(): Promise<BindResult> {
+		return this.bindFlows.startBind("wechat");
 	}
 
-	/**
-	 * Clear the persisted wechat credentials and re-enter awaiting_bind
-	 * state. The sidecar (if running and on wechat transport) handles the
-	 * actual file removal and emits a wechat_unbound event.
-	 */
-	async wechatLogout(): Promise<{ ok: boolean; error?: string }> {
-		if (this.config.transport === "wechat" && this.manager.getCurrentChild()) {
-			this.manager.wechatLogout();
-		} else {
-			// Sidecar isn't running on wechat — wipe the cached bound state
-			// directly so the UI updates.
-			this.config = { ...this.config, wechat: { ...this.config.wechat, bound: false } };
-			try {
-				saveImConfig(this.config);
-			} catch (err) {
-				return { ok: false, error: (err as Error).message };
-			}
-		}
-		return { ok: true };
+	wechatLogout(): Promise<BindResult> {
+		return this.bindFlows.logout("wechat");
 	}
 
-	/**
-	 * Subscribe to bind-flow events. Returns an unsubscribe function.
-	 * Multiple subscribers are supported (one per renderer window).
-	 */
 	subscribeWechatBind(handler: (event: WechatBindEvent) => void): () => void {
-		this.wechatBindHandlers.add(handler);
-		return () => {
-			this.wechatBindHandlers.delete(handler);
-		};
+		return this.bindFlows.subscribe("wechat", handler);
 	}
 
-	private dispatchWechatBindEvent(event: WechatBindEvent): void {
-		for (const h of this.wechatBindHandlers) {
-			try {
-				h(event);
-			} catch (err) {
-				this.appendLog("warn", `wechat bind handler threw: ${(err as Error).message}`);
-			}
-		}
+	startWhatsappBind(): Promise<BindResult> {
+		return this.bindFlows.startBind("whatsapp");
 	}
 
-	// =========================================================================
-	// whatsapp bind flow API (mirrors the wechat flow above)
-	// =========================================================================
-
-	/**
-	 * Begin (or restart) a whatsapp QR pairing flow. Transparently flips
-	 * the config to whatsapp + enabled if needed so the bind dialog "just
-	 * works" from any starting state, then waits briefly for the sidecar
-	 * to reach awaiting_bind before sending the bind-start frame.
-	 */
-	async startWhatsappBind(): Promise<{ ok: boolean; error?: string }> {
-		if (this.config.transport !== "whatsapp" || !this.config.enabled) {
-			const flip = await this.setConfig({
-				enabled: true,
-				transport: "whatsapp",
-			});
-			if (!flip.ok) {
-				return { ok: false, error: flip.error ?? mainT("imBridge.switchFailedWhatsapp") };
-			}
-		}
-		const deadline = Date.now() + 5000;
-		while (Date.now() < deadline) {
-			if (this.statusStore.get().transport === "awaiting_bind" || this.config.whatsapp.bound) {
-				break;
-			}
-			await new Promise((r) => setTimeout(r, 100));
-		}
-		this.manager.startWhatsappBind();
-		return { ok: true };
+	whatsappLogout(): Promise<BindResult> {
+		return this.bindFlows.logout("whatsapp");
 	}
 
-	/**
-	 * Clear the sidecar-owned whatsapp session and re-enter awaiting_bind
-	 * state. When the sidecar isn't running on whatsapp, only the cached
-	 * bound flag is wiped so the UI updates.
-	 */
-	async whatsappLogout(): Promise<{ ok: boolean; error?: string }> {
-		if (this.config.transport === "whatsapp" && this.manager.getCurrentChild()) {
-			this.manager.whatsappLogout();
-		} else {
-			this.config = { ...this.config, whatsapp: { ...this.config.whatsapp, bound: false } };
-			try {
-				saveImConfig(this.config);
-			} catch (err) {
-				return { ok: false, error: (err as Error).message };
-			}
-		}
-		return { ok: true };
-	}
-
-	/**
-	 * Subscribe to whatsapp bind-flow events. Returns an unsubscribe
-	 * function. Multiple subscribers are supported (one per renderer
-	 * window).
-	 */
 	subscribeWhatsappBind(handler: (event: WhatsappBindEvent) => void): () => void {
-		this.whatsappBindHandlers.add(handler);
-		return () => {
-			this.whatsappBindHandlers.delete(handler);
-		};
+		return this.bindFlows.subscribe("whatsapp", handler);
 	}
 
-	private dispatchWhatsappBindEvent(event: WhatsappBindEvent): void {
-		for (const h of this.whatsappBindHandlers) {
-			try {
-				h(event);
-			} catch (err) {
-				this.appendLog("warn", `whatsapp bind handler threw: ${(err as Error).message}`);
-			}
-		}
+	startFeishuBind(): Promise<BindResult> {
+		return this.bindFlows.startBind("feishu");
 	}
 
-	// =========================================================================
-	// feishu one-click registration API
-	// =========================================================================
-
-	/**
-	 * Begin (or restart) the feishu scan-to-create flow, flipping the
-	 * active transport to feishu first so the button works from any
-	 * starting state.
-	 *
-	 * The sidecar is what talks to the platform, so it has to be up: with
-	 * no credentials yet it parks in awaiting_bind, which is exactly the
-	 * state this flow fills in.
-	 */
-	async startFeishuBind(): Promise<{ ok: boolean; error?: string }> {
-		if (this.config.transport !== "feishu" || !this.config.enabled) {
-			const flip = await this.setConfig({ enabled: true, transport: "feishu" });
-			if (!flip.ok) {
-				return { ok: false, error: flip.error ?? mainT("imBridge.switchFailedFeishu") };
-			}
-		}
-		const deadline = Date.now() + 5000;
-		while (Date.now() < deadline) {
-			const status = this.statusStore.get().transport;
-			if (status === "awaiting_bind" || status === "online") break;
-			await new Promise((r) => setTimeout(r, 100));
-		}
-		this.manager.startFeishuBind();
-		return { ok: true };
-	}
-
-	/** Subscribe to feishu registration events. Returns an unsubscribe fn. */
 	subscribeFeishuBind(handler: (event: FeishuBindEvent) => void): () => void {
-		this.feishuBindHandlers.add(handler);
-		return () => {
-			this.feishuBindHandlers.delete(handler);
-		};
+		return this.bindFlows.subscribe("feishu", handler);
 	}
 
-	private dispatchFeishuBindEvent(event: FeishuBindEvent): void {
-		for (const h of this.feishuBindHandlers) {
-			try {
-				h(event);
-			} catch (err) {
-				this.appendLog("warn", `feishu bind handler threw: ${(err as Error).message}`);
-			}
-		}
+	startSignalBind(): Promise<BindResult> {
+		return this.bindFlows.startBind("signal");
 	}
 
-	// =========================================================================
-	// signal link flow API (mirrors the whatsapp flow above)
-	// =========================================================================
-
-	/**
-	 * Begin (or restart) the signal-cli device-link flow, flipping the
-	 * active transport to signal first so the button works from any
-	 * starting state.
-	 *
-	 * Fails fast when signal-cli is not installed: there is nothing the
-	 * sidecar could do, and the user needs the install command rather than
-	 * a QR dialog that never fills in.
-	 */
-	async startSignalBind(): Promise<{ ok: boolean; error?: string }> {
-		const detected = detectSignalCli(this.config.signal.cliPath);
-		if (!detected.path) {
-			return { ok: false, error: mainT("imBridge.signalCliMissing", { hint: detected.installHint }) };
-		}
-		if (this.config.transport !== "signal" || !this.config.enabled) {
-			const flip = await this.setConfig({ enabled: true, transport: "signal" });
-			if (!flip.ok) {
-				return { ok: false, error: flip.error ?? mainT("imBridge.switchFailedSignal") };
-			}
-		}
-		const deadline = Date.now() + 5000;
-		while (Date.now() < deadline) {
-			if (this.statusStore.get().transport === "awaiting_bind" || this.config.signal.bound) {
-				break;
-			}
-			await new Promise((r) => setTimeout(r, 100));
-		}
-		this.manager.startSignalBind();
-		return { ok: true };
+	signalLogout(): Promise<BindResult> {
+		return this.bindFlows.logout("signal");
 	}
 
-	/**
-	 * Drop the linked Signal device. When the sidecar is running on
-	 * signal it also clears the Vetta-owned signal-cli data; otherwise
-	 * only the cached flag is wiped so the UI updates.
-	 */
-	async signalLogout(): Promise<{ ok: boolean; error?: string }> {
-		if (this.config.transport === "signal" && this.manager.getCurrentChild()) {
-			this.manager.signalLogout();
-		} else {
-			this.config = {
-				...this.config,
-				signal: { ...this.config.signal, bound: false, account: undefined },
-			};
-			try {
-				saveImConfig(this.config);
-			} catch (err) {
-				return { ok: false, error: (err as Error).message };
-			}
-		}
-		return { ok: true };
+	subscribeSignalBind(handler: (event: SignalBindEvent) => void): () => void {
+		return this.bindFlows.subscribe("signal", handler);
 	}
 
 	// =========================================================================
@@ -921,24 +671,6 @@ export class ImHost {
 			this.statusStore.patch({ transport: "offline", lastError: undefined });
 		}
 		return { ok: true };
-	}
-
-	/** Subscribe to signal link-flow events. Returns an unsubscribe fn. */
-	subscribeSignalBind(handler: (event: SignalBindEvent) => void): () => void {
-		this.signalBindHandlers.add(handler);
-		return () => {
-			this.signalBindHandlers.delete(handler);
-		};
-	}
-
-	private dispatchSignalBindEvent(event: SignalBindEvent): void {
-		for (const h of this.signalBindHandlers) {
-			try {
-				h(event);
-			} catch (err) {
-				this.appendLog("warn", `signal bind handler threw: ${(err as Error).message}`);
-			}
-		}
 	}
 
 	getPublicConfig(): ImHostPublicConfig {

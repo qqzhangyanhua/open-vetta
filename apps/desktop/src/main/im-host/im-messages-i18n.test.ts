@@ -71,9 +71,13 @@ describe("IM bridge and model provider catalogs", () => {
 
 	it("resolves every key the IM host and model code ask for", async () => {
 		const { readFileSync } = await import("node:fs");
-		const sources = ["./index.ts", "./channels.ts", "../models/fetch-models.ts", "../models/probe.ts"].map((file) =>
-			readFileSync(new URL(file, import.meta.url), "utf8"),
-		);
+		const sources = [
+			"./index.ts",
+			"./bind-flows.ts",
+			"./channels.ts",
+			"../models/fetch-models.ts",
+			"../models/probe.ts",
+		].map((file) => readFileSync(new URL(file, import.meta.url), "utf8"));
 		const used = new Set<string>();
 		for (const source of sources) {
 			for (const match of source.matchAll(/mainT\("((?:imBridge|modelProvider)\.[A-Za-z.]+)"/g)) used.add(match[1]);
