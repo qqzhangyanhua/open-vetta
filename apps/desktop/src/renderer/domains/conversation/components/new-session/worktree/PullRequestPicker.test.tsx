@@ -2,7 +2,7 @@
 
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PullRequestListing } from "@/shared/worktrees-ipc";
 import type { PickedPullRequest } from "./PullRequestPicker";
 import { PullRequestPicker } from "./PullRequestPicker";
@@ -39,6 +39,10 @@ beforeEach(() => {
 	);
 });
 
+afterEach(() => {
+	vi.restoreAllMocks();
+});
+
 describe("PullRequestPicker", () => {
 	it("fetches the list again on retry after it was unavailable, then lets the user pick from it", async () => {
 		mockListPullRequests(
@@ -56,6 +60,30 @@ describe("PullRequestPicker", () => {
 		await userEvent.click(await screen.findByText("#7 Add X"));
 		expect(picked).toEqual([{ number: 7, title: "Add X", branch: "feature-x" }]);
 		expect(screen.queryByText("newSession.worktree.prUnavailable acme/widgets")).toBeNull();
+	});
+
+	it("says the list could not be read when listing throws, keeping manual entry and retry", async () => {
+		const warnings: unknown[][] = [];
+		vi.spyOn(console, "warn").mockImplementation((...args) => {
+			warnings.push(args);
+		});
+		const failure = new Error("IPC handler crashed");
+		mockListPullRequests(vi.fn<ListPullRequests>().mockRejectedValueOnce(failure).mockResolvedValueOnce(PULLS));
+		const picked: PickedPullRequest[] = [];
+		render(<PullRequestPicker projectCwd="/repo" onBack={vi.fn()} onPick={(pr) => picked.push(pr)} />);
+
+		expect(await screen.findByText("newSession.worktree.prLoadFailed")).toBeDefined();
+		expect(screen.queryByText("newSession.worktree.prNoGitHub")).toBeNull();
+		expect(warnings).toEqual([[expect.any(String), failure]]);
+
+		await userEvent.type(screen.getByRole("textbox", { name: "newSession.worktree.prNumberPlaceholder" }), "#12");
+		await userEvent.click(screen.getByRole("button", { name: "newSession.worktree.prOpenNumber" }));
+		expect(picked).toEqual([{ number: 12, title: null, branch: null }]);
+
+		await userEvent.click(screen.getByRole("button", { name: "newSession.worktree.prRetry" }));
+		await userEvent.click(await screen.findByText("#7 Add X"));
+		expect(picked.at(-1)).toEqual({ number: 7, title: "Add X", branch: "feature-x" });
+		expect(screen.queryByText("newSession.worktree.prLoadFailed")).toBeNull();
 	});
 
 	it("ignores a retry that answers after the project changed", async () => {

@@ -17,12 +17,17 @@ interface PullRequestPickerProps {
 	readonly onPick: (pr: PickedPullRequest) => void;
 }
 
+/** 主进程把「不是仓库」「没有 GitHub 远端」「读不到列表」都作为结果返回；只有 IPC 故障或意外异常才会 reject，记为 failed。 */
+type ListingState = PullRequestListing | null | { readonly status: "loading" } | { readonly status: "failed" };
+
+const LOADING: ListingState = { status: "loading" };
+const FAILED: ListingState = { status: "failed" };
 const SEARCH_THRESHOLD = 6;
 
 /** 从 PR 开始（ADR-0172 第三期）：列出仓库的开放 PR；读不到列表时可以直接填编号。 */
 export function PullRequestPicker({ projectCwd, onBack, onPick }: PullRequestPickerProps): JSX.Element {
 	const { t } = useTranslation("chat");
-	const [listing, setListing] = useState<PullRequestListing | null | "loading">("loading");
+	const [listing, setListing] = useState<ListingState>(LOADING);
 	const [query, setQuery] = useState("");
 	const [manual, setManual] = useState("");
 	/** 每次读取加一；卸载或换了 projectCwd 也加一。只有最新一次读取的结果才写入。 */
@@ -30,13 +35,16 @@ export function PullRequestPicker({ projectCwd, onBack, onPick }: PullRequestPic
 
 	const load = useCallback(() => {
 		const request = ++requestRef.current;
-		setListing("loading");
-		void window.vetta.worktrees
-			.listPullRequests(projectCwd)
-			.catch(() => null)
-			.then((next) => {
+		setListing(LOADING);
+		void window.vetta.worktrees.listPullRequests(projectCwd).then(
+			(next) => {
 				if (request === requestRef.current) setListing(next);
-			});
+			},
+			(error: unknown) => {
+				console.warn("[PullRequestPicker] list pull requests failed", error);
+				if (request === requestRef.current) setListing(FAILED);
+			},
+		);
 	}, [projectCwd]);
 
 	useEffect(() => {
@@ -46,7 +54,7 @@ export function PullRequestPicker({ projectCwd, onBack, onPick }: PullRequestPic
 		};
 	}, [load]);
 
-	const pulls = listing !== "loading" && listing?.status === "ok" ? listing.pulls : [];
+	const pulls = listing?.status === "ok" ? listing.pulls : [];
 	const normalized = query.trim().toLowerCase();
 	const visible = pulls.filter(
 		(pr) =>
@@ -70,14 +78,15 @@ export function PullRequestPicker({ projectCwd, onBack, onPick }: PullRequestPic
 
 	const manualNumber = /^#?(\d{1,9})$/.exec(manual.trim())?.[1];
 	const message =
-		listing === "loading"
-			? null
-			: listing === null || listing.status === "no-github"
-				? t("newSession.worktree.prNoGitHub")
-				: listing.status === "unavailable"
-					? t("newSession.worktree.prUnavailable", { repo: listing.repo })
+		listing === null || listing.status === "no-github"
+			? t("newSession.worktree.prNoGitHub")
+			: listing.status === "unavailable"
+				? t("newSession.worktree.prUnavailable", { repo: listing.repo })
+				: listing.status === "failed"
+					? t("newSession.worktree.prLoadFailed")
 					: null;
-	const canEnterNumber = listing !== "loading" && listing !== null && listing.status !== "no-github";
+	const canEnterNumber = listing !== null && listing.status !== "loading" && listing.status !== "no-github";
+	const canRetry = listing?.status === "unavailable" || listing?.status === "failed";
 
 	return (
 		<div className="flex w-[min(380px,calc(100vw-64px))] flex-col gap-4">
@@ -86,7 +95,7 @@ export function PullRequestPicker({ projectCwd, onBack, onPick }: PullRequestPic
 				<p className="px-1.5 text-[13px] text-muted-foreground">{message}</p>
 			) : (
 				<StagePickerListView
-					status={listing === "loading" ? "loading" : "ready"}
+					status={listing?.status === "loading" ? "loading" : "ready"}
 					sections={[{ listLabel: t("newSession.worktree.prTitle"), options }]}
 					labels={{
 						searchPlaceholder: t("newSession.worktree.prSearch"),
@@ -134,7 +143,7 @@ export function PullRequestPicker({ projectCwd, onBack, onPick }: PullRequestPic
 				>
 					{t("newSession.worktree.back")}
 				</button>
-				{listing !== "loading" && listing?.status === "unavailable" ? (
+				{canRetry ? (
 					<button
 						type="button"
 						onClick={load}

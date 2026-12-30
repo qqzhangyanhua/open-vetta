@@ -1299,6 +1299,7 @@
 			"prLoading": "正在读取 PR…",
 			"prNoGitHub": "这个仓库没有指向 GitHub 的远端。",
 			"prUnavailable": "读不到 {{repo}} 的 PR 列表。私有仓库要先装好 GitHub CLI 并登录（gh auth login）。也可以直接填 PR 编号。",
+			"prLoadFailed": "读不到 PR 列表。可以重试，也可以直接填 PR 编号。",
 			"prNumberPlaceholder": "PR 编号，例如 128",
 			"prOpenNumber": "确定",
 			"prRetry": "重试",

@@ -1300,6 +1300,7 @@
 			"prLoading": "Loading pull requests…",
 			"prNoGitHub": "This repository has no GitHub remote.",
 			"prUnavailable": "Couldn't list pull requests for {{repo}}. For a private repository, install the GitHub CLI and sign in with gh auth login. You can also enter a number.",
+			"prLoadFailed": "Couldn't load pull requests. Retry, or enter a number.",
 			"prNumberPlaceholder": "Pull request number, e.g. 128",
 			"prOpenNumber": "Use",
 			"prRetry": "Retry",
