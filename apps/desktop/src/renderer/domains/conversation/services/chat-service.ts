@@ -21,6 +21,7 @@ import { toChatErrorDetails } from "./chat-error-details";
 import { classifyChatError } from "./classifyChatError";
 import { conversationAssistantMessageId } from "./conversation-message-identity";
 import { extractResultText, extractText, parseUserPrefixes, toMentionedFilesFromPrefixes } from "./message-text";
+import { nextId } from "./streaming-state";
 import {
 	extractToolAudioPreviews,
 	extractToolCards,
@@ -39,6 +40,7 @@ export {
 	parseUserPrefixes,
 	toMentionedFilesFromPrefixes,
 } from "./message-text";
+export { nextId, turnStatsCache } from "./streaming-state";
 export {
 	extractToolAudioPreviews,
 	extractToolCards,
@@ -722,19 +724,6 @@ export function createHistoryChatFold(): HistoryChatFold {
 
 	return { push, view };
 }
-
-// ═══════════════════════════════════════════════════════════════════════════════
-// Streaming state — module-level to survive React StrictMode double-invoke
-// ═══════════════════════════════════════════════════════════════════════════════
-
-/** Monotonically increasing counter for unique message IDs. */
-let idCounter = 0;
-export function nextId(prefix: string): string {
-	return `${prefix}-${++idCounter}-${Date.now()}`;
-}
-
-/** Per-session cache for turn stats (survives session switching). Key = sessionPath. */
-export const turnStatsCache = new Map<string, { outputSpeed: number; durationSeconds: number }>();
 
 /** Index of the assistant message that owns `toolCallId`, searching newest first. */
 export function findToolCallMessageIndex(items: readonly ChatConversationItem[], toolCallId: string): number {
