@@ -42,7 +42,6 @@ import type {
 	DesktopMcpElicitationResponse,
 	DesktopMcpElicitationValue,
 } from "../../shared/mcp-interaction.js";
-import { PLUGIN_CONTRIBUTION_CHANNELS } from "../../shared/plugin-ipc.js";
 import { SESSION_SEARCH_CHANNELS } from "../../shared/session-search.js";
 import { DEFAULT_AGENT_MODE, isAgentMode, MODE_PROMPTS } from "../agent-modes/index.js";
 import { stopSessionBackgroundWork } from "../agent-runtime/stop-session-work.js";
@@ -117,6 +116,7 @@ import {
 	readDesktopConfig,
 	updateDesktopConfig,
 } from "./fs.js";
+import { SESSION_CHANNELS as CHANNELS } from "./session-channels.js";
 import { readSwarmViewReplay, registerSessionSwarmIpc } from "./session-swarm.js";
 import { parseSessionTraceContext } from "./session-trace-context.js";
 import { readSettings, updateSettings } from "./settings.js";
@@ -176,126 +176,6 @@ async function rmExceptPreserved(dir: string, preserve: Set<string>): Promise<bo
 
 const sessionLog = getAppLogger("session");
 const pluginLog = getAppLogger("plugin");
-
-const CHANNELS = {
-	CREATE: "vetta:session:create",
-	LIST_PROJECTS: "vetta:session:list-projects",
-	LIST_SESSIONS: "vetta:session:list-sessions",
-	SESSIONS_CHANGED: "vetta:session:sessions-changed",
-	PROMPT: "vetta:session:prompt",
-	CONTINUE: "vetta:session:continue",
-	ABORT: "vetta:session:abort",
-	QUEUE_STATE: "vetta:session:queue-state",
-	QUEUE_CONTEXT_COMPACTION: "vetta:session:queue-context-compaction",
-	QUEUE_REMOVE: "vetta:session:queue-remove",
-	QUEUE_RECALL: "vetta:session:queue-recall",
-	QUEUE_REORDER: "vetta:session:queue-reorder",
-	QUEUE_SEND_NOW: "vetta:session:queue-send-now",
-	QUEUE_RESUME: "vetta:session:queue-resume",
-	QUEUE_CLEAR: "vetta:session:queue-clear",
-	CLEAR_TODOS: "vetta:session:clear-todos",
-	SUBSCRIBE: "vetta:session:subscribe",
-	ATTACH: "vetta:session:attach",
-	UNSUBSCRIBE: "vetta:session:unsubscribe",
-	UPDATE_SETTINGS: "vetta:session:update-settings",
-	SET_EXECUTION_MODE: "vetta:session:set-execution-mode",
-	SET_GLOBAL_EXECUTION_MODE: "vetta:session:set-global-execution-mode",
-	/** 设置「新会话默认工作模式」。不影响任何已存在会话：mode 在会话创建时固化。 */
-	SET_GLOBAL_AGENT_MODE: "vetta:session:set-global-agent-mode",
-	/** 默认工作模式已变更；仅用于各窗口新会话页 toggle 的显示同步，不改变任何活跃会话的行为。 */
-	AGENT_MODE_CHANGED: "vetta:session:agent-mode-changed",
-	GET_STATE: "vetta:session:get-state",
-	GET_MESSAGES: "vetta:session:get-messages",
-	DELETE: "vetta:session:delete",
-	RENAME: "vetta:session:rename",
-	AUTO_TITLE: "vetta:session:auto-title",
-	NEXT_PROMPT_SUGGESTIONS: "vetta:session:next-prompt-suggestions",
-	DISPOSE: "vetta:session:dispose",
-	GET_FULL_HISTORY: "vetta:session:get-full-history",
-	NAVIGATE_FOR_EDIT: "vetta:session:navigate-for-edit",
-	SWITCH_BRANCH: "vetta:session:switch-branch",
-	DELETE_MESSAGE: "vetta:session:delete-message",
-	REPLACE_LAST_USER_MESSAGE: "vetta:session:replace-last-user-message",
-	FORK_SESSION: "vetta:session:fork-session",
-	GET_SESSION_PATH: "vetta:session:get-session-path",
-	SET_GLOBAL_THINKING: "vetta:session:set-global-thinking-level",
-	GET_GLOBAL_THINKING: "vetta:session:get-global-thinking-level",
-	GET_PERSONAS: "vetta:session:get-personas",
-	GET_AGENT_MODES: "vetta:session:get-agent-modes",
-	GET_PERSONALIZATION: "vetta:session:get-personalization",
-	SET_PERSONALIZATION: "vetta:session:set-personalization",
-	EVENT: "vetta:session:event",
-	QUESTION_REQUEST: "vetta:session:question-request",
-	QUESTION_LIST_PENDING: "vetta:session:question-list-pending",
-	QUESTION_RESOLVED: "vetta:session:question-resolved",
-	QUESTION_RESPONSE: "vetta:session:question-response",
-	PLAN_MODE_GET_STATE: "vetta:session:plan-mode-get-state",
-	PLAN_MODE_SET_PERMISSION_MODE: "vetta:session:plan-mode-set-permission-mode",
-	GOAL_GET_STATE: "vetta:session:goal-get-state",
-	GOAL_START: "vetta:session:goal-start",
-	GOAL_PAUSE: "vetta:session:goal-pause",
-	GOAL_RESUME: "vetta:session:goal-resume",
-	GOAL_CLEAR: "vetta:session:goal-clear",
-	PLAN_REVIEW_REQUEST: "vetta:session:plan-review-request",
-	PLAN_REVIEW_LIST_PENDING: "vetta:session:plan-review-list-pending",
-	PLAN_REVIEW_RESOLVED: "vetta:session:plan-review-resolved",
-	PLAN_REVIEW_RESPONSE: "vetta:session:plan-review-response",
-	MCP_ELICITATION_REQUEST: "vetta:session:mcp-elicitation-request",
-	MCP_ELICITATION_LIST_PENDING: "vetta:session:mcp-elicitation-list-pending",
-	MCP_ELICITATION_RESOLVED: "vetta:session:mcp-elicitation-resolved",
-	MCP_ELICITATION_RESPONSE: "vetta:session:mcp-elicitation-response",
-	MCP_TASKS_CHANGED: "vetta:session:mcp-tasks-changed",
-	MCP_TASKS_LIST: "vetta:session:mcp-tasks-list",
-	MCP_TASKS_CANCEL: "vetta:session:mcp-tasks-cancel",
-	MCP_TASKS_CLEAR_FINISHED: "vetta:session:mcp-tasks-clear-finished",
-	MCP_APP_SURFACE_GET: "vetta:session:mcp-app-surface-get",
-	MCP_APP_CALL_TOOL: "vetta:session:mcp-app-call-tool",
-	MCP_APP_READ_RESOURCE: "vetta:session:mcp-app-read-resource",
-	MCP_APP_RELEASE: "vetta:session:mcp-app-release",
-	SANDBOX_GRANT_REQUEST: "vetta:session:sandbox-grant-request",
-	SANDBOX_GRANT_RESPONSE: "vetta:session:sandbox-grant-response",
-	SANDBOX_GRANT_LIST_PENDING: "vetta:session:sandbox-grant-list-pending",
-	SANDBOX_GRANT_RESOLVED: "vetta:session:sandbox-grant-resolved",
-	SANDBOX_GRANTS_LIST: "vetta:session:sandbox-grants-list",
-	SANDBOX_GRANTS_REVOKE: "vetta:session:sandbox-grants-revoke",
-	SANDBOX_GRANTS_REVOKE_ALL: "vetta:session:sandbox-grants-revoke-all",
-	BACKGROUND_TASKS_CLEAR_FINISHED: "vetta:session:background-tasks-clear-finished",
-	BACKGROUND_TASKS_KILL: "vetta:session:background-tasks-kill",
-	BACKGROUND_TASKS_READ_OUTPUT: "vetta:session:background-tasks-read-output",
-	SUBAGENT_INTERRUPT: "vetta:session:subagent-interrupt",
-	LIST_RUNNING: "vetta:session:list-running",
-	/** 工蜂还在干活的会话；蜂后自己可能空闲。变化时推送整份列表。 */
-	LIST_SWARM_WORKING: "vetta:session:list-swarm-working",
-	SWARM_WORKING_CHANGED: "vetta:session:swarm-working-changed",
-	/** 有会话在跑的项目 cwd 列表；会话路径无法反推项目，见处理器上的说明。 */
-	LIST_RUNNING_CWDS: "vetta:session:list-running-cwds",
-	RUNNING_CHANGED: "vetta:session:running-changed",
-	// 某 session 是否有待用户处理的交互（提问 / 计划审批 / MCP 询问 / 沙箱授权）；
-	// 广播给所有窗口。
-	PENDING_QUESTION_CHANGED: "vetta:session:pending-question-changed",
-	/** 仍在等用户处理的会话快照；窗口重载后用它收敛，事件只带增量。 */
-	PENDING_QUESTION_LIST: "vetta:session:pending-question-list",
-	CLEAR_DEFAULT_CONVERSATION: "vetta:session:clear-default-conversation",
-	CLEAR_DEFAULT_ARTIFACTS: "vetta:session:clear-default-artifacts",
-	// Read-only viewer for sessions we don't want to (or can't) take the
-	// write lock on — currently IM sessions, see ADR-0004. The viewer
-	// reads the .jsonl directly and tails fs.watch for new entries.
-	VIEWER_OPEN: "vetta:session:viewer-open",
-	VIEWER_SUBSCRIBE: "vetta:session:viewer-subscribe",
-	VIEWER_UNSUBSCRIBE: "vetta:session:viewer-unsubscribe",
-	VIEWER_EVENT: "vetta:session:viewer-event",
-	CONTINUE_FROM_EXTERNAL: "vetta:session:continue-from-external",
-	FIND_EXTERNAL_IMPORTS: "vetta:session:find-external-imports",
-	PLUGIN_TOOL_REQUEST: PLUGIN_CONTRIBUTION_CHANNELS.TOOL_REQUEST,
-	PLUGIN_TOOL_RESPONSE: PLUGIN_CONTRIBUTION_CHANNELS.TOOL_RESPONSE,
-	PLUGIN_HOST_READY: PLUGIN_CONTRIBUTION_CHANNELS.HOST_READY,
-	PLUGIN_HOOK_REQUEST: PLUGIN_CONTRIBUTION_CHANNELS.HOOK_REQUEST,
-	PLUGIN_HOOK_RESPONSE: PLUGIN_CONTRIBUTION_CHANNELS.HOOK_RESPONSE,
-	PLUGIN_CONTINUATION_REQUEST: PLUGIN_CONTRIBUTION_CHANNELS.CONTINUATION_REQUEST,
-	PLUGIN_CONTINUATION_RESPONSE: PLUGIN_CONTRIBUTION_CHANNELS.CONTINUATION_RESPONSE,
-	PLUGIN_SYSTEM_PROMPT_REQUEST: PLUGIN_CONTRIBUTION_CHANNELS.SYSTEM_PROMPT_REQUEST,
-	PLUGIN_SYSTEM_PROMPT_RESPONSE: PLUGIN_CONTRIBUTION_CHANNELS.SYSTEM_PROMPT_RESPONSE,
-} as const;
 
 /**
  * 向所有存活窗口广播一个事件。某个窗口发不出去（webContents 已销毁，或 send 抛错）就跳过它，不往外抛：
