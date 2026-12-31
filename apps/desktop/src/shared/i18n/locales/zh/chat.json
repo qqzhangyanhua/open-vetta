@@ -882,6 +882,14 @@
 			"discardCancel": "保留",
 			"discarded": "副本已丢弃",
 			"gone": "副本已不存在"
+		},
+		"conversation": {
+			"showTerminal": "终端",
+			"showConversation": "对话",
+			"loading": "正在查找 {{agent}} 的会话记录",
+			"waiting": "{{agent}} 开始回复后，对话会显示在这里",
+			"unavailable": "读不到 {{agent}} 这次的会话记录，请在终端里查看",
+			"failed": "没能读取会话记录：{{message}}"
 		}
 	},
 	"inputBar": {

@@ -1177,6 +1177,27 @@ describe("external invocation service", () => {
 		expect(h.entries).toEqual([]);
 		expect(h.started).toEqual([]);
 	});
+
+	it("describes a call with its latest state, only to the session that made it", async () => {
+		const h = harness();
+		const started = await h.service.start({
+			sessionId: "session-1",
+			cwd: "/work/app",
+			prompt: "fix the test",
+			agentId: "grok",
+		});
+		expect(h.service.describe("session-1", started.invocationId)).toMatchObject({
+			agentId: "grok",
+			prompt: "fix the test",
+			status: "running",
+		});
+		expect(h.service.describe("session-2", started.invocationId)).toBeNull();
+		h.procs[0]?.emitExit(0);
+		await viWait();
+		expect(h.service.describe("session-1", started.invocationId)?.status).toBe("completed");
+		expect(h.service.describe("session-2", started.invocationId)).toBeNull();
+		expect(h.service.describe("session-1", "unknown")).toBeNull();
+	});
 });
 
 async function viWait(): Promise<void> {

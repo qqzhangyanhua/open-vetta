@@ -1,3 +1,4 @@
+import type { ExternalInvocationTranscript } from "../../shared/external-invocation-transcript.js";
 import type { ExternalWorkingCopyLandResult, ExternalWorkingCopyReview } from "../../shared/external-working-copy.js";
 import type { ProgramStatusFacet } from "../../shared/program-status/index.js";
 
@@ -77,4 +78,6 @@ export interface DesktopExternalInvocationsApi {
 	landWorkingCopy(invocationId: string): Promise<ExternalWorkingCopyLandResult>;
 	/** 停掉还开着的终端，丢弃副本。 */
 	discardWorkingCopy(invocationId: string): Promise<void>;
+	/** 这次调用对方自己的会话文件在哪（ADR-0201），给终端标签页的对话视图只读跟随。 */
+	transcript(sessionId: string, invocationId: string): Promise<ExternalInvocationTranscript>;
 }

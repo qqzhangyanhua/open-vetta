@@ -213,6 +213,8 @@ export interface ExternalInvocationService {
 	readPlainOutput(sessionId: string, invocationId: string, options?: ExtractPlainExternalOutputOptions): string | null;
 	recordedDirectoryExists(cwd: string): boolean;
 	isAgentRunning(agentId: string): boolean;
+	/** 这个会话里一次调用记下的数据；没有这次调用时为 null。 */
+	describe(sessionId: string, invocationId: string): ExternalInvocationEntryData | null;
 }
 
 const INTERRUPT_MESSAGE = {
@@ -1212,6 +1214,16 @@ export function createExternalInvocationService(deps: {
 				if (live.data.status === "running" || live.data.status === "queued") return true;
 			}
 			return false;
+		},
+		describe(sessionId, invocationId) {
+			const live = open.get(invocationId);
+			if (live) return live.sessionId === sessionId ? live.data : null;
+			// 账本只追加，同一次调用有多条，最后一条是最新状态。
+			let latest: ExternalInvocationEntryData | null = null;
+			for (const entry of deps.entries.list()) {
+				if (entry.sessionId === sessionId && entry.data.invocationId === invocationId) latest = entry.data;
+			}
+			return latest;
 		},
 		async start(request) {
 			const history = request.historyResume;

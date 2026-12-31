@@ -885,6 +885,14 @@
 			"discardCancel": "Keep",
 			"discarded": "Working copy discarded",
 			"gone": "The working copy no longer exists"
+		},
+		"conversation": {
+			"showTerminal": "Terminal",
+			"showConversation": "Conversation",
+			"loading": "Looking for the {{agent}} session",
+			"waiting": "The conversation shows up here once {{agent}} starts replying",
+			"unavailable": "Can't read this {{agent}} session. Check the terminal instead.",
+			"failed": "Couldn't read the session: {{message}}"
 		}
 	},
 	"inputBar": {

@@ -1,5 +1,6 @@
 import { ExternalAgentMark } from "@shared/components/external-agent-mark/ExternalAgentMark";
 import { Button } from "@shared/components/ui/button";
+import { SegmentedControl } from "@shared/components/ui/segmented-control";
 import { formatProgramStatusLabel, useProgramStatusLabels } from "@shared/lib/program-status-presentation";
 import { cn } from "@shared/lib/utils";
 import "@xterm/xterm/css/xterm.css";
@@ -19,6 +20,7 @@ import {
 import { getDefaultStore, useAtomValue, useSetAtom } from "jotai";
 import { type JSX, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { ExternalInvocationConversation } from "../../conversation/components/external-invocation/ExternalInvocationConversation";
 import {
 	useBottomPanelCompactHeaderActions,
 	useBottomPanelFill,
@@ -35,6 +37,9 @@ import {
 import type { BottomPanelBuiltin } from "./types";
 
 export const EXTERNAL_INVOCATION_PANEL_ID = EXTERNAL_INVOCATION_COMPONENT_ID;
+
+/** 看原始终端，还是看对方会话记录整理成的对话（ADR-0201）。 */
+type ExternalInvocationView = "terminal" | "conversation";
 
 function readPayload(payload: unknown): ExternalInvocationPanelPayload | null {
 	if (typeof payload !== "object" || payload === null || !("invocationId" in payload) || !("status" in payload)) {
@@ -76,6 +81,8 @@ export function ExternalInvocationSurface(): JSX.Element {
 	const programStatus = status === "running" && invocationId ? programStatusesByInvocation.get(invocationId) : undefined;
 	const [hasOutput, setHasOutput] = useState(status !== "running");
 	const [restarting, setRestarting] = useState(false);
+	const [view, setView] = useState<ExternalInvocationView>("terminal");
+	const client = window.vetta?.externalInvocations;
 
 	// 兼容旧持久化数据里的 UUID 子目录名：展示为可读项目名或省略原始 UUID。
 	const projectLabel = useMemo(() => {
@@ -147,13 +154,13 @@ export function ExternalInvocationSurface(): JSX.Element {
 	}, [externalSessionId, handle.active, invocationId, status]);
 
 	useEffect(() => {
-		if (!handle.active) return;
+		if (!handle.active || view !== "terminal") return;
 		const frame = requestAnimationFrame(() => {
 			attachedRef.current?.refit();
 			if (fill && status === "running") attachedRef.current?.focus();
 		});
 		return () => cancelAnimationFrame(frame);
-	}, [fill, handle.active, status]);
+	}, [fill, handle.active, status, view]);
 
 	const handleRestart = (): void => {
 		const api = window.vetta?.externalInvocations;
@@ -269,37 +276,55 @@ export function ExternalInvocationSurface(): JSX.Element {
 					) : null}
 				</div>
 				<div className="flex shrink-0 items-center gap-1">
-					{status === "running" && invocationId ? (
-						<TerminalQuickCommandsPopover
-							cwd={handle.cwd}
-							compact
-							onSend={(data) => {
-								void window.vetta?.externalInvocations?.writeInput(invocationId, data);
-							}}
-							onAfterSend={() => attachedRef.current?.focus()}
-						/>
-					) : (
-						<>
-							{canRestart ? (
-								<Button variant="ghost" size="xs" disabled={restarting} onClick={handleRestart}>
-									<span
-										aria-hidden
-										className={cn(
-											"h-3.5 w-3.5",
-											restarting
-												? "icon-[solar--refresh-linear] animate-spin"
-												: "icon-[solar--restart-linear]",
-										)}
-									/>
-									{externalSessionId ? t("externalInvocation.resumeRun") : t("externalInvocation.restart")}
+					<SegmentedControl
+						items={[
+							{
+								key: "terminal",
+								label: t("externalInvocation.conversation.showTerminal"),
+								icon: "icon-[solar--monitor-linear]",
+							},
+							{
+								key: "conversation",
+								label: t("externalInvocation.conversation.showConversation"),
+								icon: "icon-[solar--chat-round-line-linear]",
+							},
+						]}
+						value={view}
+						onChange={setView}
+					/>
+					{view === "terminal" ? (
+						status === "running" && invocationId ? (
+							<TerminalQuickCommandsPopover
+								cwd={handle.cwd}
+								compact
+								onSend={(data) => {
+									void window.vetta?.externalInvocations?.writeInput(invocationId, data);
+								}}
+								onAfterSend={() => attachedRef.current?.focus()}
+							/>
+						) : (
+							<>
+								{canRestart ? (
+									<Button variant="ghost" size="xs" disabled={restarting} onClick={handleRestart}>
+										<span
+											aria-hidden
+											className={cn(
+												"h-3.5 w-3.5",
+												restarting
+													? "icon-[solar--refresh-linear] animate-spin"
+													: "icon-[solar--restart-linear]",
+											)}
+										/>
+										{externalSessionId ? t("externalInvocation.resumeRun") : t("externalInvocation.restart")}
+									</Button>
+								) : null}
+								<Button variant="ghost" size="xs" onClick={() => attachedRef.current?.clear()}>
+									<span aria-hidden className="icon-[solar--trash-bin-minimalistic-linear] h-3.5 w-3.5" />
+									{t("externalInvocation.clear")}
 								</Button>
-							) : null}
-							<Button variant="ghost" size="xs" onClick={() => attachedRef.current?.clear()}>
-								<span aria-hidden className="icon-[solar--trash-bin-minimalistic-linear] h-3.5 w-3.5" />
-								{t("externalInvocation.clear")}
-							</Button>
-						</>
-					)}
+							</>
+						)
+					) : null}
 					{compactHeaderActions ? (
 						<>
 							<span aria-hidden className="mx-0.5 h-3.5 w-px bg-border/60" />
@@ -309,8 +334,19 @@ export function ExternalInvocationSurface(): JSX.Element {
 				</div>
 			</div>
 			<div className="relative flex min-h-0 flex-1 flex-col">
-				<div ref={containerRef} className="min-h-0 flex-1 px-2.5 py-1.5" />
-				{status === "running" && !hasOutput ? (
+				{/* 切到对话时终端只是藏起来：对方还在里面跑，切回来接着看。 */}
+				<div ref={containerRef} className={cn("min-h-0 flex-1 px-2.5 py-1.5", view !== "terminal" && "hidden")} />
+				{view === "conversation" && client && sessionId && invocationId ? (
+					<ExternalInvocationConversation
+						key={invocationId}
+						client={client}
+						sessionId={sessionId}
+						invocationId={invocationId}
+						agentLabel={agentLabel}
+						cwd={handle.cwd}
+					/>
+				) : null}
+				{view === "terminal" && status === "running" && !hasOutput ? (
 					<div
 						role="status"
 						aria-live="polite"

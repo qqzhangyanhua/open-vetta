@@ -128,6 +128,7 @@ function createFakeApi(options?: {
 		reviewWorkingCopy: async () => ({ state: "gone" }),
 		landWorkingCopy: async () => ({ status: "landed", files: [] }),
 		discardWorkingCopy: async () => undefined,
+		transcript: async () => ({ state: "unavailable" }),
 	};
 
 	const emit = (sessionId: string, event: DesktopExternalInvocationEvent): void => {

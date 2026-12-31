@@ -13,9 +13,13 @@ import {
 } from "@shared/store/atoms";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { AssistantMessage } from "@vetta/ai";
+import type { HistoryEntry } from "@vetta/runtime-core";
+import type { HistoryPatch } from "@vetta/runtime-core/conversation";
 import { createStore, Provider } from "jotai";
 import type { JSX } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ExternalInvocationTranscript } from "../../../../shared/external-invocation-transcript";
 import {
 	BottomPanelCompactHeaderActionsProvider,
 	BottomPanelFillProvider,
@@ -31,21 +35,30 @@ const poolMock = vi.hoisted(() => {
 	let lastOnOutputChange: ((hasOutput: boolean) => void) | undefined;
 	let lastOnActivateLink: TerminalLinkActivateHandler | undefined;
 	let clearCount = 0;
+	let attached = 0;
+	let detached = 0;
 	const clear = () => {
 		clearCount += 1;
 	};
 	const refit = () => undefined;
 	const focus = () => undefined;
 	const update = () => undefined;
-	const detach = () => undefined;
+	const detach = () => {
+		detached += 1;
+	};
 	return {
 		reset() {
 			clearCount = 0;
+			attached = 0;
+			detached = 0;
 			lastOnOutputChange = undefined;
 			lastOnActivateLink = undefined;
 		},
 		clearCount() {
 			return clearCount;
+		},
+		lifecycle() {
+			return { attached, detached };
 		},
 		emitOutputChange(value: boolean) {
 			lastOnOutputChange?.(value);
@@ -57,6 +70,7 @@ const poolMock = vi.hoisted(() => {
 			onOutputChange?: (hasOutput: boolean) => void;
 			onActivateLink?: TerminalLinkActivateHandler;
 		}) {
+			attached += 1;
 			lastOnOutputChange = options.onOutputChange;
 			lastOnActivateLink = options.onActivateLink;
 			return { clear, refit, focus, update, detach };
@@ -66,6 +80,16 @@ const poolMock = vi.hoisted(() => {
 
 vi.mock("./external-invocation-terminal-pool", () => ({
 	attachExternalInvocationTerminal: poolMock.attach,
+}));
+
+vi.mock("../../conversation/components/TranscriptConversation", () => ({
+	TranscriptConversation: ({ messages }: { messages: readonly { readonly text?: string }[] }) => (
+		<section aria-label="transcript">
+			{messages.map((message, index) => (
+				<p key={`${index}:${message.text}`}>{message.text}</p>
+			))}
+		</section>
+	),
 }));
 
 const SCOPE_KEY = "/sessions/chat.jsonl";
@@ -377,4 +401,118 @@ describe("ExternalInvocationSurface", () => {
 			});
 		});
 	});
+
+	it("switches to the agent's own conversation and back without detaching its terminal", async () => {
+		const user = userEvent.setup();
+		const followed = stubTranscript({ state: "found", path: "/claude/projects/-work-app/called.jsonl" });
+		renderSurface({
+			fill: false,
+			cwd: "/work/app",
+			payload: {
+				invocationId: "inv-transcript-1",
+				status: "finished",
+				agentId: "claude-code",
+				agentLabel: "Claude Code",
+				projectLabel: "app",
+				sessionId: "rt-1",
+			},
+		});
+
+		expect(screen.getByRole("button", { name: "清屏" })).toBeTruthy();
+		expect(screen.queryByRole("region", { name: "transcript" })).toBeNull();
+
+		await user.click(screen.getByRole("button", { name: "对话" }));
+		expect(await screen.findByText("Added the test.")).toBeTruthy();
+		expect(followed).toEqual(["/claude/projects/-work-app/called.jsonl"]);
+		expect(screen.queryByRole("button", { name: "清屏" })).toBeNull();
+
+		await user.click(screen.getByRole("button", { name: "终端" }));
+		expect(screen.queryByRole("region", { name: "transcript" })).toBeNull();
+		expect(screen.getByRole("button", { name: "清屏" })).toBeTruthy();
+		expect(poolMock.lifecycle()).toEqual({ attached: 1, detached: 0 });
+	});
+
+	it("says when the agent has not written this run's session yet", async () => {
+		const user = userEvent.setup();
+		stubTranscript({ state: "waiting" });
+		renderSurface({
+			fill: true,
+			cwd: "/work/app",
+			payload: {
+				invocationId: "inv-transcript-wait",
+				status: "running",
+				agentId: "claude-code",
+				agentLabel: "Claude Code",
+				projectLabel: "app",
+				sessionId: "rt-1",
+			},
+		});
+
+		await user.click(screen.getByRole("button", { name: "对话" }));
+		expect(await screen.findByText("Claude Code 开始回复后，对话会显示在这里")).toBeTruthy();
+		expect(screen.queryByRole("status")).toBeNull();
+	});
+
+	it("points to the terminal when the run's session cannot be read", async () => {
+		const user = userEvent.setup();
+		stubTranscript({ state: "unavailable" });
+		renderSurface({
+			fill: true,
+			cwd: "/work/app",
+			payload: {
+				invocationId: "inv-transcript-none",
+				status: "finished",
+				agentId: "claude-code",
+				agentLabel: "Claude Code",
+				projectLabel: "app",
+				sessionId: "rt-1",
+			},
+		});
+
+		await user.click(screen.getByRole("button", { name: "对话" }));
+		expect(await screen.findByText("读不到 Claude Code 这次的会话记录，请在终端里查看")).toBeTruthy();
+	});
 });
+
+function stubTranscript(transcript: ExternalInvocationTranscript): string[] {
+	const followed: string[] = [];
+	Object.defineProperty(window, "vetta", {
+		configurable: true,
+		value: {
+			externalInvocations: { transcript: async () => transcript },
+			session: {
+				subscribeViewer: async (path: string, push: (patch: HistoryPatch) => void) => {
+					followed.push(path);
+					push({ start: 0, entries: [taskEntry("Add a unit test for the date parser."), replyEntry("Added the test.")] });
+					return () => undefined;
+				},
+			},
+		},
+	});
+	return followed;
+}
+
+function taskEntry(text: string): HistoryEntry {
+	return { type: "message", turnId: "turn-1", message: { role: "user", content: text, timestamp: 1 } };
+}
+
+function replyEntry(text: string): HistoryEntry {
+	const message: AssistantMessage = {
+		role: "assistant",
+		content: [{ type: "text", text }],
+		api: "openai-responses",
+		provider: "test",
+		model: "test-model",
+		usage: {
+			input: 1,
+			output: 1,
+			cacheRead: 0,
+			cacheWrite: 0,
+			totalTokens: 2,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+		},
+		stopReason: "stop",
+		timestamp: 2,
+	};
+	return { type: "message", turnId: "turn-1", message };
+}

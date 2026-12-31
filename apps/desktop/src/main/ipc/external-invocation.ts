@@ -6,9 +6,11 @@ import {
 	externalInvocationService,
 	invalidateExternalAgentDetectorCache,
 	isExternalAgentRunning,
+	resolveExternalSessionsRootForWorkspace,
 	retryExternalInvocationLedger,
 } from "../external-invocation/host.js";
 import { parseExternalInvocationStart } from "../external-invocation/parse-start.js";
+import { locateExternalInvocationTranscript } from "../external-invocation/transcript.js";
 import {
 	discardExternalWorkingCopy,
 	landExternalWorkingCopy,
@@ -169,6 +171,8 @@ export function registerExternalInvocationIpc(): ExternalInvocationIpcHandle {
 		externalInvocationService().stop(invocationIdOf(invocationId));
 	});
 	// 副本 id 由调用 id 推出，渲染端碰不到蜂群、子代理的副本（ADR-0200）；新增通道走 ADR-0198 类型化合同。
+	// 找到过的会话文件记下来，再切回对话视图时不用重扫对方的会话目录（ADR-0201）。
+	const transcriptPaths = new Map<string, string>();
 	const disposeTypedChannels = composeDisposers(
 		handleIpc(EXTERNAL_INVOCATION_TYPED_CHANNELS.REVIEW_WORKING_COPY, (_event, invocationId) =>
 			reviewExternalWorkingCopy(getDesktopWorkingCopies(), invocationIdOf(invocationId)),
@@ -182,6 +186,22 @@ export function registerExternalInvocationIpc(): ExternalInvocationIpcHandle {
 				invocationIdOf(invocationId),
 			),
 		),
+		handleIpc(EXTERNAL_INVOCATION_TYPED_CHANNELS.TRANSCRIPT, async (_event, sessionId, invocationId) => {
+			if (typeof sessionId !== "string" || sessionId.length === 0) {
+				throw new Error("external invocation: sessionId must be a non-empty string");
+			}
+			const id = invocationIdOf(invocationId);
+			const key = `${sessionId}\0${id}`;
+			const known = transcriptPaths.get(key);
+			if (known) return { state: "found" as const, path: known };
+			const call = externalInvocationService().describe(sessionId, id);
+			if (!call) throw new Error(`external invocation: unknown invocation ${id}`);
+			const transcript = await locateExternalInvocationTranscript(call, () =>
+				resolveExternalSessionsRootForWorkspace(call.agentId, call.cwd),
+			);
+			if (transcript.state === "found") transcriptPaths.set(key, transcript.path);
+			return transcript;
+		}),
 	);
 	ipcMain.handle(EXTERNAL_INVOCATION_CHANNELS.recordedDirectory, (_event, cwd: unknown) => {
 		if (typeof cwd !== "string" || cwd.length === 0) return false;
@@ -220,6 +240,7 @@ export function registerExternalInvocationIpc(): ExternalInvocationIpcHandle {
 		ipcMain.removeHandler(EXTERNAL_INVOCATION_CHANNELS.origins);
 		ipcMain.removeHandler(EXTERNAL_INVOCATION_CHANNELS.sessionAgents);
 		disposeTypedChannels();
+		transcriptPaths.clear();
 	};
 	return { teardown, warm };
 }
