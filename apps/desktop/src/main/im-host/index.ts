@@ -5,6 +5,8 @@ import { electronProxyResolver, resolveSystemProxyEnv } from "../proxy/system-pr
 import { addAllowedUser, generatePairingCode, isAllowlistEmpty, PAIRING_TTL_SECONDS } from "./access-pairing.js";
 import { resolveImGatewayBinary } from "./binary-resolver.js";
 import { BindFlows } from "./bind-flows.js";
+import type { BindHookHost } from "./bind-hooks.js";
+import { createBindHooks } from "./bind-hooks.js";
 import { getImChannelDescriptor } from "./channels.js";
 import {
 	defaultImConfig,
@@ -65,13 +67,6 @@ export type {
 } from "./types.js";
 
 /**
- * API host for apps created inside a Lark (international) tenant. Pinned
- * on the config when the registration reports that brand, so the transport
- * does not call open.feishu.cn with credentials it does not know.
- */
-const LARK_OPEN_BASE_URL = "https://open.larksuite.com";
-
-/**
  * Top-level orchestrator for the IM bridge subsystem inside desktop-app.
  *
  * Responsibilities:
@@ -102,6 +97,23 @@ export class ImHost {
 	// uses this to broadcast "im session list changed" to the renderer so
 	// the sidebar refreshes without the user having to manually reload.
 	private stateChangeHandlers: Set<() => void> = new Set();
+
+	// The extracted hook modules reach this host only through here, at call
+	// time: config and credentials are replaced wholesale, so a module
+	// holding its own reference would go stale.
+	private readonly moduleHost: BindHookHost = {
+		statusStore: this.statusStore,
+		config: () => this.config,
+		replaceConfig: (next) => {
+			this.config = next;
+		},
+		credentials: () => this.credentials,
+		replaceCredentials: (next) => {
+			this.credentials = next;
+		},
+		dispatchBind: (platform, event) => this.bindFlows.dispatch(platform, event),
+		appendLog: (level, msg) => this.appendLog(level, msg),
+	};
 
 	constructor() {
 		this.manager = new SidecarManager({
@@ -200,170 +212,7 @@ export class ImHost {
 					});
 					this.appendLog("error", reason);
 				},
-				onWechatQR: (event) => {
-					this.bindFlows.dispatch("wechat", { kind: "qr", ...event });
-				},
-				onWechatBindStatus: (event) => {
-					this.bindFlows.dispatch("wechat", { kind: "status", ...event });
-				},
-				onWechatBound: (event) => {
-					// Persist the bound state into im-config so the
-					// renderer can show "已绑定" without an extra
-					// roundtrip on next launch.
-					this.config = {
-						...this.config,
-						wechat: {
-							...this.config.wechat,
-							bound: true,
-							ilinkBotId: event.ilink_bot_id,
-							ilinkUserId: event.ilink_user_id,
-						},
-					};
-					// 属主自动进入白名单，避免扫码绑定后把自己锁在外面。
-					if (event.ilink_user_id) {
-						this.config = addAllowedUser(this.config, "wechat", event.ilink_user_id);
-					}
-					try {
-						saveImConfig(this.config);
-					} catch (err) {
-						this.appendLog("warn", `save wechat bound state failed: ${(err as Error).message}`);
-					}
-					this.bindFlows.dispatch("wechat", { kind: "bound", ...event });
-				},
-				onWechatUnbound: (event) => {
-					// 解绑不清空白名单：换绑同一账号时可直接复用。
-					this.config = {
-						...this.config,
-						wechat: { ...this.config.wechat, bound: false },
-					};
-					try {
-						saveImConfig(this.config);
-					} catch (err) {
-						this.appendLog("warn", `save wechat unbound state failed: ${(err as Error).message}`);
-					}
-					this.bindFlows.dispatch("wechat", { kind: "unbound", ...event });
-				},
-				onWhatsappQR: (event) => {
-					this.bindFlows.dispatch("whatsapp", { kind: "qr", ...event });
-				},
-				onWhatsappBindStatus: (event) => {
-					this.bindFlows.dispatch("whatsapp", { kind: "status", ...event });
-				},
-				onWhatsappBound: (event) => {
-					// Same convenience-cache persistence as the wechat path:
-					// flip `bound` so the renderer shows the state without an
-					// extra roundtrip on next launch.
-					this.config = {
-						...this.config,
-						whatsapp: { ...this.config.whatsapp, bound: true },
-					};
-					try {
-						saveImConfig(this.config);
-					} catch (err) {
-						this.appendLog("warn", `save whatsapp bound state failed: ${(err as Error).message}`);
-					}
-					this.bindFlows.dispatch("whatsapp", { kind: "bound", ...event });
-				},
-				onWhatsappUnbound: (event) => {
-					this.config = {
-						...this.config,
-						whatsapp: { ...this.config.whatsapp, bound: false },
-					};
-					try {
-						saveImConfig(this.config);
-					} catch (err) {
-						this.appendLog("warn", `save whatsapp unbound state failed: ${(err as Error).message}`);
-					}
-					this.bindFlows.dispatch("whatsapp", { kind: "unbound", ...event });
-				},
-				onFeishuQR: (event) => {
-					this.bindFlows.dispatch("feishu", { kind: "qr", ...event });
-				},
-				onFeishuBindStatus: (event) => {
-					// The registration dialog closes itself moments after a
-					// successful scan, but the sidecar's follow-up work (stating
-					// the app's event subscription) reports back later. Record
-					// the failure where the settings page can still show it,
-					// otherwise the user is left with a bot that connects and
-					// never answers.
-					if (event.status === "failed" && event.error) {
-						this.appendLog("warn", `feishu: ${event.error}`);
-						this.statusStore.patch({ lastError: event.error, lastErrorAt: new Date().toISOString() });
-					}
-					this.bindFlows.dispatch("feishu", { kind: "status", ...event });
-				},
-				onFeishuBound: (event) => {
-					// The sidecar keeps no copy on disk: this is the only
-					// moment the freshly minted credentials can be saved.
-					// appSecret must not reach the log.
-					this.config = {
-						...this.config,
-						feishu: {
-							...this.config.feishu,
-							appId: event.appId,
-							baseUrl: event.tenantBrand === "lark" ? LARK_OPEN_BASE_URL : this.config.feishu.baseUrl,
-						},
-					};
-					if (event.openId) {
-						this.config = addAllowedUser(this.config, "feishu", event.openId);
-					}
-					this.credentials = {
-						...this.credentials,
-						feishu: { ...this.credentials.feishu, appSecret: event.appSecret },
-					};
-					try {
-						saveImConfig(this.config);
-						saveCredentials(this.credentials);
-					} catch (err) {
-						this.appendLog("error", `save feishu credentials failed: ${(err as Error).message}`);
-					}
-					this.appendLog("info", `feishu app registered: ${event.appId}`);
-					this.bindFlows.dispatch("feishu", { kind: "bound", ...event });
-				},
-				onFeishuUnbound: (event) => {
-					this.config = { ...this.config, feishu: { ...this.config.feishu, appId: "" } };
-					this.credentials = getImChannelDescriptor("feishu").clearCredentials(this.credentials);
-					try {
-						saveImConfig(this.config);
-						saveCredentials(this.credentials);
-					} catch (err) {
-						this.appendLog("warn", `clear feishu credentials failed: ${(err as Error).message}`);
-					}
-					this.bindFlows.dispatch("feishu", { kind: "unbound", ...event });
-				},
-				onSignalQR: (event) => {
-					this.bindFlows.dispatch("signal", { kind: "qr", ...event });
-				},
-				onSignalBindStatus: (event) => {
-					this.bindFlows.dispatch("signal", { kind: "status", ...event });
-				},
-				onSignalBound: (event) => {
-					// Cache both the linked flag and the discovered number:
-					// the account is what the user would otherwise have had
-					// to look up and type into settings.
-					this.config = {
-						...this.config,
-						signal: { ...this.config.signal, bound: true, account: event.account },
-					};
-					try {
-						saveImConfig(this.config);
-					} catch (err) {
-						this.appendLog("warn", `save signal bound state failed: ${(err as Error).message}`);
-					}
-					this.bindFlows.dispatch("signal", { kind: "bound", ...event });
-				},
-				onSignalUnbound: (event) => {
-					this.config = {
-						...this.config,
-						signal: { ...this.config.signal, bound: false, account: undefined },
-					};
-					try {
-						saveImConfig(this.config);
-					} catch (err) {
-						this.appendLog("warn", `save signal unbound state failed: ${(err as Error).message}`);
-					}
-					this.bindFlows.dispatch("signal", { kind: "unbound", ...event });
-				},
+				...createBindHooks(this.moduleHost),
 			},
 		});
 		this.bindFlows = new BindFlows({
