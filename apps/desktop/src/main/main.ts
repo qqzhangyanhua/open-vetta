@@ -1,5 +1,4 @@
 import { mkdir } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getVettaHomePath, VETTA_HOME_ENV } from "@vetta/action-rpc";
 import { setClientVersion } from "@vetta/ai";
@@ -25,11 +24,7 @@ import { initializeAppMonitor, shutdownAppMonitor } from "./app-monitor/app-moni
 import { shutdownBatchTaskExecutor } from "./batch-tasks/batch-task-executor.js";
 import { initializeDesktopBatchTaskService } from "./batch-tasks/batch-task-service.js";
 import { shutdownBrowserAutomationService } from "./browser-automation/index.js";
-import { parseActionCliCommand, runActionCliCommand } from "./cli/action-command.js";
-import { parseAgentRpcCommand, runAgentRpcCommand } from "./cli/agent-rpc-command.js";
-import { parseHelpCliCommand, runHelpCliCommand } from "./cli/help-command.js";
-import { parseOcrCliCommand, runOcrCliCommand } from "./cli/ocr-command.js";
-import { parsePdfCliCommand, runPdfCliCommand } from "./cli/pdf-command.js";
+import { configureCliModeProcess, parseCliMode, prepareAgentRpcStdio, runCliMode } from "./cli/cli-mode.js";
 import { startLocalCrashReporter } from "./crash-dumps.js";
 import { ensureDevCliShim, ensureDevVettaCliShim, ensureVettaCommandShim } from "./dev-cli-shim.js";
 import {
@@ -158,28 +153,11 @@ const devMainEntryPath = join(appRoot, "dist/main/index.js");
 const packagedCliBinaryName = process.platform === "win32" ? "vetta.exe" : "vetta";
 const packagedCliPlatformTag = `${process.platform}-${process.arch}`;
 const packagedCliAppPath = join(process.resourcesPath, "cli-app", "bin", packagedCliPlatformTag, packagedCliBinaryName);
-// Command-specific parsers run before the top-level help parser so commands
-// like `action -h` and `ocr -h` can render their own help text.
-const ocrCliCommand = parseOcrCliCommand(process.argv);
-const actionCliCommand = ocrCliCommand === null ? parseActionCliCommand(process.argv) : null;
-const pdfCliCommand = ocrCliCommand === null && actionCliCommand === null ? parsePdfCliCommand(process.argv) : null;
-const helpCliCommand =
-	ocrCliCommand === null && actionCliCommand === null && pdfCliCommand === null
-		? parseHelpCliCommand(process.argv)
-		: null;
 // `--agent-rpc` is the IM sidecar's discriminator: when present we
 // short-circuit into @vetta/coding-agent's main and skip every UI/IPC
 // bring-up below. See cli/agent-rpc-command.ts for the full rationale.
-const agentRpcArgs =
-	pdfCliCommand === null && ocrCliCommand === null && actionCliCommand === null && helpCliCommand === null
-		? parseAgentRpcCommand(process.argv)
-		: null;
-const isCliMode =
-	pdfCliCommand !== null ||
-	ocrCliCommand !== null ||
-	actionCliCommand !== null ||
-	helpCliCommand !== null ||
-	agentRpcArgs !== null;
+const cliMode = parseCliMode(process.argv);
+const isCliMode = cliMode !== null;
 
 // 给 V8 老生代一个明确上限：超过会抛 `RangeError: Invalid string length` /
 // JS heap out of memory，能被 uncaughtException 接到并落盘栈；否则任 RSS 自然
@@ -217,24 +195,8 @@ if (!isCliMode) {
 //      interleave with RPC NDJSON, corrupting the protocol. Redirect
 //      every console method to stderr in agent-rpc mode so the only
 //      thing on stdout is coding-agent's own JSON.
-if (agentRpcArgs) {
-	const writeStderr = (level: string, args: unknown[]) => {
-		const line = args.map((a) => (typeof a === "string" ? a : JSON.stringify(a, null, 0))).join(" ");
-		process.stderr.write(`[${level}] ${line}\n`);
-	};
-	console.log = (...args: unknown[]) => writeStderr("log", args);
-	console.info = (...args: unknown[]) => writeStderr("info", args);
-	console.warn = (...args: unknown[]) => writeStderr("warn", args);
-	console.error = (...args: unknown[]) => writeStderr("error", args);
-	console.debug = (...args: unknown[]) => writeStderr("debug", args);
-	// Quietly swallow stdin errors so a parent-side EPIPE / ECONNRESET
-	// doesn't surface as a Node unhandledException before readline has
-	// a chance to attach its own listeners. Deliberately do NOT call
-	// resume() here — that would drain bytes the downstream readline
-	// expects to read as the handshake line.
-	if (process.stdin) {
-		process.stdin.on("error", () => {});
-	}
+if (cliMode?.kind === "agent-rpc") {
+	prepareAgentRpcStdio();
 } else {
 	installMainDiagnostics();
 }
@@ -251,39 +213,8 @@ const rendererCdp = configureRendererCdp({
 });
 process.env[VETTA_HOME_ENV] = getVettaHomePath();
 
-if (isCliMode) {
-	const cliUserDataDir =
-		ocrCliCommand !== null
-			? "vetta-ocr-cli"
-			: pdfCliCommand !== null
-				? "vetta-pdf-cli"
-				: actionCliCommand !== null
-					? `vetta-action-cli-${process.pid}`
-					: helpCliCommand !== null
-						? `vetta-help-cli-${process.pid}`
-						: `vetta-agent-rpc-${process.pid}`;
-	app.setPath("userData", join(tmpdir(), cliUserDataDir));
-	app.commandLine.appendSwitch("disable-gpu");
-	app.commandLine.appendSwitch("disable-gpu-shader-disk-cache");
-	app.commandLine.appendSwitch("disk-cache-size", "0");
-	// Linux: the CLI/agent-rpc child is a headless Electron spawned from
-	// within the parent Electron (im-gateway → coding-agent-spec bin =
-	// process.execPath + --agent-rpc). Chromium's setuid/namespace sandbox
-	// frequently fails to initialize for such a nested spawn (no suid
-	// chrome-sandbox, restricted unprivileged user namespaces), and
-	// `app.whenReady()` then never resolves — the IM host sees a 10s
-	// "handshake timed out" with no child stderr because runAgentRpcCommand
-	// runs inside whenReady(). The child renders no untrusted web content,
-	// so disabling the sandbox here is safe. `disable-dev-shm-usage` avoids
-	// the related /dev/shm-too-small hang on minimal Linux setups.
-	if (process.platform === "linux") {
-		app.commandLine.appendSwitch("no-sandbox");
-		app.commandLine.appendSwitch("disable-dev-shm-usage");
-	}
-	// CLI mode is agent-driven: keep stderr clean of Electron's dev-time
-	// security advisories so callers can rely on stderr being structured
-	// NDJSON progress + errors only.
-	process.env.ELECTRON_DISABLE_SECURITY_WARNINGS = "true";
+if (cliMode) {
+	configureCliModeProcess(cliMode);
 }
 
 // app 名字必须在任何 safeStorage 调用之前固定，且开发态与打包版取同一个值：
@@ -428,46 +359,20 @@ if (!gotSingleLock) {
 		showMainWindow();
 	});
 	app.whenReady().then(async () => {
-		if (pdfCliCommand) {
-			const exitCode = await runPdfCliCommand(pdfCliCommand);
-			// `app.quit()` does not honour `process.exitCode` reliably on macOS —
-			// the graceful-quit flow can race with stdio flush and end up reporting
-			// 0. Use `app.exit()` for headless one-shot CLI invocations.
-			app.exit(exitCode);
-			return;
-		}
-
-		if (ocrCliCommand) {
-			const exitCode = await runOcrCliCommand(ocrCliCommand);
-			app.exit(exitCode);
-			return;
-		}
-
-		if (actionCliCommand) {
-			const exitCode = await runActionCliCommand(actionCliCommand);
-			app.exit(exitCode);
-			return;
-		}
-
-		if (helpCliCommand) {
-			const exitCode = runHelpCliCommand();
-			app.exit(exitCode);
-			return;
-		}
-
-		if (agentRpcArgs) {
-			// agent-rpc 子进程会发出 LLM 网络请求；macOS 15 Local Network
-			// Privacy 在 socket 层拦截 Node 默认 fetch 对 192.168.x / 10.x
-			// 等私网地址的访问，OpenAI/Anthropic SDK 在这种情况下只能抛
-			// "Connection error."。必须复用主进程对话页同款的两步规避：
-			// 先触发 TCC 探针让 com.vetta.desktop 拿到 LAN 授权，再把
-			// globalThis.fetch 换成 electron.net.fetch（Chromium 网络栈，
-			// 不被 LNP 拦截）。PDF / OCR CLI 不需要这条，因为它们不发
-			// 跨进程网络请求。
-			registerLocalNetworkAccess();
-			installChromiumFetchForMain();
-			const exitCode = await runAgentRpcCommand(agentRpcArgs);
-			app.exit(exitCode);
+		if (cliMode) {
+			if (cliMode.kind === "agent-rpc") {
+				// agent-rpc 子进程会发出 LLM 网络请求；macOS 15 Local Network
+				// Privacy 在 socket 层拦截 Node 默认 fetch 对 192.168.x / 10.x
+				// 等私网地址的访问，OpenAI/Anthropic SDK 在这种情况下只能抛
+				// "Connection error."。必须复用主进程对话页同款的两步规避：
+				// 先触发 TCC 探针让 com.vetta.desktop 拿到 LAN 授权，再把
+				// globalThis.fetch 换成 electron.net.fetch（Chromium 网络栈，
+				// 不被 LNP 拦截）。PDF / OCR CLI 不需要这条，因为它们不发
+				// 跨进程网络请求。
+				registerLocalNetworkAccess();
+				installChromiumFetchForMain();
+			}
+			await runCliMode(cliMode);
 			return;
 		}
 

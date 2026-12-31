@@ -5,8 +5,8 @@ import { parseOcrCliCommand } from "../cli/ocr-command.js";
 import { parsePdfCliCommand } from "../cli/pdf-command.js";
 
 // 进程角色用于隔离日志文件：GUI 主进程与各 sidecar/CLI 子进程不再共写同一份
-// 日志文件，消除多进程并发追加与归档 rename 的竞态。判别顺序与 main.ts 顶层
-// 完全一致（ocr > action > pdf > help > agent-rpc），直接复用同一批 parser，
+// 日志文件，消除多进程并发追加与归档 rename 的竞态。判别顺序与 cli/cli-mode.ts 的
+// parseCliMode 完全一致（ocr > action > pdf > help > agent-rpc），直接复用同一批 parser，
 // 避免与启动分支判定不一致。cli 模块不反向 import logger，无循环依赖。
 export type ProcessRole = "gui" | "agent-rpc" | "ocr-cli" | "pdf-cli" | "action-cli" | "help-cli";
 
