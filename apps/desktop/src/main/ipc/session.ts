@@ -110,6 +110,7 @@ import {
 	readDesktopConfig,
 	updateDesktopConfig,
 } from "./fs.js";
+import { broadcastToAllWindows } from "./session-broadcast.js";
 import { SESSION_CHANNELS as CHANNELS } from "./session-channels.js";
 import {
 	assertExecutionMode,
@@ -180,17 +181,6 @@ async function rmExceptPreserved(dir: string, preserve: Set<string>): Promise<bo
 
 const sessionLog = getAppLogger("session");
 const pluginLog = getAppLogger("plugin");
-
-/**
- * 向所有存活窗口广播一个事件。某个窗口发不出去（webContents 已销毁，或 send 抛错）就跳过它，不往外抛：
- * 广播常在交互结算的收尾里发出，抛错会打断后面的收尾；渲染端重载后靠快照接口收敛。
- */
-function broadcastToAllWindows(channel: string, payload: unknown): void {
-	for (const win of BrowserWindow.getAllWindows()) {
-		if (win.isDestroyed()) continue;
-		sendToRenderer(win.webContents, channel, payload);
-	}
-}
 
 /**
  * 所有窗口共享的「这条会话在等用户」账本（模块级，跨 `registerSessionIpc` 调用存活）。
