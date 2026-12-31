@@ -45,13 +45,7 @@ import { syncAppshotGesture } from "./ipc/appshot.js";
 import { externalInvocationService } from "./ipc/external-invocation.js";
 import { disposeAllRemoteDirectoryWatchers, persistVettaCliPaths } from "./ipc/fs.js";
 import { registerI18nIpc } from "./ipc/i18n.js";
-import {
-	type IpcTeardown,
-	registerAllIpc,
-	registerBatchTasksIpc,
-	registerSchedulerIpc,
-	teardownAllIpc,
-} from "./ipc/index.js";
+import { registerAllIpc, registerBatchTasksIpc, registerSchedulerIpc, teardownAllIpc } from "./ipc/index.js";
 import { disposeAllTerminals, hasActiveTerminals } from "./ipc/terminal.js";
 import { registerUiZoomIpc } from "./ipc/ui-zoom.js";
 import { registerKnowledgeIpc } from "./knowledge/ipc.js";
@@ -59,7 +53,7 @@ import { reloadKnowledgePoller, shutdownKnowledgePoller } from "./knowledge/poll
 import { getLocalPortsService } from "./local-ports/host.js";
 import { getLocalRpcServerEndpointFilePath } from "./local-rpc/endpoint-file.js";
 import { createDesktopHostRpcRuntime } from "./local-rpc/host-runtime.js";
-import { type DesktopLocalRpcServerHandle, startDesktopLocalRpcServer } from "./local-rpc/server.js";
+import { startDesktopLocalRpcServer } from "./local-rpc/server.js";
 import { getAppLogger } from "./logger.js";
 import { MEDIA_PROTOCOL_PRIVILEGE, registerMediaProtocolHandler } from "./media-protocol.js";
 import { startPresetModelsAutoSync } from "./models/presets/sync.js";
@@ -106,6 +100,7 @@ import { initScheduler, shutdownScheduler } from "./scheduler/scheduler.js";
 import { initializeDesktopSchedulerService } from "./scheduler/scheduler-service.js";
 import { disposeSshPortForwardService } from "./ssh/port-forward-service.js";
 import { disposeSshRuntime } from "./ssh/ssh-runtime.js";
+import type { MainProcessHandles } from "./startup/types.js";
 import { getDesktopSwarmActivity } from "./swarm/swarm-activity.js";
 import { getDesktopTerminalServiceIfReady } from "./terminal/host.js";
 import { registerThemeProtocol, THEME_PROTOCOL_PRIVILEGE } from "./themes/theme-protocol.js";
@@ -222,18 +217,11 @@ if (cliMode) {
 // 共享 ~/.vetta 时表现为凭据"丢失"并互相覆盖（见 shared/app-identity.ts）。
 app.name = APP_RUNTIME_NAME;
 
-let ipcTeardown: IpcTeardown | undefined;
-let teardownSchedulerIpc: (() => void) | undefined;
-let teardownBatchTasksIpc: (() => void) | undefined;
-let stopPresetAutoSync: (() => void) | undefined;
-let stopWorktreeAutoCleanup: (() => void) | undefined;
-let stopWorkingCopyCleanup: (() => void) | undefined;
-let localRpcServer: DesktopLocalRpcServerHandle | undefined;
-let appMonitorInitializationPromise: Promise<void> | undefined;
+const handles: MainProcessHandles = {};
 
 function ensureAppMonitorInitialized(): Promise<void> {
-	appMonitorInitializationPromise ??= initializeAppMonitor();
-	return appMonitorInitializationPromise;
+	handles.appMonitorInitializationPromise ??= initializeAppMonitor();
+	return handles.appMonitorInitializationPromise;
 }
 
 function attachMainWindowLifecycle(mainWindow: BrowserWindow): void {
@@ -264,25 +252,25 @@ function attachMainWindowLifecycle(mainWindow: BrowserWindow): void {
 
 	mainWindow.on("closed", () => {
 		setMainWindow(null);
-		if (ipcTeardown) {
-			teardownAllIpc(ipcTeardown);
-			ipcTeardown = undefined;
+		if (handles.ipcTeardown) {
+			teardownAllIpc(handles.ipcTeardown);
+			handles.ipcTeardown = undefined;
 		}
-		if (teardownSchedulerIpc) {
-			teardownSchedulerIpc();
-			teardownSchedulerIpc = undefined;
+		if (handles.teardownSchedulerIpc) {
+			handles.teardownSchedulerIpc();
+			handles.teardownSchedulerIpc = undefined;
 		}
-		if (teardownBatchTasksIpc) {
-			teardownBatchTasksIpc();
-			teardownBatchTasksIpc = undefined;
+		if (handles.teardownBatchTasksIpc) {
+			handles.teardownBatchTasksIpc();
+			handles.teardownBatchTasksIpc = undefined;
 		}
-		stopWorktreeAutoCleanup?.();
-		stopWorktreeAutoCleanup = undefined;
-		stopWorkingCopyCleanup?.();
-		stopWorkingCopyCleanup = undefined;
-		if (stopPresetAutoSync) {
-			stopPresetAutoSync();
-			stopPresetAutoSync = undefined;
+		handles.stopWorktreeAutoCleanup?.();
+		handles.stopWorktreeAutoCleanup = undefined;
+		handles.stopWorkingCopyCleanup?.();
+		handles.stopWorkingCopyCleanup = undefined;
+		if (handles.stopPresetAutoSync) {
+			handles.stopPresetAutoSync();
+			handles.stopPresetAutoSync = undefined;
 		}
 	});
 }
@@ -628,13 +616,17 @@ if (!gotSingleLock) {
 		);
 
 		// Register IPC handlers
-		ipcTeardown = registerAllIpc(mainWindow.webContents, {
+		handles.ipcTeardown = registerAllIpc(mainWindow.webContents, {
 			actionApprovalBroker,
 			pluginActionService,
 			remoteAccessManager,
 			remotePluginViews: { views: remotePluginViews, calls: remotePluginCalls },
 		});
-		teardownBatchTasksIpc = registerBatchTasksIpc(mainWindow.webContents, batchTaskService, batchTaskReadyPromise);
+		handles.teardownBatchTasksIpc = registerBatchTasksIpc(
+			mainWindow.webContents,
+			batchTaskService,
+			batchTaskReadyPromise,
+		);
 		// 知识库手动操作 IPC 只做桥接，先注册以保证 renderer 不会遇到缺失 handler；
 		// 后台 poller 等真实内容绘制后再启动。
 		registerKnowledgeIpc();
@@ -701,7 +693,7 @@ if (!gotSingleLock) {
 			},
 		)
 			.then((server) => {
-				localRpcServer = server;
+				handles.localRpcServer = server;
 				mainLog.info("local RPC server ready", {
 					transport: server.endpoint.transport,
 					url: server.endpoint.url,
@@ -712,14 +704,14 @@ if (!gotSingleLock) {
 				mainLog.error("failed to start local RPC server", err);
 			});
 
-		if (teardownSchedulerIpc) {
-			teardownSchedulerIpc();
-			teardownSchedulerIpc = undefined;
+		if (handles.teardownSchedulerIpc) {
+			handles.teardownSchedulerIpc();
+			handles.teardownSchedulerIpc = undefined;
 		}
 		void initScheduler().then(() => {
 			const win = getMainWindow();
 			if (win) {
-				teardownSchedulerIpc = registerSchedulerIpc(win.webContents, schedulerService);
+				handles.teardownSchedulerIpc = registerSchedulerIpc(win.webContents, schedulerService);
 			}
 		});
 
@@ -739,25 +731,25 @@ if (!gotSingleLock) {
 				void cleanupOldImageCaches();
 
 				// 共享 runtime 懒初始化 + 应用级 MCP 预热 + 外部 CLI 预热放在首屏内容绘制后，避免阻塞 markReady()。
-				ipcTeardown?.warmSessionRuntime();
-				ipcTeardown?.warmExternalInvocations();
+				handles.ipcTeardown?.warmSessionRuntime();
+				handles.ipcTeardown?.warmExternalInvocations();
 				void prewarmDesktopApplicationMcp();
 
 				// 预设服务商模型列表每 12 小时自动同步一次，延后到首屏内容绘制后启动。
-				if (!stopPresetAutoSync) {
-					stopPresetAutoSync = startPresetModelsAutoSync();
+				if (!handles.stopPresetAutoSync) {
+					handles.stopPresetAutoSync = startPresetModelsAutoSync();
 				}
 
 				// 按「设置 → 存储」里的规则自动清理 Vetta 建的 worktree（#165）；首次在启动两分钟后。
-				stopWorktreeAutoCleanup ??= startDesktopWorktreeAutoCleanup();
+				handles.stopWorktreeAutoCleanup ??= startDesktopWorktreeAutoCleanup();
 				// 蜂群工蜂的工作副本同样只增不减：删掉长期没用、又没有未落地改动的。
-				stopWorkingCopyCleanup ??= startWorkingCopyCleanup(getDesktopWorkingCopies());
+				handles.stopWorkingCopyCleanup ??= startWorkingCopyCleanup(getDesktopWorkingCopies());
 
 				// 语音识别宿主（Windows 上加载 sherpa-onnx DLL + Zipformer 权重）延迟到冷启动安静期再预热；
 				// 若用户在此之前主动点击语音输入，start() 会按需立即初始化。
 				const speechPreloadTimer = setTimeout(() => {
 					if (mainWindow.isDestroyed()) return;
-					void ipcTeardown?.preloadSpeechInput();
+					void handles.ipcTeardown?.preloadSpeechInput();
 				}, 8_000);
 				speechPreloadTimer.unref?.();
 
@@ -831,24 +823,24 @@ setQuitCleanup(async () => {
 	step.run("begin shared runtime shutdown", beginSharedRuntimeShutdown);
 	const knowledgeShutdown = step.runAsync("knowledge poller", shutdownKnowledgePoller);
 	step.run("scheduler ipc", () => {
-		teardownSchedulerIpc?.();
-		teardownSchedulerIpc = undefined;
+		handles.teardownSchedulerIpc?.();
+		handles.teardownSchedulerIpc = undefined;
 	});
 	step.run("batch tasks ipc", () => {
-		teardownBatchTasksIpc?.();
-		teardownBatchTasksIpc = undefined;
+		handles.teardownBatchTasksIpc?.();
+		handles.teardownBatchTasksIpc = undefined;
 	});
 	step.run("worktree auto cleanup", () => {
-		stopWorktreeAutoCleanup?.();
-		stopWorktreeAutoCleanup = undefined;
+		handles.stopWorktreeAutoCleanup?.();
+		handles.stopWorktreeAutoCleanup = undefined;
 	});
 	step.run("working copy cleanup", () => {
-		stopWorkingCopyCleanup?.();
-		stopWorkingCopyCleanup = undefined;
+		handles.stopWorkingCopyCleanup?.();
+		handles.stopWorkingCopyCleanup = undefined;
 	});
 	step.run("preset auto sync", () => {
-		stopPresetAutoSync?.();
-		stopPresetAutoSync = undefined;
+		handles.stopPresetAutoSync?.();
+		handles.stopPresetAutoSync = undefined;
 	});
 
 	// 退出前注销全部全局键盘监听消费者（appshot 双键同按）。
@@ -881,8 +873,8 @@ setQuitCleanup(async () => {
 	});
 	// 退出前统一释放共享 RuntimeHost 持有的所有 session 文件锁，
 	// 避免 .lock 残留，下次启动还要靠 stale-detection 才能回收。
-	await step.runAsync("local rpc server", () => localRpcServer?.close());
-	localRpcServer = undefined;
+	await step.runAsync("local rpc server", () => handles.localRpcServer?.close());
+	handles.localRpcServer = undefined;
 	await step.runAsync("shared runtime", disposeSharedRuntime);
 	await step.runAsync("app monitor", async () => {
 		await ensureAppMonitorInitialized();
