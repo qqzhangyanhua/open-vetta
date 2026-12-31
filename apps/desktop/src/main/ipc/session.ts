@@ -39,7 +39,6 @@ import type { DesktopMcpElicitationRequest, DesktopMcpElicitationResponse } from
 import { SESSION_SEARCH_CHANNELS } from "../../shared/session-search.js";
 import { DEFAULT_AGENT_MODE, isAgentMode, MODE_PROMPTS } from "../agent-modes/index.js";
 import { stopSessionBackgroundWork } from "../agent-runtime/stop-session-work.js";
-import { stopMonitoringRuntimeSession } from "../app-monitor/app-monitor-service.js";
 import { withUserExecutionMode } from "../config/desktop-config-store.js";
 import { createToolCallDeltaCoalescer } from "../conversations/coalesce-tool-call-deltas.js";
 import { onConversationListChanged } from "../conversations/conversation-list-events.js";
@@ -58,11 +57,7 @@ import {
 	externalizeHistoryImagesForIpc,
 	externalizeMessagesImagesForIpc,
 } from "../conversations/externalize-images-for-ipc.js";
-import {
-	collectRunningInteractiveSessionIds,
-	InteractiveSessionResidencyTracker,
-	reconcileIdleInteractiveSessions,
-} from "../conversations/idle-session-residency.js";
+import { createInteractiveSessions } from "../conversations/interactive-sessions.js";
 import { getDesktopMcpElicitationBroker } from "../conversations/mcp-elicitation-broker.js";
 import { PendingInteractions } from "../conversations/pending-interactions.js";
 import { getDesktopPlanReviewBroker } from "../conversations/plan-review-broker.js";
@@ -71,7 +66,6 @@ import { RendererCalls } from "../conversations/renderer-calls.js";
 import { RendererInteractionRequests, sendToRenderer } from "../conversations/renderer-interaction-requests.js";
 import type { DesktopCodingAgentSessionConfig } from "../conversations/resolve-session-config.js";
 import { getDesktopSandboxAuthorizationBroker } from "../conversations/sandbox-authorization-broker.js";
-import { forgetInteractiveSessionOwned, markInteractiveSessionOwned } from "../conversations/session-activity.js";
 import { openSessionHistoryViewer, type SessionHistoryViewer } from "../conversations/session-history-viewer.js";
 import { isConversationSubCwd, readSessionCwdFromHeader } from "../conversations/session-paths.js";
 import { listRuntimeSessionProjects, listSessionHistory } from "../conversations/session-query-service.js";
@@ -88,7 +82,6 @@ import { getDesktopMcpAppRegistry } from "../mcp/mcp-app-runtime.js";
 import { getDesktopMcpTaskCoordinator, getDesktopMcpTaskRegistry } from "../mcp/mcp-task-runtime.js";
 import { forgetMessageAnnotations } from "../message-annotations/host.js";
 import { forgetDeletedSessionAttention, notify } from "../notifications/index.js";
-import { SessionTurnNotificationController } from "../notifications/session-turn-notification-controller.js";
 import { PetSessionPresentationController } from "../pet/pet-session-presentation-controller.js";
 import { sendPetCommandToWindow } from "../pet-window.js";
 import { setDesktopPluginHookInvoker } from "../plugins/coding-agent-hook-invocation.js";
@@ -316,86 +309,17 @@ export function registerSessionIpc(webContents: WebContents): SessionIpcHandle {
 	const pluginHookCalls = new RendererCalls(webContents, CHANNELS.PLUGIN_HOOK_REQUEST);
 	const pluginContinuationCalls = new RendererCalls(webContents, CHANNELS.PLUGIN_CONTINUATION_REQUEST);
 	const pluginSystemPromptCalls = new RendererCalls(webContents, CHANNELS.PLUGIN_SYSTEM_PROMPT_REQUEST);
-	/** Track session cwd for debug file writing */
-	const sessionCwdMap = new Map<string, string>();
-	/** Track debug request sequence per session */
-	const debugSeqMap = new Map<string, number>();
-	/** Track turn start time per session for duration calculation */
-	const turnStartMap = new Map<string, number>();
-	const interactiveResidency = new InteractiveSessionResidencyTracker();
-	const touchInteractiveSession = (sessionId: string): void => {
-		interactiveResidency.touch(sessionId);
-		markInteractiveSessionOwned(sessionId);
-	};
-	/**
-	 * ADR-0002: 交互式 session 的常驻通知订阅（独立于渲染端视图订阅，不随
-	 * 切换 session 销毁）。只有经本 IPC CHANNELS.CREATE 创建的 session 才会挂，
-	 * 故天然只覆盖交互式 session（批量/定时任务直接调 runtime.createSession）。
-	 */
-	const notificationSubs = new Map<string, () => void>();
-
-	/** 给某交互式 session 挂常驻通知订阅；已挂则跳过。 */
-	const attachNotificationSub = (sessionId: string, cwd: string): void => {
-		if (notificationSubs.has(sessionId)) return;
-		const notificationController = new SessionTurnNotificationController();
-		const runtime = getRuntime();
-		const unsubscribe = runtime.subscribe(sessionId, (ev: SessionEvent) => {
-			petPresentationController.handleSessionEvent(ev);
-			const outcome = notificationController.handle(ev);
-			const sessionPath = outcome ? runtime.getSessionPath(sessionId) : undefined;
-			if (outcome && sessionPath) {
-				void notify({
-					type: "agent-turn-complete",
-					sessionPath,
-					cwd,
-					outcome: outcome === "failed" ? "error" : "completed",
-				});
-			}
-		});
-		notificationSubs.set(sessionId, unsubscribe);
-	};
-
-	/** 释放某 session 的常驻通知订阅。 */
-	const detachNotificationSub = (sessionId: string): void => {
-		const unsubscribe = notificationSubs.get(sessionId);
-		if (unsubscribe) {
-			unsubscribe();
-			notificationSubs.delete(sessionId);
-		}
-	};
-
-	const forgetInteractiveSession = (sessionId: string): void => {
-		interactiveResidency.forget(sessionId);
-		forgetInteractiveSessionOwned(sessionId);
-		sessionCwdMap.delete(sessionId);
-		debugSeqMap.delete(sessionId);
-		turnStartMap.delete(sessionId);
-		detachNotificationSub(sessionId);
-		petPresentationController.forgetSession(sessionId);
-		stopMonitoringRuntimeSession(sessionId);
-	};
-
-	const disposeInteractiveSession = async (sessionId: string): Promise<void> => {
-		await getRuntime().disposeSession(sessionId);
-		forgetInteractiveSession(sessionId);
-	};
-
-	const scheduleIdleInteractiveSessionReconcile = (): void => {
-		const runtime = getRuntime();
-		const runningIds = collectRunningInteractiveSessionIds(
-			interactiveResidency.trackedIds(),
-			(sessionId) => runtime.getSessionPath(sessionId),
-			getBusySessionPaths(runtime),
-		);
-		void reconcileIdleInteractiveSessions({
-			tracker: interactiveResidency,
-			runningIds,
-			dispose: disposeInteractiveSession,
-			onDisposeError: (sessionId, error) => {
-				sessionLog.warn("idle interactive session dispose failed", sessionId, error);
-			},
-		});
-	};
+	const {
+		sessionCwdMap,
+		debugSeqMap,
+		turnStartMap,
+		interactiveResidency,
+		touchInteractiveSession,
+		attachNotificationSub,
+		disposeInteractiveSession,
+		scheduleIdleInteractiveSessionReconcile,
+		releaseNotificationSubs,
+	} = createInteractiveSessions({ getRuntime, petPresentationController });
 
 	// 提问、计划审批、MCP 询问、沙箱授权都会让会话停下来等用户，共用同一套等待呈现：桌宠进入等待、
 	// 侧栏待办标记，以及「有问题待确认」系统提醒（点击跳转该 session；前台看着该 session 时自动抑制）。
@@ -1470,10 +1394,7 @@ export function registerSessionIpc(webContents: WebContents): SessionIpcHandle {
 			unsubscribeRunning?.();
 			unsubscribeSwarmActivity();
 			unsubscribeRunning = undefined;
-			for (const unsubscribe of notificationSubs.values()) {
-				unsubscribe();
-			}
-			notificationSubs.clear();
+			releaseNotificationSubs();
 			petPresentationController.dispose();
 			for (const unsubscribe of subscriptionMap.values()) {
 				unsubscribe();
