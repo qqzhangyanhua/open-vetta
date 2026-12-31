@@ -2,11 +2,6 @@ import { randomUUID } from "node:crypto";
 import { type Dirent, watch } from "node:fs";
 import { mkdir, readdir, rm } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
-import type {
-	AgentPluginContinuationInvocation,
-	AgentPluginSystemPromptInvocation,
-	AgentPluginToolInvocation,
-} from "@vetta/coding-agent/plugin-runtime";
 import { DEFAULT_PERSONA_ID, PERSONAS } from "@vetta/coding-agent/profile";
 import {
 	CODING_AGENT_BACKGROUND_TASK_KILL,
@@ -52,7 +47,6 @@ import {
 } from "../conversations/externalize-images-for-ipc.js";
 import { createInteractiveSessions } from "../conversations/interactive-sessions.js";
 import { parsePromptRequest } from "../conversations/prompt-request-schema.js";
-import { RendererCalls } from "../conversations/renderer-calls.js";
 import { sendToRenderer } from "../conversations/renderer-interaction-requests.js";
 import type { DesktopCodingAgentSessionConfig } from "../conversations/resolve-session-config.js";
 import { openSessionHistoryViewer, type SessionHistoryViewer } from "../conversations/session-history-viewer.js";
@@ -71,12 +65,8 @@ import { forgetMessageAnnotations } from "../message-annotations/host.js";
 import { forgetDeletedSessionAttention } from "../notifications/index.js";
 import { PetSessionPresentationController } from "../pet/pet-session-presentation-controller.js";
 import { sendPetCommandToWindow } from "../pet-window.js";
-import { setDesktopPluginHookInvoker } from "../plugins/coding-agent-hook-invocation.js";
-import { listPlugins, pluginAgentContributionService } from "../plugins/plugin-catalog.js";
-import { PluginHandlerInvocationService } from "../plugins/plugin-handler-invocation-service.js";
+import { pluginAgentContributionService } from "../plugins/plugin-catalog.js";
 import { summarizeAgentPluginRuntimeConfig } from "../plugins/plugin-runtime-config-builder.js";
-import { getDesktopCodingAgentPluginRuntimeSource } from "../plugins/plugin-runtime-service.js";
-import { PluginToolRendererHostLifecycle } from "../plugins/plugin-tool-renderer-host-lifecycle.js";
 import { getSharedRuntime, peekSharedRuntime } from "../runtime.js";
 import { assertSandboxAvailableForMode } from "../sandbox/capability.js";
 import { notifyAutomationSessionsDeleted } from "../scheduler/session-deletion.js";
@@ -101,6 +91,7 @@ import {
 	normalizeMcpAppToolCall,
 } from "./session-guards.js";
 import { registerSessionInteractionsIpc } from "./session-interactions.js";
+import { registerSessionPluginCallsIpc } from "./session-plugin-calls.js";
 import { readSwarmViewReplay, registerSessionSwarmIpc } from "./session-swarm.js";
 import { parseSessionTraceContext } from "./session-trace-context.js";
 import { readSettings, updateSettings } from "./settings.js";
@@ -244,7 +235,6 @@ export function registerSessionIpc(webContents: WebContents): SessionIpcHandle {
 		return conversationServiceInstance;
 	};
 
-	const pluginRuntimeSource = getDesktopCodingAgentPluginRuntimeSource();
 	const mcpTaskRegistry = getDesktopMcpTaskRegistry();
 	const mcpTaskCoordinator = getDesktopMcpTaskCoordinator();
 	const mcpAppRegistry = getDesktopMcpAppRegistry();
@@ -253,21 +243,6 @@ export function registerSessionIpc(webContents: WebContents): SessionIpcHandle {
 		broadcastToAllWindows(CHANNELS.SESSIONS_CHANGED, event);
 	});
 	const subscriptionMap = new Map<string, () => void>();
-	const pluginToolRendererHost = new PluginToolRendererHostLifecycle({
-		// 插件工具干活期间主窗口不节流，窗口在后台（切到别的应用、最小化）也照常推进。
-		onBusyChange: (busy) => {
-			if (!webContents.isDestroyed()) webContents.setBackgroundThrottling(!busy);
-		},
-	});
-	const pluginHandlers = new PluginHandlerInvocationService({
-		contributions: pluginAgentContributionService,
-		listPlugins,
-		logger: pluginLog,
-	});
-	const pluginToolCalls = new RendererCalls(webContents, CHANNELS.PLUGIN_TOOL_REQUEST);
-	const pluginHookCalls = new RendererCalls(webContents, CHANNELS.PLUGIN_HOOK_REQUEST);
-	const pluginContinuationCalls = new RendererCalls(webContents, CHANNELS.PLUGIN_CONTINUATION_REQUEST);
-	const pluginSystemPromptCalls = new RendererCalls(webContents, CHANNELS.PLUGIN_SYSTEM_PROMPT_REQUEST);
 	const {
 		sessionCwdMap,
 		debugSeqMap,
@@ -290,83 +265,7 @@ export function registerSessionIpc(webContents: WebContents): SessionIpcHandle {
 		sendToRenderer(webContents, CHANNELS.MCP_TASKS_CHANGED, event);
 	});
 
-	ipcMain.handle(CHANNELS.PLUGIN_HOST_READY, (event) => {
-		if (event.sender !== webContents) return;
-		pluginToolRendererHost.markReady();
-	});
-
-	pluginRuntimeSource.setToolInvoker(async (request: AgentPluginToolInvocation, signal?: AbortSignal) => {
-		await pluginToolRendererHost.waitUntilSettled(signal);
-		if (webContents.isDestroyed()) throw new Error("Plugin host renderer is unavailable");
-		pluginHandlers.assertInvocable("tool", request);
-		return pluginToolCalls.call({
-			requestId: randomUUID(),
-			signal,
-			payload: () => request,
-			lease: (fail) => pluginToolRendererHost.acquire(fail),
-			aborted: (reason) => {
-				throw reason instanceof Error ? reason : new Error("Plugin tool invocation was aborted");
-			},
-			read: (response) => pluginHandlers.readToolResponse(request, response),
-		});
-	});
-
-	setDesktopPluginHookInvoker(async (request, signal?: AbortSignal) => {
-		await pluginToolRendererHost.waitUntilSettled(signal);
-		// 空结果等于「检查通过」，窗口已销毁时必须报错，否则必要检查会被当成放行。
-		if (webContents.isDestroyed()) throw new Error("Plugin hook renderer is unavailable");
-		pluginHandlers.assertInvocable("hook", request);
-		return pluginHookCalls.call({
-			requestId: randomUUID(),
-			signal,
-			payload: () => request,
-			aborted: () => {
-				throw new Error("Plugin hook invocation was aborted");
-			},
-			read: (response) => pluginHandlers.readHookResponse(request, response),
-		});
-	});
-
-	pluginRuntimeSource.setContinuationInvoker(
-		async (request: AgentPluginContinuationInvocation, signal?: AbortSignal) => {
-			await pluginToolRendererHost.waitUntilSettled(signal);
-			if (webContents.isDestroyed()) return { value: null, effects: [] };
-			pluginHandlers.assertInvocable("continuation", request);
-			return pluginContinuationCalls.call({
-				requestId: randomUUID(),
-				signal,
-				payload: () => request,
-				aborted: () => ({ value: null, effects: [] }),
-				read: (response) => pluginHandlers.readContinuationResponse(request, response),
-			});
-		},
-	);
-
-	pluginRuntimeSource.setSystemPromptInvoker(
-		async (request: AgentPluginSystemPromptInvocation, signal?: AbortSignal) => {
-			await pluginToolRendererHost.waitUntilSettled(signal);
-			if (webContents.isDestroyed()) {
-				pluginLog.warn("[plugin-system-prompt] invocation skipped: renderer destroyed", {
-					pluginId: request.pluginId,
-					providerId: request.providerId,
-					sessionId: request.session.id,
-					runIndex: request.runtime.runIndex,
-				});
-				return [];
-			}
-			pluginHandlers.assertInvocable("system-prompt", request);
-			const requestId = randomUUID();
-			return pluginSystemPromptCalls.call({
-				requestId,
-				signal,
-				payload: () => pluginHandlers.prepareSystemPromptRequest(request, requestId),
-				aborted: () => {
-					throw new Error("Plugin system prompt invocation was aborted");
-				},
-				read: (response) => pluginHandlers.readSystemPromptResponse(request, requestId, response),
-			});
-		},
-	);
+	const pluginCalls = registerSessionPluginCallsIpc({ webContents });
 
 	ipcMain.handle(
 		CHANNELS.CREATE,
@@ -880,35 +779,6 @@ export function registerSessionIpc(webContents: WebContents): SessionIpcHandle {
 		return mcpAppRegistry.release(id);
 	});
 
-	ipcMain.handle(CHANNELS.PLUGIN_TOOL_RESPONSE, (_event, requestId: unknown, result: unknown) => {
-		assertNonEmptyString(requestId, "requestId");
-		pluginToolCalls.respond(requestId, result);
-	});
-	ipcMain.handle(CHANNELS.PLUGIN_HOOK_RESPONSE, (_event, requestId: unknown, result: unknown) => {
-		assertNonEmptyString(requestId, "requestId");
-		pluginHookCalls.respond(requestId, result);
-	});
-
-	ipcMain.handle(CHANNELS.PLUGIN_CONTINUATION_RESPONSE, (_event, requestId: unknown, result: unknown) => {
-		assertNonEmptyString(requestId, "requestId");
-		pluginContinuationCalls.respond(requestId, result);
-	});
-	ipcMain.handle(CHANNELS.PLUGIN_SYSTEM_PROMPT_RESPONSE, (_event, requestId: unknown, result: unknown) => {
-		assertNonEmptyString(requestId, "plugin system prompt request id");
-		pluginLog.debug("[plugin-system-prompt] renderer response received", {
-			requestId,
-			hasPendingRequest: pluginSystemPromptCalls.isPending(requestId),
-			operationCount:
-				typeof result === "object" &&
-				result !== null &&
-				"value" in result &&
-				Array.isArray((result as { value?: unknown }).value)
-					? (result as { value: unknown[] }).value.length
-					: undefined,
-		});
-		pluginSystemPromptCalls.respond(requestId, result);
-	});
-
 	ipcMain.handle(CHANNELS.SANDBOX_GRANTS_LIST, (_event, sessionId: unknown) => {
 		assertNonEmptyString(sessionId, "sessionId");
 		return getRuntime().listSandboxGrants(sessionId);
@@ -1133,11 +1003,7 @@ export function registerSessionIpc(webContents: WebContents): SessionIpcHandle {
 	// 调用——它们的回调还挂在 runtime 上、继续接收 agent 事件、继续往 dead
 	// frame 上 send（哪怕有 isDestroyed 守卫，事件流仍在 runtime 端继续）。
 	// 这里集中清理一次：渲染端恢复后会重新 SUBSCRIBE，生成新的 subscriptionId。
-	const onDidStartNavigation = (details: { isMainFrame: boolean; isSameDocument: boolean }): void => {
-		if (!details.isMainFrame || details.isSameDocument) return;
-		pluginToolRendererHost.markLoading();
-	};
-	webContents.on("did-start-navigation", onDidStartNavigation);
+	webContents.on("did-start-navigation", pluginCalls.onDidStartNavigation);
 
 	// ----- read-only viewer (no lock) -----------------------------------
 	// One viewer per subscription id so the renderer can open/close many concurrent
@@ -1149,7 +1015,7 @@ export function registerSessionIpc(webContents: WebContents): SessionIpcHandle {
 		sessionLog.warn(
 			`render-process-gone; clearing ${subscriptionMap.size} subscription(s) and ${viewerSubs.size} viewer(s)`,
 		);
-		pluginToolRendererHost.markUnavailable();
+		pluginCalls.markHostUnavailable();
 		for (const unsubscribe of subscriptionMap.values()) {
 			unsubscribe();
 		}
@@ -1160,9 +1026,7 @@ export function registerSessionIpc(webContents: WebContents): SessionIpcHandle {
 		viewerSubs.clear();
 		interactions.cancelAll();
 		// 进行中的工具调用已随上面 markUnavailable 作废租约而结算。
-		pluginHookCalls.respondAll({ error: "Plugin host renderer is unavailable" });
-		pluginContinuationCalls.respondAll({ value: null });
-		pluginSystemPromptCalls.respondAll({ error: "Plugin host renderer disposed" });
+		pluginCalls.settleCallsOnRenderGone();
 	};
 	webContents.on("render-process-gone", onRenderGone);
 
@@ -1244,9 +1108,9 @@ export function registerSessionIpc(webContents: WebContents): SessionIpcHandle {
 			disposed = true;
 			teardownSwarmIpc();
 			unsubscribeConversationListChanged();
-			webContents.removeListener("did-start-navigation", onDidStartNavigation);
+			webContents.removeListener("did-start-navigation", pluginCalls.onDidStartNavigation);
 			webContents.removeListener("render-process-gone", onRenderGone);
-			pluginToolRendererHost.dispose();
+			pluginCalls.disposeHost();
 			for (const viewer of viewerSubs.values()) viewer.close();
 			viewerSubs.clear();
 			unsubscribeRunning?.();
@@ -1260,15 +1124,10 @@ export function registerSessionIpc(webContents: WebContents): SessionIpcHandle {
 			subscriptionMap.clear();
 			interactions.cancelAll();
 			// 进行中的工具调用已随上面 dispose 作废租约而结算。
-			pluginHookCalls.respondAll({ error: "Plugin host renderer disposed" });
-			pluginContinuationCalls.respondAll({ value: null });
-			pluginSystemPromptCalls.respondAll({ error: "Plugin host renderer disposed" });
+			pluginCalls.settleCallsOnTeardown();
 			interactions.unregister();
 			unregisterMcpTasksChanged();
-			pluginRuntimeSource.setToolInvoker(undefined);
-			setDesktopPluginHookInvoker(undefined);
-			pluginRuntimeSource.setContinuationInvoker(undefined);
-			pluginRuntimeSource.setSystemPromptInvoker(undefined);
+			pluginCalls.clearInvokers();
 			// 不在此处 disposeAllSessions：共享 runtime 的 session 可能正被
 			// scheduler/batch-tasks 在后台使用。全进程 session 释放由 main.ts
 			// 的 before-quit 负责（见 disposeSharedRuntime）。
