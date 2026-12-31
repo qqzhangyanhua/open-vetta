@@ -170,7 +170,7 @@ describe("quit cleanup", () => {
 		expect(exited).toBe(false);
 	});
 
-	// 结构对照 main.ts 注册的清理：先同步收掉进程（其间先发起的异步关闭稍后再等），
+	// 结构对照 quit-cleanup-steps.ts 的清理表：先同步收掉进程（其间先发起的异步关闭稍后再等），
 	// 再并发等一组 shutdown，之后依次关 IM host、本地 RPC、共享 runtime。
 	it("用户退出时早期步骤抛错，后面的终端、并发 shutdown 与 IM/RPC/runtime 照常清理并退出", async () => {
 		const events: string[] = [];

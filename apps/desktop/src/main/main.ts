@@ -5,7 +5,6 @@ import { setClientVersion } from "@vetta/ai";
 import { app, BrowserWindow, powerMonitor, protocol, session } from "electron";
 import { APP_RUNTIME_NAME } from "../shared/app-identity.js";
 import { HOST_BROWSER_OPEN_CHANNEL } from "../shared/host-browser-ipc.js";
-import { stopAllOpenMarketplaceMcpRuntimes } from "./abilities/open-marketplace/open-marketplace-mcp-runtime-host.js";
 import { prewarmDesktopApplicationMcp } from "./agent-runtime/composition.js";
 import { whenLegacyAgentDataRetired } from "./agent-team-retirement/agent-team-retirement-startup.js";
 import { ActionApprovalBroker } from "./app-actions/approval-broker.js";
@@ -18,10 +17,8 @@ import { configureRendererCdp } from "./app-debug/ui/renderer-cdp.js";
 import { applyAppIcon } from "./app-icon/app-icon-service.js";
 import { registerAppLifecycleIpc } from "./app-lifecycle.js";
 import { installApplicationMenu } from "./app-menu.js";
-import { initializeAppMonitor, shutdownAppMonitor } from "./app-monitor/app-monitor-service.js";
-import { shutdownBatchTaskExecutor } from "./batch-tasks/batch-task-executor.js";
+import { initializeAppMonitor } from "./app-monitor/app-monitor-service.js";
 import { initializeDesktopBatchTaskService } from "./batch-tasks/batch-task-service.js";
-import { shutdownBrowserAutomationService } from "./browser-automation/index.js";
 import { configureCliModeProcess, parseCliMode, prepareAgentRpcStdio, runCliMode } from "./cli/cli-mode.js";
 import { startLocalCrashReporter } from "./crash-dumps.js";
 import { ensureDevCliShim, ensureDevVettaCliShim, ensureVettaCommandShim } from "./dev-cli-shim.js";
@@ -33,21 +30,20 @@ import {
 } from "./diagnostics.js";
 import { FILE_PROTOCOL_PRIVILEGE, registerFileProtocolHandler } from "./file-protocol.js";
 import { fixPathAsync } from "./fix-path.js";
-import { getDesktopHangWatchdog, stopDesktopHangWatchdog } from "./hang-watchdog/host.js";
+import { getDesktopHangWatchdog } from "./hang-watchdog/host.js";
 import { initAppLanguage } from "./i18n/index.js";
 import { getImHost } from "./im-host/index.js";
 import { cleanupOldImageCaches } from "./image-cache/image-cache-service.js";
 import { registerAppIconIpc } from "./ipc/app-icon.js";
 import { registerAppShellIpc } from "./ipc/app-shell.js";
 import { syncAppshotGesture } from "./ipc/appshot.js";
-import { externalInvocationService } from "./ipc/external-invocation.js";
-import { disposeAllRemoteDirectoryWatchers, persistVettaCliPaths } from "./ipc/fs.js";
+import { persistVettaCliPaths } from "./ipc/fs.js";
 import { registerI18nIpc } from "./ipc/i18n.js";
 import { registerAllIpc, registerBatchTasksIpc, registerSchedulerIpc } from "./ipc/index.js";
-import { disposeAllTerminals, hasActiveTerminals } from "./ipc/terminal.js";
+import { hasActiveTerminals } from "./ipc/terminal.js";
 import { registerUiZoomIpc } from "./ipc/ui-zoom.js";
 import { registerKnowledgeIpc } from "./knowledge/ipc.js";
-import { reloadKnowledgePoller, shutdownKnowledgePoller } from "./knowledge/poller.js";
+import { reloadKnowledgePoller } from "./knowledge/poller.js";
 import { getLocalPortsService } from "./local-ports/host.js";
 import { getLocalRpcServerEndpointFilePath } from "./local-rpc/endpoint-file.js";
 import { createDesktopHostRpcRuntime } from "./local-rpc/host-runtime.js";
@@ -57,7 +53,6 @@ import { MEDIA_PROTOCOL_PRIVILEGE, registerMediaProtocolHandler } from "./media-
 import { startPresetModelsAutoSync } from "./models/presets/sync.js";
 import { startPetIdleGuard } from "./pet/pet-idle-guard.js";
 import { initializePetWindow } from "./pet-window.js";
-import { stopAllPluginSpawns } from "./plugins/command-spawner.js";
 import { PluginActionService } from "./plugins/plugin-action-service.js";
 import {
 	discoverSystemPlugins,
@@ -66,38 +61,24 @@ import {
 	pluginDevLinkService,
 } from "./plugins/plugin-catalog.js";
 import { startConfiguredPluginDevWatches } from "./plugins/plugin-dev-bootstrap.js";
-import { stopAllPluginDevWatches } from "./plugins/plugin-dev-watch.js";
 import { migrateLegacyPluginSettings } from "./plugins/plugin-legacy-settings-migration.js";
 import { createDesktopPluginPackageOpenService } from "./plugins/plugin-package-open.js";
 import { PLUGIN_PROTOCOL_PRIVILEGES, registerPluginProtocols } from "./plugins/plugin-protocol.js";
 import { refreshDesktopProxy } from "./proxy/proxy-host.js";
-import { createQuitStepRunner, executeBeforeQuit, setQuitCleanup } from "./quit-cleanup.js";
-import {
-	getDesktopRemoteAccessManager,
-	shutdownDesktopRemoteAccess,
-} from "./remote-control/desktop-remote-access-instance.js";
-import {
-	startDesktopRemoteDesktopHost,
-	stopDesktopRemoteDesktopHost,
-} from "./remote-control/desktop-remote-desktop-host.js";
+import { executeBeforeQuit, setQuitCleanup } from "./quit-cleanup.js";
+import { runMainQuitCleanup } from "./quit-cleanup-steps.js";
+import { getDesktopRemoteAccessManager } from "./remote-control/desktop-remote-access-instance.js";
+import { startDesktopRemoteDesktopHost } from "./remote-control/desktop-remote-desktop-host.js";
 import { RemotePluginCallBridge } from "./remote-control/remote-plugin-call.js";
 import { RemotePluginViewsHost } from "./remote-control/remote-plugin-views.js";
 import { configureRemoteVideoEncoding } from "./remote-control/remote-video-encoding.js";
 import { startRendererAfterSessionPreparation } from "./renderer-startup.js";
-import {
-	beginSharedRuntimeShutdown,
-	disposeSharedRuntime,
-	getSharedRuntime,
-	onSharedRuntimeCreated,
-	peekSharedRuntime,
-} from "./runtime.js";
+import { getSharedRuntime, onSharedRuntimeCreated, peekSharedRuntime } from "./runtime.js";
 import { getRuntimeManager } from "./runtimes/manager.js";
 import { initializeSandboxCapability } from "./sandbox/capability.js";
 import { createDesktopSchedulerDependencies } from "./scheduler/desktop-scheduler-wiring.js";
-import { initScheduler, shutdownScheduler } from "./scheduler/scheduler.js";
+import { initScheduler } from "./scheduler/scheduler.js";
 import { initializeDesktopSchedulerService } from "./scheduler/scheduler-service.js";
-import { disposeSshPortForwardService } from "./ssh/port-forward-service.js";
-import { disposeSshRuntime } from "./ssh/ssh-runtime.js";
 import {
 	registerOpenFileHandler,
 	registerOpenUrlHandler,
@@ -110,7 +91,6 @@ import { getDesktopSwarmActivity } from "./swarm/swarm-activity.js";
 import { getDesktopTerminalServiceIfReady } from "./terminal/host.js";
 import { registerThemeProtocol, THEME_PROTOCOL_PRIVILEGE } from "./themes/theme-protocol.js";
 import { createTray } from "./tray-manager.js";
-import { stopAllUiohookConsumers } from "./uiohook-gestures.js";
 import { consumePendingUpdateRelaunch } from "./update-relaunch-marker.js";
 import { getAppVersion, runUpgradeE2e, updaterService } from "./updater.js";
 import {
@@ -712,85 +692,9 @@ app.on("window-all-closed", () => {
 });
 
 // Critical: ensure IM sidecar is killed before the main process exits.
-// 先发起 Knowledge 中止，再等待本地 RPC 关闭。进行中的 `knowledge.manage`
-// Action 会因 Session abort 自然结束，避免 server.close() 等待活动请求而与
-// Knowledge shutdown 形成环形等待。
 // 清理实现注册到 quit-cleanup 模块，更新安装路径会在把控制权交给 Squirrel.Mac
 // 之前先调用它——原因见该模块的注释。
-setQuitCleanup(async () => {
-	mainLog.info("quit cleanup started");
-	// 每一步（包括以后新增的）都经过 step：某一步失败只记日志，不跳过后面的步骤。
-	const step = createQuitStepRunner(mainLog);
-	// 远程 SSH 监听、端口转发巡检与连接最先同步中止：既不让本地 ssh / helper / 转发子进程
-	// 残留，也立刻解除可能卡在 SSH I/O 或口令等待上的远程访问、会话创建与 disposeSharedRuntime。
-	step.run("remote directory watchers", disposeAllRemoteDirectoryWatchers);
-	step.run("ssh port forwarding", disposeSshPortForwardService);
-	step.run("ssh runtime", disposeSshRuntime);
-	await step.runAsync("remote access", shutdownDesktopRemoteAccess);
-	await step.runAsync("remote desktop host", stopDesktopRemoteDesktopHost);
-	step.run("begin shared runtime shutdown", beginSharedRuntimeShutdown);
-	const knowledgeShutdown = step.runAsync("knowledge poller", shutdownKnowledgePoller);
-	step.run("scheduler ipc", () => {
-		handles.teardownSchedulerIpc?.();
-		handles.teardownSchedulerIpc = undefined;
-	});
-	step.run("batch tasks ipc", () => {
-		handles.teardownBatchTasksIpc?.();
-		handles.teardownBatchTasksIpc = undefined;
-	});
-	step.run("worktree auto cleanup", () => {
-		handles.stopWorktreeAutoCleanup?.();
-		handles.stopWorktreeAutoCleanup = undefined;
-	});
-	step.run("working copy cleanup", () => {
-		handles.stopWorkingCopyCleanup?.();
-		handles.stopWorkingCopyCleanup = undefined;
-	});
-	step.run("preset auto sync", () => {
-		handles.stopPresetAutoSync?.();
-		handles.stopPresetAutoSync = undefined;
-	});
-
-	// 退出前注销全部全局键盘监听消费者（appshot 双键同按）。
-	// 必须等它完成：uiohook worker 要自己跑完 uIOhook.stop()，否则进程退出时
-	// uiohook-napi 的 env cleanup hook 会 SIGTRAP（macOS「意外退出」弹窗）。
-	const uiohookShutdown = step.runAsync("uiohook consumers", stopAllUiohookConsumers);
-
-	// 停掉插件开发会话和插件命令拉起的长驻进程。
-	step.run("plugin dev watches", stopAllPluginDevWatches);
-	step.run("plugin spawns", stopAllPluginSpawns);
-
-	// 终端里跑着的东西同样是我们拉起来的进程，退出时必须收掉：不收的话用户看到应用关了、
-	// 面板没了，dev server 还占着端口在后台跑。同步、且排在所有 await 之前——后面任何
-	// 一步卡住，都不该连累到「关掉我启动的进程」这件事。
-	step.run("terminals", disposeAllTerminals);
-	step.run("external invocation", () => externalInvocationService().shutdown());
-
-	await Promise.all([
-		step.runAsync("scheduler", shutdownScheduler),
-		step.runAsync("batch task executor", shutdownBatchTaskExecutor),
-		step.runAsync("browser automation", shutdownBrowserAutomationService),
-		step.runAsync("marketplace mcp runtimes", stopAllOpenMarketplaceMcpRuntimes),
-		knowledgeShutdown,
-		uiohookShutdown,
-	]);
-
-	await step.runAsync("im-host", async () => {
-		const host = getImHost();
-		if (host.getStatus().sidecarPid) await host.shutdownForQuit();
-	});
-	// 退出前统一释放共享 RuntimeHost 持有的所有 session 文件锁，
-	// 避免 .lock 残留，下次启动还要靠 stale-detection 才能回收。
-	await step.runAsync("local rpc server", () => handles.localRpcServer?.close());
-	handles.localRpcServer = undefined;
-	await step.runAsync("shared runtime", disposeSharedRuntime);
-	await step.runAsync("app monitor", async () => {
-		await ensureAppMonitorInitialized();
-		await shutdownAppMonitor();
-	});
-	step.run("hang watchdog", stopDesktopHangWatchdog);
-	mainLog.info("quit cleanup finished");
-});
+setQuitCleanup(() => runMainQuitCleanup({ handles, log: mainLog, ensureAppMonitorInitialized }));
 
 // `before-quit` runs before window destruction, giving us a hook to wait on
 // graceful child shutdown.

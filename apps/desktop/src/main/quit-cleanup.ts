@@ -33,7 +33,7 @@ export interface BeforeQuitDependencies {
 	readonly onCleanupError?: (error: unknown) => void;
 }
 
-/** 写步骤失败日志所需的最小 logger 形状；main.ts 直接传主进程 logger。 */
+/** 写步骤失败日志所需的最小 logger 形状；quit-cleanup-steps.ts 直接传主进程 logger。 */
 export interface QuitStepLog {
 	error(message: string, error: unknown): void;
 }
