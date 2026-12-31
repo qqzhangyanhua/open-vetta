@@ -1,4 +1,4 @@
-// 应用外壳的 IPC 边界：原生主题、系统 shell、主窗口控制与托盘。
+// 应用外壳的 IPC 边界：原生主题、系统 shell 与主窗口控制。
 // 这些 handler 不跟某个窗口走，app 级常驻：main.ts 在 registerAllIpc 之前注册一次，
 // 主窗口关闭时不注销；要操作的窗口一律在调用时经 getMainWindow() 取。
 // 通道与实参以 shared/app-shell-ipc.ts 的合同为准（ADR-0198）；渲染端和插件都可能传来任意值，先校验再用。
@@ -10,7 +10,6 @@ import type { CaptureRegionRect, NativeThemeSource } from "../../shared/app-shel
 import { APP_SHELL_CHANNELS } from "../../shared/app-shell-ipc.js";
 import { sendIpc } from "../../shared/ipc-contract.js";
 import { openExternalUrl } from "../open-external.js";
-import { getHideToTrayOnClose, getTray, setHideToTrayOnClose } from "../tray-manager.js";
 import { getMainWindow } from "../window-manager.js";
 import { composeDisposers, handleIpc } from "./typed-ipc.js";
 
@@ -24,11 +23,6 @@ function parseThemeSource(value: unknown): NativeThemeSource {
 
 function requireString(value: unknown, field: string): string {
 	if (typeof value !== "string") throw new Error(`${field} must be a string`);
-	return value;
-}
-
-function requireBoolean(value: unknown, field: string): boolean {
-	if (typeof value !== "boolean") throw new Error(`${field} must be a boolean`);
 	return value;
 }
 
@@ -152,23 +146,7 @@ function registerWindowIpc(): () => void {
 	);
 }
 
-function registerTrayIpc(): () => void {
-	return composeDisposers(
-		handleIpc(APP_SHELL_CHANNELS.TRAY_SET_QUIT_BEHAVIOR, (_event, hideToTray) => {
-			setHideToTrayOnClose(requireBoolean(hideToTray, "hideToTray"));
-		}),
-		handleIpc(APP_SHELL_CHANNELS.TRAY_GET_QUIT_BEHAVIOR, () => {
-			return getHideToTrayOnClose();
-		}),
-		handleIpc(APP_SHELL_CHANNELS.TRAY_SET_TOOLTIP, (_event, rawTooltip) => {
-			// 先校验再取托盘：可选链会跳过实参求值，没有托盘时坏实参也必须报错。
-			const tooltip = requireString(rawTooltip, "tooltip");
-			getTray()?.setToolTip(tooltip);
-		}),
-	);
-}
-
 /** 注册应用外壳的全部 handler 与原生主题监听，返回的函数全部注销。main.ts 整个 app 生命周期只注册一次、不注销。 */
 export function registerAppShellIpc(): () => void {
-	return composeDisposers(registerThemeIpc(), registerShellIpc(), registerWindowIpc(), registerTrayIpc());
+	return composeDisposers(registerThemeIpc(), registerShellIpc(), registerWindowIpc());
 }

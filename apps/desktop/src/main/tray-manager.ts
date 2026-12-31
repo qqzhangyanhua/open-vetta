@@ -11,16 +11,6 @@ const isWindows = process.platform === "win32";
 const isMac = process.platform === "darwin";
 
 let tray: Tray | null = null;
-let hideToTrayOnClose = true;
-
-export function getHideToTrayOnClose(): boolean {
-	return hideToTrayOnClose;
-}
-
-export function setHideToTrayOnClose(value: boolean): void {
-	hideToTrayOnClose = value;
-	rebuildTrayContextMenu();
-}
 
 export function getTray(): Tray | null {
 	return tray;
@@ -43,8 +33,7 @@ function buildTrayMenu(): Electron.Menu {
 		},
 	};
 
-	// Mac 不接入 hide-to-tray 分支（close 走 Electron 默认隐藏窗口、应用留 Dock），
-	// 菜单只保留显示/隐藏 + 退出，避免暴露在 Mac 上无效的切换项。
+	// Mac 不接入 hide-to-tray 分支（close 走 Electron 默认隐藏窗口、应用留 Dock）。
 	if (isMac) {
 		return Menu.buildFromTemplate([
 			toggleItem,
@@ -66,7 +55,7 @@ function buildTrayMenu(): Electron.Menu {
 	return Menu.buildFromTemplate([
 		toggleItem,
 		{
-			label: hideToTrayOnClose ? mainT("tray.quit") : mainT("tray.hideToTray"),
+			label: mainT("tray.quit"),
 			click: () => {
 				markAppQuitting();
 				if (tray) {

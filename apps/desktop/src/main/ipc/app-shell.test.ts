@@ -45,11 +45,6 @@ interface Renderer {
 	readonly invoke: (channel: string, ...args: unknown[]) => Promise<unknown>;
 }
 
-interface FakeTray {
-	readonly tooltips: string[];
-	setToolTip(text: string): void;
-}
-
 const fake = vi.hoisted(() => ({
 	handlers: new Map<string, MainHandler>(),
 	theme: { source: "system", systemDark: false, listeners: new Set<() => void>() },
@@ -58,10 +53,6 @@ const fake = vi.hoisted(() => ({
 	saveDialog: {
 		result: { canceled: false, filePath: "" as string | undefined },
 		shown: [] as Array<{ readonly window: unknown; readonly options: unknown }>,
-	},
-	tray: {
-		hideToTrayOnClose: true,
-		instance: null as FakeTray | null,
 	},
 	mainWindow: null as FakeMainWindow | null,
 }));
@@ -119,13 +110,6 @@ vi.mock("electron", () => ({
 	},
 }));
 vi.mock("../window-manager.js", () => ({ getMainWindow: () => fake.mainWindow }));
-vi.mock("../tray-manager.js", () => ({
-	getHideToTrayOnClose: () => fake.tray.hideToTrayOnClose,
-	setHideToTrayOnClose: (value: boolean) => {
-		fake.tray.hideToTrayOnClose = value;
-	},
-	getTray: () => fake.tray.instance,
-}));
 
 /** 渲染端、插件和远程控制依赖的 invoke 通道名；迁移前后都必须原样保留。 */
 const INVOKE_CHANNELS = [
@@ -141,9 +125,6 @@ const INVOKE_CHANNELS = [
 	"vetta:window:toggle-always-on-top",
 	"vetta:window:is-always-on-top",
 	"vetta:window:capture-region",
-	"vetta:tray:set-quit-behavior",
-	"vetta:tray:get-quit-behavior",
-	"vetta:tray:set-tooltip",
 ];
 
 const THEME_MODE_ERROR = "theme mode must be one of: system, light, dark";
@@ -164,8 +145,6 @@ const MALFORMED_CALLS: ReadonlyArray<readonly [channel: string, args: unknown[],
 	[CAPTURE, [{ ...VALID_RECT, width: Number.POSITIVE_INFINITY }, "shot.png"], "rect.width must be a finite number"],
 	[CAPTURE, [{ ...VALID_RECT, height: Number.NaN }, "shot.png"], "rect.height must be a finite number"],
 	[CAPTURE, [VALID_RECT, undefined], "defaultFileName must be a string"],
-	[APP_SHELL_CHANNELS.TRAY_SET_QUIT_BEHAVIOR, ["false"], "hideToTray must be a boolean"],
-	[APP_SHELL_CHANNELS.TRAY_SET_TOOLTIP, [7], "tooltip must be a string"],
 ];
 
 const PNG_BYTES = Buffer.from("fake-png-bytes");
@@ -242,17 +221,6 @@ function openMainWindow(): Renderer & { readonly window: FakeMainWindow } {
 	return { ...renderer, window };
 }
 
-function installTray(): FakeTray {
-	const tray: FakeTray = {
-		tooltips: [],
-		setToolTip: (text) => {
-			tray.tooltips.push(text);
-		},
-	};
-	fake.tray.instance = tray;
-	return tray;
-}
-
 function changeSystemAppearance(dark: boolean): void {
 	fake.theme.systemDark = dark;
 	for (const listener of fake.theme.listeners) listener();
@@ -272,8 +240,6 @@ describe("app shell preload/main contract", () => {
 		fake.downloadsDir = await mkdtemp(join(tmpdir(), "vetta-app-shell-"));
 		fake.saveDialog.result = { canceled: false, filePath: undefined };
 		fake.saveDialog.shown = [];
-		fake.tray.hideToTrayOnClose = true;
-		fake.tray.instance = null;
 		fake.mainWindow = null;
 		dispose = registerAppShellIpc();
 	});
@@ -426,20 +392,6 @@ describe("app shell preload/main contract", () => {
 		expect(await readdir(fake.downloadsDir)).toEqual([]);
 	});
 
-	it("stores the tray quit behavior and forwards the tooltip only when a tray exists", async () => {
-		const { api } = connectRenderer();
-
-		await api.tray.setQuitBehavior(false);
-		expect(await api.tray.getQuitBehavior()).toBe(false);
-		await api.tray.setQuitBehavior(true);
-		expect(await api.tray.getQuitBehavior()).toBe(true);
-
-		await expect(api.tray.setTooltip("before the tray exists")).resolves.toBeUndefined();
-		const tray = installTray();
-		await api.tray.setTooltip("Vetta · 2 running");
-		expect(tray.tooltips).toEqual(["Vetta · 2 running"]);
-	});
-
 	it("unregisters every handler and the native theme listener, and can register again", () => {
 		dispose();
 		expect(fake.handlers.size).toBe(0);
@@ -452,9 +404,6 @@ describe("app shell preload/main contract", () => {
 
 	it("rejects arguments outside the contract before touching the system", async () => {
 		const { invoke, window, captured } = openMainWindow();
-		// 可选链会跳过实参求值：没有托盘时坏 tooltip 也必须报错。
-		await expect(invoke(APP_SHELL_CHANNELS.TRAY_SET_TOOLTIP, undefined)).rejects.toThrow("tooltip must be a string");
-		const tray = installTray();
 
 		for (const [channel, args, error] of MALFORMED_CALLS) {
 			await expect(invoke(channel, ...args), `${channel} ${String(args[0])}`).rejects.toThrow(error);
@@ -465,23 +414,18 @@ describe("app shell preload/main contract", () => {
 		expect(fake.shell).toEqual({ opened: [], revealed: [], external: [] });
 		expect(captured).toEqual([]);
 		expect(fake.saveDialog.shown).toEqual([]);
-		expect(fake.tray.hideToTrayOnClose).toBe(true);
-		expect(tray.tooltips).toEqual([]);
 	});
 
 	it("still accepts the edge values existing callers can send", async () => {
 		const { api, captured } = openMainWindow();
-		const tray = installTray();
 		fake.saveDialog.result = { canceled: true, filePath: undefined };
 
 		await api.shell.showInFolder("");
 		await api.shell.showItemInFolder("");
-		await api.tray.setTooltip("");
 		// 移动 UI 预览按 getBoundingClientRect 传坐标：元素滚出视口时 x/y 为负，折叠时宽高为 0。
 		expect(await api.window.captureRegion({ x: -20, y: -0.4, width: 0, height: 0 }, "")).toBeNull();
 
 		expect(fake.shell).toEqual({ opened: [""], revealed: [""], external: [] });
-		expect(tray.tooltips).toEqual([""]);
 		expect(captured).toEqual([{ x: 0, y: 0, width: 1, height: 1 }]);
 		expect(fake.saveDialog.shown.map(({ options }) => options)).toEqual([
 			{ defaultPath: join(fake.downloadsDir, ""), filters: [{ name: "PNG", extensions: ["png"] }] },

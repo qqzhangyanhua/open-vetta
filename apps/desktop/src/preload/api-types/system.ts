@@ -46,12 +46,6 @@ export interface DesktopSettingsApi {
 	setModelTransport(transport: Transport): Promise<Transport>;
 }
 
-export interface DesktopTrayApi {
-	setQuitBehavior(hideToTray: boolean): Promise<void>;
-	getQuitBehavior(): Promise<boolean>;
-	setTooltip(text: string): Promise<void>;
-}
-
 // ─── Permissions (macOS) ───
 export type PermissionKind = "full-disk-access" | "accessibility" | "notifications" | "screen-recording";
 export type PermissionStatus = "granted" | "denied" | "unknown";

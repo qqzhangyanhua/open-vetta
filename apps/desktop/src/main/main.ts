@@ -114,7 +114,7 @@ import { disposeSshRuntime } from "./ssh/ssh-runtime.js";
 import { getDesktopSwarmActivity } from "./swarm/swarm-activity.js";
 import { getDesktopTerminalServiceIfReady } from "./terminal/host.js";
 import { registerThemeProtocol, THEME_PROTOCOL_PRIVILEGE } from "./themes/theme-protocol.js";
-import { createTray, getHideToTrayOnClose, getTray, rebuildTrayContextMenu } from "./tray-manager.js";
+import { createTray, getTray, rebuildTrayContextMenu } from "./tray-manager.js";
 import { stopAllUiohookConsumers } from "./uiohook-gestures.js";
 import { consumePendingUpdateRelaunch } from "./update-relaunch-marker.js";
 import { getAppVersion, runUpgradeE2e, updaterService } from "./updater.js";
@@ -322,7 +322,7 @@ function attachMainWindowLifecycle(mainWindow: BrowserWindow): void {
 				getMainWindow()?.hide();
 				return;
 			}
-		} else if (getHideToTrayOnClose() && getTray()) {
+		} else if (getTray()) {
 			if (!isAppQuitting()) {
 				event.preventDefault();
 				getMainWindow()?.hide();

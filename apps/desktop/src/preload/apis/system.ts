@@ -35,7 +35,6 @@ export function createSystemApi(
 	| "clipboard"
 	| "window"
 	| "updater"
-	| "tray"
 	| "debug"
 	| "diagnostics"
 	| "permissions"
@@ -254,11 +253,6 @@ export function createSystemApi(
 			dismiss: () => ipc.invoke("vetta:updater:dismiss"),
 			cancel: () => ipc.invoke("vetta:updater:cancel"),
 			onStateChanged: (handler) => onIpcEvent(ipc, "vetta:updater:state", handler),
-		},
-		tray: {
-			setQuitBehavior: (hideToTray) => invokeIpc(ipc, APP_SHELL_CHANNELS.TRAY_SET_QUIT_BEHAVIOR, hideToTray),
-			getQuitBehavior: () => invokeIpc(ipc, APP_SHELL_CHANNELS.TRAY_GET_QUIT_BEHAVIOR),
-			setTooltip: (text) => invokeIpc(ipc, APP_SHELL_CHANNELS.TRAY_SET_TOOLTIP, text),
 		},
 		debug: {
 			parseToolCalls: (sessionPath) => ipc.invoke("vetta:debug:parse-tool-calls", sessionPath),

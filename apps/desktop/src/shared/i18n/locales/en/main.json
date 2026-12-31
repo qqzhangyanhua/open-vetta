@@ -3,8 +3,7 @@
 		"showWindow": "Show Window",
 		"hideWindow": "Hide Window",
 		"quitVetta": "Quit penguin",
-		"quit": "Quit",
-		"hideToTray": "Hide to Tray"
+		"quit": "Quit"
 	},
 	"quitConfirmation": {
 		"title": "Quit Vetta?",

@@ -11,7 +11,7 @@ export interface CaptureRegionRect {
 	height: number;
 }
 
-/** 应用外壳（原生主题、系统 shell、主窗口控制、托盘）的 IPC 合同（ADR-0198）：preload 和 main 都只从这里取通道。 */
+/** 应用外壳（原生主题、系统 shell、主窗口控制）的 IPC 合同（ADR-0198）：preload 和 main 都只从这里取通道。 */
 export const APP_SHELL_CHANNELS = {
 	THEME_SET: invokeChannel<[mode: NativeThemeSource], void>("vetta:theme:set"),
 	THEME_GET_NATIVE: invokeChannel<[], { source: string; shouldUseDarkColors: boolean }>("vetta:theme:get-native"),
@@ -31,7 +31,4 @@ export const APP_SHELL_CHANNELS = {
 	WINDOW_CAPTURE_REGION: invokeChannel<[rect: CaptureRegionRect, defaultFileName: string], string | null>(
 		"vetta:window:capture-region",
 	),
-	TRAY_SET_QUIT_BEHAVIOR: invokeChannel<[hideToTray: boolean], void>("vetta:tray:set-quit-behavior"),
-	TRAY_GET_QUIT_BEHAVIOR: invokeChannel<[], boolean>("vetta:tray:get-quit-behavior"),
-	TRAY_SET_TOOLTIP: invokeChannel<[text: string], void>("vetta:tray:set-tooltip"),
 } as const;

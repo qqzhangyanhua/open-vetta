@@ -3,8 +3,7 @@
 		"showWindow": "显示窗口",
 		"hideWindow": "隐藏窗口",
 		"quitVetta": "退出 penguin",
-		"quit": "退出",
-		"hideToTray": "隐藏到托盘"
+		"quit": "退出"
 	},
 	"quitConfirmation": {
 		"title": "退出 Vetta？",

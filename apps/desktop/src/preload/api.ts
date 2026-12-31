@@ -47,7 +47,6 @@ import type {
 	DesktopRuntimesApi,
 	DesktopSettingsApi,
 	DesktopShellApi,
-	DesktopTrayApi,
 	DesktopWindowApi,
 } from "./api-types/system.js";
 import type { DesktopTerminalApi } from "./api-types/terminal.js";
@@ -137,7 +136,6 @@ export interface DesktopApi {
 	clipboard: DesktopClipboardApi;
 	window: DesktopWindowApi;
 	updater: DesktopUpdaterApi;
-	tray: DesktopTrayApi;
 	scheduler: DesktopSchedulerApi;
 	batchTasks: DesktopBatchTasksApi;
 	downloads: DesktopDownloadsApi;
