@@ -208,4 +208,42 @@ describe("ProjectGroup completed fold", () => {
 		expect(rowLabels(document.body)).toEqual(["Draft spec", "Fix login", "Ship release", "Tidy notes"]);
 		expect(screen.queryByRole("button", { name: /^Completed/ })).toBeNull();
 	});
+
+	it("visually separates running conversations from completed sessions across folded and all-sessions views", async () => {
+		const user = userEvent.setup();
+		const store = sidebarStore("active");
+		const { rerender } = render(group(store));
+
+		const runningRow = screen.getByRole("button", { name: "Ship release" });
+		const runningAgentIcon = runningRow.querySelector("[data-session-agent-icon]");
+		const runningStatusIcon = runningRow.querySelector('[data-session-status-icon="true"]');
+		expect(runningAgentIcon?.className).not.toContain("grayscale");
+		expect(runningStatusIcon?.className).toContain("text-emerald-600");
+		expect(runningStatusIcon?.className).toContain("dark:text-emerald-400");
+
+		// 展开「已完成」后，其中的条目图标统一去色弱化，与上方正在对话中的条目一眼区分。
+		await user.click(foldTrigger());
+		const completedRow = within(foldContent()).getByRole("button", { name: /^Fix login/ });
+		const completedIcon = completedRow.querySelector("[data-session-agent-icon]");
+		const completedTitle = completedRow.querySelector('[data-session-title="true"]');
+		expect(completedIcon?.className).toContain("grayscale");
+		expect(completedIcon?.className).toContain("opacity-45");
+		expect(completedTitle?.className).toContain("text-muted-foreground");
+
+		// 只读点开「已完成」里的会话后，图标仍保留去色语义但适度提亮。
+		rerender(group(store, { activeSessionPath: "/s/a1.jsonl" }));
+		const viewedRow = within(foldContent()).getByRole("button", { name: /^Fix login/ });
+		expect(viewedRow.querySelector("[data-session-agent-icon]")?.className).toContain("grayscale");
+		expect(viewedRow.querySelector("[data-session-agent-icon]")?.className).toContain("opacity-75");
+
+		// 切换到「显示全部会话」时，不依赖折叠标题也能靠图标色一眼分辨运行中与已完成。
+		const allStore = sidebarStore("all");
+		rerender(group(allStore));
+		const runningAllRow = screen.getByRole("button", { name: "Ship release" });
+		const finishedAllRow = screen.getByRole("button", { name: "Fix login" });
+		expect(runningAllRow.querySelector("[data-session-agent-icon]")?.className).not.toContain("grayscale");
+		expect(runningAllRow.querySelector('[data-session-status-icon="true"]')?.className).toContain("text-emerald-600");
+		expect(finishedAllRow.querySelector("[data-session-agent-icon]")?.className).toContain("grayscale");
+		expect(finishedAllRow.querySelector('[data-session-title="true"]')?.className).toContain("text-muted-foreground");
+	});
 });

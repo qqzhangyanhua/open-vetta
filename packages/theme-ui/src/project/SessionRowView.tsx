@@ -3,6 +3,7 @@ import { memo, type JSX, type ReactNode } from "react";
 import { AvatarStackView } from "../shared/AvatarStackView";
 import { AgentBrandIcon, hasAgentBrandIcon } from "../shared/provider-icon";
 import { SessionStatusIcon } from "../sidebar/SessionStatusIcon";
+import { sessionAgentIconToneClass, sessionTitleToneClass } from "./session-row-tone";
 import { IMMEDIATE_SESSION_SELECTION_STYLE } from "./session-row-transition";
 import { SessionRenameInputView } from "./SessionRenameInputView";
 import { SessionRowMoreButton } from "./SessionRowMoreButton";
@@ -36,6 +37,8 @@ export interface SessionRowViewProps {
 	scheduled: boolean;
 	/** 会话正等着用户处理；优先于 running/scheduled，左侧换成停转的琥珀色问号。 */
 	waiting?: boolean;
+	/** 已完成或已归档的历史会话：行首 Agent 图标去色降权、标题同步弱化；仍在运行或等待时忽略。 */
+	completed?: boolean;
 	/** 自动化会话组组头：本组运行次数。存在时整行点击即展开/收起，不提供更多菜单。 */
 	groupCount?: number;
 	groupExpanded?: boolean;
@@ -68,6 +71,7 @@ export const SessionRowView = memo(function SessionRowView({
 	running,
 	scheduled,
 	waiting = false,
+	completed = false,
 	groupCount,
 	groupExpanded,
 	nested = false,
@@ -118,7 +122,7 @@ export const SessionRowView = memo(function SessionRowView({
 									data-session-agent-icon={agentId}
 									className={cn(
 										"flex h-3.5 w-3.5 shrink-0 items-center justify-center",
-										active ? "text-foreground" : "text-muted-foreground/80",
+										sessionAgentIconToneClass({ active, completed, running, waiting }),
 									)}
 								>
 									<AgentBrandIcon agentId={agentId} className="h-3.5 w-3.5" />
@@ -153,7 +157,7 @@ export const SessionRowView = memo(function SessionRowView({
 						)}
 						<div className="flex min-w-0 items-center gap-2">
 							<SessionTitleMarquee
-								className={cn("text-[13px]", active ? "font-semibold text-foreground" : "text-foreground")}
+								className={cn("text-[13px]", sessionTitleToneClass({ active, completed, running, waiting }))}
 								label={label}
 								title={title}
 							/>

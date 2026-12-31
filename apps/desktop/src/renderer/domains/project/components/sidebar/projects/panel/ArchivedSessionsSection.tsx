@@ -66,6 +66,7 @@ const ArchivedSessionRow = memo(function ArchivedSessionRow({
 			renaming={false}
 			running={running}
 			waiting={waiting}
+			completed={!running && !waiting}
 			scheduled={scheduled}
 			secondaryLabel={entry.projectLabel}
 			onOpenContextMenu={handleContextMenu}

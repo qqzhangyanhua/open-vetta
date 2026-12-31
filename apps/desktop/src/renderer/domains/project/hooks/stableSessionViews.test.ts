@@ -10,6 +10,7 @@ interface Row {
 	renaming: boolean;
 	running: boolean;
 	waiting: boolean;
+	completed?: boolean;
 	scheduled: boolean;
 	pinned: boolean;
 	session: unknown;
@@ -70,5 +71,14 @@ describe("reuseUnchangedSessionViews", () => {
 
 		expect(resolved[0]).not.toBe(initial[0]);
 		expect(resolved[0].agentId).toBe("codex");
+	});
+
+	it("returns a new view when only completed flips", () => {
+		const cache = new Map<string, Row>();
+		const active = reuseUnchangedSessionViews(cache, [row({ running: false, completed: false })]);
+		const completed = reuseUnchangedSessionViews(cache, [row({ running: false, completed: true })]);
+
+		expect(completed[0]).not.toBe(active[0]);
+		expect(completed[0].completed).toBe(true);
 	});
 });

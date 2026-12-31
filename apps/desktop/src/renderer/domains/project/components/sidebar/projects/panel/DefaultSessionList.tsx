@@ -74,6 +74,7 @@ const DefaultSessionRow = memo(function DefaultSessionRow({
 			renaming={item.renaming}
 			running={item.running}
 			waiting={item.waiting}
+			completed={item.completed}
 			scheduled={item.scheduled}
 			tagColors={item.tagColors}
 			titleExtra={item.titleExtra}
@@ -153,7 +154,7 @@ export const DefaultCompletedSessions = memo(function DefaultCompletedSessions(
 	const contentId = useId();
 	const fold = useSidebarCompletedFold(props.cwd, props.sessions, props.activeSessionPath);
 	// 折叠里的行与上面同一套排序、标签筛选、会话组与「展开更多」，所以再用一份列表模型；点一行改成只读查看。
-	const model = useDefaultSessionListModel({ ...props, onSelectSession: props.onViewSession });
+	const model = useDefaultSessionListModel({ ...props, completed: true, onSelectSession: props.onViewSession });
 	const { cwd, onSelectSession, projectOrigins } = props;
 	const { resume } = fold;
 	const resumeSession = useCallback(

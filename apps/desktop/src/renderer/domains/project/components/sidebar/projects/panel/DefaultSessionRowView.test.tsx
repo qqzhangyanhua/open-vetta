@@ -593,8 +593,98 @@ describe("session row agent icon with non-occluding status", () => {
 		const view = render(<DefaultSessionRowView {...props({ agentId: "unknown-cli", running: true })} />);
 
 		expect(view.container.querySelector("[data-session-agent-icon]")).toBeNull();
-		expect(view.container.querySelector('[data-session-leading-icon="true"]')?.className).toContain(
-			"project-running-icon",
+		const leading = view.container.querySelector('[data-session-leading-icon="true"]');
+		expect(leading?.className).toContain("project-running-icon");
+		expect(leading?.className).toContain("text-emerald-600");
+		expect(leading?.className).toContain("dark:text-emerald-400");
+	});
+});
+
+describe("session row in-progress vs completed icon differentiation", () => {
+	it("uses running semantic emerald for both unselected and selected running spinners", () => {
+		const view = render(<DefaultSessionRowView {...props({ agentId: "grok", active: false, running: true })} />);
+		const statusUnselected = view.container.querySelector('[data-session-status-icon="true"]');
+		const iconUnselected = view.container.querySelector('[data-session-agent-icon="grok"]');
+
+		expect(statusUnselected?.className).toContain("text-emerald-600");
+		expect(statusUnselected?.className).toContain("dark:text-emerald-400");
+		expect(statusUnselected?.className).not.toContain("text-muted-foreground");
+		expect(iconUnselected?.className).toContain("text-foreground");
+		expect(iconUnselected?.className).not.toContain("grayscale");
+
+		view.rerender(<DefaultSessionRowView {...props({ agentId: "grok", active: true, running: true })} />);
+		const statusSelected = view.container.querySelector('[data-session-status-icon="true"]');
+		expect(statusSelected?.className).toContain("text-emerald-600");
+		expect(statusSelected?.className).toContain("dark:text-emerald-400");
+	});
+
+	it("desaturates and dims completed rows on SessionRowView while preserving vivid icons for active work", () => {
+		const view = render(
+			<SessionRowView
+				active={false}
+				agentId="codex"
+				completed
+				label="Finished task"
+				onOpenContextMenu={vi.fn()}
+				onRename={vi.fn()}
+				onRenameDone={vi.fn()}
+				onSelect={vi.fn()}
+				renaming={false}
+				running={false}
+				scheduled={false}
+			/>,
 		);
+
+		const icon = view.container.querySelector('[data-session-agent-icon="codex"]');
+		const title = view.container.querySelector('[data-session-title="true"]');
+		expect(icon?.className).toContain("grayscale");
+		expect(icon?.className).toContain("opacity-45");
+		expect(title?.className).toContain("text-muted-foreground");
+
+		// 只读点开已完成的会话：标题加粗便于确认当前焦点，图标仍保留去色语义但适度提亮。
+		view.rerender(
+			<SessionRowView
+				active
+				agentId="codex"
+				completed
+				label="Finished task"
+				onOpenContextMenu={vi.fn()}
+				onRename={vi.fn()}
+				onRenameDone={vi.fn()}
+				onSelect={vi.fn()}
+				renaming={false}
+				running={false}
+				scheduled={false}
+			/>,
+		);
+		const activeCompletedIcon = view.container.querySelector('[data-session-agent-icon="codex"]');
+		const activeCompletedTitle = view.container.querySelector('[data-session-title="true"]');
+		expect(activeCompletedIcon?.className).toContain("grayscale");
+		expect(activeCompletedIcon?.className).toContain("opacity-75");
+		expect(activeCompletedTitle?.className).toContain("font-semibold");
+		expect(activeCompletedTitle?.className).toContain("text-foreground");
+
+		// 防御性不变量：只要处于运行中或等待处理，即便误传 completed 也不得去色弱化。
+		view.rerender(
+			<SessionRowView
+				active={false}
+				agentId="codex"
+				completed
+				label="Finished task"
+				onOpenContextMenu={vi.fn()}
+				onRename={vi.fn()}
+				onRenameDone={vi.fn()}
+				onSelect={vi.fn()}
+				renaming={false}
+				running
+				scheduled={false}
+			/>,
+		);
+		const liveIcon = view.container.querySelector('[data-session-agent-icon="codex"]');
+		const liveStatus = view.container.querySelector('[data-session-status-icon="true"]');
+		expect(liveIcon?.className).not.toContain("grayscale");
+		expect(liveIcon?.className).not.toContain("opacity-45");
+		expect(liveStatus?.className).toContain("text-emerald-600");
+		expect(liveStatus?.className).toContain("dark:text-emerald-400");
 	});
 });

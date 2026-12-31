@@ -6,6 +6,7 @@ import {
 } from "@shared/lib/program-status-presentation";
 import type { DefaultConversationFilter } from "@shared/store/atoms";
 import {
+	activeSessionPathAtom,
 	automationSessionLinksAtom,
 	busySessionPathsAtom,
 	conversationFilterTagId,
@@ -18,6 +19,7 @@ import {
 	sessionContextMenuAtom,
 	sessionDisplayLabel,
 } from "@shared/store/atoms";
+import { attentionSessionPathsAtom } from "@shared/store/attention-sessions-atoms";
 import { pendingInteractionPathsAtom } from "@shared/store/pending-interactions-atoms";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -38,6 +40,7 @@ import {
 } from "../services/sidebar-conversation-projection";
 import type { SidebarConversationOrigin } from "../services/sidebar-flat-conversations";
 import { buildSidebarSessionOrdering } from "../services/sidebar-session-order";
+import { isSidebarSessionInProgress } from "../services/sidebar-session-scope";
 import { externalSessionCaption } from "./external-session-caption";
 import { reuseUnchangedSessionViews } from "./stableSessionViews";
 import { useSessionExternalAgents } from "./useSessionExternalAgents";
@@ -72,6 +75,8 @@ export interface DefaultSessionListItemView extends AutomationGroupRowFields {
 	running: boolean;
 	/** 会话正等着用户处理；行内优先显示问号而不是旋转图标。 */
 	waiting: boolean;
+	/** 已完成的历史会话，行首图标去色降权以区分正在对话中的条目。 */
+	completed: boolean;
 	scheduled: boolean;
 	pinned: boolean;
 	iconClassName?: string;
@@ -85,6 +90,8 @@ export interface DefaultSessionListItemView extends AutomationGroupRowFields {
 
 interface UseDefaultSessionListModelArgs {
 	activeSessionPath: string;
+	/** 为 true 时本列表属于「已完成」折叠，全部行按已完成弱化呈现。 */
+	completed?: boolean;
 	cwd: string;
 	filter: DefaultConversationFilter;
 	onNewSession?: () => void;
@@ -99,6 +106,7 @@ const NO_PROJECT_ORIGINS: ReadonlyMap<string, SidebarConversationOrigin> = new M
 
 export function useDefaultSessionListModel({
 	activeSessionPath,
+	completed = false,
 	cwd,
 	filter,
 	onNewSession,
@@ -118,6 +126,8 @@ export function useDefaultSessionListModel({
 	const externalInvocationRunningSessionIds = useAtomValue(externalInvocationRunningSessionIdsAtom);
 	const externalInvocationProgramStatuses = useAtomValue(externalInvocationProgramStatusesAtom);
 	const pendingInteractionPaths = useAtomValue(pendingInteractionPathsAtom);
+	const attentionSessionPaths = useAtomValue(attentionSessionPathsAtom);
+	const openSessionPath = useAtomValue(activeSessionPathAtom) ?? "";
 	const pinnedSessionPaths = useAtomValue(pinnedSessionPathsAtom);
 	const scheduledSessionPaths = useAtomValue(scheduledSessionPathsAtom);
 	const scheduledBasenames = useMemo(() => {
@@ -220,6 +230,18 @@ export function useDefaultSessionListModel({
 				runningSessionPaths.has(session.path) ||
 				(session.kind === "conversation" && externalInvocationRunningSessionIds.has(session.id));
 			const isWaiting = pendingInteractionPaths.has(session.path) || programStatus?.state === "blocked";
+			const isPinned = pinnedSessionPaths.has(session.path);
+			const isCompleted = completed
+				? true
+				: isReadOnlySource
+					? false
+					: !isSidebarSessionInProgress({
+							running: isRunning,
+							waiting: isWaiting,
+							unread: attentionSessionPaths.has(session.path),
+							open: isActive || session.path === openSessionPath,
+							pinned: isPinned,
+						});
 			const isSchedule =
 				scheduledSessionPaths.has(session.path) ||
 				scheduledBasenames.has(session.path.slice(session.path.lastIndexOf("/") + 1));
@@ -235,10 +257,11 @@ export function useDefaultSessionListModel({
 				label: identity.label,
 				agentId,
 				active: isActive,
-				pinned: pinnedSessionPaths.has(session.path),
+				pinned: isPinned,
 				renaming: isRenaming,
 				running: isRunning,
 				waiting: isWaiting,
+				completed: isCompleted,
 				scheduled: isSchedule,
 				...(titleExtra ? { titleExtra } : {}),
 				caption: isExternal
@@ -281,9 +304,12 @@ export function useDefaultSessionListModel({
 		};
 	}, [
 		activeSessionPath,
+		attentionSessionPaths,
 		collapsed.groupsByHeadPath,
+		completed,
 		expandedTaskIds,
 		externalAgents,
+		openSessionPath,
 		ordering.visible,
 		renamingSessionPath,
 		externalInvocationProgramStatuses,
@@ -300,6 +326,7 @@ export function useDefaultSessionListModel({
 		tagFilterId,
 		tags,
 		isExternal,
+		isReadOnlySource,
 		invocationOrigins,
 		t,
 	]);

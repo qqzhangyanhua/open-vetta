@@ -4,6 +4,7 @@ import { AvatarStackView } from "../shared/AvatarStackView";
 import { AgentBrandIcon, hasAgentBrandIcon } from "../shared/provider-icon";
 import { SessionStatusIcon } from "../sidebar/SessionStatusIcon";
 import { ConversationTagDotsView } from "./ConversationTagDotsView";
+import { sessionAgentIconToneClass, sessionTitleToneClass } from "./session-row-tone";
 import { IMMEDIATE_SESSION_SELECTION_STYLE } from "./session-row-transition";
 import { SessionRenameInputView } from "./SessionRenameInputView";
 import { SessionRowMoreButton } from "./SessionRowMoreButton";
@@ -45,6 +46,8 @@ export interface DefaultSessionRowViewProps {
 	scheduled: boolean;
 	/** 会话正等着用户处理；优先于 running/scheduled，左侧换成停转的琥珀色问号。 */
 	waiting?: boolean;
+	/** 已完成或已归档的历史会话：行首 Agent 图标去色降权、标题同步弱化；仍在运行或等待时忽略。 */
+	completed?: boolean;
 	/** 自动化会话组组头：本组运行次数。存在时整行点击即展开/收起，不提供更多菜单。 */
 	groupCount?: number;
 	groupExpanded?: boolean;
@@ -77,6 +80,7 @@ export const DefaultSessionRowView = memo(function DefaultSessionRowView({
 	running,
 	scheduled,
 	waiting = false,
+	completed = false,
 	groupCount,
 	groupExpanded,
 	nested = false,
@@ -88,16 +92,9 @@ export const DefaultSessionRowView = memo(function DefaultSessionRowView({
 	// 标签色点让位于「等你处理 / 正在运行 / 已排期」这类瞬时状态——它们是需要立刻读到的信号，
 	// 标签则是长期归属，挤掉钉住/分叉图标即可。
 	const showTagDots = !waiting && !running && !scheduled && tagColors !== undefined && tagColors.length > 0;
-	const metaIconClassName = forked
-		? "icon-[mdi--source-fork]"
-		: pinned
-			? "icon-[solar--pin-linear] text-primary/80"
-			: iconClassName;
-	const leadingIconClassName = running
-		? "project-running-icon icon-[solar--refresh-linear] animate-spin motion-reduce:animate-none"
-		: scheduled
-			? "icon-[solar--clock-circle-linear] text-primary/80"
-			: metaIconClassName;
+	const metaIconClassName = forked ? "icon-[mdi--source-fork]" : pinned ? "icon-[solar--pin-linear]" : iconClassName;
+	const metaIconToneClassName =
+		!forked && pinned ? "text-primary/80" : active ? "text-foreground/70" : "text-muted-foreground/50";
 	const showMore = !renaming && contextMenuEnabled && groupCount === undefined;
 	return (
 		<div
@@ -143,31 +140,24 @@ export const DefaultSessionRowView = memo(function DefaultSessionRowView({
 								aria-hidden="true"
 								className={cn(
 									"flex h-3.5 w-3.5 shrink-0 items-center justify-center",
-									active ? "text-foreground" : "text-muted-foreground/80",
+									sessionAgentIconToneClass({ active, completed, running, waiting }),
 								)}
 							>
 								<AgentBrandIcon agentId={agentId} className="h-3.5 w-3.5" />
 							</span>
-						) : waiting ? (
-							<SessionStatusIcon active={active} running={running} scheduled={scheduled} waiting />
+						) : waiting || running || scheduled ? (
+							<SessionStatusIcon active={active} running={running} scheduled={scheduled} waiting={waiting} />
 						) : showTagDots ? (
 							<ConversationTagDotsView colors={tagColors} />
-						) : leadingIconClassName ? (
+						) : metaIconClassName ? (
 							<span
 								data-session-leading-icon="true"
 								aria-hidden="true"
-								className={cn(
-									leadingIconClassName,
-									"h-3.5 w-3.5 shrink-0",
-									active ? "text-foreground/70" : "text-muted-foreground/50",
-								)}
+								className={cn(metaIconClassName, "h-3.5 w-3.5 shrink-0", metaIconToneClassName)}
 							/>
 						) : null}
 						<SessionTitleMarquee
-							className={cn(
-								"text-[13px]",
-								active ? "font-semibold text-foreground" : "text-foreground",
-							)}
+							className={cn("text-[13px]", sessionTitleToneClass({ active, completed, running, waiting }))}
 							label={label}
 							title={title}
 						/>
@@ -181,11 +171,7 @@ export const DefaultSessionRowView = memo(function DefaultSessionRowView({
 							) : metaIconClassName ? (
 								<span
 									aria-hidden="true"
-									className={cn(
-										metaIconClassName,
-										"h-3 w-3 shrink-0",
-										active ? "text-foreground/70" : "text-muted-foreground/50",
-									)}
+									className={cn(metaIconClassName, "h-3 w-3 shrink-0", metaIconToneClassName)}
 								/>
 							) : null
 						) : null}

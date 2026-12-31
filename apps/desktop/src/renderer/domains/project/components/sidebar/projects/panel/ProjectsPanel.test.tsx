@@ -678,7 +678,12 @@ describe("ProjectsPanel archived sessions", () => {
 			expect(codexRow.querySelector('[data-session-agent-icon="codex"]')).not.toBeNull();
 		});
 		expect(vettaRow.querySelector('[data-session-agent-icon="penguin"]')).not.toBeNull();
+		expect(agyRow.querySelector('[data-session-agent-icon="agy"]')?.className).not.toContain("grayscale");
+		expect(codexRow.querySelector('[data-session-agent-icon="codex"]')?.className).not.toContain("grayscale");
+		expect(vettaRow.querySelector('[data-session-agent-icon="penguin"]')?.className).toContain("grayscale");
 		expect(agyRow.querySelector('[data-session-status-icon="true"]')?.className).toContain("project-running-icon");
+		expect(agyRow.querySelector('[data-session-status-icon="true"]')?.className).toContain("text-emerald-600");
 		expect(codexRow.querySelector('[data-session-status-icon="true"]')?.className).toContain("project-running-icon");
+		expect(codexRow.querySelector('[data-session-status-icon="true"]')?.className).toContain("text-emerald-600");
 	});
 });

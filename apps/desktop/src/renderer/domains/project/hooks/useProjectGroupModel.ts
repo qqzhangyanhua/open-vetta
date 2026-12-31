@@ -2,6 +2,7 @@ import { formatProgramStatusLine, useProgramStatusLabels } from "@shared/lib/pro
 import { pathBasename } from "@shared/lib/utils";
 import type { Project, ProjectType } from "@shared/store/atoms";
 import {
+	activeSessionPathAtom,
 	automationSessionLinksAtom,
 	busySessionPathsAtom,
 	externalInvocationProgramStatusesAtom,
@@ -13,6 +14,7 @@ import {
 	sessionContextMenuAtom,
 	sessionDisplayLabel,
 } from "@shared/store/atoms";
+import { attentionSessionPathsAtom } from "@shared/store/attention-sessions-atoms";
 import { pendingInteractionPathsAtom } from "@shared/store/pending-interactions-atoms";
 import { isWorktreeRunCwd } from "@shared/store/project-atoms";
 import { isSshProjectUri } from "@vetta/ssh-transport/project-uri";
@@ -34,6 +36,7 @@ import {
 	sidebarConversationKey,
 } from "../services/sidebar-conversation-projection";
 import { buildSidebarSessionOrdering } from "../services/sidebar-session-order";
+import { isSidebarSessionInProgress } from "../services/sidebar-session-scope";
 import { reuseUnchangedSessionViews } from "./stableSessionViews";
 import { useSessionExternalAgents } from "./useSessionExternalAgents";
 import { useSidebarSessionOrder } from "./useSidebarSessionOrder";
@@ -55,6 +58,8 @@ export interface ProjectGroupSessionView extends AutomationGroupRowFields {
 	running: boolean;
 	/** 会话正等着用户处理；行内优先显示问号而不是旋转图标。 */
 	waiting: boolean;
+	/** 已完成的历史会话，行首图标去色降权以区分正在对话中的条目。 */
+	completed: boolean;
 	scheduled: boolean;
 	pinned: boolean;
 	iconClassName?: string;
@@ -64,6 +69,8 @@ export interface ProjectGroupSessionView extends AutomationGroupRowFields {
 
 interface UseProjectGroupModelArgs {
 	activeSessionPath: string;
+	/** 为 true 时本列表属于「已完成」折叠，全部行按已完成弱化呈现。 */
+	completed?: boolean;
 	isActive?: boolean;
 	isExpanded: boolean;
 	onCollapse: (cwd: string) => void;
@@ -78,6 +85,7 @@ interface UseProjectGroupModelArgs {
 
 export function useProjectGroupModel({
 	activeSessionPath,
+	completed = false,
 	isActive = false,
 	isExpanded,
 	onCollapse,
@@ -103,6 +111,8 @@ export function useProjectGroupModel({
 	const externalInvocationRunningSessionIds = useAtomValue(externalInvocationRunningSessionIdsAtom);
 	const externalInvocationProgramStatuses = useAtomValue(externalInvocationProgramStatusesAtom);
 	const pendingInteractionPaths = useAtomValue(pendingInteractionPathsAtom);
+	const attentionSessionPaths = useAtomValue(attentionSessionPathsAtom);
+	const openSessionPath = useAtomValue(activeSessionPathAtom) ?? "";
 	const pinnedSessionPaths = useAtomValue(pinnedSessionPathsAtom);
 	const scheduledSessionPaths = useAtomValue(scheduledSessionPathsAtom);
 	const scheduledBasenames = useMemo(() => {
@@ -211,6 +221,16 @@ export function useProjectGroupModel({
 				runningSessionPaths.has(session.path) ||
 				(session.kind === "conversation" && externalInvocationRunningSessionIds.has(session.id));
 			const isWaiting = pendingInteractionPaths.has(session.path) || programStatus?.state === "blocked";
+			const isPinned = pinnedSessionPaths.has(session.path);
+			const isCompleted = completed
+				? true
+				: !isSidebarSessionInProgress({
+						running: isRunning,
+						waiting: isWaiting,
+						unread: attentionSessionPaths.has(session.path),
+						open: isSessionActive || session.path === openSessionPath,
+						pinned: isPinned,
+					});
 			const isSchedule =
 				scheduledSessionPaths.has(session.path) ||
 				scheduledBasenames.has(session.path.slice(session.path.lastIndexOf("/") + 1));
@@ -222,10 +242,11 @@ export function useProjectGroupModel({
 				label: identity.label,
 				agentId,
 				active: isSessionActive,
-				pinned: pinnedSessionPaths.has(session.path),
+				pinned: isPinned,
 				renaming: renamingSessionPath === session.path,
 				running: isRunning,
 				waiting: isWaiting,
+				completed: isCompleted,
 				scheduled: isSchedule,
 				iconClassName: isWorktreeSession(session, project.cwd) ? WORKTREE_SESSION_ICON : undefined,
 				...(titleExtra ? { titleExtra } : {}),
@@ -242,9 +263,12 @@ export function useProjectGroupModel({
 		return reuseUnchangedSessionViews(viewCacheRef.current, next);
 	}, [
 		activeSessionPath,
+		attentionSessionPaths,
 		collapsed.groupsByHeadPath,
+		completed,
 		expandedTaskIds,
 		externalAgents,
+		openSessionPath,
 		renamingSessionPath,
 		externalInvocationProgramStatuses,
 		externalInvocationRunningSessionIds,

@@ -73,6 +73,7 @@ const ProjectSessionRow = memo(function ProjectSessionRow({
 			renaming={item.renaming}
 			running={item.running}
 			waiting={item.waiting}
+			completed={item.completed}
 			scheduled={item.scheduled}
 			titleExtra={item.titleExtra}
 			onOpenContextMenu={handleContextMenu}

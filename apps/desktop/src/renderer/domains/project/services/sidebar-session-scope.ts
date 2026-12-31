@@ -14,6 +14,22 @@ export interface PartitionedSidebarSessions<T> {
 	completed: T[];
 }
 
+export interface SidebarSessionLiveness {
+	readonly running: boolean;
+	readonly waiting: boolean;
+	readonly unread: boolean;
+	readonly open: boolean;
+	readonly pinned: boolean;
+}
+
+/**
+ * 判定一条会话在侧栏里是否属于「进行中」（在干、等你处理、跑完未看、聊天里正打开着或已置顶）。
+ * 「只看进行中」的分组拆分与行级「已完成」弱化样式共用同一口径，避免两处各写一套条件分叉。
+ */
+export function isSidebarSessionInProgress(liveness: SidebarSessionLiveness): boolean {
+	return liveness.running || liveness.waiting || liveness.unread || liveness.open || liveness.pinned;
+}
+
 /**
  * 「只看进行中」时把一组会话分成两份：在干、等你处理、跑完未看的（与 ⌘T、会话总览同一口径），
  * 另加聊天里正打开着的那条与置顶的，留在分组里——前者不能一跑完就挪走，后者是用户明确要常驻的；
@@ -28,10 +44,14 @@ export function partitionActiveSidebarSessions<T extends { path: string }>(
 	const active: T[] = [];
 	const completed: T[] = [];
 	for (const session of sessions) {
-		const kept =
-			session.path === openPath ||
-			pinnedPaths.has(session.path) ||
-			resolveSessionStatus(session.path, activity) !== undefined;
+		const status = resolveSessionStatus(session.path, activity);
+		const kept = isSidebarSessionInProgress({
+			running: status === "running",
+			waiting: status === "waiting",
+			unread: status === "unread",
+			open: session.path === openPath,
+			pinned: pinnedPaths.has(session.path),
+		});
 		(kept ? active : completed).push(session);
 	}
 	return { active: completed.length === 0 ? sessions : active, completed };
