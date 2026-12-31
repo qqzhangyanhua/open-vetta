@@ -1,7 +1,6 @@
 import type { Dirent } from "node:fs";
 import { mkdir, readdir, rm } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
-import { DEFAULT_PERSONA_ID, PERSONAS } from "@vetta/coding-agent/profile";
 import {
 	CODING_AGENT_BACKGROUND_TASK_KILL,
 	CODING_AGENT_BACKGROUND_TASK_OUTPUT_READ,
@@ -14,13 +13,10 @@ import {
 	CODING_AGENT_TODO_CLEAR,
 	isCodingAgentPermissionMode,
 } from "@vetta/coding-agent/session-extensions";
-import type { RuntimeHost, SessionExecutionMode, SettingsPatch } from "@vetta/runtime-core";
-import { assertProjectSupportsExecutionMode } from "@vetta/runtime-desktop";
+import type { RuntimeHost } from "@vetta/runtime-core";
 import { BrowserWindow, ipcMain, type WebContents } from "electron";
 import { SESSION_SEARCH_CHANNELS } from "../../shared/session-search.js";
-import { DEFAULT_AGENT_MODE, isAgentMode, MODE_PROMPTS } from "../agent-modes/index.js";
 import { stopSessionBackgroundWork } from "../agent-runtime/stop-session-work.js";
-import { withUserExecutionMode } from "../config/desktop-config-store.js";
 import { onConversationListChanged } from "../conversations/conversation-list-events.js";
 import {
 	type DesktopConversationService,
@@ -53,7 +49,6 @@ import { sendPetCommandToWindow } from "../pet-window.js";
 import { pluginAgentContributionService } from "../plugins/plugin-catalog.js";
 import { summarizeAgentPluginRuntimeConfig } from "../plugins/plugin-runtime-config-builder.js";
 import { getSharedRuntime, peekSharedRuntime } from "../runtime.js";
-import { assertSandboxAvailableForMode } from "../sandbox/capability.js";
 import { notifyAutomationSessionsDeleted } from "../scheduler/session-deletion.js";
 import { getBusySessionPaths, getDesktopSwarmActivity } from "../swarm/swarm-activity.js";
 import {
@@ -61,8 +56,6 @@ import {
 	DEFAULT_CONVERSATION_SESSION_DIR,
 	DEFAULT_IM_CONVERSATION_CWD,
 	DEFAULT_IM_CONVERSATION_SESSION_DIR,
-	readDesktopConfig,
-	updateDesktopConfig,
 } from "./fs.js";
 import { broadcastToAllWindows } from "./session-broadcast.js";
 import { SESSION_CHANNELS as CHANNELS } from "./session-channels.js";
@@ -77,10 +70,10 @@ import {
 } from "./session-guards.js";
 import { registerSessionInteractionsIpc } from "./session-interactions.js";
 import { registerSessionPluginCallsIpc } from "./session-plugin-calls.js";
+import { registerSessionSettingsIpc } from "./session-settings.js";
 import { registerSessionSwarmIpc } from "./session-swarm.js";
 import { parseSessionTraceContext } from "./session-trace-context.js";
 import { registerSessionViewerIpc } from "./session-viewer.js";
-import { readSettings, updateSettings } from "./settings.js";
 
 export { ensureConversationSubCwd, resolveSessionDirForCwd } from "../conversations/session-paths.js";
 
@@ -151,11 +144,6 @@ export interface SessionIpcHandle {
 }
 
 export function registerSessionIpc(webContents: WebContents): SessionIpcHandle {
-	const resolveDefaultExecutionMode = async (): Promise<SessionExecutionMode> => {
-		const config = await readDesktopConfig();
-		return config.defaultExecutionMode;
-	};
-
 	const handleSessionsDeleted = (isDeleted: (sessionPath: string) => boolean): void => {
 		notifyAutomationSessionsDeleted(isDeleted);
 		forgetDeletedSessionAttention(isDeleted);
@@ -371,95 +359,7 @@ export function registerSessionIpc(webContents: WebContents): SessionIpcHandle {
 		return getRuntime().invokeSessionExtension(sessionId, CODING_AGENT_TODO_CLEAR, undefined);
 	});
 
-	ipcMain.handle(CHANNELS.UPDATE_SETTINGS, async (_event, sessionId: unknown, partialSettings: SettingsPatch) => {
-		assertNonEmptyString(sessionId, "sessionId");
-		await getRuntime().updateSettings(sessionId, partialSettings);
-	});
-	ipcMain.handle(CHANNELS.SET_EXECUTION_MODE, async (_event, sessionId: unknown, mode: unknown) => {
-		assertNonEmptyString(sessionId, "sessionId");
-		assertExecutionMode(mode);
-		const runtime = getRuntime();
-		const sessionPath = runtime.getSessionPath(sessionId);
-		const sessionCwd = sessionPath ? await readSessionCwdFromHeader(sessionPath) : undefined;
-		assertProjectSupportsExecutionMode(sessionCwd, mode as SessionExecutionMode);
-		await assertSandboxAvailableForMode(mode as SessionExecutionMode, resolveDefaultExecutionMode);
-		await runtime.setExecutionMode(sessionId, mode as SessionExecutionMode);
-	});
-
-	ipcMain.handle(CHANNELS.SET_GLOBAL_EXECUTION_MODE, async (_event, mode: unknown) => {
-		assertExecutionMode(mode);
-		await assertSandboxAvailableForMode(mode as SessionExecutionMode, resolveDefaultExecutionMode);
-		await updateDesktopConfig((settings) => withUserExecutionMode(settings, mode as SessionExecutionMode));
-	});
-
-	// 只更新「新会话默认工作模式」。工作模式在会话创建时固化、会话内不可变，
-	// 因此这里不重建任何活跃 session 的插件配置，也不重载 renderer 插件清单
-	// （模式已不再排除任何插件，重建出来的是同一份配置）。
-	// 广播仅用于各窗口新会话页 toggle 的显示同步。
-	ipcMain.handle(CHANNELS.SET_GLOBAL_AGENT_MODE, async (_event, mode: unknown) => {
-		const next = isAgentMode(mode) ? mode : DEFAULT_AGENT_MODE;
-		await updateDesktopConfig((settings) => ({ ...settings, defaultAgentMode: next }));
-		broadcastToAllWindows(CHANNELS.AGENT_MODE_CHANGED, next);
-	});
-
-	ipcMain.handle(CHANNELS.SET_GLOBAL_THINKING, (_event, level: unknown) => {
-		assertNonEmptyString(level, "level");
-		// Broadcast to all open sessions (no-op if runtime has not been initialized yet)
-		peekSharedRuntime()?.updateGlobalThinkingLevel(level as Parameters<RuntimeHost["updateGlobalThinkingLevel"]>[0]);
-		// Persist to settings.json
-		updateSettings((settings) => {
-			settings.defaultThinkingLevel = level;
-		});
-	});
-
-	ipcMain.handle(CHANNELS.GET_GLOBAL_THINKING, () => {
-		const settings = readSettings();
-		return (settings.defaultThinkingLevel as string) ?? "off";
-	});
-
-	// 个性化人设清单：唯一来源是 coding-agent 注册表，只下发 id/label/description，不含提示词正文。
-	ipcMain.handle(CHANNELS.GET_PERSONAS, () => {
-		return PERSONAS.map((p) => ({ id: p.id, label: p.label, description: p.description }));
-	});
-
-	// 工作模式注册表：唯一来源是 main/agent-modes 的 modes/*.md（ADR-0071），只下发
-	// id/label/description/icon，不含提示词正文。renderer 的模式 toggle 据此遍历渲染，
-	// 新增模式无需改任何 UI 代码。
-	ipcMain.handle(CHANNELS.GET_AGENT_MODES, () => {
-		return MODE_PROMPTS.map((m) => ({
-			id: m.id,
-			label: m.label,
-			description: m.description,
-			icon: m.icon,
-		}));
-	});
-
-	// 个性化配置（人设 + 自定义指令）。仅写盘；运行中的 session 在下一轮 prompt 经
-	// settingsManager.reloadPersonalizationSettings() 懒重建生效，无需重启或广播。
-	ipcMain.handle(CHANNELS.GET_PERSONALIZATION, () => {
-		const settings = readSettings();
-		const p = settings.personalization as { personaId?: string; customPrompt?: string } | undefined;
-		return {
-			personaId: p?.personaId ?? DEFAULT_PERSONA_ID,
-			customPrompt: p?.customPrompt ?? "",
-		};
-	});
-
-	ipcMain.handle(CHANNELS.SET_PERSONALIZATION, (_event, input: unknown) => {
-		if (typeof input !== "object" || input === null) {
-			throw new Error("Invalid personalization payload");
-		}
-		const { personaId, customPrompt } = input as { personaId?: unknown; customPrompt?: unknown };
-		if (typeof personaId !== "string" || !PERSONAS.some((p) => p.id === personaId)) {
-			throw new Error("Invalid personaId");
-		}
-		if (typeof customPrompt !== "string") {
-			throw new Error("Invalid customPrompt");
-		}
-		updateSettings((settings) => {
-			settings.personalization = { personaId, customPrompt };
-		});
-	});
+	registerSessionSettingsIpc({ getRuntime });
 
 	ipcMain.handle(CHANNELS.GET_MESSAGES, async (_event, sessionId: unknown) => {
 		assertNonEmptyString(sessionId, "sessionId");
