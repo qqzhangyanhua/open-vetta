@@ -2,7 +2,7 @@ import { mainT } from "../i18n/index.js";
 import { getAppLogger } from "../logger.js";
 import { probeModelProvider } from "../models/probe.js";
 import { electronProxyResolver, resolveSystemProxyEnv } from "../proxy/system-proxy-env.js";
-import { addAllowedUser, generatePairingCode, isAllowlistEmpty, PAIRING_TTL_SECONDS } from "./access-pairing.js";
+import { generatePairingCode, isAllowlistEmpty, PAIRING_TTL_SECONDS } from "./access-pairing.js";
 import { resolveImGatewayBinary } from "./binary-resolver.js";
 import { BindFlows } from "./bind-flows.js";
 import type { BindHookHost } from "./bind-hooks.js";
@@ -24,18 +24,12 @@ import type { LogEvent } from "./host-protocol.js";
 import { LogBuffer } from "./log-buffer.js";
 import { archiveLegacyFiles, detectLegacyImGateway, type LegacyDetection } from "./migration.js";
 import { applyConfigPayload, applyCredentialsPayload, toPublicConfig } from "./public-config.js";
+import type { RuntimeHookHost } from "./runtime-hooks.js";
+import { createRuntimeHooks } from "./runtime-hooks.js";
 import { composeSidecarConfig } from "./sidecar-config.js";
 import { type AutomationDeliveryFailure, type SidecarConfig, SidecarManager } from "./sidecar-manager.js";
 import { detectSignalCli } from "./signal-cli-locator.js";
-import {
-	applyDeliveryChat,
-	applyStatePatch,
-	clearDeliveryChat,
-	defaultImStatePath,
-	type ImStateFile,
-	loadImState,
-	saveImState,
-} from "./state-store.js";
+import { clearDeliveryChat, defaultImStatePath, type ImStateFile, loadImState, saveImState } from "./state-store.js";
 import { type ImBridgeStatus, StatusStore } from "./status-store.js";
 import type {
 	BindResult,
@@ -99,9 +93,9 @@ export class ImHost {
 	private stateChangeHandlers: Set<() => void> = new Set();
 
 	// The extracted hook modules reach this host only through here, at call
-	// time: config and credentials are replaced wholesale, so a module
-	// holding its own reference would go stale.
-	private readonly moduleHost: BindHookHost = {
+	// time: config, credentials and state are replaced wholesale, so a
+	// module holding its own reference would go stale.
+	private readonly moduleHost: BindHookHost & RuntimeHookHost = {
 		statusStore: this.statusStore,
 		config: () => this.config,
 		replaceConfig: (next) => {
@@ -111,109 +105,23 @@ export class ImHost {
 		replaceCredentials: (next) => {
 			this.credentials = next;
 		},
+		state: () => this.state,
+		replaceState: (next) => {
+			this.state = next;
+		},
+		stateChangeHandlers: () => this.stateChangeHandlers,
+		sidecar: () => this.manager,
 		dispatchBind: (platform, event) => this.bindFlows.dispatch(platform, event),
+		buildSidecarConfig: () => this.buildSidecarConfig(),
+		persistState: () => this.persistState(),
+		syncDeliveryChatStatus: () => this.syncDeliveryChatStatus(),
 		appendLog: (level, msg) => this.appendLog(level, msg),
+		pushLog: (event) => this.pushLog(event),
 	};
 
 	constructor() {
 		this.manager = new SidecarManager({
-			hooks: {
-				onReady: (event) => {
-					// Don't override an awaiting_bind status that the
-					// sidecar emits immediately after ready: the wechat
-					// path uses ready+awaiting_bind as a normal state.
-					if (this.statusStore.get().transport !== "awaiting_bind") {
-						this.statusStore.patch({ transport: "online", lastError: undefined });
-					}
-					this.pushLog({
-						type: "log",
-						level: "info",
-						msg: `sidecar ready ${event.transport} v${event.version}`,
-						time: new Date().toISOString(),
-					});
-				},
-				onStatus: (event) => {
-					this.statusStore.patch({
-						transport: event.transport,
-						lastError: event.lastError,
-						lastErrorAt: event.lastError ? event.time : undefined,
-					});
-				},
-				onLog: (event) => {
-					this.pushLog(event);
-				},
-				onMetric: (event) => {
-					if (event.name === "active_sessions") {
-						this.statusStore.patch({ activeSessions: Math.round(event.value) });
-					}
-				},
-				onStatePatch: (event) => {
-					this.state = applyStatePatch(this.state, {
-						userId: event.userId,
-						chatId: event.chatId,
-						sessionPath: event.sessionPath,
-						updatedAt: event.updatedAt,
-					});
-					try {
-						saveImState(this.state);
-					} catch (err) {
-						this.appendLog("warn", `state save failed: ${(err as Error).message}`);
-					}
-					for (const h of this.stateChangeHandlers) {
-						try {
-							h();
-						} catch (err) {
-							this.appendLog("warn", `state change handler threw: ${(err as Error).message}`);
-						}
-					}
-				},
-				onDeliveryChat: (event) => {
-					const next = applyDeliveryChat(this.state, this.config.transport, event);
-					if (next === this.state) return;
-					this.state = next;
-					this.persistState();
-					this.syncDeliveryChatStatus();
-					this.appendLog(
-						"info",
-						`automation results now go to ${event.explicit ? "the chat chosen with /notify" : "the first private chat"}`,
-					);
-				},
-				onAccessPaired: (event) => {
-					const transport = this.config.transport;
-					const next = addAllowedUser(this.config, transport, event.userId);
-					if (next === this.config) return;
-					this.config = next;
-					try {
-						saveImConfig(this.config);
-					} catch (err) {
-						this.appendLog("warn", `save paired allowlist failed: ${(err as Error).message}`);
-					}
-					this.appendLog("info", `im access: paired ${event.userId} on ${transport}`);
-					void this.manager.applyConfig(this.buildSidecarConfig());
-				},
-				onAccessPairingEnded: (event) => {
-					this.appendLog("warn", `im access: pairing ended (${event.reason})`);
-				},
-				onSpawned: (pid) => {
-					this.statusStore.patch({
-						sidecarPid: pid,
-						sidecarStartedAt: new Date().toISOString(),
-						consecutiveStartFailures: 0,
-					});
-				},
-				onExit: () => {
-					this.statusStore.patch({ sidecarPid: undefined });
-				},
-				onFatal: (reason) => {
-					this.statusStore.patch({
-						transport: "error",
-						lastError: reason,
-						lastErrorAt: new Date().toISOString(),
-					});
-					this.appendLog("error", reason);
-				},
-				...createBindHooks(this.moduleHost),
-			},
+			hooks: { ...createRuntimeHooks(this.moduleHost), ...createBindHooks(this.moduleHost) },
 		});
 		this.bindFlows = new BindFlows({
 			sidecar: this.manager,
