@@ -21,6 +21,7 @@ import { defaultCredentialsPath, type ImCredentials, loadCredentials, saveCreden
 import type { LogEvent } from "./host-protocol.js";
 import { LogBuffer } from "./log-buffer.js";
 import { archiveLegacyFiles, detectLegacyImGateway, type LegacyDetection } from "./migration.js";
+import { applyConfigPayload, applyCredentialsPayload, toPublicConfig } from "./public-config.js";
 import { composeSidecarConfig } from "./sidecar-config.js";
 import { type AutomationDeliveryFailure, type SidecarConfig, SidecarManager } from "./sidecar-manager.js";
 import { detectSignalCli } from "./signal-cli-locator.js";
@@ -554,126 +555,11 @@ export class ImHost {
 		// Detection is filesystem state, not saved config: the user may
 		// install signal-cli while this settings page is open.
 		const signalCli = detectSignalCli(this.config.signal.cliPath);
-		return {
-			enabled: this.config.enabled,
-			transport: this.config.transport,
-			feishu: {
-				appId: this.config.feishu.appId,
-				appSecret: this.credentials.feishu?.appSecret ?? "",
-				verificationToken: this.credentials.feishu?.verificationToken ?? "",
-				encryptKey: this.credentials.feishu?.encryptKey ?? "",
-				baseUrl: this.config.feishu.baseUrl,
-			},
-			wechat: {
-				bound: this.config.wechat.bound,
-				ilinkBotId: this.config.wechat.ilinkBotId,
-				ilinkUserId: this.config.wechat.ilinkUserId,
-			},
-			telegram: {
-				botToken: this.credentials.telegram?.botToken ?? "",
-				allowedUserIds: this.config.telegram.allowedUserIds,
-			},
-			slack: {
-				botToken: this.credentials.slack?.botToken ?? "",
-				appToken: this.credentials.slack?.appToken ?? "",
-				allowedUserIds: this.config.slack.allowedUserIds,
-				allowedChannelIds: this.config.slack.allowedChannelIds,
-			},
-			discord: {
-				botToken: this.credentials.discord?.botToken ?? "",
-				allowedUserIds: this.config.discord.allowedUserIds,
-				allowedGuildIds: this.config.discord.allowedGuildIds,
-			},
-			signal: {
-				bound: this.config.signal.bound,
-				account: this.config.signal.account,
-				endpoint: this.config.signal.endpoint,
-				cliPath: this.config.signal.cliPath,
-				allowedNumbers: this.config.signal.allowedNumbers,
-				attachmentsDir: this.config.signal.attachmentsDir,
-				cliDetectedPath: signalCli.path,
-				cliInstallHint: signalCli.installHint,
-			},
-			whatsapp: {
-				bound: this.config.whatsapp.bound,
-				allowedNumbers: this.config.whatsapp.allowedNumbers,
-			},
-			imessage: {
-				dbPath: this.config.imessage.dbPath,
-				allowedHandles: this.config.imessage.allowedHandles,
-			},
-			transportMode: this.config.transportMode,
-			encryptionAvailable: false,
-			agentModel: this.config.agentModel,
-		};
+		return toPublicConfig(this.config, this.credentials, signalCli);
 	}
 
 	async setConfig(payload: SetConfigPayload): Promise<SetConfigResult> {
-		// Build the next config, preserving fields the payload didn't
-		// touch. The transport selector defaults to whatever was in the
-		// previous config so callers can update enabled / feishu without
-		// resetting the user's choice.
-		const nextTransport: ImTransportSelector = payload.transport ?? this.config.transport;
-
-		// agentModel handling: `undefined` in the payload means "no change",
-		// explicit `null` means "clear the override".
-		let nextAgentModel = this.config.agentModel;
-		if (payload.agentModel === null) {
-			nextAgentModel = undefined;
-		} else if (payload.agentModel !== undefined) {
-			nextAgentModel = payload.agentModel;
-		}
-
-		const nextConfig: ImConfig = {
-			enabled: payload.enabled,
-			transport: nextTransport,
-			feishu: payload.feishu
-				? {
-						appId: payload.feishu.appId,
-						baseUrl: payload.feishu.baseUrl,
-					}
-				: this.config.feishu,
-			wechat: this.config.wechat,
-			telegram: payload.telegram ? { allowedUserIds: payload.telegram.allowedUserIds } : this.config.telegram,
-			slack: payload.slack
-				? {
-						allowedUserIds: payload.slack.allowedUserIds,
-						allowedChannelIds: payload.slack.allowedChannelIds,
-					}
-				: this.config.slack,
-			discord: payload.discord
-				? {
-						allowedUserIds: payload.discord.allowedUserIds,
-						allowedGuildIds: payload.discord.allowedGuildIds,
-					}
-				: this.config.discord,
-			signal: payload.signal
-				? {
-						// `bound` is sidecar-owned state, never sent by the
-						// settings form.
-						bound: this.config.signal.bound,
-						endpoint: payload.signal.endpoint || undefined,
-						account: payload.signal.account || undefined,
-						cliPath: payload.signal.cliPath || undefined,
-						allowedNumbers: payload.signal.allowedNumbers,
-						attachmentsDir: payload.signal.attachmentsDir,
-					}
-				: this.config.signal,
-			whatsapp: payload.whatsapp
-				? {
-						bound: this.config.whatsapp.bound,
-						allowedNumbers: payload.whatsapp.allowedNumbers,
-					}
-				: this.config.whatsapp,
-			imessage: payload.imessage
-				? {
-						dbPath: payload.imessage.dbPath,
-						allowedHandles: payload.imessage.allowedHandles,
-					}
-				: this.config.imessage,
-			transportMode: "long-connection",
-			agentModel: nextAgentModel,
-		};
+		const nextConfig = applyConfigPayload(this.config, payload);
 
 		// Enabling the bridge requires a working agent model. Probe the
 		// configured provider's baseUrl so users get a fast actionable
@@ -694,29 +580,7 @@ export class ImHost {
 			}
 		}
 
-		// Update credentials only for the channels whose block the payload
-		// sent — same convention as the config merge above. Secrets never
-		// enter config-store; non-secret allow-lists never enter here.
-		const nextCreds: ImCredentials = { ...this.credentials };
-		if (payload.feishu) {
-			nextCreds.feishu = {
-				appSecret: payload.feishu.appSecret ?? "",
-				verificationToken: payload.feishu.verificationToken,
-				encryptKey: payload.feishu.encryptKey,
-			};
-		}
-		if (payload.telegram) {
-			nextCreds.telegram = { botToken: payload.telegram.botToken ?? "" };
-		}
-		if (payload.slack) {
-			nextCreds.slack = {
-				botToken: payload.slack.botToken ?? "",
-				appToken: payload.slack.appToken ?? "",
-			};
-		}
-		if (payload.discord) {
-			nextCreds.discord = { botToken: payload.discord.botToken ?? "" };
-		}
+		const nextCreds = applyCredentialsPayload(this.credentials, payload);
 
 		this.config = nextConfig;
 		this.credentials = nextCreds;
