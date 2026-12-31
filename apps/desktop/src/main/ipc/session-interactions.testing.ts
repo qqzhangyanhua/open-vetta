@@ -6,7 +6,7 @@
  * 只在这些流程不经过的 handler 里用到的模块换成空壳，不加载 runtime、插件与配置读写的真实模块图，
  * 也碰不到真实状态目录。四个 broker、待办账本、插件运行时 Source、hook 调用入口、插件 handler 调用规则、
  * system prompt 规范化与工作模式注册表保持真实；插件目录换成由用例设置的插件列表与 handler 拒绝原因，
- * 配置写入只记在内存里。
+ * 配置写入只记在内存里。runtime 记下还挂着的事件订阅，只读查看器记下还开着的文件，覆盖登记与清理路径。
  */
 import type {
 	CodingAgentPlanReviewRequest,
@@ -22,7 +22,17 @@ import { registerSessionIpc } from "./session.js";
 const state = vi.hoisted(() => {
 	const sessionPaths = new Map<string, string>();
 	const runningListeners = new Set<RunningListener>();
+	const subscriptions = new Set<RuntimeSubscription>();
+	const disposedSessions: string[] = [];
 	const noop = (): undefined => undefined;
+	/** 在 runtime 上挂一条会话事件订阅；返回的退订函数把它摘掉。 */
+	const subscribe = (method: string, sessionId: string, listener: SessionListener): (() => void) => {
+		const subscription = { label: `${method} ${sessionId}`, sessionId, listener };
+		subscriptions.add(subscription);
+		return () => {
+			subscriptions.delete(subscription);
+		};
+	};
 	return {
 		SESSION_ID: "sess-1",
 		SESSION_PATH: "/sessions/sess-1.jsonl",
@@ -36,6 +46,11 @@ const state = vi.hoisted(() => {
 		sessionPaths,
 		runningListeners,
 		mcpTaskListeners: new Set<(event: unknown) => void>(),
+		subscriptions,
+		viewers: new Set<{ readonly path: string }>(),
+		disposedSessions,
+		monitoringStopped: [] as string[],
+		debug: { mode: false, writes: [] as DebugWrite[] },
 		runtime: {
 			getSessionPath: (sessionId: string) => sessionPaths.get(sessionId),
 			onRunningChanged: (listener: RunningListener) => {
@@ -44,7 +59,17 @@ const state = vi.hoisted(() => {
 					runningListeners.delete(listener);
 				};
 			},
-			subscribe: () => noop,
+			subscribe: (sessionId: string, listener: SessionListener) => subscribe("subscribe", sessionId, listener),
+			attach: (sessionId: string, listener: SessionListener) => ({
+				history: [],
+				unsubscribe: subscribe("attach", sessionId, listener),
+			}),
+			getState: () => ({ activeToolNames: [] }),
+			invokeSessionExtension: async () => [],
+			invokeSessionExtensionSync: () => ({ scenario: "conversation" }),
+			disposeSession: async (sessionId: string) => {
+				disposedSessions.push(sessionId);
+			},
 		},
 		plugins: [] as FakePlugin[],
 		rejections: new Map<string, string>(),
@@ -61,6 +86,23 @@ type RunningListener = (
 	reason?: "agent_end" | "aborted" | "error",
 ) => void;
 
+type SessionListener = (event: unknown) => void;
+
+/** runtime 上的一条会话事件订阅；label 是「挂订阅的方法 会话 id」。 */
+interface RuntimeSubscription {
+	readonly label: string;
+	readonly sessionId: string;
+	readonly listener: SessionListener;
+}
+
+/** 调试模式下写出的一条请求记录。 */
+interface DebugWrite {
+	readonly projectName: string;
+	readonly sessionId: string;
+	readonly seq: number;
+	readonly durationMs: number;
+}
+
 /** 插件目录里的插件：插件调用只读 id 与权限。 */
 export interface FakePlugin {
 	readonly id: string;
@@ -71,7 +113,11 @@ export interface FakePlugin {
 vi.mock("electron", () => ({
 	BrowserWindow: { getAllWindows: () => state.windows },
 	ipcMain: {
-		handle: (channel: string, handler: (...args: unknown[]) => unknown) => state.handlers.set(channel, handler),
+		handle: (channel: string, handler: (...args: unknown[]) => unknown) => {
+			// 与 Electron 一致：同一 channel 注册第二个 handler 会抛错。
+			if (state.handlers.has(channel)) throw new Error(`Attempted to register a second handler for '${channel}'`);
+			state.handlers.set(channel, handler);
+		},
 		removeHandler: (channel: string) => state.handlers.delete(channel),
 	},
 }));
@@ -85,12 +131,16 @@ vi.mock("../notifications/index.js", () => ({
 vi.mock("../pet/pet-session-presentation-controller.js", () => ({
 	PetSessionPresentationController: class {
 		private readonly waiting = new Set<string>();
+		readonly handleSessionEvent = state.noop;
 		beginWaiting(sessionId: string, key: string): void {
 			this.waiting.add(`${sessionId} ${key}`);
 			state.pet.push(`begin ${sessionId} ${key}`);
 		}
 		endWaiting(sessionId: string, key: string): void {
 			if (this.waiting.delete(`${sessionId} ${key}`)) state.pet.push(`end ${sessionId} ${key}`);
+		}
+		forgetSession(sessionId: string): void {
+			state.pet.push(`forget ${sessionId}`);
 		}
 		dispose(): void {
 			this.waiting.clear();
@@ -142,32 +192,65 @@ vi.mock("../swarm/swarm-activity.js", () => ({
 	getBusySessionPaths: () => [],
 	getDesktopSwarmActivity: () => ({ onChanged: () => state.noop }),
 }));
-vi.mock("./session-swarm.js", () => ({ registerSessionSwarmIpc: () => state.noop }));
+// 订阅回放读到的 swarm 视图为空。
+vi.mock("./session-swarm.js", () => ({
+	registerSessionSwarmIpc: () => state.noop,
+	readSwarmViewReplay: async () => null,
+}));
 vi.mock("@vetta/coding-agent/profile", () => ({}));
-vi.mock("@vetta/coding-agent/session-extensions", () => ({}));
+vi.mock("@vetta/coding-agent/session-extensions", () => ({
+	CODING_AGENT_BACKGROUND_TASKS_READ: "background-tasks.read",
+	CODING_AGENT_SESSION_PROFILE_STATE_READ: "session-profile.state.read",
+	CODING_AGENT_SUBAGENTS_READ: "subagents.read",
+}));
 vi.mock("@vetta/runtime-core/session-extensions", () => ({}));
-vi.mock("@vetta/runtime-desktop", () => ({}));
+vi.mock("@vetta/runtime-desktop", () => ({ isUnavailableModel: () => false }));
 vi.mock("@vetta/runtime-mcp", () => ({}));
 vi.mock("../agent-runtime/stop-session-work.js", () => ({}));
-vi.mock("../app-monitor/app-monitor-service.js", () => ({}));
+vi.mock("../app-monitor/app-monitor-service.js", () => ({
+	stopMonitoringRuntimeSession: (sessionId: string) => {
+		state.monitoringStopped.push(sessionId);
+	},
+}));
 vi.mock("../config/desktop-config-store.js", () => ({}));
 vi.mock("../conversations/desktop-goal-controller.js", () => ({}));
 vi.mock("../conversations/desktop-session-commands.js", () => ({}));
 vi.mock("../conversations/desktop-session-search.js", () => ({}));
-vi.mock("../conversations/externalize-images-for-ipc.js", () => ({}));
+vi.mock("../conversations/externalize-images-for-ipc.js", () => ({
+	externalizeHistoryImagesForIpc: async (entries: unknown) => entries,
+}));
 vi.mock("../conversations/prompt-request-schema.js", () => ({}));
-vi.mock("../conversations/session-history-viewer.js", () => ({}));
+// 只读查看器打开时历史为空，不碰真实文件；关掉后从 state.viewers 里摘掉。
+vi.mock("../conversations/session-history-viewer.js", () => ({
+	openSessionHistoryViewer: async (path: string) => {
+		const viewer = { path };
+		state.viewers.add(viewer);
+		return {
+			initial: { start: 0, entries: [] },
+			close: () => {
+				state.viewers.delete(viewer);
+			},
+		};
+	},
+}));
 vi.mock("../conversations/session-paths.js", () => ({}));
 vi.mock("../conversations/session-query-service.js", () => ({}));
-vi.mock("../conversations/slim-session-event-for-ipc.js", () => ({}));
-vi.mock("../debug-writer.js", () => ({}));
+vi.mock("../conversations/slim-session-event-for-ipc.js", () => ({
+	slimSessionEventForIpc: (event: unknown) => event,
+}));
+vi.mock("../debug-writer.js", () => ({
+	writeDebugRequest: async (projectName: string, sessionId: string, data: { durationMs: number }, seq: number) => {
+		state.debug.writes.push({ projectName, sessionId, seq, durationMs: data.durationMs });
+	},
+}));
 vi.mock("../external-sessions/desktop-external-session-continue-from-host.js", () => ({}));
 vi.mock("../message-annotations/host.js", () => ({}));
 vi.mock("../plugins/plugin-runtime-config-builder.js", () => ({}));
 vi.mock("../sandbox/capability.js", () => ({}));
 vi.mock("../scheduler/session-deletion.js", () => ({}));
-// 从空配置起算，记下每次写入后的配置。
+// 从空配置起算，记下每次写入后的配置；调试模式由用例经 host.debug.mode 打开。
 vi.mock("./fs.js", () => ({
+	readConfigSync: () => ({ debugMode: state.debug.mode }),
 	updateDesktopConfig: async (update: (current: Record<string, unknown>) => Record<string, unknown>) => {
 		const next = update({});
 		state.configWrites.push(next);
@@ -180,14 +263,39 @@ export const { SESSION_ID, SESSION_PATH, CWD } = state;
 
 /**
  * 主窗口收到的消息与系统提醒（按主进程发出的先后）、桌宠窗口上的等待、runtime 认得的会话文件，
- * 以及写入过的配置。
+ * 以及写入过的配置；runtime 释放过的会话、停止监控的会话，与调试模式开关和写出的请求记录。
  */
 export const host = {
 	log: state.log,
 	pet: state.pet,
 	sessionPaths: state.sessionPaths,
 	configWrites: state.configWrites,
+	disposedSessions: state.disposedSessions,
+	monitoringStopped: state.monitoringStopped,
+	debug: state.debug,
 };
+
+/** 注册过 handler 的 IPC channel，按注册先后。 */
+export function registeredChannels(): string[] {
+	return [...state.handlers.keys()];
+}
+
+/** runtime 上还挂着的会话事件订阅，按挂上的先后，形如 `subscribe sess-1`、`attach sess-1`。 */
+export function liveRuntimeSubscriptions(): string[] {
+	return [...state.subscriptions].map((subscription) => subscription.label);
+}
+
+/** runtime 把一条事件推给某会话上挂着的全部订阅。 */
+export function emitSessionEvent(sessionId: string, event: unknown): void {
+	for (const subscription of [...state.subscriptions]) {
+		if (subscription.sessionId === sessionId) subscription.listener(event);
+	}
+}
+
+/** 还开着的只读查看器所看的会话文件，按打开的先后。 */
+export function openViewers(): string[] {
+	return [...state.viewers].map((viewer) => viewer.path);
+}
 
 /** 插件目录：插件列表，与按 rejectionKey 登记的 handler 拒绝原因。openInteractiveSession 会清空两者。 */
 export const pluginCatalog = { plugins: state.plugins, rejections: state.rejections };
@@ -287,6 +395,12 @@ export async function openInteractiveSession(): Promise<InteractiveSession> {
 	state.plugins.length = 0;
 	state.rejections.clear();
 	state.configWrites.length = 0;
+	state.subscriptions.clear();
+	state.viewers.clear();
+	state.disposedSessions.length = 0;
+	state.monitoringStopped.length = 0;
+	state.debug.mode = false;
+	state.debug.writes.length = 0;
 	const contents = new FakeRendererContents();
 	state.windows.splice(0, state.windows.length, { isDestroyed: () => false, webContents: contents });
 	const handle = registerSessionIpc(contents as unknown as WebContents);
