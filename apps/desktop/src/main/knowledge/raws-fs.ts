@@ -12,7 +12,7 @@ import { basename, dirname, extname, join, relative } from "node:path";
 import * as knowledge from "@vetta/runtime-knowledge";
 import { mainT } from "../i18n/index.js";
 import { getKnowledgeRoot } from "./knowledge-layout.js";
-import { privilegedWrite } from "./raws-lock.js";
+import { privilegedRemove, privilegedWrite } from "./raws-lock.js";
 
 export interface KnowledgeNodeDto {
 	/** 相对 raws/<kb>/ 的 posix 路径，稳定、与刷新解耦。 */
@@ -231,11 +231,7 @@ export async function addFilesToKnowledgeBase(kbId: string, sourcePaths: string[
 
 /** 删除库内某文件/子目录。 */
 export async function deleteKnowledgeEntry(kbId: string, relPath: string): Promise<void> {
-	const target = resolveInBase(kbId, relPath);
-	const parent = dirname(target);
-	await privilegedWrite([parent], async () => {
-		await rm(target, { recursive: true, force: true });
-	});
+	await privilegedRemove(resolveInBase(kbId, relPath));
 }
 
 /** 重命名库内某文件/子目录（同级，newName 为纯文件名）。 */
@@ -266,10 +262,7 @@ export async function createKnowledgeBase(name: string): Promise<void> {
 export async function deleteKnowledgeBase(name: string): Promise<void> {
 	assertSafeSegment(name);
 	if (name === DEFAULT_KNOWLEDGE_BASE) throw new Error(mainT("knowledgeBase.defaultNotDeletable"));
-	const root = rawsRoot();
-	await privilegedWrite([root], async () => {
-		await rm(join(root, name), { recursive: true, force: true });
-	});
+	await privilegedRemove(join(rawsRoot(), name));
 }
 
 /** 重命名知识库（顶层目录）。默认库不可改名。 */

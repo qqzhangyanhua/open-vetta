@@ -12,8 +12,8 @@
  */
 
 import type { Dirent } from "node:fs";
-import { chmod, readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { chmod, lstat, readdir, rm } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import * as knowledge from "@vetta/runtime-knowledge";
 import { getAppLogger } from "../logger.js";
 import { getKnowledgeRoot } from "./knowledge-layout.js";
@@ -99,6 +99,7 @@ export function endRound(root?: string): Promise<void> {
  * （把 dirs 子树重新锁回只读，含本次新建文件）；否则 raws 本就可写，直接执行。
  *
  * @param dirs 本次写入需要可写的目录（其内 create/rename/delete 的父目录）。
+ *   只放开这一层：递归删除目录要走 privilegedRemove。
  */
 export function privilegedWrite<T>(dirs: string[], fn: () => Promise<T>): Promise<T> {
 	return runExclusive(async () => {
@@ -109,5 +110,18 @@ export function privilegedWrite<T>(dirs: string[], fn: () => Promise<T>): Promis
 		} finally {
 			for (const d of dirs) await chmodTree(d, LOCK_DIR, LOCK_FILE);
 		}
+	});
+}
+
+/**
+ * UI 特权删除：递归删除 target（文件或目录），删完按当前锁态恢复父目录子树。
+ * 加工中 target 子树同样只读，要清空其中每一层，只放开父目录删不掉，故先放开整棵子树。
+ * 用 lstat 判断：target 是符号链接时只删链接本身，不去改它指向的库外目录的权限。
+ */
+export function privilegedRemove(target: string): Promise<void> {
+	return privilegedWrite([dirname(target)], async () => {
+		const info = isPosix && roundActive ? await lstat(target).catch(() => null) : null;
+		if (info?.isDirectory()) await chmodTree(target, UNLOCK_DIR, UNLOCK_FILE);
+		await rm(target, { recursive: true, force: true });
 	});
 }
