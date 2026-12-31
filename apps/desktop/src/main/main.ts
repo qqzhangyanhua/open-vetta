@@ -4,7 +4,6 @@ import { getVettaHomePath, VETTA_HOME_ENV } from "@vetta/action-rpc";
 import { setClientVersion } from "@vetta/ai";
 import { app, BrowserWindow, powerMonitor, protocol, session } from "electron";
 import { APP_RUNTIME_NAME } from "../shared/app-identity.js";
-import { prewarmDesktopApplicationMcp } from "./agent-runtime/composition.js";
 import { whenLegacyAgentDataRetired } from "./agent-team-retirement/agent-team-retirement-startup.js";
 import { ActionApprovalBroker } from "./app-actions/approval-broker.js";
 import { createAppActionSystem } from "./app-actions/index.js";
@@ -27,22 +26,15 @@ import { FILE_PROTOCOL_PRIVILEGE, registerFileProtocolHandler } from "./file-pro
 import { fixPathAsync } from "./fix-path.js";
 import { getDesktopHangWatchdog } from "./hang-watchdog/host.js";
 import { initAppLanguage } from "./i18n/index.js";
-import { getImHost } from "./im-host/index.js";
-import { cleanupOldImageCaches } from "./image-cache/image-cache-service.js";
 import { registerAppIconIpc } from "./ipc/app-icon.js";
 import { registerAppShellIpc } from "./ipc/app-shell.js";
-import { syncAppshotGesture } from "./ipc/appshot.js";
 import { registerI18nIpc } from "./ipc/i18n.js";
 import { registerAllIpc, registerBatchTasksIpc, registerSchedulerIpc } from "./ipc/index.js";
 import { hasActiveTerminals } from "./ipc/terminal.js";
 import { registerUiZoomIpc } from "./ipc/ui-zoom.js";
 import { registerKnowledgeIpc } from "./knowledge/ipc.js";
-import { reloadKnowledgePoller } from "./knowledge/poller.js";
 import { getAppLogger } from "./logger.js";
 import { MEDIA_PROTOCOL_PRIVILEGE, registerMediaProtocolHandler } from "./media-protocol.js";
-import { startPresetModelsAutoSync } from "./models/presets/sync.js";
-import { startPetIdleGuard } from "./pet/pet-idle-guard.js";
-import { initializePetWindow } from "./pet-window.js";
 import { PluginActionService } from "./plugins/plugin-action-service.js";
 import { discoverSystemPlugins } from "./plugins/plugin-catalog.js";
 import { startConfiguredPluginDevWatches } from "./plugins/plugin-dev-bootstrap.js";
@@ -56,26 +48,23 @@ import { configureRemoteVideoEncoding } from "./remote-control/remote-video-enco
 import { startRendererAfterSessionPreparation } from "./renderer-startup.js";
 import { getSharedRuntime, onSharedRuntimeCreated, peekSharedRuntime } from "./runtime.js";
 import { getRuntimeManager } from "./runtimes/manager.js";
-import { initializeSandboxCapability } from "./sandbox/capability.js";
 import { createDesktopSchedulerDependencies } from "./scheduler/desktop-scheduler-wiring.js";
 import { initScheduler } from "./scheduler/scheduler.js";
 import { initializeDesktopSchedulerService } from "./scheduler/scheduler-service.js";
+import { runAfterRendererContentPaint } from "./startup/after-content-paint.js";
 import {
 	registerOpenFileHandler,
 	registerOpenUrlHandler,
-	registerProtocolClient,
 	registerSecondInstanceHandler,
 } from "./startup/launch-requests.js";
 import { startLocalRpcServer } from "./startup/local-rpc.js";
 import { attachMainWindowLifecycle } from "./startup/main-window-lifecycle.js";
-import { initializeManagedRuntimeAndCli } from "./startup/managed-runtime.js";
 import { createRemoteAccess, startRemoteDesktopHostFromEnv } from "./startup/remote-access.js";
 import type { MainProcessHandles } from "./startup/types.js";
 import { getDesktopSwarmActivity } from "./swarm/swarm-activity.js";
 import { registerThemeProtocol, THEME_PROTOCOL_PRIVILEGE } from "./themes/theme-protocol.js";
-import { createTray } from "./tray-manager.js";
 import { consumePendingUpdateRelaunch } from "./update-relaunch-marker.js";
-import { getAppVersion, runUpgradeE2e, updaterService } from "./updater.js";
+import { getAppVersion } from "./updater.js";
 import {
 	createWindow,
 	getMainWindow,
@@ -89,9 +78,6 @@ import {
 	wakeSuspendedMainWindowRenderer,
 } from "./window-manager.js";
 import { initWindowsTaskbarIdentity } from "./windows-taskbar-identity.js";
-import { getDesktopWorkingCopies } from "./working-copies/desktop-working-copies.js";
-import { startWorkingCopyCleanup } from "./working-copies/working-copy-cleanup.js";
-import { startDesktopWorktreeAutoCleanup } from "./worktrees/worktree-auto-cleanup-host.js";
 
 configureRemoteVideoEncoding(app.commandLine, process.platform, process.versions.chrome ?? "");
 
@@ -319,14 +305,6 @@ if (!gotSingleLock) {
 		// 升级时把 Agent Team 数据迁移为普通会话与技能（ADR-0184）；会话列表与打开会话等它完成。
 		void whenLegacyAgentDataRetired();
 
-		const initializeSandbox = async (): Promise<void> => {
-			const sandboxProbeStartedAt = Date.now();
-			const capability = await initializeSandboxCapability();
-			mainLog.info("sandbox startup probe", capability, { durationMs: Date.now() - sandboxProbeStartedAt });
-		};
-		// sandbox 会在首次请求 sandbox mode 时按需探测；主动预热放到真实内容绘制后，
-		// 避免与 renderer 首屏和会话恢复竞争。
-
 		// 开发模式下覆盖 About 面板信息，避免显示 Electron 框架版本
 		if (!app.isPackaged) {
 			const appVersion = getAppVersion();
@@ -471,89 +449,21 @@ if (!gotSingleLock) {
 		});
 
 		void rendererContentPaintPromise
-			.then((contentPaintResult) => {
-				if (mainWindow.isDestroyed()) return;
-				mainLog.info("renderer content frame visible", {
-					durationMs: Date.now() - rendererBootStartedAt,
-					result: contentPaintResult,
-				});
-
-				// 协议注册、任务栏快捷方式同步、系统托盘与图片缓存清理均放到首屏内容绘制后，
-				// 避免在 cold start 关键路径上产生注册表/文件系统 I/O 与原生 UI 创建开销。
-				registerProtocolClient({ isCliMode, devMainEntryPath });
-				syncWindowsTaskbarIdentity();
-				createTray();
-				void cleanupOldImageCaches();
-
-				// 共享 runtime 懒初始化 + 应用级 MCP 预热 + 外部 CLI 预热放在首屏内容绘制后，避免阻塞 markReady()。
-				handles.ipcTeardown?.warmSessionRuntime();
-				handles.ipcTeardown?.warmExternalInvocations();
-				void prewarmDesktopApplicationMcp();
-
-				// 预设服务商模型列表每 12 小时自动同步一次，延后到首屏内容绘制后启动。
-				if (!handles.stopPresetAutoSync) {
-					handles.stopPresetAutoSync = startPresetModelsAutoSync();
-				}
-
-				// 按「设置 → 存储」里的规则自动清理 Vetta 建的 worktree（#165）；首次在启动两分钟后。
-				handles.stopWorktreeAutoCleanup ??= startDesktopWorktreeAutoCleanup();
-				// 蜂群工蜂的工作副本同样只增不减：删掉长期没用、又没有未落地改动的。
-				handles.stopWorkingCopyCleanup ??= startWorkingCopyCleanup(getDesktopWorkingCopies());
-
-				// 语音识别宿主（Windows 上加载 sherpa-onnx DLL + Zipformer 权重）延迟到冷启动安静期再预热；
-				// 若用户在此之前主动点击语音输入，start() 会按需立即初始化。
-				const speechPreloadTimer = setTimeout(() => {
-					if (mainWindow.isDestroyed()) return;
-					void handles.ipcTeardown?.preloadSpeechInput();
-				}, 8_000);
-				speechPreloadTimer.unref?.();
-
-				// App Monitor 是纯旁路能力：迁移和历史统计读取不得阻塞 renderer 或业务 IPC。
-				void ensureAppMonitorInitialized().catch((error: unknown) => {
-					mainLog.warn("app monitor background initialization failed", error);
-				});
-
-				const deferredStartupTimer = setTimeout(() => {
-					void Promise.all([
-						initializeManagedRuntimeAndCli({
-							runtimeManager,
-							appRoot,
-							devMainEntryPath,
-							packagedCliAppPath,
-							log: mainLog,
-						}),
-						initializeSandbox(),
-					]).catch((error: unknown) => {
-						mainLog.error("deferred startup initialization failed", error);
-					});
-				}, 500);
-				deferredStartupTimer.unref?.();
-
-				initializePetWindow();
-				startPetIdleGuard();
-				// Appshot：据配置启停「双键同按」手势监听。
-				void syncAppshotGesture().catch((err) => {
-					mainLog.error("failed to sync appshot gesture", err);
-				});
-
-				// 启动 Updater：绑定主窗口并在打包环境后台检查一次
-				updaterService.setMainWindow(mainWindow);
-				void updaterService.onAppReady();
-				void runUpgradeE2e();
-
-				void reloadKnowledgePoller().catch((err) => {
-					mainLog.error("failed to start knowledge poller:", err);
-				});
-
-				// Bootstrap IM bridge subsystem (im-gateway sidecar). Errors during
-				// bootstrap are non-fatal — IM is an opt-in feature and the rest of
-				// the desktop-app must keep working.
-				void getImHost()
-					.bootstrap()
-					.catch((err: unknown) => {
-						mainLog.error("im-host bootstrap failed", err);
-					});
-			})
+			.then((contentPaintResult) =>
+				runAfterRendererContentPaint(contentPaintResult, {
+					mainWindow,
+					rendererBootStartedAt,
+					handles,
+					log: mainLog,
+					isCliMode,
+					appRoot,
+					devMainEntryPath,
+					packagedCliAppPath,
+					runtimeManager,
+					syncWindowsTaskbarIdentity,
+					ensureAppMonitorInitialized,
+				}),
+			)
 			.catch((error: unknown) => {
 				mainLog.error("post-renderer startup failed", error);
 			});
