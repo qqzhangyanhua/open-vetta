@@ -17,11 +17,13 @@ export function toPublicConfig(
 			verificationToken: credentials.feishu?.verificationToken ?? "",
 			encryptKey: credentials.feishu?.encryptKey ?? "",
 			baseUrl: config.feishu.baseUrl,
+			allowedUserIds: config.feishu.allowedUserIds,
 		},
 		wechat: {
 			bound: config.wechat.bound,
 			ilinkBotId: config.wechat.ilinkBotId,
 			ilinkUserId: config.wechat.ilinkUserId,
+			allowedUserIds: config.wechat.allowedUserIds,
 		},
 		telegram: {
 			botToken: credentials.telegram?.botToken ?? "",
@@ -59,6 +61,7 @@ export function toPublicConfig(
 		transportMode: config.transportMode,
 		encryptionAvailable: false,
 		agentModel: config.agentModel,
+		agentExecutionMode: config.agentExecutionMode,
 	};
 }
 
@@ -79,10 +82,12 @@ export function applyConfigPayload(config: ImConfig, payload: SetConfigPayload):
 	}
 
 	return {
+		...config,
 		enabled: payload.enabled,
 		transport: nextTransport,
 		feishu: payload.feishu
 			? {
+					...config.feishu,
 					appId: payload.feishu.appId,
 					baseUrl: payload.feishu.baseUrl,
 				}
@@ -103,12 +108,14 @@ export function applyConfigPayload(config: ImConfig, payload: SetConfigPayload):
 			: config.discord,
 		signal: payload.signal
 			? {
-					// `bound` is sidecar-owned state, never sent by the
-					// settings form.
+					// `bound` is sidecar-owned state; `cliPath` is not edited in
+					// the settings form, so omitting it preserves the stored path
+					// while an explicit empty string clears it.
 					bound: config.signal.bound,
 					endpoint: payload.signal.endpoint || undefined,
 					account: payload.signal.account || undefined,
-					cliPath: payload.signal.cliPath || undefined,
+					cliPath:
+						payload.signal.cliPath === undefined ? config.signal.cliPath : payload.signal.cliPath || undefined,
 					allowedNumbers: payload.signal.allowedNumbers,
 					attachmentsDir: payload.signal.attachmentsDir,
 				}

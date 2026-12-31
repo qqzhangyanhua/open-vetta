@@ -88,11 +88,13 @@ export interface ImHostPublicConfig {
 		verificationToken: string;
 		encryptKey: string;
 		baseUrl?: string;
+		allowedUserIds?: string[];
 	};
 	wechat: {
 		bound: boolean;
 		ilinkBotId?: string;
 		ilinkUserId?: string;
+		allowedUserIds?: string[];
 	};
 	// Static-credential channels mirror the feishu pattern: secrets are
 	// echoed back so the settings form can re-render saved values.
@@ -141,6 +143,8 @@ export interface ImHostPublicConfig {
 	// Optional override telling IM-session coding-agent which model to
 	// use. Undefined → fall back to agent settings default.
 	agentModel?: ImAgentModelRef;
+	/** Execution mode for IM sessions; defaults to sandbox when omitted. */
+	agentExecutionMode?: "sandbox" | "full-access";
 }
 
 export interface SetConfigPayload {

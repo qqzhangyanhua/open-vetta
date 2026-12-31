@@ -220,7 +220,7 @@ describe("组装 sidecar 配置", () => {
 
 describe("对外配置", () => {
 	it("回显已保存的配置和密钥，附上当场检测到的 signal-cli", async () => {
-		const { host } = await launch(disk({ enabled: false }));
+		const { host } = await launch(disk({ enabled: false, agentExecutionMode: "full-access" }));
 
 		expect(host.getPublicConfig()).toEqual({
 			enabled: false,
@@ -231,8 +231,9 @@ describe("对外配置", () => {
 				verificationToken: "feishu-verify",
 				encryptKey: "feishu-encrypt",
 				baseUrl: "https://open.feishu.cn",
+				allowedUserIds: ["ou_owner"],
 			},
-			wechat: { bound: true, ilinkBotId: "bot-1", ilinkUserId: "wx-owner" },
+			wechat: { bound: true, ilinkBotId: "bot-1", ilinkUserId: "wx-owner", allowedUserIds: ["wx-owner"] },
 			telegram: { botToken: "tg-token", allowedUserIds: [1001] },
 			slack: { botToken: "xoxb-slack", appToken: "xapp-slack", allowedUserIds: ["U1"], allowedChannelIds: ["C1"] },
 			discord: { botToken: "discord-token", allowedUserIds: ["D1"], allowedGuildIds: ["G1"] },
@@ -250,6 +251,7 @@ describe("对外配置", () => {
 			transportMode: "long-connection",
 			encryptionAvailable: false,
 			agentModel: MODEL,
+			agentExecutionMode: "full-access",
 		});
 		expect(fake.signalCliQueries).toEqual(["/usr/local/bin/signal-cli"]);
 	});
@@ -262,7 +264,14 @@ describe("对外配置", () => {
 		const after = host.getPublicConfig();
 
 		expect([before.feishu, before.telegram, before.slack, before.discord]).toEqual([
-			{ appId: "cli_app", appSecret: "", verificationToken: "", encryptKey: "", baseUrl: "https://open.feishu.cn" },
+			{
+				appId: "cli_app",
+				appSecret: "",
+				verificationToken: "",
+				encryptKey: "",
+				baseUrl: "https://open.feishu.cn",
+				allowedUserIds: ["ou_owner"],
+			},
 			{ botToken: "", allowedUserIds: [1001] },
 			{ botToken: "", appToken: "", allowedUserIds: ["U1"], allowedChannelIds: ["C1"] },
 			{ botToken: "", allowedUserIds: ["D1"], allowedGuildIds: ["G1"] },
@@ -278,7 +287,7 @@ describe("对外配置", () => {
 describe("保存设置", () => {
 	const NEW_MODEL = { provider: "openai", model: "gpt-5" };
 
-	it("带齐各渠道时整块替换配置和密钥，丢掉设置页不发送的字段", async () => {
+	it("带齐各渠道时整块替换配置和密钥，并保留设置页不发送的字段", async () => {
 		const { host } = await launch(disk({ agentExecutionMode: "full-access", accessNoticeShownFor: ["telegram"] }));
 		const payload: SetConfigPayload = {
 			enabled: true,
@@ -313,7 +322,7 @@ describe("保存设置", () => {
 				{
 					enabled: true,
 					transport: "slack",
-					feishu: { appId: "cli_new", baseUrl: "https://open.larksuite.com" },
+					feishu: { appId: "cli_new", baseUrl: "https://open.larksuite.com", allowedUserIds: ["ou_owner"] },
 					wechat: CONFIG.wechat,
 					telegram: { allowedUserIds: [2002] },
 					slack: { allowedUserIds: ["U2"], allowedChannelIds: ["C2"] },
@@ -323,6 +332,8 @@ describe("保存设置", () => {
 					imessage: { dbPath: "/tmp/other.db", allowedHandles: ["friend@example.com"] },
 					transportMode: "long-connection",
 					agentModel: NEW_MODEL,
+					agentExecutionMode: "full-access",
+					accessNoticeShownFor: ["telegram"],
 				},
 			],
 			[
@@ -335,17 +346,26 @@ describe("保存设置", () => {
 				},
 			],
 			["status", {}],
-			["apply", sidecarConfig({ codingAgent: agentSpec(NEW_MODEL), slack })],
+			["apply", sidecarConfig({ codingAgent: agentSpec(NEW_MODEL, "full-access"), slack })],
 		]);
 	});
 
-	it("渠道块里没给的密钥存成空串，没发的块和模型原样保留", async () => {
+	it("渠道块里没给的密钥存成空串，没发的块、飞书白名单和模型原样保留", async () => {
 		const { host } = await launch(disk());
 
 		await host.setConfig({ enabled: true, feishu: { appId: "cli_new" }, telegram: {}, slack: {}, discord: {} });
 
 		expect(fake.trace).toEqual([
-			["save config", { ...CONFIG, feishu: { appId: "cli_new" }, telegram: {}, slack: {}, discord: {} }],
+			[
+				"save config",
+				{
+					...CONFIG,
+					feishu: { appId: "cli_new", allowedUserIds: ["ou_owner"] },
+					telegram: {},
+					slack: {},
+					discord: {},
+				},
+			],
 			[
 				"save credentials",
 				{
@@ -359,6 +379,154 @@ describe("保存设置", () => {
 			["stop"],
 			["status", { transport: "offline" }],
 		]);
+	});
+
+	it("保存 Signal 设置时未发送 cliPath 会保留已配置的 cliPath", async () => {
+		const { host } = await launch(disk({ transport: "signal" }));
+		fake.signalCliQueries.length = 0;
+
+		await expect(
+			host.setConfig({
+				enabled: true,
+				transport: "signal",
+				signal: {
+					allowedNumbers: ["+15550009999"],
+					attachmentsDir: "/tmp/new-att",
+				},
+			}),
+		).resolves.toEqual({ ok: true, mode: "plaintext" });
+
+		expect(fake.trace).toEqual([
+			[
+				"save config",
+				{
+					...CONFIG,
+					transport: "signal",
+					signal: {
+						bound: true,
+						cliPath: "/usr/local/bin/signal-cli",
+						allowedNumbers: ["+15550009999"],
+						attachmentsDir: "/tmp/new-att",
+					},
+				},
+			],
+			["save credentials", CREDENTIALS],
+			["status", {}],
+			[
+				"apply",
+				sidecarConfig({
+					signal: {
+						cliPath: "/opt/homebrew/bin/signal-cli",
+						configDir: "/vetta/im-signal-cli",
+						ownsConfigDir: true,
+						allowedNumbers: ["+15550009999"],
+						attachmentsDir: "/tmp/new-att",
+					},
+				}),
+			],
+		]);
+		expect(host.getPublicConfig().signal.cliPath).toBe("/usr/local/bin/signal-cli");
+		expect(fake.signalCliQueries).toEqual(["/usr/local/bin/signal-cli", "/usr/local/bin/signal-cli"]);
+	});
+
+	it("用户流程：扫码绑定获得飞书与微信白名单后，在设置页修改并保存飞书配置，写盘、sidecar 与回显均保留白名单和执行模式", async () => {
+		const { host, sidecar } = await launch(
+			disk({
+				transport: "feishu",
+				feishu: { appId: "", baseUrl: "https://open.feishu.cn" },
+				agentExecutionMode: "full-access",
+				accessNoticeShownFor: ["feishu", "wechat"],
+			}),
+		);
+
+		fire(sidecar, "onFeishuBound", {
+			type: "feishu_bound",
+			appId: "cli_scanned",
+			appSecret: "scanned-secret",
+			openId: "ou_scan_owner",
+		});
+
+		expect(host.getPublicConfig()).toMatchObject({
+			feishu: { appId: "cli_scanned", appSecret: "scanned-secret", allowedUserIds: ["ou_scan_owner"] },
+			wechat: { bound: true, ilinkBotId: "bot-1", ilinkUserId: "wx-owner", allowedUserIds: ["wx-owner"] },
+			agentExecutionMode: "full-access",
+		});
+
+		fake.trace.length = 0;
+
+		await expect(
+			host.setConfig({
+				enabled: true,
+				feishu: {
+					appId: "cli_updated",
+					appSecret: "updated-secret",
+					verificationToken: "updated-verify",
+					encryptKey: "updated-encrypt",
+					baseUrl: "https://open.feishu.cn",
+				},
+			}),
+		).resolves.toEqual({ ok: true, mode: "plaintext" });
+
+		expect(fake.trace).toEqual([
+			[
+				"save config",
+				{
+					...CONFIG,
+					transport: "feishu",
+					feishu: {
+						appId: "cli_updated",
+						baseUrl: "https://open.feishu.cn",
+						allowedUserIds: ["ou_scan_owner"],
+					},
+					agentExecutionMode: "full-access",
+					accessNoticeShownFor: ["feishu", "wechat"],
+				},
+			],
+			[
+				"save credentials",
+				{
+					...CREDENTIALS,
+					feishu: {
+						appSecret: "updated-secret",
+						verificationToken: "updated-verify",
+						encryptKey: "updated-encrypt",
+					},
+				},
+			],
+			["status", {}],
+			[
+				"apply",
+				sidecarConfig({
+					codingAgent: agentSpec(MODEL, "full-access"),
+					feishu: {
+						appId: "cli_updated",
+						appSecret: "updated-secret",
+						verificationToken: "updated-verify",
+						encryptKey: "updated-encrypt",
+						baseUrl: "https://open.feishu.cn",
+						allowedUserIds: ["ou_scan_owner"],
+					},
+				}),
+			],
+		]);
+
+		expect(host.getPublicConfig()).toMatchObject({
+			feishu: {
+				appId: "cli_updated",
+				appSecret: "updated-secret",
+				verificationToken: "updated-verify",
+				encryptKey: "updated-encrypt",
+				baseUrl: "https://open.feishu.cn",
+				allowedUserIds: ["ou_scan_owner"],
+			},
+			wechat: {
+				bound: true,
+				ilinkBotId: "bot-1",
+				ilinkUserId: "wx-owner",
+				allowedUserIds: ["wx-owner"],
+			},
+			agentExecutionMode: "full-access",
+		});
 	});
 
 	it("agentModel 传 null 时清掉模型；关掉开关后停掉 sidecar", async () => {
