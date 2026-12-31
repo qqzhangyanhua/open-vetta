@@ -4,9 +4,7 @@ import { getVettaHomePath, VETTA_HOME_ENV } from "@vetta/action-rpc";
 import { setClientVersion } from "@vetta/ai";
 import { app, BrowserWindow, powerMonitor, protocol, session } from "electron";
 import { APP_RUNTIME_NAME } from "../shared/app-identity.js";
-import { APP_SHELL_CHANNELS } from "../shared/app-shell-ipc.js";
 import { HOST_BROWSER_OPEN_CHANNEL } from "../shared/host-browser-ipc.js";
-import { sendIpc } from "../shared/ipc-contract.js";
 import { stopAllOpenMarketplaceMcpRuntimes } from "./abilities/open-marketplace/open-marketplace-mcp-runtime-host.js";
 import { prewarmDesktopApplicationMcp } from "./agent-runtime/composition.js";
 import { whenLegacyAgentDataRetired } from "./agent-team-retirement/agent-team-retirement-startup.js";
@@ -45,7 +43,7 @@ import { syncAppshotGesture } from "./ipc/appshot.js";
 import { externalInvocationService } from "./ipc/external-invocation.js";
 import { disposeAllRemoteDirectoryWatchers, persistVettaCliPaths } from "./ipc/fs.js";
 import { registerI18nIpc } from "./ipc/i18n.js";
-import { registerAllIpc, registerBatchTasksIpc, registerSchedulerIpc, teardownAllIpc } from "./ipc/index.js";
+import { registerAllIpc, registerBatchTasksIpc, registerSchedulerIpc } from "./ipc/index.js";
 import { disposeAllTerminals, hasActiveTerminals } from "./ipc/terminal.js";
 import { registerUiZoomIpc } from "./ipc/ui-zoom.js";
 import { registerKnowledgeIpc } from "./knowledge/ipc.js";
@@ -73,7 +71,7 @@ import { migrateLegacyPluginSettings } from "./plugins/plugin-legacy-settings-mi
 import { createDesktopPluginPackageOpenService } from "./plugins/plugin-package-open.js";
 import { PLUGIN_PROTOCOL_PRIVILEGES, registerPluginProtocols } from "./plugins/plugin-protocol.js";
 import { refreshDesktopProxy } from "./proxy/proxy-host.js";
-import { createQuitStepRunner, executeBeforeQuit, isAppQuitting, setQuitCleanup } from "./quit-cleanup.js";
+import { createQuitStepRunner, executeBeforeQuit, setQuitCleanup } from "./quit-cleanup.js";
 import {
 	getDesktopRemoteAccessManager,
 	shutdownDesktopRemoteAccess,
@@ -100,11 +98,12 @@ import { initScheduler, shutdownScheduler } from "./scheduler/scheduler.js";
 import { initializeDesktopSchedulerService } from "./scheduler/scheduler-service.js";
 import { disposeSshPortForwardService } from "./ssh/port-forward-service.js";
 import { disposeSshRuntime } from "./ssh/ssh-runtime.js";
+import { attachMainWindowLifecycle } from "./startup/main-window-lifecycle.js";
 import type { MainProcessHandles } from "./startup/types.js";
 import { getDesktopSwarmActivity } from "./swarm/swarm-activity.js";
 import { getDesktopTerminalServiceIfReady } from "./terminal/host.js";
 import { registerThemeProtocol, THEME_PROTOCOL_PRIVILEGE } from "./themes/theme-protocol.js";
-import { createTray, getTray, rebuildTrayContextMenu } from "./tray-manager.js";
+import { createTray } from "./tray-manager.js";
 import { stopAllUiohookConsumers } from "./uiohook-gestures.js";
 import { consumePendingUpdateRelaunch } from "./update-relaunch-marker.js";
 import { getAppVersion, runUpgradeE2e, updaterService } from "./updater.js";
@@ -115,7 +114,6 @@ import {
 	markMainWindowBootPainted,
 	markMainWindowRendererReady,
 	revealMainWindow,
-	setMainWindow,
 	setRendererSuspensionBlocked,
 	setRendererSuspensionBlocker,
 	showMainWindow,
@@ -222,57 +220,6 @@ const handles: MainProcessHandles = {};
 function ensureAppMonitorInitialized(): Promise<void> {
 	handles.appMonitorInitializationPromise ??= initializeAppMonitor();
 	return handles.appMonitorInitializationPromise;
-}
-
-function attachMainWindowLifecycle(mainWindow: BrowserWindow): void {
-	getDesktopHangWatchdog().attachWindow(mainWindow);
-	const sendWindowMaximizedChanged = () => {
-		sendIpc(mainWindow.webContents, APP_SHELL_CHANNELS.WINDOW_MAXIMIZED_CHANGED, mainWindow.isMaximized());
-	};
-	mainWindow.on("maximize", sendWindowMaximizedChanged);
-	mainWindow.on("unmaximize", sendWindowMaximizedChanged);
-
-	// On macOS: close button hides window (follows macOS platform convention)
-	// On Windows/Linux: close button hides to tray
-	mainWindow.on("close", (event) => {
-		if (isMac) {
-			if (!isAppQuitting()) {
-				event.preventDefault();
-				getMainWindow()?.hide();
-				return;
-			}
-		} else if (getTray()) {
-			if (!isAppQuitting()) {
-				event.preventDefault();
-				getMainWindow()?.hide();
-				rebuildTrayContextMenu();
-			}
-		}
-	});
-
-	mainWindow.on("closed", () => {
-		setMainWindow(null);
-		if (handles.ipcTeardown) {
-			teardownAllIpc(handles.ipcTeardown);
-			handles.ipcTeardown = undefined;
-		}
-		if (handles.teardownSchedulerIpc) {
-			handles.teardownSchedulerIpc();
-			handles.teardownSchedulerIpc = undefined;
-		}
-		if (handles.teardownBatchTasksIpc) {
-			handles.teardownBatchTasksIpc();
-			handles.teardownBatchTasksIpc = undefined;
-		}
-		handles.stopWorktreeAutoCleanup?.();
-		handles.stopWorktreeAutoCleanup = undefined;
-		handles.stopWorkingCopyCleanup?.();
-		handles.stopWorkingCopyCleanup = undefined;
-		if (handles.stopPresetAutoSync) {
-			handles.stopPresetAutoSync();
-			handles.stopPresetAutoSync = undefined;
-		}
-	});
 }
 
 // Register the vetta:// protocol for pairing invites and other deep links.
@@ -419,7 +366,7 @@ if (!gotSingleLock) {
 				// 直接加载真实 renderer，但先保持窗口隐藏。renderer 恢复持久化主题并绘制
 				// theme-ui 启动骨架后通知主进程，再显示窗口，避免独立启动页与最终主题脱节。
 				const win = createWindow();
-				attachMainWindowLifecycle(win);
+				attachMainWindowLifecycle(win, handles);
 				void loadMainWindow(win);
 				return win;
 			},
