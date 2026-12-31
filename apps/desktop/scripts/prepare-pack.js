@@ -14,6 +14,7 @@ import { LINUX_PACKAGE_METADATA, LINUX_RELEASE_TARGETS } from "./linux-packaging
 import { loadBuildEnv } from "./load-build-env.mjs";
 import { resolveInstalledPackageRoot } from "./installed-package-root.mjs";
 import { isForeignPrebuild, resolvePackagedNativeDependencies } from "./packaged-native-dependencies.mjs";
+import { resolveVendorResourceFilters, shouldStageWindowsAgentRpcCli } from "./packaged-resource-policy.mjs";
 import { resolveReleaseInfo } from "./resolve-release-info.mjs";
 import { prepareSpeechModels, SPEECH_MODEL_RESOURCE_ROOT } from "./fetch-speech-models.mjs";
 import { prepareVendorRuntimes } from "./fetch-vendor-runtimes.mjs";
@@ -486,9 +487,9 @@ if (existsSync(imGatewayDistDir)) {
 // The bundled main-*.js (Vite output) contains `@vetta/coding-agent`'s JS
 // but not its on-disk package tree. Stage the full dist plus metadata into
 // Resources/coding-agent/. macOS/Linux agent-rpc-command.ts uses it as
-// VETTA_PACKAGE_DIR for assets; Windows additionally runs a bundled
-// cli-app Runtime Selector via ELECTRON_RUN_AS_NODE because GUI Electron
-// stdio is not reliable for RPC.
+// VETTA_PACKAGE_DIR for assets; Windows targets additionally get a bundled
+// cli-app Runtime Selector (agent-rpc-cli.mjs) run via ELECTRON_RUN_AS_NODE
+// because GUI Electron stdio is not reliable for RPC.
 const stagedCodingAgentDir = join(buildStageDir, "coding-agent");
 rmSync(stagedCodingAgentDir, { recursive: true, force: true });
 mkdirSync(stagedCodingAgentDir, { recursive: true });
@@ -509,28 +510,30 @@ for (const rel of codingAgentAssets) {
 	}
 	cpSync(src, join(stagedCodingAgentDir, rel), { recursive: true });
 }
-const bundledAgentRpcCli = join(stagedCodingAgentDir, "dist", "agent-rpc-cli.mjs");
-console.log(`[prepare-pack] bundling Windows agent-rpc CLI -> ${bundledAgentRpcCli}`);
-execFileSync(process.platform === "win32" ? "bun.exe" : "bun", [
-	"build",
-	join(cliAppDir, "src", "agent-rpc-cli.ts"),
-	"--target",
-	"node",
-	"--format",
-	"esm",
-	"--outfile",
-	bundledAgentRpcCli,
-], {
-	cwd: projectRoot,
-	stdio: "inherit",
-});
+if (shouldStageWindowsAgentRpcCli(resolvePlatformFamilies())) {
+	const bundledAgentRpcCli = join(stagedCodingAgentDir, "dist", "agent-rpc-cli.mjs");
+	console.log(`[prepare-pack] bundling Windows agent-rpc CLI -> ${bundledAgentRpcCli}`);
+	execFileSync(process.platform === "win32" ? "bun.exe" : "bun", [
+		"build",
+		join(cliAppDir, "src", "agent-rpc-cli.ts"),
+		"--target",
+		"node",
+		"--format",
+		"esm",
+		"--outfile",
+		bundledAgentRpcCli,
+	], {
+		cwd: projectRoot,
+		stdio: "inherit",
+	});
+	if (!existsSync(bundledAgentRpcCli)) {
+		throw new Error(`bundled agent-rpc CLI missing after stage: ${bundledAgentRpcCli}`);
+	}
+}
 // Sanity-check the load-bearing files are actually in the stage dir.
 const stagedThemeDir = join(stagedCodingAgentDir, "dist/modes/interactive/theme");
 if (!existsSync(join(stagedThemeDir, "dark.json"))) {
 	throw new Error(`coding-agent theme assets missing after stage: ${stagedThemeDir}`);
-}
-if (!existsSync(bundledAgentRpcCli)) {
-	throw new Error(`bundled agent-rpc CLI missing after stage: ${bundledAgentRpcCli}`);
 }
 
 // =============================================================================
@@ -721,7 +724,7 @@ function resolveExtraResources() {
 		{
 			from: "vendor",
 			to: "vendor",
-			filter: ["**/*", "!**/*.pdb"],
+			filter: resolveVendorResourceFilters(),
 		},
 		{
 			from: "system-plugins",

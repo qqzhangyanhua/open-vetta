@@ -18,7 +18,10 @@ const pdfjsBuildDir = resolve(dirname(pdfjsEntryPath), "../build");
 
 const ocrModelsDir = resolve(process.cwd(), "resources/ocr-models");
 const outDir = resolve(process.cwd(), "dist/ocr-runner");
-const requiredOrtFiles = new Set(["ort-wasm-simd-threaded.jsep.mjs", "ort-wasm-simd-threaded.jsep.wasm"]);
+// The runner only uses the CPU "wasm" execution provider (see
+// src/renderer-ocr/main.ts), so it ships the plain ORT build instead of the
+// default JSEP (WebGPU/WebNN) build, whose wasm binary is about twice as large.
+const requiredOrtFiles = new Set(["ort-wasm-simd-threaded.mjs", "ort-wasm-simd-threaded.wasm"]);
 
 // The OCR runner is a standalone hidden-window page loaded via file:// in
 // CLI mode. Three sets of files must be reachable as stable relative URLs:
@@ -33,6 +36,24 @@ function copyOcrRunnerAssets(): Plugin {
 		name: "vetta-ocr-runner-copy-assets",
 		apply: "build",
 		generateBundle(_options, bundle) {
+			// ORT picks its glue/wasm file names from the entry it was bundled
+			// from. Fail the build if the bundle would load anything other than the
+			// files copied into ./ort/, e.g. when the alias below stops applying.
+			const referencedOrtFiles = new Set<string>();
+			for (const item of Object.values(bundle)) {
+				if (item.type !== "chunk") continue;
+				for (const match of item.code.matchAll(/ort-wasm-simd-threaded(?:\.[a-z]+)*\.(?:mjs|wasm)/g)) {
+					referencedOrtFiles.add(match[0]);
+				}
+			}
+			const unexpected = [...referencedOrtFiles].filter((f) => !requiredOrtFiles.has(f));
+			const unreferenced = [...requiredOrtFiles].filter((f) => !referencedOrtFiles.has(f));
+			if (unexpected.length > 0 || unreferenced.length > 0) {
+				this.error(
+					`OCR runner ORT assets out of sync with the bundle: unexpected=[${unexpected.join(", ")}] unreferenced=[${unreferenced.join(", ")}]`,
+				);
+			}
+
 			for (const [fileName, item] of Object.entries(bundle)) {
 				if (
 					item.type === "asset" &&
@@ -76,6 +97,11 @@ export default defineConfig({
 	root: "src/renderer-ocr",
 	base: "./",
 	plugins: [copyOcrRunnerAssets()],
+	resolve: {
+		// `@ocr-web/core` imports the package root, which resolves to the JSEP
+		// bundle; redirect it to the plain wasm entry that matches requiredOrtFiles.
+		alias: [{ find: /^onnxruntime-web$/, replacement: "onnxruntime-web/wasm" }],
+	},
 	build: {
 		outDir,
 		emptyOutDir: true,

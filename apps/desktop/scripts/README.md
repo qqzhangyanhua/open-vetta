@@ -25,27 +25,42 @@
 
 ## OCR runner 运行时资源
 
-`vite.ocr-runner.config.ts` 的 OCR runner 只复制当前 `onnxruntime-web` 入口实际加载的 ORT WASM 资产：
+`vite.ocr-runner.config.ts` 把 `onnxruntime-web` 别名到 `onnxruntime-web/wasm`（普通 CPU 版 ORT），OCR runner 只复制该入口实际加载的 ORT WASM 资产：
 
-- `ort-wasm-simd-threaded.jsep.mjs`
-- `ort-wasm-simd-threaded.jsep.wasm`
+- `ort-wasm-simd-threaded.mjs`
+- `ort-wasm-simd-threaded.wasm`（约 13 MB）
 
 原因：
 
-- OCR 代码通过 `@ocr-web/core` 设置 `runtime: "wasm"` 和 `wasmPaths`，运行时从 `dist/ocr-runner/ort/` 加载 ORT 资产。
-- 当前 `onnxruntime-web/dist/ort.mjs` 的构建常量已折叠到 JSEP 变体，未使用 asyncify、jspi、普通 simd-threaded、webgl、webgpu 等其他变体。
+- OCR 代码通过 `@ocr-web/core` 设置 `runtime: "wasm"`、`numThreads: 1` 和 `wasmPaths`，运行时从 `dist/ocr-runner/ort/` 加载 ORT 资产，只用到 CPU 的 `wasm` 执行后端。
+- 包根入口 `onnxruntime-web` 指向 JSEP 变体（附带 WebGPU/WebNN 支持），其 `ort-wasm-simd-threaded.jsep.wasm` 约 25 MB，是普通版的两倍；OCR runner 用不到这些后端。
+- 普通版与 JSEP 版在同一张中英文样张上的识别文本和置信度逐字段一致（Electron 隐藏窗口实测）。
 - Vite 还会因为 ORT 包内的 `new URL(..., import.meta.url)` 自动输出一份 hashed wasm 到 `assets/`；OCR runner 已显式提供 `wasmPaths`，该 hashed wasm 是重复副本，构建插件会从 bundle 中移除。
 
 维护要求：
 
 - 不删除 `resources/ocr-models` 或 `node_modules/onnxruntime-web` 下的源文件。
-- 如果升级 `onnxruntime-web` 后实际加载文件名变化，`requiredOrtFiles` 的构建期断言会让 `build:ocr-runner` 失败。维护者需要重新检查 ORT 入口文件和最终 bundle，再更新白名单。
-- 如果未来 OCR runner 改为启用 WebGPU/WebNN/多线程/其他 runtime，必须同步扩展 ORT 资产白名单。
+- 构建插件会扫描 bundle 引用的 `ort-wasm-simd-threaded*.{mjs,wasm}` 文件名，要求与 `requiredOrtFiles` 完全一致；别名失效或升级 `onnxruntime-web` 后文件名变化时，`build:ocr-runner` 会失败。维护者需要重新检查 ORT 入口文件和最终 bundle，再更新白名单。
+- 如果未来 OCR runner 改为启用 WebGPU/WebNN/多线程/其他 runtime，必须同时调整别名和 ORT 资产白名单。
 
 影响：
 
-- `dist/ocr-runner` 不再携带未使用的 ORT WASM/MJS 变体。
+- `dist/ocr-runner` 不再携带未使用的 ORT WASM/MJS 变体，ORT 资产从约 25 MB 降到约 13 MB。
 - OCR 模型文件仍按原路径复制并打包。
+
+## Windows agent-rpc CLI
+
+`prepare-pack.js` 只在目标平台包含 Windows 时，才把 `cli-app/src/agent-rpc-cli.ts` 打成 `Resources/coding-agent/dist/agent-rpc-cli.mjs`（约 14 MB）。判断逻辑在 `packaged-resource-policy.mjs` 的 `shouldStageWindowsAgentRpcCli`，目标平台取自 `resolvePlatformFamilies()`。
+
+原因：
+
+- 该文件只给 Windows 的 IM 子进程使用：GUI Electron 在 Windows 上的 stdio 不适合 RPC，需要以 `ELECTRON_RUN_AS_NODE` 运行这份 bundle（见 `src/main/im-host/coding-agent-spec.ts`）。
+- macOS/Linux 直接以 `--agent-rpc` 启动应用本体，不读取这份 bundle。
+
+影响：
+
+- macOS、Linux 包不再携带 `agent-rpc-cli.mjs`；Windows 包不变，仍在暂存后校验该文件存在。
+- 如果未来 macOS/Linux 也改用独立 bundle 启动 IM 子进程，必须同步修改 `shouldStageWindowsAgentRpcCli`。
 
 ## IM gateway sidecar
 
@@ -122,7 +137,7 @@ electron-builder 阶段设置，否则编译产物与打包资源可能不一致
 `prepare-pack.js` 对 extraResources 做了发布包过滤：
 
 - `coding-agent`: 排除 `**/*.map`
-- `vendor`: 排除 `**/*.pdb`
+- `vendor`: 排除 `**/*.pdb`，以及内置 Node 目录下的 `include/`、`share/` 与 `CHANGELOG.md`（规则见 `packaged-resource-policy.mjs` 的 `resolveVendorResourceFilters`）
 - `build`: 按目标平台只复制运行时会查找的图标文件，桌宠资源 `pet/**/*` 保留。
 - `sandbox`: 按目标平台只复制对应沙箱运行时，Windows 包不带 Linux `bwrap`，Linux 包不带 Windows sandbox host。
 
@@ -130,6 +145,7 @@ electron-builder 阶段设置，否则编译产物与打包资源可能不一致
 
 - `coding-agent` 的 sourcemap 对最终用户运行不是必需资源。
 - Windows Python vendor 中的 PDB 调试符号体积大，普通用户运行不需要。
+- macOS 内置的是解压后的 Node 目录，其中 `include/` 头文件约 62 MB。官方 Node 构建的 `use_prefix_to_find_headers` 为 `false`，node-gyp 编译原生模块时总是按 `process.release.headersUrl` 下载头文件，不读取安装目录里的 `include/`；`share/`（`doc/` 与 `man/` 手册）和 `CHANGELOG.md` 运行时也不读取。Windows 与 Linux 内置的是上游原始归档，这几条规则不会命中。Python 的 `include/` 会被 `pip` 编译 C 扩展使用，仍然保留（见下文）。
 - `resources/build` 会被主进程用于窗口/托盘图标，但 macOS `.icns`、Windows `.ico`、Linux `.png` 互不通用。
 - Windows sandbox host 与 Linux bubblewrap 互不通用，单平台包只需要本平台沙箱后端。
 
