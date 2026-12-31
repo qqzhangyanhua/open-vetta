@@ -280,6 +280,34 @@ describe.each(["git-worktree", "clone"] as const)("working copies (%s)", (kind) 
 		expect((await service.measure("w1")).hash).toBe(clean);
 	});
 
+	it("lists each change with the version the copy started from and its own, and none once landed", async () => {
+		const { dir, service } = await fixtures[kind]();
+		await edit(join(dir, "a.txt"), "uncommitted\n");
+		const copy = copyOf(await service.open({ id: "w1", dir }));
+		await edit(join(copy.path, "a.txt"), "worker\n");
+		await edit(join(copy.path, "sub", "made.txt"), "made\n");
+		await rm(join(copy.path, "gone.txt"));
+		await edit(join(dir, "sub", "c.txt"), "the user's edit\n");
+
+		const changes = await service.changes("w1");
+
+		// The base is the directory as it was when the copy opened, uncommitted edits included; later
+		// edits in the directory are not the copy's changes.
+		expect(
+			changes.map((change) => ({
+				path: change.path,
+				before: change.before?.content.toString("utf8") ?? null,
+				after: change.after?.content.toString("utf8") ?? null,
+			})),
+		).toEqual([
+			{ path: "a.txt", before: "uncommitted\n", after: "worker\n" },
+			{ path: "gone.txt", before: "soon deleted\n", after: null },
+			{ path: "sub/made.txt", before: null, after: "made\n" },
+		]);
+		expect(await service.land("w1")).toMatchObject({ status: "landed" });
+		expect(await service.changes("w1")).toEqual([]);
+	});
+
 	it("restores a discarded copy with its changes uncommitted, ready to land", async () => {
 		const { dir, service } = await fixtures[kind]();
 		const copy = copyOf(await service.open({ id: "w1", dir }));

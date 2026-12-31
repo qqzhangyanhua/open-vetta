@@ -10,6 +10,8 @@ export type {
 	UndoResult,
 	UseClaimsReason,
 	WorkingCopy,
+	WorkingCopyChange,
+	WorkingCopyFile,
 	WorkingCopyKind,
 	WorkingCopyPort,
 } from "./types.js";

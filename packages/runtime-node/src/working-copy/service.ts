@@ -21,6 +21,7 @@ import type {
 	SyncResult,
 	UndoResult,
 	WorkingCopy,
+	WorkingCopyChange,
 	WorkingCopyPort,
 } from "./types.js";
 
@@ -107,6 +108,28 @@ export class WorkingCopyService implements WorkingCopyPort {
 			const measure = await this.measureNow(await this.openState(id));
 			await this.touch(id);
 			return measure;
+		});
+	}
+
+	changes(id: string): Promise<readonly WorkingCopyChange[]> {
+		return this.serial(async () => {
+			const state = await this.openState(id);
+			const backend = await this.backend(state);
+			const copy = await backend.freezeCopy();
+			try {
+				const changes: WorkingCopyChange[] = [];
+				for (const path of (await backend.changed(state.base, copy)).sort()) {
+					changes.push({
+						path,
+						before: await backend.read(state.base, path),
+						after: await backend.read(copy, path),
+					});
+				}
+				await this.touch(id);
+				return changes;
+			} finally {
+				await backend.release(copy);
+			}
 		});
 	}
 

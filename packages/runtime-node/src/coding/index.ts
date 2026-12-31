@@ -163,6 +163,7 @@ export {
 	type EditToolInput,
 	EditToolInputSchema,
 	type EditToolOptions,
+	generateDiffString,
 } from "./tools/edit/index.js";
 export {
 	createFindTool,

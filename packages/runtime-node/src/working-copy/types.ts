@@ -87,6 +87,8 @@ export interface WorkingCopyPort {
 	 * of a fresh copy exactly when nothing is waiting to land.
 	 */
 	measure(id: string): Promise<CopyMeasure>;
+	/** The files `measure` counts, each with the version the copy started from and the copy's own, sorted by path. */
+	changes(id: string): Promise<readonly WorkingCopyChange[]>;
 	/** Snapshot the copy, then remove it. */
 	discard(id: string): Promise<WorkingCopy>;
 	/** Bring a discarded copy back at its old path, its changes uncommitted, ready to land. */
@@ -105,4 +107,19 @@ export interface WorkingCopyPort {
 export interface CopyMeasure {
 	readonly hash: string;
 	readonly files: number;
+}
+
+/** A file's content and executable bit. */
+export interface WorkingCopyFile {
+	readonly content: Buffer;
+	readonly executable: boolean;
+}
+
+/** One file waiting to land. */
+export interface WorkingCopyChange {
+	readonly path: string;
+	/** The coordinator's version the copy last took in; null when the copy added the file. */
+	readonly before: WorkingCopyFile | null;
+	/** The copy's version; null when the copy deleted the file. */
+	readonly after: WorkingCopyFile | null;
 }

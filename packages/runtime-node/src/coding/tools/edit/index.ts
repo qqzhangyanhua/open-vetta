@@ -5,6 +5,8 @@ export type {
 	EditToolDetails,
 	EditToolOptions,
 } from "./edit-contracts.js";
+/** The line-numbered diff the edit tool reports, for showing other file changes the same way. */
+export { generateDiffString } from "./edit-text.js";
 export { createEditTool } from "./edit-tool.js";
 export { createEditToolRegistration } from "./registration.js";
 export {
