@@ -30,6 +30,8 @@ export type ChatTimelineEventViewModel =
 			readonly exitCode: number | null;
 			readonly failureReason: string | null;
 			readonly interruptReason?: "user" | "app-exit" | "cancelled" | null;
+			/** 在独立工作副本里运行时才有值，历史卡片据此展示副本改动审阅（ADR-0200）。 */
+			readonly workingCopyId?: string;
 	  }
 	| { readonly kind: "compaction"; readonly summary: string }
 	| { readonly kind: "omitted_reasoning"; readonly count: number };

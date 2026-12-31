@@ -17,6 +17,7 @@ import {
 import { isApprovedPlanBlock } from "../../services/plan-review";
 import { McpAppSurface } from "../mcp-app/McpAppSurface";
 import { CodemodeEntryCard } from "../codemode/CodemodeEntryCard";
+import { ExternalDelegationWorkingCopy } from "../external-invocation/ExternalDelegationWorkingCopy";
 import { PlanEntryCard } from "../PlanEntryCard";
 import { PROCESS_ROW_ALIGN } from "../message-list/rowAlignment";
 import { MarkdownContent } from "./TextBlock";
@@ -142,6 +143,9 @@ function ToolCallContent({
 				</div>
 			) : null}
 			<ToolSpecificContent block={block} projection={projection} />
+			{!exportMode && block.uiDetails?.externalWorkingCopy ? (
+				<ExternalDelegationWorkingCopy copy={block.uiDetails.externalWorkingCopy} />
+			) : null}
 			{projection.audioPreviews.length > 0 ? (
 				<div className="mt-2 grid gap-2">
 					{projection.audioPreviews.map((audio, index) => (

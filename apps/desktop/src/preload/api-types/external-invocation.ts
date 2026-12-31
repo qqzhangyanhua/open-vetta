@@ -1,3 +1,4 @@
+import type { ExternalWorkingCopyLandResult, ExternalWorkingCopyReview } from "../../shared/external-working-copy.js";
 import type { ProgramStatusFacet } from "../../shared/program-status/index.js";
 
 export interface DesktopExternalInvocationProgramStatus {
@@ -32,6 +33,8 @@ export interface DesktopExternalInvocationEvent {
 	readonly facet?: ProgramStatusFacet | null;
 	/** penguin 用工具交出去的调用（ADR-0199）。 */
 	readonly delegation?: { readonly toolCallId: string };
+	/** 在独立工作副本里运行的调用（ADR-0200）。 */
+	readonly workingCopyId?: string;
 }
 
 export interface DesktopExternalInvocationsApi {
@@ -47,6 +50,8 @@ export interface DesktopExternalInvocationsApi {
 		externalSessionId?: string | null;
 		newSession?: boolean;
 		historyResume?: { readonly externalSessionId: string; readonly cwd: string; readonly title?: string };
+		/** 在会话目录的独立工作副本里运行（ADR-0200）。 */
+		isolated?: boolean;
 		cols?: number;
 		rows?: number;
 	}): Promise<{ invocationId: string }>;
@@ -66,4 +71,10 @@ export interface DesktopExternalInvocationsApi {
 	origins(): Promise<readonly { externalSessionId: string; sessionId: string; invocationId: string }[]>;
 	/** 每个 Vetta 会话最近一次外部调用的 Agent，以及它在该会话里最近记下的外部会话 id。 */
 	sessionAgents(): Promise<readonly { sessionId: string; agentId: string; externalSessionId: string | null }[]>;
+	/** 带副本的调用（ADR-0200）：副本相对开出时改了哪些文件。 */
+	reviewWorkingCopy(invocationId: string): Promise<ExternalWorkingCopyReview>;
+	/** 把副本里的改动写回项目目录，未提交。 */
+	landWorkingCopy(invocationId: string): Promise<ExternalWorkingCopyLandResult>;
+	/** 停掉还开着的终端，丢弃副本。 */
+	discardWorkingCopy(invocationId: string): Promise<void>;
 }

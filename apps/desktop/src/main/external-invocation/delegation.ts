@@ -23,6 +23,8 @@ export interface ExternalDelegationRequest {
 	readonly agentId: string;
 	readonly task: string;
 	readonly toolCallId: string;
+	/** 在会话目录的一份工作副本里运行（ADR-0200）。 */
+	readonly isolated?: boolean;
 	readonly signal: AbortSignal;
 	/** 对方报告的状态变了（null：还没报告或已清除），用来更新工具卡片上的阶段。 */
 	readonly onActivity?: (activity: ProgramStatusFacet | null) => void;
@@ -39,6 +41,7 @@ export async function runExternalDelegation(
 ): Promise<{
 	readonly invocationId: string;
 	readonly end: ExternalDelegationEnd;
+	readonly workingCopy?: { readonly id: string; readonly cwd: string };
 }> {
 	request.signal.throwIfAborted();
 	let invocationId: string | null = null;
@@ -93,6 +96,7 @@ export async function runExternalDelegation(
 			prompt: request.task,
 			agentId: request.agentId,
 			delegation: { toolCallId: request.toolCallId },
+			...(request.isolated ? { isolated: true } : {}),
 		});
 		invocationId ??= started.invocationId;
 		// 进程还没拉起时的 stop 不起作用；start 返回后进程已登记，再停一次。
@@ -101,6 +105,7 @@ export async function runExternalDelegation(
 		return {
 			invocationId: started.invocationId,
 			end,
+			...(started.workingCopy ? { workingCopy: started.workingCopy } : {}),
 		};
 	} finally {
 		request.signal.removeEventListener("abort", onAbort);

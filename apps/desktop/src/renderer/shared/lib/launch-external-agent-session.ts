@@ -1,4 +1,5 @@
 import { i18n } from "@shared/i18n";
+import { ipcErrorReason } from "@shared/lib/ipc-error";
 import {
 	activeSessionAtom,
 	bottomPanelStateAtomFamily,
@@ -19,8 +20,19 @@ import {
 import { rememberExternalRecipient } from "@shared/store/external-recipient";
 import { isSshProjectUri } from "@vetta/ssh-transport/project-uri";
 import { getDefaultStore } from "jotai";
+import {
+	type ExternalWorkingCopyUnavailableReason,
+	readExternalWorkingCopyUnavailable,
+} from "../../../shared/external-working-copy";
 
 type JotaiStore = ReturnType<typeof getDefaultStore>;
+
+const workingCopyUnavailableKey = {
+	"no-cheap-clone": "chat:externalInvocation.workingCopy.unavailable.noCheapClone",
+	"git-unavailable": "chat:externalInvocation.workingCopy.unavailable.gitUnavailable",
+	"unborn-repository": "chat:externalInvocation.workingCopy.unavailable.unbornRepository",
+	"copies-inside-directory": "chat:externalInvocation.workingCopy.unavailable.copiesInsideDirectory",
+} as const satisfies Record<ExternalWorkingCopyUnavailableReason, string>;
 
 export interface ExternalAgentSessionStarter {
 	start(request: {
@@ -32,6 +44,7 @@ export interface ExternalAgentSessionStarter {
 		externalSessionId?: string | null;
 		newSession?: boolean;
 		historyResume?: { readonly externalSessionId: string; readonly cwd: string; readonly title?: string };
+		isolated?: boolean;
 		cols?: number;
 		rows?: number;
 	}): Promise<{ invocationId: string }>;
@@ -48,6 +61,7 @@ export interface LaunchExternalAgentInNewSessionInput {
 		readonly cwd: string;
 		readonly title?: string;
 	};
+	readonly isolated?: boolean;
 	readonly onRestorePrompt?: (prompt: string) => void;
 	readonly client?: ExternalAgentSessionStarter | null;
 	readonly store?: JotaiStore;
@@ -190,6 +204,7 @@ async function startExternalInvocationInSession({
 						},
 					}
 				: {}),
+			...(input.isolated ? { isolated: true } : {}),
 			...(size ? { cols: size.cols, rows: size.rows } : {}),
 		});
 
@@ -220,11 +235,16 @@ async function startExternalInvocationInSession({
 			}
 		}
 		return true;
-	} catch {
+	} catch (error) {
 		if (text.length > 0) input.onRestorePrompt?.(text);
+		const reason = input.isolated ? readExternalWorkingCopyUnavailable(error) : null;
 		showToast({
 			variant: "error",
-			message: i18n.t("chat:externalInvocation.startFailed", { agent: input.agentLabel }),
+			message: input.isolated
+				? reason
+					? i18n.t(workingCopyUnavailableKey[reason])
+					: i18n.t("chat:externalInvocation.workingCopy.openFailed", { message: ipcErrorReason(error) })
+				: i18n.t("chat:externalInvocation.startFailed", { agent: input.agentLabel }),
 		});
 		return false;
 	}

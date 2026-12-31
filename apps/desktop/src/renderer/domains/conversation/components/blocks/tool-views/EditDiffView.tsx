@@ -46,7 +46,8 @@ function stringField(...values: unknown[]): string | null {
 	return null;
 }
 
-function DiffPreview({ diff, blockMode }: { diff: string; blockMode: boolean }): JSX.Element {
+/** edit 工具同一格式的 diff 预览；外部调用的工作副本审阅（ADR-0200）也用它。 */
+export function DiffPreview({ diff, blockMode }: { diff: string; blockMode: boolean }): JSX.Element {
 	const { t } = useTranslation("chat");
 	const { lines, stats } = parseDiff(diff);
 	const net = stats.added - stats.removed;

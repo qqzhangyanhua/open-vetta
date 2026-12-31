@@ -1,7 +1,9 @@
 import type { IpcRenderer, IpcRendererEvent } from "electron";
+import { EXTERNAL_INVOCATION_TYPED_CHANNELS } from "../../shared/external-invocation-ipc.js";
 import type { ProgramStatusFacet } from "../../shared/program-status/index.js";
 import type { DesktopApi } from "../api.js";
 import type { DesktopExternalInvocationProgramStatus } from "../api-types/external-invocation.js";
+import { invokeIpc } from "./helper.js";
 
 const CHANNELS = {
 	listAgents: "external-invocation:list-agents",
@@ -46,6 +48,8 @@ export interface ExternalInvocationEvent {
 	readonly facet?: ProgramStatusFacet | null;
 	/** penguin 用工具交出去的调用（ADR-0199）。 */
 	readonly delegation?: { readonly toolCallId: string };
+	/** 在独立工作副本里运行的调用（ADR-0200）。 */
+	readonly workingCopyId?: string;
 }
 
 export function createExternalInvocationApi(ipc: IpcRenderer): Pick<DesktopApi, "externalInvocations"> {
@@ -96,6 +100,12 @@ export function createExternalInvocationApi(ipc: IpcRenderer): Pick<DesktopApi, 
 			recordedDirectoryExists: (cwd) => ipc.invoke(CHANNELS.recordedDirectory, cwd),
 			origins: () => ipc.invoke(CHANNELS.origins),
 			sessionAgents: () => ipc.invoke(CHANNELS.sessionAgents),
+			reviewWorkingCopy: (invocationId) =>
+				invokeIpc(ipc, EXTERNAL_INVOCATION_TYPED_CHANNELS.REVIEW_WORKING_COPY, invocationId),
+			landWorkingCopy: (invocationId) =>
+				invokeIpc(ipc, EXTERNAL_INVOCATION_TYPED_CHANNELS.LAND_WORKING_COPY, invocationId),
+			discardWorkingCopy: (invocationId) =>
+				invokeIpc(ipc, EXTERNAL_INVOCATION_TYPED_CHANNELS.DISCARD_WORKING_COPY, invocationId),
 		},
 	};
 }

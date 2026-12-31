@@ -1,6 +1,6 @@
 import { Button } from "@shared/components/ui/button";
 import type { ChatTimelineEventViewModel } from "@shared/store/atoms";
-import { memo } from "react";
+import { memo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { externalAgentLabel } from "../external-invocation/external-agent-label";
 
@@ -15,9 +15,12 @@ const externalInvocationStatusKey = {
 export const ExternalInvocationHistoryCard = memo(function ExternalInvocationHistoryCard({
 	event,
 	onViewInTerminal,
+	review,
 }: {
 	event: Extract<ChatTimelineEventViewModel, { kind: "external_invocation" }>;
 	onViewInTerminal?: () => void;
+	/** 在独立工作副本里运行的调用：副本的审阅区（ADR-0200），由会话提供。 */
+	review?: ReactNode;
 }) {
 	const { t } = useTranslation("chat");
 	const agent = externalAgentLabel(event.agentId, t) || event.agentId;
@@ -42,6 +45,7 @@ export const ExternalInvocationHistoryCard = memo(function ExternalInvocationHis
 					{t("externalInvocation.viewInTerminal")}
 				</Button>
 			) : null}
+			{review ?? null}
 		</article>
 	);
 });

@@ -11,6 +11,7 @@ import {
 	EXTERNAL_DELEGATION_TOOL_NAME,
 	type ExternalDelegationDetails,
 } from "../../shared/external-delegation.js";
+import { readExternalWorkingCopyUnavailable } from "../../shared/external-working-copy.js";
 import type { ProgramStatusFacet } from "../../shared/program-status/index.js";
 import type { detectExternalSessionDirectory } from "../external-sessions/grok-session-locator.js";
 import { type ExternalDelegationEnd, type ExternalDelegationService, runExternalDelegation } from "./delegation.js";
@@ -42,6 +43,7 @@ export interface ExternalDelegationPorts {
 interface DelegateInput extends Readonly<Record<string, unknown>> {
 	readonly agent: ExternalSessionTool;
 	readonly task: string;
+	readonly isolated: boolean;
 }
 
 interface DelegationAgent {
@@ -135,6 +137,7 @@ function createExternalDelegationTool(input: {
 			"The call waits until the agent finishes its turn, then returns the agent's final reply. The terminal stays open afterwards.",
 			"The agent cannot see this conversation: put every requirement, file path and constraint into task.",
 			"The agent edits files in the project directly. Its reply is a claim, not proof: check the changes yourself (git diff, tests) before telling the user the work is done.",
+			"Set isolated to run the agent in its own working copy of the project instead, when the user asks for that or wants several agents to try the same task: the project stays unchanged until the user reviews the changes on this tool call's card and lands or discards them.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -152,6 +155,10 @@ function createExternalDelegationTool(input: {
 					maxLength: TASK_MAX_CHARS,
 					description: "Complete instructions for the agent. It does not see this conversation.",
 				},
+				isolated: {
+					type: "boolean",
+					description: "Run in a separate working copy of the project instead of the project directory.",
+				},
 			},
 		},
 		validateInput(value) {
@@ -165,12 +172,15 @@ function createExternalDelegationTool(input: {
 			if (task.length === 0 || task.length > TASK_MAX_CHARS) {
 				throw new Error(`${EXTERNAL_DELEGATION_TOOL_NAME}: task must be 1 to ${TASK_MAX_CHARS} characters`);
 			}
-			return { agent, task };
+			if (value.isolated !== undefined && typeof value.isolated !== "boolean") {
+				throw new Error(`${EXTERNAL_DELEGATION_TOOL_NAME}: isolated must be true or false`);
+			}
+			return { agent, task, isolated: value.isolated === true };
 		},
 		concurrency: "serial",
 		presentsUi: true,
 		async execute(request) {
-			const { agent, task } = request.input;
+			const { agent, task, isolated } = request.input;
 			let phase = "";
 			const report = (next: string): void => {
 				if (next === phase) return;
@@ -186,11 +196,19 @@ function createExternalDelegationTool(input: {
 				agentId: agent,
 				task,
 				toolCallId: request.toolCallId,
+				isolated,
 				signal: request.signal,
 				onActivity: (activity) => {
 					const next = phaseFor(activity);
 					if (next) report(next);
 				},
+			}).catch((error: unknown) => {
+				// 用户要的是隔离：开不出副本就停下问用户，不悄悄改到项目目录里去。
+				const reason = readExternalWorkingCopyUnavailable(error);
+				if (!reason) throw error;
+				throw new Error(
+					`${EXTERNAL_DELEGATION_TOOL_NAME}: no working copy can be opened for this project (${reason}). Ask the user before delegating without isolated.`,
+				);
 			});
 			request.signal.throwIfAborted();
 			let reply: string | null = null;
@@ -198,7 +216,7 @@ function createExternalDelegationTool(input: {
 			if (run.end.kind === "turn-finished" || run.end.kind === "turn-failed" || run.end.kind === "exited") {
 				report(EXTERNAL_DELEGATION_PHASES.readingReply);
 				try {
-					const sessionsRoot = await ports.sessionsDirectory(agent, cwd);
+					const sessionsRoot = await ports.sessionsDirectory(agent, run.workingCopy?.cwd ?? cwd);
 					reply = sessionsRoot
 						? await readExternalDelegationReply({ tool: agent, sessionsRoot, startedAt, task })
 						: null;
@@ -213,6 +231,7 @@ function createExternalDelegationTool(input: {
 				invocationId: run.invocationId,
 				agentId: agent,
 				outcome: run.end.kind,
+				...(run.workingCopy ? { workingCopyId: run.workingCopy.id } : {}),
 			};
 			return delegationResult({
 				label: labelOf(agent),
@@ -220,6 +239,7 @@ function createExternalDelegationTool(input: {
 				reply,
 				replyError,
 				terminalTail,
+				copyDirectory: run.workingCopy?.cwd ?? null,
 				details,
 			});
 		},
@@ -239,6 +259,8 @@ function delegationResult(input: {
 	readonly reply: string | null;
 	readonly replyError: string | null;
 	readonly terminalTail: string | null;
+	/** 在工作副本里运行时，对方的工作目录。 */
+	readonly copyDirectory: string | null;
 	readonly details: ExternalDelegationDetails;
 }): RuntimeToolResult {
 	const { label, end } = input;
@@ -273,7 +295,9 @@ function delegationResult(input: {
 	if (end.kind !== "failed") {
 		lines.push(
 			"",
-			"Check the changes yourself (for example git diff and the relevant tests) before telling the user the work is done.",
+			input.copyDirectory
+				? `${label} worked in an isolated working copy at ${input.copyDirectory}; the project directory is unchanged. The changes stay in the copy until the user lands or discards them from this tool call's card. Check them in the copy (git diff there also shows changes that were uncommitted in the project when the copy was opened) before telling the user they are ready to land.`
+				: "Check the changes yourself (for example git diff and the relevant tests) before telling the user the work is done.",
 		);
 	}
 	return {

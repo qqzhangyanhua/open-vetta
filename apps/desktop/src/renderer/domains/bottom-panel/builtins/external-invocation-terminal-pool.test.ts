@@ -125,6 +125,9 @@ function createFakeApi(options?: {
 		recordedDirectoryExists: async () => true,
 		origins: async () => [],
 		sessionAgents: async () => [],
+		reviewWorkingCopy: async () => ({ state: "gone" }),
+		landWorkingCopy: async () => ({ status: "landed", files: [] }),
+		discardWorkingCopy: async () => undefined,
 	};
 
 	const emit = (sessionId: string, event: DesktopExternalInvocationEvent): void => {

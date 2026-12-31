@@ -547,6 +547,8 @@ export type HistoryEntry =
 			failureReason: string | null;
 			interruptReason?: "user" | "app-exit" | "cancelled" | null;
 			discardedBytes: number;
+			/** The call ran in its own working copy of the session directory (ADR-0200). */
+			workingCopyId?: string;
 			timestamp: string;
 	  }
 	| {

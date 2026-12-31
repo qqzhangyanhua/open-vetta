@@ -2,7 +2,9 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } 
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { EXTERNAL_INVOCATION_CUSTOM_TYPE } from "@vetta/runtime-core/conversation";
+import type { WorkingCopy, WorkingCopyPort } from "@vetta/runtime-node/working-copy";
 import { isSshProjectUri } from "@vetta/ssh-transport/project-uri";
+import { externalWorkingCopyUnavailableMessage } from "../../shared/external-working-copy.js";
 import {
 	createProgramStatusOscScanner,
 	PROGRAM_STATUS_QUERY_REPLY,
@@ -21,6 +23,7 @@ import {
 	extractPlainExternalOutput,
 } from "./output-capture.js";
 import { type ExternalInvocationSessionAgent, latestExternalAgentBySession } from "./session-agents.js";
+import { externalWorkingCopyId } from "./working-copy.js";
 
 export interface ExternalInvocationProcess {
 	onData(listener: (chunk: string) => void): () => void;
@@ -74,6 +77,8 @@ export interface ExternalInvocationEntryData {
 	readonly externalSessionId: string | null;
 	readonly ordinal: number;
 	readonly delegation?: ExternalInvocationDelegation;
+	/** 在自己的工作副本里运行（ADR-0200），`cwd` 是副本里的目录。 */
+	readonly workingCopyId?: string;
 }
 
 /** penguin 用工具交出去的调用（ADR-0199）。用户自己「发给」的调用没有这一项。 */
@@ -105,6 +110,7 @@ export type ExternalInvocationEvent =
 			readonly externalSessionId: string | null;
 			readonly startedAt: string;
 			readonly delegation?: ExternalInvocationDelegation;
+			readonly workingCopyId?: string;
 	  }
 	| {
 			readonly type: "queued";
@@ -115,6 +121,7 @@ export type ExternalInvocationEvent =
 			readonly ordinal: number;
 			readonly externalSessionId: string | null;
 			readonly delegation?: ExternalInvocationDelegation;
+			readonly workingCopyId?: string;
 	  }
 	| {
 			readonly type: "completed";
@@ -125,6 +132,7 @@ export type ExternalInvocationEvent =
 			readonly externalSessionId: string | null;
 			readonly ordinal: number;
 			readonly delegation?: ExternalInvocationDelegation;
+			readonly workingCopyId?: string;
 	  }
 	| {
 			readonly type: "failed";
@@ -134,6 +142,7 @@ export type ExternalInvocationEvent =
 			readonly reason: string;
 			readonly discardedBytes: number;
 			readonly delegation?: ExternalInvocationDelegation;
+			readonly workingCopyId?: string;
 	  }
 	| {
 			readonly type: "interrupted";
@@ -144,6 +153,7 @@ export type ExternalInvocationEvent =
 			readonly agentId?: string;
 			readonly prompt?: string;
 			readonly delegation?: ExternalInvocationDelegation;
+			readonly workingCopyId?: string;
 	  }
 	| {
 			readonly type: "output";
@@ -177,9 +187,11 @@ export interface ExternalInvocationService {
 		historyResume?: { readonly externalSessionId: string; readonly cwd: string; readonly title?: string };
 		/** 委派总是开新终端：不复用、不排队、不续接，用户自己的调用也不会接到它上面。 */
 		delegation?: ExternalInvocationDelegation;
+		/** 给会话目录开一份工作副本，在副本里运行（ADR-0200）。同样总是开新终端。 */
+		isolated?: boolean;
 		cols?: number;
 		rows?: number;
-	}): Promise<{ invocationId: string }>;
+	}): Promise<{ invocationId: string; workingCopy?: { readonly id: string; readonly cwd: string } }>;
 	subscribe(
 		sessionId: string,
 		listener: (event: ExternalInvocationEvent) => void,
@@ -231,6 +243,8 @@ export function createExternalInvocationService(deps: {
 	outputLimitBytes?: number;
 	outputFlushDebounceMs?: number;
 	sessionsDirectory?(agentId: string): string | null;
+	/** 带副本的调用在这里开副本（ADR-0200）；没有就不支持。 */
+	workingCopies?: Pick<WorkingCopyPort, "open">;
 	resolveLaunchEnvironment?(input: {
 		readonly agentId: string;
 		readonly cwd: string;
@@ -361,17 +375,28 @@ export function createExternalInvocationService(deps: {
 	function emit(event: ExternalInvocationEvent): void {
 		let delivered = event;
 		if (event.type !== "output" && event.type !== "truncated" && event.type !== "program-status") {
-			// 委派标记跟着每条状态事件走：只重放到终态时，渲染端也认得出这是 penguin 的调用。
-			const delegation = open.get(event.invocationId)?.data.delegation;
-			delivered = delegation ? { ...event, delegation } : event;
+			// 委派、工作副本标记跟着每条状态事件走：只重放到终态时，渲染端也认得出这不在用户那条线上。
+			const data = open.get(event.invocationId)?.data;
+			delivered = {
+				...event,
+				...(data?.delegation ? { delegation: data.delegation } : {}),
+				...(data?.workingCopyId ? { workingCopyId: data.workingCopyId } : {}),
+			};
 			statusEvents.set(event.invocationId, delivered);
 		}
 		for (const listener of listeners.get(event.sessionId) ?? []) listener(delivered);
 	}
 
-	/** 用户自己「发给」的那条线：同一会话、同一代理，且不是 penguin 委派的。复用、排队、续接都只看这条线。 */
+	/** 用户自己「发给」的那条线：同一会话、同一代理，不是 penguin 委派的，也不在工作副本里。复用、排队、续接都只看这条线。 */
 	function inUserLane(owner: string, data: ExternalInvocationEntryData, sessionId: string, agentId: string): boolean {
-		return owner === sessionId && data.agentId === agentId && !data.delegation;
+		return owner === sessionId && data.agentId === agentId && !data.delegation && !data.workingCopyId;
+	}
+
+	async function openWorkingCopy(invocationId: string, dir: string): Promise<WorkingCopy> {
+		if (!deps.workingCopies) throw new Error("Working copies are not available");
+		const opened = await deps.workingCopies.open({ id: externalWorkingCopyId(invocationId), dir });
+		if (opened.kind === "use-claims") throw new Error(externalWorkingCopyUnavailableMessage(opened.reason));
+		return opened.copy;
 	}
 
 	function setProgramStatus(
@@ -1197,9 +1222,12 @@ export function createExternalInvocationService(deps: {
 			if (history && !isDirectory(history.cwd)) {
 				throw new Error("External session directory does not exist");
 			}
+			// 续接的外部会话记在原目录名下，放进副本里对方就找不到它了。
+			if (history && request.isolated) throw new Error("A resumed external session cannot run in a working copy");
 			const adapter = findExternalAgentAdapter(request.agentId);
 			if (!adapter) throw new Error(`Unknown external agent: ${request.agentId}`);
-			const newSession = request.newSession === true || request.delegation !== undefined;
+			const newSession =
+				request.newSession === true || request.delegation !== undefined || request.isolated === true;
 			if (adapter.processForm === "interactive" && !newSession) {
 				for (const [id, live] of open) {
 					if (settled.has(id)) continue;
@@ -1210,6 +1238,7 @@ export function createExternalInvocationService(deps: {
 				}
 			}
 			const invocationId = deps.ids.next();
+			const copy = request.isolated ? await openWorkingCopy(invocationId, cwd) : null;
 			const startedAt = timestamp();
 			const directory = deps.artifactDirectory(request.sessionId);
 			mkdirSync(directory, { recursive: true });
@@ -1229,17 +1258,19 @@ export function createExternalInvocationService(deps: {
 				!newSession &&
 				(Boolean(head) || Boolean(resumeId && (lockBusy(lock) || (queues.get(lock)?.length ?? 0) > 0)));
 			const ordinal = ordinalFor(adapter.id, resumeId, head);
+			const effectiveCwd = copy?.cwd ?? cwd;
 			const base = {
 				invocationId,
 				agentId: adapter.id,
 				agentLabel: adapter.label,
 				prompt: request.prompt,
-				cwd,
+				cwd: effectiveCwd,
 				outputPath,
 				startedAt,
 				externalSessionId: resumeId,
 				ordinal,
 				...(request.delegation ? { delegation: request.delegation } : {}),
+				...(copy ? { workingCopyId: copy.id } : {}),
 			};
 			const data: ExternalInvocationEntryData = {
 				...base,
@@ -1261,7 +1292,7 @@ export function createExternalInvocationService(deps: {
 				agentId: adapter.id,
 				agentLabel: adapter.label,
 				prompt: request.prompt,
-				cwd,
+				cwd: effectiveCwd,
 				startedAt,
 				...(history?.title ? { historyResumeTitle: history.title } : {}),
 				...(request.delegation ? { delegation: request.delegation } : {}),
@@ -1293,7 +1324,10 @@ export function createExternalInvocationService(deps: {
 			void appendForInvocation(invocationId, initialEntry).catch(() => {});
 
 			await launch(invocationId);
-			return { invocationId };
+			return {
+				invocationId,
+				...(copy ? { workingCopy: { id: copy.id, cwd: copy.cwd } } : {}),
+			};
 		},
 	};
 }

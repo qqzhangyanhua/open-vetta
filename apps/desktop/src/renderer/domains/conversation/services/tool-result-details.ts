@@ -9,6 +9,7 @@ import type {
 import { readMcpAppAttachment, selectMcpMediaCandidates } from "@vetta/runtime-mcp/browser";
 import type { CardDescriptor } from "@vetta-org/plugin-sdk";
 import { parseCodemodeDetails } from "../../../shared/conversation/codemode-details";
+import { parseExternalWorkingCopyDetails } from "../../../shared/conversation/external-working-copy-details";
 import { parseToolSearchDetails } from "../../../shared/conversation/tool-search-details";
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -97,6 +98,7 @@ export function extractToolUiDetails(result: unknown, details: unknown): ToolCal
 	const planReview = extractPlanReview(detailsRecord);
 	const toolSearch = parseToolSearchDetails(detailsRecord);
 	const codemode = parseCodemodeDetails(detailsRecord);
+	const externalWorkingCopy = parseExternalWorkingCopyDetails(detailsRecord);
 	if (
 		diff === undefined &&
 		firstChangedLine === undefined &&
@@ -104,7 +106,8 @@ export function extractToolUiDetails(result: unknown, details: unknown): ToolCal
 		knowledge === undefined &&
 		planReview === undefined &&
 		toolSearch === undefined &&
-		codemode === undefined
+		codemode === undefined &&
+		externalWorkingCopy === undefined
 	)
 		return undefined;
 
@@ -116,6 +119,7 @@ export function extractToolUiDetails(result: unknown, details: unknown): ToolCal
 		...(knowledge !== undefined ? { knowledge } : {}),
 		...(toolSearch !== undefined ? { toolSearch } : {}),
 		...(codemode !== undefined ? { codemode } : {}),
+		...(externalWorkingCopy !== undefined ? { externalWorkingCopy } : {}),
 	};
 }
 

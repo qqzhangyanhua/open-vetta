@@ -395,6 +395,7 @@ export const DefaultInputBarConnector = memo(function DefaultInputBarConnector(p
 			readonly referencedPaths: readonly string[];
 			readonly historyResume?: { readonly externalSessionId: string; readonly cwd: string; readonly title?: string };
 			readonly explicitNewSession: boolean;
+			readonly isolated?: boolean;
 			readonly onRestorePrompt: (prompt: string) => void;
 		}): Promise<boolean> => {
 			const active = session.activeSession;
@@ -424,6 +425,7 @@ export const DefaultInputBarConnector = memo(function DefaultInputBarConnector(p
 				prompt: request.prompt,
 				referencedPaths: request.referencedPaths,
 				historyResume: request.historyResume,
+				...(request.isolated ? { isolated: true } : {}),
 				onRestorePrompt: request.onRestorePrompt,
 				client: window.vetta?.externalInvocations ?? null,
 				store,

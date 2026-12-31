@@ -2,6 +2,7 @@ import { getDefaultStore } from "jotai";
 import { useEffect, useRef, useState, useSyncExternalStore, type JSX, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { reloadExternalInvocationOrigins } from "@shared/hooks/useExternalInvocationOrigins";
+import { ipcErrorReason } from "@shared/lib/ipc-error";
 import {
 	activeSessionAtom,
 	bumpExternalInvocationAgentsVersion,
@@ -29,6 +30,10 @@ import {
 	subscribeExternalRecipient,
 } from "@shared/store/external-recipient";
 import type { ProgramStatusFacet } from "@/shared/program-status";
+import {
+	type ExternalWorkingCopyUnavailableReason,
+	readExternalWorkingCopyUnavailable,
+} from "../../../../../shared/external-working-copy";
 import { externalAgentLabel } from "./external-agent-label";
 import {
 	SessionExternalInvocationView,
@@ -46,6 +51,13 @@ const externalInvocationStatusKey = {
 	interruptedAppExit: "externalInvocation.status.interruptedAppExit",
 	interruptedCancelled: "externalInvocation.status.interruptedCancelled",
 } as const;
+
+const workingCopyUnavailableKey = {
+	"no-cheap-clone": "externalInvocation.workingCopy.unavailable.noCheapClone",
+	"git-unavailable": "externalInvocation.workingCopy.unavailable.gitUnavailable",
+	"unborn-repository": "externalInvocation.workingCopy.unavailable.unbornRepository",
+	"copies-inside-directory": "externalInvocation.workingCopy.unavailable.copiesInsideDirectory",
+} as const satisfies Record<ExternalWorkingCopyUnavailableReason, string>;
 
 export interface ExternalInvocationClientEvent {
 	readonly type:
@@ -72,6 +84,8 @@ export interface ExternalInvocationClientEvent {
 	readonly facet?: ProgramStatusFacet | null;
 	/** penguin 用工具交出去的调用（ADR-0199）。 */
 	readonly delegation?: { readonly toolCallId: string };
+	/** 在独立工作副本里运行的调用（ADR-0200）。 */
+	readonly workingCopyId?: string;
 }
 
 export interface ExternalInvocationClient {
@@ -85,9 +99,11 @@ export interface ExternalInvocationClient {
 		externalSessionId?: string | null;
 		newSession?: boolean;
 		historyResume?: { readonly externalSessionId: string; readonly cwd: string; readonly title?: string };
+		/** 在会话目录的独立工作副本里运行（ADR-0200）。 */
+		isolated?: boolean;
 		cols?: number;
 		rows?: number;
-	}): Promise<{ invocationId: string }>;
+	}): Promise<{ invocationId: string; workingCopy?: { readonly id: string; readonly cwd: string } }>;
 	subscribe(sessionId: string, listener: (event: ExternalInvocationClientEvent) => void): () => void;
 	subscribeRunning?(listener: (sessionIds: readonly string[]) => void): () => void;
 	stop?(invocationId: string): void;
@@ -227,6 +243,7 @@ export function SessionExternalInvocationPage({
 		readonly referencedPaths: readonly string[];
 		readonly historyResume?: { readonly externalSessionId: string; readonly cwd: string; readonly title?: string };
 		readonly explicitNewSession: boolean;
+		readonly isolated?: boolean;
 		readonly onRestorePrompt: (prompt: string) => void;
 	}) => Promise<boolean> | boolean;
 	readonly onBindSend?: (send: (() => void) | null) => void;
@@ -256,6 +273,8 @@ export function SessionExternalInvocationPage({
 	}, [detected, onProcessFormChange, recipientId]);
 	const [cards, setCards] = useState<readonly ExternalInvocationCardModel[]>([]);
 	const [newSession, setNewSession] = useState(false);
+	// 勾上后这一页之后的每次发送都开一份工作副本，直到取消勾选（ADR-0200）。
+	const [isolated, setIsolated] = useState(false);
 	const [resumeSessionId, setResumeSessionId] = useState<string | null>(null);
 	const sessionId = session?.sessionId ?? null;
 	const [resumeScope, setResumeScope] = useState(sessionId);
@@ -282,11 +301,15 @@ export function SessionExternalInvocationPage({
 	const terminalHosted = recipientForm !== "one-shot";
 	const external = recipientId !== "penguin";
 	const sendBlocked = images.length > 0 || remote || (!session && !ensureSession);
-	const canStartNewSession = Boolean(historyResume || resumeSessionId);
+	// 续跑的外部会话记在原目录名下，换到副本里接不上；远程项目开不了本机副本。
+	const isolationAvailable = external && !remote && !historyResume;
+	const sendIsolated = isolated && isolationAvailable;
+	const canStartNewSession = Boolean(historyResume || resumeSessionId) && !sendIsolated;
 	const hideComposer =
 		(detected.find((agent) => agent.id === recipientId)?.processForm === "interactive" || recipientId === "grok") &&
 		cards.some((card) => card.live && card.agentId === recipientId) &&
-		!newSession;
+		!newSession &&
+		!sendIsolated;
 	useEffect(() => {
 		if (!client) {
 			setDetected([]);
@@ -312,7 +335,9 @@ export function SessionExternalInvocationPage({
 	useEffect(() => {
 		if (!client || !sessionId || !cwd) return;
 		return client.subscribe(sessionId, (event) => {
-			if (event.externalSessionId && !event.delegation) setResumeSessionId(event.externalSessionId);
+			// 委派和带副本的调用各开各的终端，不在用户那条线上：不续接、不生成这里的卡片。
+			const ownLane = !event.delegation && !event.workingCopyId;
+			if (event.externalSessionId && ownLane) setResumeSessionId(event.externalSessionId);
 			if (
 				!event.delegation &&
 				(event.type === "completed" || event.type === "failed" || event.type === "interrupted")
@@ -323,8 +348,13 @@ export function SessionExternalInvocationPage({
 			const processForm =
 				event.processForm ?? detectedRef.current.find((agent) => agent.id === event.agentId)?.processForm;
 			const stamped = processForm ? { ...event, processForm } : event;
-			// penguin 委派的终端只开到底部面板，对话里已有它的工具卡片，不再生成「发给」卡片。
-			if (event.type === "output" || event.type === "truncated" || event.type === "program-status" || event.delegation) {
+			// penguin 委派和独立副本终端不往用户自己的卡片流里加卡片。
+			if (
+				event.type === "output" ||
+				event.type === "truncated" ||
+				event.type === "program-status" ||
+				!ownLane
+			) {
 				onInvocationEvent?.(stamped);
 				return;
 			}
@@ -351,7 +381,7 @@ export function SessionExternalInvocationPage({
 		const explicitNewSession = canStartNewSession && newSession;
 		// 输入栏没有「开新会话」开关。没有正在续的外部会话时，这一发就是新终端。
 		const opensNewTerminal = !showPrompt && !historyResume && !knownResumeId;
-		const startNew = opensNewTerminal || explicitNewSession;
+		const startNew = sendIsolated || opensNewTerminal || explicitNewSession;
 		const bound = startNew ? null : historyResume;
 		const resumeId = startNew ? null : knownResumeId;
 		const agentLabel = recipient?.label ?? recipientId;
@@ -376,6 +406,7 @@ export function SessionExternalInvocationPage({
 								}
 							: {}),
 						explicitNewSession,
+						...(sendIsolated ? { isolated: true } : {}),
 						onRestorePrompt: onPromptChange,
 					});
 					if (handled) return;
@@ -428,6 +459,7 @@ export function SessionExternalInvocationPage({
 								},
 							}
 						: {}),
+					...(sendIsolated ? { isolated: true } : {}),
 					...(size ? { cols: size.cols, rows: size.rows } : {}),
 				});
 				// 新会话页要先建会话再跳走，running 事件的订阅经常接不上。终端在 start 返回时就打开。
@@ -439,12 +471,18 @@ export function SessionExternalInvocationPage({
 					prompt: text,
 					processForm,
 					externalSessionId: bound?.externalSessionId ?? resumeId,
+					...(started.workingCopy ? { workingCopyId: started.workingCopy.id } : {}),
 				});
-			} catch {
+			} catch (error) {
 				if (text.length > 0) onPromptChange(text);
+				const reason = sendIsolated ? readExternalWorkingCopyUnavailable(error) : null;
 				showToast({
 					variant: "error",
-					message: t("externalInvocation.startFailed", { agent: agentLabel }),
+					message: sendIsolated
+						? reason
+							? t(workingCopyUnavailableKey[reason])
+							: t("externalInvocation.workingCopy.openFailed", { message: ipcErrorReason(error) })
+						: t("externalInvocation.startFailed", { agent: agentLabel }),
 				});
 			} finally {
 				startingRef.current = false;
@@ -516,6 +554,7 @@ export function SessionExternalInvocationPage({
 				newSession,
 				canStartNewSession,
 				onNewSession: () => setNewSession((current) => !current),
+				isolation: isolationAvailable ? { checked: isolated, onChange: setIsolated } : null,
 				onCancel: (invocationId) => client?.stop?.(invocationId),
 				historyResume: historyResume
 					? {

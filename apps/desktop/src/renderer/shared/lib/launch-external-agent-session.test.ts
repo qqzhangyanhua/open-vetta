@@ -180,4 +180,45 @@ describe("launchExternalAgentInNewSession", () => {
 		expect(startedRequests).toEqual([]);
 		expect(restored).toEqual(["check logs"]);
 	});
+
+	it("forwards isolated mode and explains when a working copy cannot be created", async () => {
+		const store = createStore();
+		const startedRequests: Array<Parameters<ExternalAgentSessionStarter["start"]>[0]> = [];
+		const restored: string[] = [];
+		openSessionFnRef.current = async (cwd, _path, _mode, options) => {
+			store.set(activeSessionAtom, {
+				runtimeId: "rt-iso",
+				cwd,
+				sessionPath: "/repo/sessions/iso.jsonl",
+			});
+			await options?.onPromptReady?.("rt-iso");
+		};
+
+		const ok = await launchExternalAgentInNewSession({
+			sourceCwd: "/repo",
+			agentId: "claude-code",
+			agentLabel: "Claude Code",
+			prompt: "try refactor",
+			isolated: true,
+			onRestorePrompt: (value) => restored.push(value),
+			client: {
+				start: async (request) => {
+					startedRequests.push(request);
+					throw new Error(
+						"Error invoking remote method 'external-invocation:start': Error: external-working-copy-unavailable:unborn-repository",
+					);
+				},
+			},
+			store,
+		});
+
+		expect(ok).toBe(false);
+		expect(startedRequests[0]).toMatchObject({ isolated: true, agentId: "claude-code" });
+		expect(restored).toEqual(["try refactor"]);
+		expect(
+			getDefaultStore()
+				.get(toastsAtom)
+				.map((toast) => [toast.variant, toast.message]),
+		).toEqual([["error", "仓库还没有任何提交，开不了独立工作副本"]]);
+	});
 });

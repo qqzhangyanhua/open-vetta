@@ -206,6 +206,7 @@ export function createHistoryChatFold(): HistoryChatFold {
 					exitCode: entry.exitCode,
 					failureReason: entry.failureReason,
 					interruptReason: entry.interruptReason,
+					...(entry.workingCopyId ? { workingCopyId: entry.workingCopyId } : {}),
 				},
 			});
 			return;

@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { RuntimeToolResult } from "@vetta/runtime-core/kernel";
+import type { OpenResult } from "@vetta/runtime-node/working-copy";
 import { describe, expect, it } from "vitest";
 import { EXTERNAL_DELEGATION_PHASES } from "../../shared/external-delegation.js";
 import {
@@ -49,7 +50,12 @@ function detected(id: ExternalAgentId, label: string): DetectedExternalAgent {
 }
 
 function harness(
-	options: { sessionsRoot?: string; failStart?: Error; agents?: readonly DetectedExternalAgent[] } = {},
+	options: {
+		sessionsRoot?: string;
+		failStart?: Error;
+		agents?: readonly DetectedExternalAgent[];
+		openWorkingCopy?: (input: { readonly id: string; readonly dir: string }) => Promise<OpenResult>;
+	} = {},
 ) {
 	const procs: FakeProcess[] = [];
 	const started: Array<{ readonly file: string; readonly args: readonly string[]; readonly cwd: string }> = [];
@@ -69,6 +75,7 @@ function harness(
 		artifactDirectory: (sessionId) => join(mkdtempSync(join(tmpdir(), "vetta-delegate-tool-")), sessionId),
 		clock: { now: () => Date.now() },
 		ids: { next: () => `id-${nextId++}` },
+		...(options.openWorkingCopy ? { workingCopies: { open: options.openWorkingCopy } } : {}),
 	});
 	const ports: ExternalDelegationPorts = {
 		service,
@@ -95,7 +102,10 @@ function validate(tool: DelegationTool, input: Readonly<Record<string, unknown>>
 	return tool.validateInput(input);
 }
 
-function execute(tool: DelegationTool, input: { readonly agent: string; readonly task: string }) {
+function execute(
+	tool: DelegationTool,
+	input: { readonly agent: string; readonly task: string; readonly isolated?: boolean },
+) {
 	const phases: string[] = [];
 	const controller = new AbortController();
 	const result = tool.execute({
@@ -197,10 +207,15 @@ describe("readExternalDelegationTool", () => {
 		const tool = await toolFor(harness().ports);
 		expect(() => validate(tool, { agent: "codex", task: TASK })).toThrow(/agent must be one of claude-code/);
 		expect(() => validate(tool, { agent: "claude-code", task: "   " })).toThrow(/task must be/);
+		expect(() => validate(tool, { agent: "claude-code", task: TASK, isolated: "yes" })).toThrow(
+			/isolated must be true or false/,
+		);
 		expect(validate(tool, { agent: "claude-code", task: `  ${TASK}\n` })).toEqual({
 			agent: "claude-code",
 			task: TASK,
+			isolated: false,
 		});
+		expect(validate(tool, { agent: "claude-code", task: TASK, isolated: true })).toMatchObject({ isolated: true });
 	});
 });
 
@@ -267,6 +282,60 @@ describe("delegate_to_external_agent", () => {
 		const result = await run.result;
 		expect(result.isError).toBe(true);
 		expect(textOf(result)).toContain("Claude Code reported an error and stopped: rate limited");
+	});
+
+	it("runs the task in a working copy of its own when asked, leaving the project directory unchanged", async () => {
+		const opened: Array<{ readonly id: string; readonly dir: string }> = [];
+		const h = harness({
+			openWorkingCopy: async (input) => {
+				opened.push(input);
+				const cwd = `/copies/${input.id}/app`;
+				return {
+					kind: "copy",
+					copy: {
+						id: input.id,
+						kind: "git-worktree",
+						coordinatorDir: "/work/app",
+						path: cwd,
+						cwd,
+						status: "open",
+					},
+				};
+			},
+		});
+		const run = execute(await toolFor(h.ports), { agent: "claude-code", task: TASK, isolated: true });
+		await tick();
+		expect(opened).toEqual([{ id: "external-id-0", dir: "/work/app" }]);
+		expect(h.started).toEqual([{ file: "claude", args: [TASK], cwd: "/copies/external-id-0/app" }]);
+		h.procs[0]?.status("state=working");
+		h.procs[0]?.status("state=done");
+		const result = await run.result;
+
+		expect(h.sessionRootLookups).toEqual([{ agentId: "claude-code", cwd: "/copies/external-id-0/app" }]);
+		expect(result.isError).toBeUndefined();
+		expect(textOf(result)).toContain(
+			"Claude Code worked in an isolated working copy at /copies/external-id-0/app; the project directory is unchanged.",
+		);
+		expect(textOf(result)).not.toContain("Check the changes yourself");
+		expect(result.details).toEqual({
+			externalDelegation: {
+				invocationId: "id-0",
+				agentId: "claude-code",
+				outcome: "turn-finished",
+				workingCopyId: "external-id-0",
+			},
+		});
+	});
+
+	it("asks penguin to check with the user when no working copy can be opened, instead of using the project", async () => {
+		const h = harness({ openWorkingCopy: async () => ({ kind: "use-claims", reason: "unborn-repository" }) });
+
+		await expect(
+			execute(await toolFor(h.ports), { agent: "claude-code", task: TASK, isolated: true }).result,
+		).rejects.toThrow(
+			"no working copy can be opened for this project (unborn-repository). Ask the user before delegating without isolated.",
+		);
+		expect(h.started).toEqual([]);
 	});
 
 	it("stops the delegated terminal when penguin is stopped", async () => {

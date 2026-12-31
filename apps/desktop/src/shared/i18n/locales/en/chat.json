@@ -844,6 +844,47 @@
 			"title": "Stop this run?",
 			"message": "This external run is still going. Closing it will stop it.",
 			"confirm": "Stop"
+		},
+		"workingCopy": {
+			"toggle": "Separate working copy",
+			"toggleHint": "Runs in a copy of the project. Review the changes on the card, then merge or discard them",
+			"unavailable": {
+				"noCheapClone": "This folder is not a git repository and its disk cannot copy it quickly, so it cannot get a working copy",
+				"gitUnavailable": "Git was not found, so changes could not be merged back. No working copy was made",
+				"unbornRepository": "The repository has no commits yet, so it cannot get a working copy",
+				"copiesInsideDirectory": "Working copies are kept inside this folder, so it cannot get one of its own"
+			},
+			"openFailed": "Could not make a working copy: {{message}}",
+			"title": "Working copy",
+			"loading": "Reading the changes in the copy",
+			"loadFailed": "Could not read the copy: {{message}}",
+			"refresh": "Read the changes again",
+			"empty": "No unmerged changes in the copy",
+			"files_one": "{{count}} file changed in the copy",
+			"files_other": "{{count}} files changed in the copy",
+			"change": {
+				"added": "Added",
+				"modified": "Modified",
+				"deleted": "Deleted"
+			},
+			"omitted": {
+				"binary": "Binary file, content not shown",
+				"tooLarge": "Too large to show here"
+			},
+			"land": "Merge into project",
+			"landBlocked": "{{agent}} is still working. Merge once it stops",
+			"landed_one": "Merged {{count}} file, not committed",
+			"landed_other": "Merged {{count}} files, not committed",
+			"landedNothing": "Nothing to merge",
+			"retry": "These files just changed in the project. Nothing was written, merge again: {{files}}",
+			"conflicted": "Conflicts with changes in the project. Nothing was written: {{files}}",
+			"actionFailed": "Failed: {{message}}",
+			"discard": "Discard",
+			"discardPrompt": "Stops its terminal and deletes every change in the copy",
+			"discardConfirm": "Discard copy",
+			"discardCancel": "Keep",
+			"discarded": "Working copy discarded",
+			"gone": "The working copy no longer exists"
 		}
 	},
 	"inputBar": {

@@ -843,6 +843,45 @@
 			"title": "停止这次调用？",
 			"message": "这个外部调用还在运行，关闭会停止它。",
 			"confirm": "停止"
+		},
+		"workingCopy": {
+			"toggle": "独立工作副本",
+			"toggleHint": "在项目的一份副本里运行，跑完在卡片上看改动，再决定合入还是丢弃",
+			"unavailable": {
+				"noCheapClone": "这个目录不是 git 仓库，所在磁盘也不支持快速复制，开不了独立工作副本",
+				"gitUnavailable": "没有找到 git，副本里的改动合不回来，开不了独立工作副本",
+				"unbornRepository": "仓库还没有任何提交，开不了独立工作副本",
+				"copiesInsideDirectory": "工作副本的存放处就在这个目录里面，开不了独立工作副本"
+			},
+			"openFailed": "没能开出独立工作副本：{{message}}",
+			"title": "工作副本",
+			"loading": "正在读取副本里的改动",
+			"loadFailed": "没能读取副本：{{message}}",
+			"refresh": "重新读取改动",
+			"empty": "副本里没有未合入的改动",
+			"files_other": "副本里改了 {{count}} 个文件",
+			"change": {
+				"added": "新增",
+				"modified": "修改",
+				"deleted": "删除"
+			},
+			"omitted": {
+				"binary": "二进制文件，不显示内容",
+				"tooLarge": "改动太大，不在这里显示"
+			},
+			"land": "合入项目",
+			"landBlocked": "{{agent}} 还在工作，等它停下再合入",
+			"landed_other": "已合入 {{count}} 个文件，未提交",
+			"landedNothing": "没有要合入的改动",
+			"retry": "项目里这些文件刚被改过，什么也没写，可以再合入一次：{{files}}",
+			"conflicted": "与项目里的改动冲突，什么也没写：{{files}}",
+			"actionFailed": "操作失败：{{message}}",
+			"discard": "丢弃",
+			"discardPrompt": "会停掉它的终端，副本里的改动全部删除",
+			"discardConfirm": "确认丢弃",
+			"discardCancel": "保留",
+			"discarded": "副本已丢弃",
+			"gone": "副本已不存在"
 		}
 	},
 	"inputBar": {

@@ -15,6 +15,7 @@ import { getAppLogger } from "../logger.js";
 import { notify } from "../notifications/notification-service.js";
 import { getSharedRuntime } from "../runtime.js";
 import { createLocalPtyBackendFactory } from "../terminal/local-pty-backend.js";
+import { getDesktopWorkingCopies } from "../working-copies/desktop-working-copies.js";
 import type { ExternalDelegationPorts } from "./delegate-tool.js";
 import {
 	type CachedExternalAgentDetector,
@@ -206,6 +207,7 @@ export function externalInvocationService(): ExternalInvocationService {
 			clock: { now: () => Date.now() },
 			ids: { next: () => crypto.randomUUID() },
 			sessionsDirectory: resolveExternalSessionsDirectory,
+			workingCopies: getDesktopWorkingCopies(),
 			resolveLaunchEnvironment: async ({ agentId, cwd }) => {
 				const accounts = getDesktopAgentAccountsService();
 				const overlay = await accounts.resolveLaunchOverlay(cwd);

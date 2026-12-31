@@ -10,7 +10,8 @@ import {
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createStore, Provider } from "jotai";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { JSX } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventMessage } from "../../conversation-view/event-message";
 import { ConversationMessageScope } from "../../conversation-view/message-scope";
 import { SessionExternalInvocationEvent } from "../../session-conversation/SessionExternalInvocationEvent";
@@ -21,7 +22,10 @@ beforeEach(async () => {
 	await i18n.changeLanguage("zh");
 });
 
-afterEach(() => cleanup());
+afterEach(() => {
+	cleanup();
+	vi.unstubAllGlobals();
+});
 
 describe("external invocation history card", () => {
 	it("opens the terminal from the conversation card", async () => {
@@ -65,5 +69,55 @@ describe("external invocation history card", () => {
 			status: "finished",
 			sessionId: "rt-1",
 		});
+	});
+
+	it("reviews the working copy only on a call that ran in one", async () => {
+		const reviewed: string[] = [];
+		vi.stubGlobal("vetta", {
+			externalInvocations: {
+				reviewWorkingCopy: async (invocationId: string) => {
+					reviewed.push(invocationId);
+					return { state: "open", files: [{ path: "a.ts", change: "modified", diff: "-1 a\n+1 b", omitted: null }] };
+				},
+				landWorkingCopy: async () => ({ status: "landed", files: [] }),
+				discardWorkingCopy: async () => undefined,
+			},
+		});
+		const card = (invocationId: string, workingCopyId?: string): JSX.Element => {
+			const message: ChatConversationItem = {
+				kind: "event",
+				id: `external-invocation-${invocationId}`,
+				timestamp: Date.parse("2026-09-24T06:00:00.000Z"),
+				event: {
+					kind: "external_invocation",
+					invocationId,
+					agentId: "claude-code",
+					prompt: "try it",
+					status: "completed",
+					exitCode: 0,
+					failureReason: null,
+					...(workingCopyId ? { workingCopyId } : {}),
+				},
+			};
+			return (
+				<Provider store={createStore()}>
+					<ConversationMessageScope row={{ message, index: 0, isTail: true, isLastUserMessage: false }}>
+						<EventMessage.Root>
+							<SessionExternalInvocationEvent />
+						</EventMessage.Root>
+					</ConversationMessageScope>
+				</Provider>
+			);
+		};
+		render(
+			<>
+				{card("inv-plain")}
+				{card("inv-copy", "external-inv-copy")}
+			</>,
+		);
+
+		expect(await screen.findByText("副本里改了 1 个文件")).toBeTruthy();
+		expect(screen.getAllByRole("region", { name: "工作副本" })).toHaveLength(1);
+		expect(reviewed).toEqual(["inv-copy"]);
 	});
 });

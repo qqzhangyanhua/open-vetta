@@ -1,6 +1,7 @@
 import type { DesktopMcpAppAttachment } from "@preload/api";
 import type { CardDescriptor } from "@vetta-org/plugin-sdk";
 import type { CodemodeUiDetails } from "./codemode-details";
+import type { ExternalWorkingCopyUiDetails } from "./external-working-copy-details";
 import type { ToolSearchUiDetails } from "./tool-search-details";
 
 export type ChatErrorKind = "rate_limit" | "quota" | "network" | "auth" | "server" | "unknown";
@@ -53,6 +54,7 @@ export interface ToolCallUiDetails {
 	knowledge?: KnowledgeToolUiDetails;
 	toolSearch?: ToolSearchUiDetails;
 	codemode?: CodemodeUiDetails;
+	externalWorkingCopy?: ExternalWorkingCopyUiDetails;
 }
 
 /** exit_plan_mode 的审批结论；`plan` 是用户批准的定稿（可能与模型提交的不同）。 */

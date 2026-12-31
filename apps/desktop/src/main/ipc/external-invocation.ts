@@ -1,4 +1,5 @@
 import { ipcMain } from "electron";
+import { EXTERNAL_INVOCATION_TYPED_CHANNELS } from "../../shared/external-invocation-ipc.js";
 import {
 	disposeExternalInvocationHost,
 	externalAgentDetector,
@@ -8,6 +9,13 @@ import {
 	retryExternalInvocationLedger,
 } from "../external-invocation/host.js";
 import { parseExternalInvocationStart } from "../external-invocation/parse-start.js";
+import {
+	discardExternalWorkingCopy,
+	landExternalWorkingCopy,
+	reviewExternalWorkingCopy,
+} from "../external-invocation/working-copy.js";
+import { getDesktopWorkingCopies } from "../working-copies/desktop-working-copies.js";
+import { composeDisposers, handleIpc } from "./typed-ipc.js";
 
 export { externalInvocationService, invalidateExternalAgentDetectorCache, isExternalAgentRunning };
 
@@ -34,6 +42,13 @@ export interface ExternalInvocationIpcHandle {
 	readonly teardown: () => void;
 	/** 延后到首屏内容绘制后执行：预热外部 CLI 列表并恢复上次意外中断的调用记录。 */
 	readonly warm: () => void;
+}
+
+function invocationIdOf(value: unknown): string {
+	if (typeof value !== "string" || value.length === 0) {
+		throw new Error("external invocation: invocationId must be a non-empty string");
+	}
+	return value;
 }
 
 export function registerExternalInvocationIpc(): ExternalInvocationIpcHandle {
@@ -151,11 +166,23 @@ export function registerExternalInvocationIpc(): ExternalInvocationIpcHandle {
 		},
 	);
 	ipcMain.handle(EXTERNAL_INVOCATION_CHANNELS.stop, (_event, invocationId: unknown) => {
-		if (typeof invocationId !== "string" || invocationId.length === 0) {
-			throw new Error("external invocation: invocationId must be a non-empty string");
-		}
-		externalInvocationService().stop(invocationId);
+		externalInvocationService().stop(invocationIdOf(invocationId));
 	});
+	// 副本 id 由调用 id 推出，渲染端碰不到蜂群、子代理的副本（ADR-0200）；新增通道走 ADR-0198 类型化合同。
+	const disposeTypedChannels = composeDisposers(
+		handleIpc(EXTERNAL_INVOCATION_TYPED_CHANNELS.REVIEW_WORKING_COPY, (_event, invocationId) =>
+			reviewExternalWorkingCopy(getDesktopWorkingCopies(), invocationIdOf(invocationId)),
+		),
+		handleIpc(EXTERNAL_INVOCATION_TYPED_CHANNELS.LAND_WORKING_COPY, (_event, invocationId) =>
+			landExternalWorkingCopy(getDesktopWorkingCopies(), invocationIdOf(invocationId)),
+		),
+		handleIpc(EXTERNAL_INVOCATION_TYPED_CHANNELS.DISCARD_WORKING_COPY, (_event, invocationId) =>
+			discardExternalWorkingCopy(
+				{ copies: getDesktopWorkingCopies(), stop: (id) => externalInvocationService().stop(id) },
+				invocationIdOf(invocationId),
+			),
+		),
+	);
 	ipcMain.handle(EXTERNAL_INVOCATION_CHANNELS.recordedDirectory, (_event, cwd: unknown) => {
 		if (typeof cwd !== "string" || cwd.length === 0) return false;
 		return externalInvocationService().recordedDirectoryExists(cwd);
@@ -192,6 +219,7 @@ export function registerExternalInvocationIpc(): ExternalInvocationIpcHandle {
 		ipcMain.removeHandler(EXTERNAL_INVOCATION_CHANNELS.recordedDirectory);
 		ipcMain.removeHandler(EXTERNAL_INVOCATION_CHANNELS.origins);
 		ipcMain.removeHandler(EXTERNAL_INVOCATION_CHANNELS.sessionAgents);
+		disposeTypedChannels();
 	};
 	return { teardown, warm };
 }

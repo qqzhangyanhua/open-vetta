@@ -71,4 +71,39 @@ describe("external invocation history projection", () => {
 			"ask penguin",
 		]);
 	});
+
+	it("preserves workingCopyId on projected external invocation entries", () => {
+		let document = createEmptyConversationDocument({ sessionId: "session-2", createdAt: 0 });
+		document = applyConversationDocumentCommand(document, {
+			type: "custom.append",
+			entryId: "ext-isolated",
+			customType: EXTERNAL_INVOCATION_CUSTOM_TYPE,
+			timestamp: "2026-12-28T06:00:01.000Z",
+			data: {
+				invocationId: "inv-copy",
+				agentId: "claude-code",
+				prompt: "refactor parser",
+				status: "completed",
+				exitCode: 0,
+				failureReason: null,
+				discardedBytes: 0,
+				workingCopyId: "external-inv-copy",
+			},
+		}).document;
+
+		expect(projectConversationDocumentHistory(document)).toEqual([
+			{
+				type: "external_invocation",
+				invocationId: "inv-copy",
+				agentId: "claude-code",
+				prompt: "refactor parser",
+				status: "completed",
+				exitCode: 0,
+				failureReason: null,
+				discardedBytes: 0,
+				workingCopyId: "external-inv-copy",
+				timestamp: "2026-12-28T06:00:01.000Z",
+			},
+		]);
+	});
 });

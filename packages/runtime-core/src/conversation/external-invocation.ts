@@ -13,6 +13,8 @@ export interface ExternalInvocationRecord {
 	readonly failureReason: string | null;
 	readonly interruptReason?: ExternalInvocationInterruptReason | null;
 	readonly discardedBytes: number;
+	/** The call ran in its own working copy of the session directory (ADR-0200). */
+	readonly workingCopyId?: string;
 }
 
 export function parseExternalInvocationRecord(data: unknown): ExternalInvocationRecord | undefined {
@@ -41,6 +43,7 @@ export function parseExternalInvocationRecord(data: unknown): ExternalInvocation
 	if (failureReason !== null && failureReason !== undefined && typeof failureReason !== "string") return undefined;
 	const discardedBytes = data.discardedBytes;
 	const interruptReason = data.interruptReason;
+	const workingCopyId = data.workingCopyId;
 	return {
 		invocationId,
 		agentId,
@@ -53,6 +56,7 @@ export function parseExternalInvocationRecord(data: unknown): ExternalInvocation
 			? { interruptReason }
 			: {}),
 		discardedBytes: typeof discardedBytes === "number" && discardedBytes >= 0 ? discardedBytes : 0,
+		...(typeof workingCopyId === "string" && workingCopyId.length > 0 ? { workingCopyId } : {}),
 	};
 }
 

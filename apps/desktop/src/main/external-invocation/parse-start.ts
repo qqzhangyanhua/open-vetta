@@ -6,6 +6,7 @@ export function parseExternalInvocationStart(value: unknown): {
 	referencedPaths: readonly string[];
 	externalSessionId: string | null;
 	newSession: boolean;
+	isolated: boolean;
 	historyResume?: { externalSessionId: string; cwd: string; title?: string };
 	cols?: number;
 	rows?: number;
@@ -35,6 +36,7 @@ export function parseExternalInvocationStart(value: unknown): {
 		referencedPaths,
 		externalSessionId: historyResume?.externalSessionId ?? externalSessionId,
 		newSession: input.newSession === true,
+		isolated: input.isolated === true,
 		...(historyResume ? { historyResume } : {}),
 		...(cols !== undefined ? { cols } : {}),
 		...(rows !== undefined ? { rows } : {}),

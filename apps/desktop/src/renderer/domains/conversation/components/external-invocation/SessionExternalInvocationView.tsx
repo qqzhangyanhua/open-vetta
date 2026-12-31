@@ -3,8 +3,10 @@ import { Button } from "@shared/components/ui/button";
 import { cn } from "@shared/lib/utils";
 import {
 	DropdownMenu,
+	DropdownMenuCheckboxItem,
 	DropdownMenuContent,
 	DropdownMenuItem,
+	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 } from "@vetta-org/ui";
 import type { JSX, ReactNode } from "react";
@@ -60,6 +62,8 @@ export interface SessionExternalInvocationModel {
 	readonly newSession: boolean;
 	readonly canStartNewSession: boolean;
 	readonly onNewSession: () => void;
+	/** 「独立工作副本」勾选项（ADR-0200）；没有（发给 penguin、远程项目或续跑时）就不显示。 */
+	readonly isolation?: { readonly checked: boolean; readonly onChange: (checked: boolean) => void } | null;
 	readonly onCancel: (invocationId: string) => void;
 	readonly historyResume: { readonly title: string; readonly directoryNote: string | null } | null;
 	readonly onDismissResume: () => void;
@@ -95,6 +99,13 @@ export function SessionExternalInvocationView({
 						<span className="shrink-0 text-muted-foreground">{t("externalInvocation.switcher")}</span>
 						<ExternalAgentMark agentId={model.recipientId} />
 						<span className="min-w-0 truncate">{selectedLabel}</span>
+						{model.isolation?.checked ? (
+							<span
+								role="img"
+								aria-label={t("externalInvocation.workingCopy.toggle")}
+								className="icon-[solar--branching-paths-up-linear] size-3 shrink-0 text-muted-foreground"
+							/>
+						) : null}
 						<span className="icon-[solar--alt-arrow-down-linear] size-3 shrink-0 text-muted-foreground" />
 					</button>
 				</DropdownMenuTrigger>
@@ -120,6 +131,19 @@ export function SessionExternalInvocationView({
 							</DropdownMenuItem>
 						);
 					})}
+					{model.isolation ? (
+						<>
+							<DropdownMenuSeparator />
+							<DropdownMenuCheckboxItem
+								checked={model.isolation.checked}
+								onCheckedChange={(checked) => model.isolation?.onChange(checked === true)}
+								onSelect={(event) => event.preventDefault()}
+								title={t("externalInvocation.workingCopy.toggleHint")}
+							>
+								{t("externalInvocation.workingCopy.toggle")}
+							</DropdownMenuCheckboxItem>
+						</>
+					) : null}
 				</DropdownMenuContent>
 			</DropdownMenu>
 			{model.remoteNote ? (

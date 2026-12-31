@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { OpenResult } from "@vetta/runtime-node/working-copy";
 import { describe, expect, it } from "vitest";
 import {
 	PROGRAM_STATUS_OSC_PREFIX,
@@ -63,7 +64,12 @@ class FakeProcess implements ExternalInvocationProcess {
 	}
 }
 
-function harness(options?: { failStart?: Error; limit?: number; outputFlushDebounceMs?: number }) {
+function harness(options?: {
+	failStart?: Error;
+	limit?: number;
+	outputFlushDebounceMs?: number;
+	openWorkingCopy?: (input: { readonly id: string; readonly dir: string }) => Promise<OpenResult>;
+}) {
 	const entries: ExternalInvocationEntry[] = [];
 	const events: ExternalInvocationEvent[] = [];
 	const started: Array<{ file: string; args: readonly string[]; cwd: string }> = [];
@@ -101,6 +107,7 @@ function harness(options?: { failStart?: Error; limit?: number; outputFlushDebou
 		outputLimitBytes: options?.limit,
 		outputFlushDebounceMs: options?.outputFlushDebounceMs,
 		sessionsDirectory: () => sessionsRoot,
+		...(options?.openWorkingCopy ? { workingCopies: { open: options.openWorkingCopy } } : {}),
 	});
 	const unsubscribe = service.subscribe("session-1", (event) => events.push(event));
 	return {
@@ -1089,6 +1096,86 @@ describe("external invocation service", () => {
 		} finally {
 			rmSync(directory, { recursive: true, force: true });
 		}
+	});
+
+	it("runs an isolated call in a working copy of its own, apart from the user's lane", async () => {
+		const opened: Array<{ id: string; dir: string }> = [];
+		const h = harness({
+			openWorkingCopy: async (input) => {
+				opened.push(input);
+				const copy = { id: input.id, kind: "git-worktree", coordinatorDir: "/work/app" } as const;
+				return {
+					kind: "copy",
+					copy: { ...copy, path: `/copies/${input.id}/app`, cwd: `/copies/${input.id}/app/web`, status: "open" },
+				};
+			},
+		});
+		const mine = await h.service.start({
+			sessionId: "session-1",
+			cwd: "/work/app/web",
+			prompt: "fix it",
+			agentId: "grok",
+		});
+		const isolated = await h.service.start({
+			sessionId: "session-1",
+			cwd: "/work/app/web",
+			prompt: "try it in a copy",
+			agentId: "grok",
+			isolated: true,
+		});
+
+		expect(isolated.invocationId).not.toBe(mine.invocationId);
+		expect(mine).toEqual({ invocationId: mine.invocationId });
+		expect(isolated.workingCopy).toEqual({
+			id: `external-${isolated.invocationId}`,
+			cwd: `/copies/external-${isolated.invocationId}/app/web`,
+		});
+		expect(opened).toEqual([{ id: `external-${isolated.invocationId}`, dir: "/work/app/web" }]);
+		expect(h.started.map((start) => start.cwd)).toEqual([
+			"/work/app/web",
+			`/copies/external-${isolated.invocationId}/app/web`,
+		]);
+		expect(h.entries.at(-1)?.data).toMatchObject({
+			invocationId: isolated.invocationId,
+			cwd: `/copies/external-${isolated.invocationId}/app/web`,
+			workingCopyId: `external-${isolated.invocationId}`,
+		});
+		const mineAgain = await h.service.start({
+			sessionId: "session-1",
+			cwd: "/work/app/web",
+			prompt: "more",
+			agentId: "grok",
+		});
+		expect(mineAgain.invocationId).toBe(mine.invocationId);
+		expect(
+			h.events.map((event) => [
+				event.type,
+				event.invocationId,
+				"workingCopyId" in event ? event.workingCopyId : null,
+			]),
+		).toEqual([
+			["running", mine.invocationId, null],
+			["running", isolated.invocationId, `external-${isolated.invocationId}`],
+		]);
+	});
+
+	it("fails an isolated call with the reason when no working copy can be made, recording nothing", async () => {
+		const h = harness({ openWorkingCopy: async () => ({ kind: "use-claims", reason: "unborn-repository" }) });
+
+		await expect(
+			h.service.start({ sessionId: "session-1", cwd: "/work/app", prompt: "x", agentId: "grok", isolated: true }),
+		).rejects.toThrow("external-working-copy-unavailable:unborn-repository");
+		await expect(
+			harness().service.start({
+				sessionId: "session-1",
+				cwd: "/work/app",
+				prompt: "x",
+				agentId: "grok",
+				isolated: true,
+			}),
+		).rejects.toThrow("Working copies are not available");
+		expect(h.entries).toEqual([]);
+		expect(h.started).toEqual([]);
 	});
 });
 

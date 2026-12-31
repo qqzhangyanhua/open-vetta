@@ -37,7 +37,8 @@ export function projectToolCallBlock(block: ToolCallBlock, exportMode = false) {
 				getStringArg(block.args, "newText") !== null ||
 				Array.isArray(block.args.edits))) ||
 		(block.toolName === "ask_user_question" && Array.isArray(block.args.questions)) ||
-		(block.toolName === "exit_plan_mode" && getStringArg(block.args, "plan") !== null);
+		(block.toolName === "exit_plan_mode" && getStringArg(block.args, "plan") !== null) ||
+		(!exportMode && block.uiDetails?.externalWorkingCopy !== undefined);
 	const mcp = parseMcpTool(block.toolName);
 	const imagePreviews = block.imagePreviews ?? (block.imagePreview ? [block.imagePreview] : []);
 

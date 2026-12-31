@@ -19,4 +19,6 @@ export interface ExternalDelegationDetails {
 	readonly invocationId: string;
 	readonly agentId: string;
 	readonly outcome: ExternalDelegationOutcome;
+	/** 在独立工作副本里运行时的副本 id（ADR-0200），工具卡片据此显示审阅区。 */
+	readonly workingCopyId?: string;
 }

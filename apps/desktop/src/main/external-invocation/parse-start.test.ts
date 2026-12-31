@@ -53,4 +53,10 @@ describe("parse external invocation start", () => {
 			cwd: "/work/app",
 		});
 	});
+
+	it("parses isolated as a strict boolean flag", () => {
+		expect(parseExternalInvocationStart({ ...base, prompt: "try it" }).isolated).toBe(false);
+		expect(parseExternalInvocationStart({ ...base, prompt: "try it", isolated: true }).isolated).toBe(true);
+		expect(parseExternalInvocationStart({ ...base, prompt: "try it", isolated: "yes" }).isolated).toBe(false);
+	});
 });
