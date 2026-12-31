@@ -1,3 +1,4 @@
+import { ipcErrorReason } from "@shared/lib/ipc-error";
 import { confirmDialogAtom, openSessionFnRef, runningTaskIdsAtom, type ScheduledTask } from "@shared/store/atoms";
 import { useAtomValue, useSetAtom } from "jotai";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -139,7 +140,7 @@ export function useAutomationDetailModel({
 				if (!canSubmit) return;
 				setSubmitting(true);
 				setError(null);
-				const fail = (reason: unknown): void => setError(ipcErrorMessage(reason));
+				const fail = (reason: unknown): void => setError(ipcErrorReason(reason));
 				if (!task) {
 					void createTask(automationDraftToInput(draft))
 						.then(async (created) => {
@@ -180,7 +181,7 @@ export function useAutomationDetailModel({
 						setStartingRunTaskId(task.id);
 						void runNow(task.id).catch((reason: unknown) => {
 							setStartingRunTaskId((current) => (current === task.id ? null : current));
-							setError(ipcErrorMessage(reason));
+							setError(ipcErrorReason(reason));
 						});
 					},
 				});
@@ -231,10 +232,4 @@ export function useAutomationDetailModel({
 		toggleTask,
 		updateTask,
 	]);
-}
-
-/** IPC 抛回的错误带着「Error invoking remote method …: XxxError:」前缀，只留主进程给的原因。 */
-function ipcErrorMessage(reason: unknown): string {
-	const message = reason instanceof Error ? reason.message : String(reason);
-	return message.replace(/^Error invoking remote method '[^']+': (?:\w*Error: )?/, "");
 }

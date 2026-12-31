@@ -1,4 +1,5 @@
 import { waitForCommittedPaint } from "@shared/lib/committed-paint";
+import { ipcErrorReason } from "@shared/lib/ipc-error";
 import { memoryCategoryLabels } from "@shared/memory/category-labels";
 import {
 	createContext,
@@ -68,7 +69,7 @@ export interface MemoryReviewModel {
 
 function errorCodeOf(error: unknown): string {
 	if (!(error instanceof Error)) return "memory:generation-failed";
-	const message = error.message.replace(/^Error invoking remote method '[^']+': Error: /u, "");
+	const message = ipcErrorReason(error);
 	if (message.startsWith("memory:")) return message;
 	return "memory:generation-failed";
 }

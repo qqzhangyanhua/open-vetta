@@ -1,4 +1,5 @@
 import type { BuiltinMcpLabelKey } from "@domains/settings/mcp/builtin-mcp-presets";
+import { ipcErrorReason } from "@shared/lib/ipc-error";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -66,7 +67,7 @@ export function useMcpTools(server: McpReferenceServer | null, cwd: string | und
 				if (!cancelled) setState({ status: "ready", tools });
 			},
 			(error: unknown) => {
-				if (!cancelled) setState({ status: "error", message: readableError(error) });
+				if (!cancelled) setState({ status: "error", message: ipcErrorReason(error) });
 			},
 		);
 		return () => {
@@ -75,10 +76,4 @@ export function useMcpTools(server: McpReferenceServer | null, cwd: string | und
 	}, [cwd, server]);
 
 	return useMemo(() => (server ? state : { status: "loading" }), [server, state]);
-}
-
-/** Electron 会给 IPC 错误套一层「Error invoking remote method …: Error: 」，用户只需要看原因。 */
-function readableError(error: unknown): string {
-	const message = error instanceof Error ? error.message : String(error);
-	return message.replace(/^Error invoking remote method '[^']*': (?:\w*Error: )?/, "");
 }
