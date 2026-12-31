@@ -226,6 +226,18 @@ export function useKnowledgeContentsModel({ knowledgeBase, search }: UseKnowledg
 		[selectedIds],
 	);
 
+	const showError = useCallback(
+		(err: unknown) => {
+			confirm({
+				title: t("settings:kbPageOpFailed"),
+				message: err instanceof Error ? err.message : String(err),
+				confirmLabel: t("settings:kbPageGotIt"),
+				onConfirm: () => {},
+			});
+		},
+		[confirm, t],
+	);
+
 	const deleteIds = useCallback(
 		(ids: string[], label: string) => {
 			confirm({
@@ -235,16 +247,21 @@ export function useKnowledgeContentsModel({ knowledgeBase, search }: UseKnowledg
 				confirmLabel: t("common:actions.delete"),
 				onConfirm: () => {
 					void (async () => {
+						// 某项失败不中断后面的；全部跑完照常清选中、刷新，再弹一次，内容用第一条失败。
+						const failures: unknown[] = [];
 						for (const id of ids) {
-							await window.vetta.knowledge.deleteEntry(knowledgeBase.id, id).catch(() => {});
+							await window.vetta.knowledge
+								.deleteEntry(knowledgeBase.id, id)
+								.catch((err: unknown) => failures.push(err));
 						}
 						clearSelection();
 						await refresh();
+						if (failures.length > 0) showError(failures[0]);
 					})();
 				},
 			});
 		},
-		[confirm, knowledgeBase.id, baseName, refresh, clearSelection, t],
+		[confirm, knowledgeBase.id, baseName, refresh, clearSelection, showError, t],
 	);
 
 	const deleteWiki = useCallback(
@@ -256,14 +273,18 @@ export function useKnowledgeContentsModel({ knowledgeBase, search }: UseKnowledg
 				confirmLabel: t("settings:kbWikiDeleteConfirm"),
 				onConfirm: () => {
 					void (async () => {
-						await window.vetta.knowledge.deleteWiki(knowledgeBase.id, ids).catch(() => {});
+						const failures: unknown[] = [];
+						await window.vetta.knowledge
+							.deleteWiki(knowledgeBase.id, ids)
+							.catch((err: unknown) => failures.push(err));
 						clearSelection();
 						await refresh();
+						if (failures.length > 0) showError(failures[0]);
 					})();
 				},
 			});
 		},
-		[confirm, knowledgeBase.id, refresh, clearSelection, t],
+		[confirm, knowledgeBase.id, refresh, clearSelection, showError, t],
 	);
 
 	const submitRename = useCallback(
@@ -271,9 +292,17 @@ export function useKnowledgeContentsModel({ knowledgeBase, search }: UseKnowledg
 			const node = renameNode;
 			setRenameNode(null);
 			if (!node) return;
-			void window.vetta.knowledge.renameEntry(knowledgeBase.id, node.id, newName).then(() => refresh());
+			void (async () => {
+				// 失败也刷新：撞名常因列表已落后于磁盘（如同名文件刚在 Finder 里放进来）。
+				const failures: unknown[] = [];
+				await window.vetta.knowledge
+					.renameEntry(knowledgeBase.id, node.id, newName)
+					.catch((err: unknown) => failures.push(err));
+				await refresh();
+				if (failures.length > 0) showError(failures[0]);
+			})();
 		},
-		[renameNode, knowledgeBase.id, refresh],
+		[renameNode, knowledgeBase.id, refresh, showError],
 	);
 
 	const menuItems = useMemo((): ContextMenuItem[] => {
