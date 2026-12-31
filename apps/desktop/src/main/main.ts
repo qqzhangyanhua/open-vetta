@@ -37,7 +37,6 @@ import { getAppLogger } from "./logger.js";
 import { MEDIA_PROTOCOL_PRIVILEGE, registerMediaProtocolHandler } from "./media-protocol.js";
 import { PluginActionService } from "./plugins/plugin-action-service.js";
 import { discoverSystemPlugins } from "./plugins/plugin-catalog.js";
-import { startConfiguredPluginDevWatches } from "./plugins/plugin-dev-bootstrap.js";
 import { migrateLegacyPluginSettings } from "./plugins/plugin-legacy-settings-migration.js";
 import { createDesktopPluginPackageOpenService } from "./plugins/plugin-package-open.js";
 import { PLUGIN_PROTOCOL_PRIVILEGES, registerPluginProtocols } from "./plugins/plugin-protocol.js";
@@ -59,6 +58,7 @@ import {
 } from "./startup/launch-requests.js";
 import { startLocalRpcServer } from "./startup/local-rpc.js";
 import { attachMainWindowLifecycle } from "./startup/main-window-lifecycle.js";
+import { startPluginDevSessions } from "./startup/plugin-dev-sessions.js";
 import { createRemoteAccess, startRemoteDesktopHostFromEnv } from "./startup/remote-access.js";
 import type { MainProcessHandles } from "./startup/types.js";
 import { getDesktopSwarmActivity } from "./swarm/swarm-activity.js";
@@ -407,26 +407,7 @@ if (!gotSingleLock) {
 			remoteAccessManager.reconnectRelays();
 		});
 		if (!app.isPackaged) {
-			void startConfiguredPluginDevWatches(appRoot)
-				.then(({ ready, failures }) => {
-					if (ready.length > 0) {
-						mainLog.info("plugin development sessions ready", {
-							plugins: ready.map((project) => project.id),
-						});
-					}
-					if (failures.length > 0) {
-						mainLog.error("some configured plugin development sessions failed", {
-							failures: failures.map(({ project, error }) => ({
-								pluginId: project.id,
-								projectDir: project.projectDir,
-								error: error.message,
-							})),
-						});
-					}
-				})
-				.catch((error: unknown) => {
-					mainLog.error("failed to start configured plugin development sessions", error);
-				});
+			void startPluginDevSessions({ appRoot, log: mainLog });
 		}
 
 		app.on("activate", () => {
