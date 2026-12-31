@@ -1,5 +1,4 @@
 import { mainT } from "../i18n/index.js";
-import { DEFAULT_IM_CONVERSATION_CWD } from "../ipc/fs.js";
 import { getAppLogger } from "../logger.js";
 import { probeModelProvider } from "../models/probe.js";
 import { electronProxyResolver, resolveSystemProxyEnv } from "../proxy/system-proxy-env.js";
@@ -7,7 +6,6 @@ import { addAllowedUser, generatePairingCode, isAllowlistEmpty, PAIRING_TTL_SECO
 import { resolveImGatewayBinary } from "./binary-resolver.js";
 import { BindFlows } from "./bind-flows.js";
 import { getImChannelDescriptor } from "./channels.js";
-import { buildCodingAgentSpec } from "./coding-agent-spec.js";
 import {
 	defaultImConfig,
 	defaultImConfigPath,
@@ -20,20 +18,10 @@ import {
 	saveImConfig,
 } from "./config-store.js";
 import { defaultCredentialsPath, type ImCredentials, loadCredentials, saveCredentials } from "./credential-store.js";
-import type {
-	DiscordConfig,
-	FeishuConfig,
-	IMessageConfig,
-	LogEvent,
-	SessionStateEntry,
-	SignalConfig,
-	SlackConfig,
-	TelegramConfig,
-	WechatConfig,
-	WhatsappConfig,
-} from "./host-protocol.js";
+import type { LogEvent } from "./host-protocol.js";
 import { LogBuffer } from "./log-buffer.js";
 import { archiveLegacyFiles, detectLegacyImGateway, type LegacyDetection } from "./migration.js";
+import { composeSidecarConfig } from "./sidecar-config.js";
 import { type AutomationDeliveryFailure, type SidecarConfig, SidecarManager } from "./sidecar-manager.js";
 import { detectSignalCli } from "./signal-cli-locator.js";
 import {
@@ -914,101 +902,6 @@ export class ImHost {
 		return getImChannelDescriptor(this.config.transport).hasRequiredCredentials(this.config, this.credentials);
 	}
 
-	private buildFeishuConfig(): FeishuConfig {
-		return {
-			appId: this.config.feishu.appId,
-			appSecret: this.credentials.feishu?.appSecret ?? "",
-			verificationToken: this.credentials.feishu?.verificationToken,
-			encryptKey: this.credentials.feishu?.encryptKey,
-			baseUrl: this.config.feishu.baseUrl,
-			allowedUserIds: this.config.feishu.allowedUserIds,
-		};
-	}
-
-	private buildWechatConfig(): WechatConfig {
-		return {
-			enabled: true,
-			statePath: defaultWechatStatePath(),
-			allowedUserIds: this.config.wechat.allowedUserIds,
-		};
-	}
-
-	private buildTelegramConfig(): TelegramConfig {
-		return {
-			botToken: this.credentials.telegram?.botToken ?? "",
-			allowedUserIds: this.config.telegram.allowedUserIds,
-		};
-	}
-
-	private buildSlackConfig(): SlackConfig {
-		return {
-			botToken: this.credentials.slack?.botToken ?? "",
-			appToken: this.credentials.slack?.appToken ?? "",
-			allowedUserIds: this.config.slack.allowedUserIds,
-			allowedChannelIds: this.config.slack.allowedChannelIds,
-		};
-	}
-
-	private buildDiscordConfig(): DiscordConfig {
-		return {
-			botToken: this.credentials.discord?.botToken ?? "",
-			allowedUserIds: this.config.discord.allowedUserIds,
-			allowedGuildIds: this.config.discord.allowedGuildIds,
-		};
-	}
-
-	/**
-	 * Signal slot. With no endpoint configured the sidecar runs signal-cli
-	 * itself, so we hand it the executable we resolved (a launched .app has
-	 * a minimal PATH, and the sidecar inherits it) plus a Vetta-owned
-	 * config directory that an unbind may safely clear.
-	 */
-	private buildSignalConfig(): SignalConfig {
-		const managed = !this.config.signal.endpoint;
-		const detected = detectSignalCli(this.config.signal.cliPath);
-		return {
-			endpoint: this.config.signal.endpoint,
-			account: this.config.signal.account,
-			cliPath: detected.path,
-			configDir: managed ? defaultSignalConfigDir() : undefined,
-			ownsConfigDir: managed,
-			allowedNumbers: this.config.signal.allowedNumbers,
-			attachmentsDir: this.config.signal.attachmentsDir,
-		};
-	}
-
-	private buildWhatsappConfig(): WhatsappConfig {
-		return {
-			enabled: true,
-			statePath: defaultWhatsappStatePath(),
-			allowedNumbers: this.config.whatsapp.allowedNumbers,
-		};
-	}
-
-	private buildIMessageConfig(): IMessageConfig {
-		return {
-			enabled: true,
-			dbPath: this.config.imessage.dbPath,
-			allowedHandles: this.config.imessage.allowedHandles,
-		};
-	}
-
-	/**
-	 * Per-transport channel slot builders. Exactly one slot is sent per
-	 * init/config_update frame — the sidecar uses nil-discrimination to
-	 * pick which transport to start.
-	 */
-	private readonly channelSlotBuilders: Record<ImTransportSelector, () => Partial<SidecarConfig>> = {
-		feishu: () => ({ feishu: this.buildFeishuConfig() }),
-		wechat: () => ({ wechat: this.buildWechatConfig() }),
-		telegram: () => ({ telegram: this.buildTelegramConfig() }),
-		slack: () => ({ slack: this.buildSlackConfig() }),
-		discord: () => ({ discord: this.buildDiscordConfig() }),
-		signal: () => ({ signal: this.buildSignalConfig() }),
-		whatsapp: () => ({ whatsapp: this.buildWhatsappConfig() }),
-		imessage: () => ({ imessage: this.buildIMessageConfig() }),
-	};
-
 	/**
 	 * Proxy env handed to the sidecar, refreshed each time it is started.
 	 * Empty when the machine goes direct or already exports a proxy.
@@ -1035,22 +928,13 @@ export class ImHost {
 			this.binaryPath = resolveImGatewayBinary().path;
 			this.statusStore.patch({ binaryPath: this.binaryPath });
 		}
-		const codingAgent = buildCodingAgentSpec({
-			agentModel: this.config.agentModel,
-			executionMode: this.config.agentExecutionMode ?? "sandbox",
-		});
-		return {
-			binaryPath: this.binaryPath,
-			conversationCwd: DEFAULT_IM_CONVERSATION_CWD,
-			state: this.stateAsEntries(),
-			codingAgent,
+		return composeSidecarConfig({
+			config: this.config,
+			credentials: this.credentials,
+			state: this.state,
 			proxyEnv: this.proxyEnv,
-			...this.channelSlotBuilders[this.config.transport](),
-		};
-	}
-
-	private stateAsEntries(): SessionStateEntry[] {
-		return this.state.sessions.map((s) => ({ ...s }));
+			binaryPath: this.binaryPath,
+		});
 	}
 
 	private async startSidecar(): Promise<void> {
