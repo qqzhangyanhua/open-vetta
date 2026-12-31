@@ -21,7 +21,6 @@ import { initializeAppMonitor } from "./app-monitor/app-monitor-service.js";
 import { initializeDesktopBatchTaskService } from "./batch-tasks/batch-task-service.js";
 import { configureCliModeProcess, parseCliMode, prepareAgentRpcStdio, runCliMode } from "./cli/cli-mode.js";
 import { startLocalCrashReporter } from "./crash-dumps.js";
-import { ensureDevCliShim, ensureDevVettaCliShim, ensureVettaCommandShim } from "./dev-cli-shim.js";
 import {
 	getDiagnosticsLogPath,
 	installChromiumFetchForMain,
@@ -37,7 +36,6 @@ import { cleanupOldImageCaches } from "./image-cache/image-cache-service.js";
 import { registerAppIconIpc } from "./ipc/app-icon.js";
 import { registerAppShellIpc } from "./ipc/app-shell.js";
 import { syncAppshotGesture } from "./ipc/appshot.js";
-import { persistVettaCliPaths } from "./ipc/fs.js";
 import { registerI18nIpc } from "./ipc/i18n.js";
 import { registerAllIpc, registerBatchTasksIpc, registerSchedulerIpc } from "./ipc/index.js";
 import { hasActiveTerminals } from "./ipc/terminal.js";
@@ -86,6 +84,7 @@ import {
 	registerSecondInstanceHandler,
 } from "./startup/launch-requests.js";
 import { attachMainWindowLifecycle } from "./startup/main-window-lifecycle.js";
+import { initializeManagedRuntimeAndCli } from "./startup/managed-runtime.js";
 import type { MainProcessHandles } from "./startup/types.js";
 import { getDesktopSwarmActivity } from "./swarm/swarm-activity.js";
 import { getDesktopTerminalServiceIfReady } from "./terminal/host.js";
@@ -408,42 +407,6 @@ if (!gotSingleLock) {
 		} catch (err) {
 			mainLog.error("failed to apply application proxy", err);
 		}
-		const initializeManagedRuntimeAndCli = async (): Promise<void> => {
-			try {
-				const runtimeStartedAt = Date.now();
-				await runtimeManager.initialize();
-				runtimeManager.applyEnv();
-				mainLog.info("runtime startup initialization complete", { durationMs: Date.now() - runtimeStartedAt });
-			} catch (err) {
-				mainLog.error("runtime manager init failed", err);
-			}
-
-			try {
-				let vettaAppPath: string;
-				let vettaCliPath: string;
-				if (app.isPackaged) {
-					vettaAppPath = process.execPath;
-					vettaCliPath = packagedCliAppPath;
-				} else {
-					vettaAppPath = await ensureDevCliShim({
-						appRoot,
-						electronPath: process.execPath,
-						mainEntryPath: devMainEntryPath,
-					});
-					vettaCliPath = await ensureDevVettaCliShim({
-						appRoot,
-						cliAppRoot: join(appRoot, "..", "cli-host"),
-					});
-				}
-				process.env.VETTA_DESKTOP_EXE = vettaAppPath;
-				process.env.VETTA_CLI_APP_PATH = vettaCliPath;
-				await ensureVettaCommandShim(vettaCliPath);
-				await persistVettaCliPaths({ vettaAppPath, vettaCliAppPath: vettaCliPath });
-			} catch (err) {
-				mainLog.error("failed to install vetta CLI paths", err);
-			}
-		};
-
 		if (mainWindow.isDestroyed()) return;
 		const actionApprovalBroker = new ActionApprovalBroker(mainWindow.webContents);
 		setRendererSuspensionBlocker(
@@ -647,7 +610,16 @@ if (!gotSingleLock) {
 				});
 
 				const deferredStartupTimer = setTimeout(() => {
-					void Promise.all([initializeManagedRuntimeAndCli(), initializeSandbox()]).catch((error: unknown) => {
+					void Promise.all([
+						initializeManagedRuntimeAndCli({
+							runtimeManager,
+							appRoot,
+							devMainEntryPath,
+							packagedCliAppPath,
+							log: mainLog,
+						}),
+						initializeSandbox(),
+					]).catch((error: unknown) => {
 						mainLog.error("deferred startup initialization failed", error);
 					});
 				}, 500);
