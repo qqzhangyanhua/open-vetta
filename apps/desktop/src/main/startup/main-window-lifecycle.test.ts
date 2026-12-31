@@ -7,55 +7,63 @@ import type { DesktopLocalRpcServerHandle } from "../local-rpc/server.js";
 import { attachMainWindowLifecycle } from "./main-window-lifecycle.js";
 import type { MainProcessHandles } from "./types.js";
 
-const mocks = vi.hoisted(() => ({
-	attachWindow: vi.fn(),
-	teardownAllIpc: vi.fn(),
-	isAppQuitting: vi.fn(() => false),
-	getTray: vi.fn((): object | null => null),
-	rebuildTrayContextMenu: vi.fn(),
-	getMainWindow: vi.fn(),
-	setMainWindow: vi.fn(),
+const fake = vi.hoisted(() => ({
+	events: [] as unknown[][],
+	quitting: false,
+	tray: null as object | null,
+	mainWindow: null as unknown,
 }));
 
 vi.mock("../hang-watchdog/host.js", () => ({
-	getDesktopHangWatchdog: () => ({ attachWindow: mocks.attachWindow }),
+	getDesktopHangWatchdog: () => ({ attachWindow: (win: unknown) => fake.events.push(["watchdog.attachWindow", win]) }),
 }));
-vi.mock("../ipc/index.js", () => ({ teardownAllIpc: mocks.teardownAllIpc }));
-vi.mock("../quit-cleanup.js", () => ({ isAppQuitting: mocks.isAppQuitting }));
+vi.mock("../ipc/index.js", () => ({
+	teardownAllIpc: (teardown: unknown) => fake.events.push(["teardownAllIpc", teardown]),
+}));
+vi.mock("../quit-cleanup.js", () => ({ isAppQuitting: () => fake.quitting }));
 vi.mock("../tray-manager.js", () => ({
-	getTray: mocks.getTray,
-	rebuildTrayContextMenu: mocks.rebuildTrayContextMenu,
+	getTray: () => fake.tray,
+	rebuildTrayContextMenu: () => fake.events.push(["rebuildTrayContextMenu"]),
 }));
 vi.mock("../window-manager.js", () => ({
-	getMainWindow: mocks.getMainWindow,
-	setMainWindow: mocks.setMainWindow,
+	getMainWindow: () => fake.mainWindow,
+	setMainWindow: (win: unknown) => fake.events.push(["setMainWindow", win]),
 }));
 
 class FakeWindow extends EventEmitter {
-	readonly webContents = { send: vi.fn() };
-	readonly hide = vi.fn();
-	readonly isMaximized = vi.fn(() => true);
+	maximized = true;
+	readonly webContents = { send: (...args: unknown[]) => fake.events.push(["webContents.send", ...args]) };
+	hide(): void {
+		fake.events.push(["hide"]);
+	}
+	isMaximized(): boolean {
+		return this.maximized;
+	}
 }
 
 const platform = process.platform;
 
 function attach(handles: MainProcessHandles = {}): FakeWindow {
 	const win = new FakeWindow();
-	mocks.getMainWindow.mockReturnValue(win);
+	fake.mainWindow = win;
 	attachMainWindowLifecycle(win as unknown as BrowserWindow, handles);
 	return win;
 }
 
-function clickClose(win: FakeWindow): { preventDefault: ReturnType<typeof vi.fn> } {
-	const event = { preventDefault: vi.fn() };
-	win.emit("close", event);
-	return event;
+function clickClose(win: FakeWindow): void {
+	win.emit("close", { preventDefault: () => fake.events.push(["preventDefault"]) });
+}
+
+/** 取出并清空目前记下的事件。 */
+function drain(): unknown[][] {
+	return fake.events.splice(0);
 }
 
 beforeEach(() => {
-	vi.clearAllMocks();
-	mocks.isAppQuitting.mockReturnValue(false);
-	mocks.getTray.mockReturnValue(null);
+	fake.events.length = 0;
+	fake.quitting = false;
+	fake.tray = null;
+	fake.mainWindow = null;
 });
 
 afterEach(() => {
@@ -65,71 +73,72 @@ afterEach(() => {
 describe("attachMainWindowLifecycle", () => {
 	it("挂上挂死看门狗，并把最大化状态推给 renderer", () => {
 		const win = attach();
-		expect(mocks.attachWindow).toHaveBeenCalledWith(win);
 
 		win.emit("maximize");
-		win.isMaximized.mockReturnValue(false);
+		win.maximized = false;
 		win.emit("unmaximize");
 
-		expect(win.webContents.send.mock.calls).toEqual([
-			[APP_SHELL_CHANNELS.WINDOW_MAXIMIZED_CHANGED, true],
-			[APP_SHELL_CHANNELS.WINDOW_MAXIMIZED_CHANGED, false],
+		expect(drain()).toEqual([
+			["watchdog.attachWindow", win],
+			["webContents.send", APP_SHELL_CHANNELS.WINDOW_MAXIMIZED_CHANGED, true],
+			["webContents.send", APP_SHELL_CHANNELS.WINDOW_MAXIMIZED_CHANGED, false],
 		]);
 	});
 
 	it("macOS 上未在退出时点关闭只隐藏窗口；退出流程中放行", () => {
 		Object.defineProperty(process, "platform", { value: "darwin" });
 		const win = attach();
+		drain();
 
-		expect(clickClose(win).preventDefault).toHaveBeenCalledOnce();
-		expect(win.hide).toHaveBeenCalledOnce();
+		clickClose(win);
+		expect(drain()).toEqual([["preventDefault"], ["hide"]]);
 
-		mocks.isAppQuitting.mockReturnValue(true);
-		expect(clickClose(win).preventDefault).not.toHaveBeenCalled();
-		expect(win.hide).toHaveBeenCalledOnce();
+		fake.quitting = true;
+		clickClose(win);
+		expect(drain()).toEqual([]);
 	});
 
 	it("Windows/Linux 有托盘时关闭隐藏到托盘，没有托盘时照常关闭", () => {
 		Object.defineProperty(process, "platform", { value: "win32" });
 		const win = attach();
+		drain();
 
-		expect(clickClose(win).preventDefault).not.toHaveBeenCalled();
-		expect(win.hide).not.toHaveBeenCalled();
+		clickClose(win);
+		expect(drain()).toEqual([]);
 
-		mocks.getTray.mockReturnValue({});
-		expect(clickClose(win).preventDefault).toHaveBeenCalledOnce();
-		expect(win.hide).toHaveBeenCalledOnce();
-		expect(mocks.rebuildTrayContextMenu).toHaveBeenCalledOnce();
+		fake.tray = {};
+		clickClose(win);
+		expect(drain()).toEqual([["preventDefault"], ["hide"], ["rebuildTrayContextMenu"]]);
 	});
 
 	it("窗口销毁时收掉随窗口注册的 IPC 与后台任务，本地 RPC 与 App Monitor 不随窗口关", () => {
-		const ipcTeardown = {} as IpcTeardown;
+		const ipcTeardown = { kind: "ipc-teardown" } as unknown as IpcTeardown;
 		const localRpcServer = {} as DesktopLocalRpcServerHandle;
 		const appMonitorInitializationPromise = Promise.resolve();
 		const handles: MainProcessHandles = {
 			ipcTeardown,
-			teardownSchedulerIpc: vi.fn(),
-			teardownBatchTasksIpc: vi.fn(),
-			stopPresetAutoSync: vi.fn(),
-			stopWorktreeAutoCleanup: vi.fn(),
-			stopWorkingCopyCleanup: vi.fn(),
+			teardownSchedulerIpc: () => fake.events.push(["teardownSchedulerIpc"]),
+			teardownBatchTasksIpc: () => fake.events.push(["teardownBatchTasksIpc"]),
+			stopPresetAutoSync: () => fake.events.push(["stopPresetAutoSync"]),
+			stopWorktreeAutoCleanup: () => fake.events.push(["stopWorktreeAutoCleanup"]),
+			stopWorkingCopyCleanup: () => fake.events.push(["stopWorkingCopyCleanup"]),
 			localRpcServer,
 			appMonitorInitializationPromise,
 		};
-		const stops = [
-			handles.teardownSchedulerIpc,
-			handles.teardownBatchTasksIpc,
-			handles.stopPresetAutoSync,
-			handles.stopWorktreeAutoCleanup,
-			handles.stopWorkingCopyCleanup,
-		];
 		const win = attach(handles);
+		drain();
 
 		win.emit("closed");
 
-		expect(mocks.setMainWindow).toHaveBeenCalledWith(null);
-		expect(mocks.teardownAllIpc).toHaveBeenCalledWith(ipcTeardown);
-		for (const stop of stops) expect(stop).toHaveBeenCalledOnce();
+		expect(drain()).toEqual([
+			["setMainWindow", null],
+			["teardownAllIpc", ipcTeardown],
+			["teardownSchedulerIpc"],
+			["teardownBatchTasksIpc"],
+			["stopWorktreeAutoCleanup"],
+			["stopWorkingCopyCleanup"],
+			["stopPresetAutoSync"],
+		]);
 		expect(handles).toEqual({
 			ipcTeardown: undefined,
 			teardownSchedulerIpc: undefined,

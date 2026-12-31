@@ -2,93 +2,100 @@ import type { BrowserWindow } from "electron";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { IpcTeardown } from "../ipc/index.js";
 import { runAfterRendererContentPaint } from "./after-content-paint.js";
-import type { MainProcessHandles } from "./types.js";
+import type { MainLog, MainProcessHandles } from "./types.js";
 
-const mocks = vi.hoisted(() => {
-	const calls: string[] = [];
-	const step = <T>(name: string, result: T) =>
-		vi.fn((..._args: unknown[]) => {
-			calls.push(name);
+const fake = vi.hoisted(() => {
+	const events: unknown[][] = [];
+	const failures = new Map<string, Error>();
+	// 同步步骤：记下名字与参数，返回给定结果。
+	const step =
+		<T>(name: string, result: T) =>
+		(...args: unknown[]): T => {
+			events.push([name, ...args]);
 			return result;
-		});
-	const stops = { presetAutoSync: vi.fn(), worktreeAutoCleanup: vi.fn(), workingCopyCleanup: vi.fn() };
-	const workingCopies = { kind: "working-copies" };
-	const sandboxCapability = { kind: "sandbox-capability" };
+		};
+	// 异步步骤：同样记下名字与参数；在 failures 里登记过的按该错误 reject。
+	const asyncStep =
+		<T>(name: string, result: T) =>
+		async (...args: unknown[]): Promise<T> => {
+			events.push([name, ...args]);
+			const failure = failures.get(name);
+			if (failure) throw failure;
+			return result;
+		};
 	return {
-		calls,
-		stops,
-		workingCopies,
-		sandboxCapability,
-		registerProtocolClient: step("registerProtocolClient", undefined),
-		createTray: step("createTray", undefined),
-		cleanupOldImageCaches: step("cleanupOldImageCaches", Promise.resolve()),
-		prewarmDesktopApplicationMcp: step("prewarmDesktopApplicationMcp", Promise.resolve()),
-		startPresetModelsAutoSync: step("startPresetModelsAutoSync", stops.presetAutoSync),
-		startDesktopWorktreeAutoCleanup: step("startDesktopWorktreeAutoCleanup", stops.worktreeAutoCleanup),
-		getDesktopWorkingCopies: step("getDesktopWorkingCopies", workingCopies),
-		startWorkingCopyCleanup: step("startWorkingCopyCleanup", stops.workingCopyCleanup),
-		initializeManagedRuntimeAndCli: step("initializeManagedRuntimeAndCli", Promise.resolve()),
-		initializeSandboxCapability: step("initializeSandboxCapability", Promise.resolve(sandboxCapability)),
-		initializePetWindow: step("initializePetWindow", null),
-		startPetIdleGuard: step("startPetIdleGuard", undefined),
-		syncAppshotGesture: step("syncAppshotGesture", Promise.resolve()),
-		updaterService: {
-			setMainWindow: step("updaterService.setMainWindow", undefined),
-			onAppReady: step("updaterService.onAppReady", Promise.resolve()),
-		},
-		runUpgradeE2e: step("runUpgradeE2e", Promise.resolve()),
-		reloadKnowledgePoller: step("reloadKnowledgePoller", Promise.resolve()),
-		imHostBootstrap: step("imHost.bootstrap", Promise.resolve()),
+		events,
+		failures,
+		step,
+		asyncStep,
+		stops: { presetAutoSync: () => {}, worktreeAutoCleanup: () => {}, workingCopyCleanup: () => {} },
+		workingCopies: { kind: "working-copies" },
+		sandboxCapability: { kind: "sandbox-capability" },
 	};
 });
 
 vi.mock("../agent-runtime/composition.js", () => ({
-	prewarmDesktopApplicationMcp: mocks.prewarmDesktopApplicationMcp,
+	prewarmDesktopApplicationMcp: fake.asyncStep("prewarmDesktopApplicationMcp", undefined),
 }));
-vi.mock("../im-host/index.js", () => ({ getImHost: () => ({ bootstrap: mocks.imHostBootstrap }) }));
-vi.mock("../image-cache/image-cache-service.js", () => ({ cleanupOldImageCaches: mocks.cleanupOldImageCaches }));
-vi.mock("../ipc/appshot.js", () => ({ syncAppshotGesture: mocks.syncAppshotGesture }));
-vi.mock("../knowledge/poller.js", () => ({ reloadKnowledgePoller: mocks.reloadKnowledgePoller }));
-vi.mock("../models/presets/sync.js", () => ({ startPresetModelsAutoSync: mocks.startPresetModelsAutoSync }));
-vi.mock("../pet/pet-idle-guard.js", () => ({ startPetIdleGuard: mocks.startPetIdleGuard }));
-vi.mock("../pet-window.js", () => ({ initializePetWindow: mocks.initializePetWindow }));
-vi.mock("../sandbox/capability.js", () => ({ initializeSandboxCapability: mocks.initializeSandboxCapability }));
-vi.mock("../tray-manager.js", () => ({ createTray: mocks.createTray }));
-vi.mock("../updater.js", () => ({ runUpgradeE2e: mocks.runUpgradeE2e, updaterService: mocks.updaterService }));
+vi.mock("../im-host/index.js", () => ({
+	getImHost: () => ({ bootstrap: fake.asyncStep("imHost.bootstrap", undefined) }),
+}));
+vi.mock("../image-cache/image-cache-service.js", () => ({
+	cleanupOldImageCaches: fake.asyncStep("cleanupOldImageCaches", undefined),
+}));
+vi.mock("../ipc/appshot.js", () => ({ syncAppshotGesture: fake.asyncStep("syncAppshotGesture", undefined) }));
+vi.mock("../knowledge/poller.js", () => ({
+	reloadKnowledgePoller: fake.asyncStep("reloadKnowledgePoller", undefined),
+}));
+vi.mock("../models/presets/sync.js", () => ({
+	startPresetModelsAutoSync: fake.step("startPresetModelsAutoSync", fake.stops.presetAutoSync),
+}));
+vi.mock("../pet/pet-idle-guard.js", () => ({ startPetIdleGuard: fake.step("startPetIdleGuard", undefined) }));
+vi.mock("../pet-window.js", () => ({ initializePetWindow: fake.step("initializePetWindow", null) }));
+vi.mock("../sandbox/capability.js", () => ({
+	initializeSandboxCapability: fake.asyncStep("initializeSandboxCapability", fake.sandboxCapability),
+}));
+vi.mock("../tray-manager.js", () => ({ createTray: fake.step("createTray", undefined) }));
+vi.mock("../updater.js", () => ({
+	runUpgradeE2e: fake.asyncStep("runUpgradeE2e", undefined),
+	updaterService: {
+		setMainWindow: fake.step("updaterService.setMainWindow", undefined),
+		onAppReady: fake.asyncStep("updaterService.onAppReady", undefined),
+	},
+}));
 vi.mock("../working-copies/desktop-working-copies.js", () => ({
-	getDesktopWorkingCopies: mocks.getDesktopWorkingCopies,
+	getDesktopWorkingCopies: fake.step("getDesktopWorkingCopies", fake.workingCopies),
 }));
 vi.mock("../working-copies/working-copy-cleanup.js", () => ({
-	startWorkingCopyCleanup: mocks.startWorkingCopyCleanup,
+	startWorkingCopyCleanup: fake.step("startWorkingCopyCleanup", fake.stops.workingCopyCleanup),
 }));
 vi.mock("../worktrees/worktree-auto-cleanup-host.js", () => ({
-	startDesktopWorktreeAutoCleanup: mocks.startDesktopWorktreeAutoCleanup,
+	startDesktopWorktreeAutoCleanup: fake.step("startDesktopWorktreeAutoCleanup", fake.stops.worktreeAutoCleanup),
 }));
-vi.mock("./launch-requests.js", () => ({ registerProtocolClient: mocks.registerProtocolClient }));
-vi.mock("./managed-runtime.js", () => ({ initializeManagedRuntimeAndCli: mocks.initializeManagedRuntimeAndCli }));
+vi.mock("./launch-requests.js", () => ({ registerProtocolClient: fake.step("registerProtocolClient", undefined) }));
+vi.mock("./managed-runtime.js", () => ({
+	initializeManagedRuntimeAndCli: fake.asyncStep("initializeManagedRuntimeAndCli", undefined),
+}));
 
 const appRoot = "/repo/apps/desktop";
 const devMainEntryPath = "/repo/apps/desktop/dist/main/index.js";
 const packagedCliAppPath = "/Applications/Vetta.app/Contents/Resources/cli-app/bin/darwin-arm64/vetta";
-
-function record(name: string) {
-	return () => {
-		mocks.calls.push(name);
-	};
-}
+const log: MainLog = {
+	info: (...args) => fake.events.push(["info", ...args]),
+	warn: (...args) => fake.events.push(["warn", ...args]),
+	error: (...args) => fake.events.push(["error", ...args]),
+};
+const runtimeManager = { initialize: async () => {}, applyEnv: () => {} };
 
 function setup(existing: MainProcessHandles = {}) {
 	const window = { destroyed: false };
 	const mainWindow = { isDestroyed: () => window.destroyed } as unknown as BrowserWindow;
 	const ipc = {
-		warmSessionRuntime: vi.fn(record("warmSessionRuntime")),
-		warmExternalInvocations: vi.fn(record("warmExternalInvocations")),
-		preloadSpeechInput: vi.fn(async () => record("preloadSpeechInput")()),
+		warmSessionRuntime: fake.step("warmSessionRuntime", undefined),
+		warmExternalInvocations: fake.step("warmExternalInvocations", undefined),
+		preloadSpeechInput: fake.asyncStep("preloadSpeechInput", undefined),
 	};
 	const handles: MainProcessHandles = { ...existing, ipcTeardown: ipc as unknown as IpcTeardown };
-	const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
-	const runtimeManager = { initialize: vi.fn(async () => {}), applyEnv: vi.fn() };
-	const ensureAppMonitorInitialized = vi.fn(async () => record("ensureAppMonitorInitialized")());
 	const run = () =>
 		runAfterRendererContentPaint("painted", {
 			mainWindow,
@@ -100,122 +107,124 @@ function setup(existing: MainProcessHandles = {}) {
 			devMainEntryPath,
 			packagedCliAppPath,
 			runtimeManager,
-			syncWindowsTaskbarIdentity: record("syncWindowsTaskbarIdentity"),
-			ensureAppMonitorInitialized,
+			syncWindowsTaskbarIdentity: fake.step("syncWindowsTaskbarIdentity", undefined),
+			ensureAppMonitorInitialized: fake.asyncStep("ensureAppMonitorInitialized", undefined),
 		});
-	return { window, mainWindow, ipc, handles, log, runtimeManager, ensureAppMonitorInitialized, run };
+	return { window, mainWindow, handles, run };
+}
+
+/** 取出并清空目前记下的事件。 */
+function drain(): unknown[][] {
+	return fake.events.splice(0);
+}
+
+function eventNames(): unknown[] {
+	return fake.events.map(([name]) => name);
 }
 
 beforeEach(() => {
 	vi.useFakeTimers();
 	vi.setSystemTime(10_000);
+	fake.events.length = 0;
+	fake.failures.clear();
 });
 
 afterEach(() => {
 	vi.useRealTimers();
-	vi.clearAllMocks();
-	mocks.calls.length = 0;
 });
 
 describe("runAfterRendererContentPaint", () => {
 	it("主窗口已销毁时直接返回，不启动任何后续工作", () => {
-		const { window, log, run } = setup();
+		const { window, run } = setup();
 		window.destroyed = true;
 
 		run();
 
-		expect(mocks.calls).toEqual([]);
-		expect(log.info).not.toHaveBeenCalled();
+		expect(fake.events).toEqual([]);
 		expect(vi.getTimerCount()).toBe(0);
 	});
 
 	it("按原顺序启动首屏后的工作，内容帧耗时从 renderer 启动算起", () => {
-		const { mainWindow, handles, log, run } = setup();
+		const { mainWindow, handles, run } = setup();
 
 		run();
 
-		expect(log.info).toHaveBeenCalledWith("renderer content frame visible", { durationMs: 750, result: "painted" });
-		expect(mocks.calls).toEqual([
-			"registerProtocolClient",
-			"syncWindowsTaskbarIdentity",
-			"createTray",
-			"cleanupOldImageCaches",
-			"warmSessionRuntime",
-			"warmExternalInvocations",
-			"prewarmDesktopApplicationMcp",
-			"startPresetModelsAutoSync",
-			"startDesktopWorktreeAutoCleanup",
-			"getDesktopWorkingCopies",
-			"startWorkingCopyCleanup",
-			"ensureAppMonitorInitialized",
-			"initializePetWindow",
-			"startPetIdleGuard",
-			"syncAppshotGesture",
-			"updaterService.setMainWindow",
-			"updaterService.onAppReady",
-			"runUpgradeE2e",
-			"reloadKnowledgePoller",
-			"imHost.bootstrap",
+		expect(drain()).toEqual([
+			["info", "renderer content frame visible", { durationMs: 750, result: "painted" }],
+			["registerProtocolClient", { isCliMode: false, devMainEntryPath }],
+			["syncWindowsTaskbarIdentity"],
+			["createTray"],
+			["cleanupOldImageCaches"],
+			["warmSessionRuntime"],
+			["warmExternalInvocations"],
+			["prewarmDesktopApplicationMcp"],
+			["startPresetModelsAutoSync"],
+			["startDesktopWorktreeAutoCleanup"],
+			["getDesktopWorkingCopies"],
+			["startWorkingCopyCleanup", fake.workingCopies],
+			["ensureAppMonitorInitialized"],
+			["initializePetWindow"],
+			["startPetIdleGuard"],
+			["syncAppshotGesture"],
+			["updaterService.setMainWindow", mainWindow],
+			["updaterService.onAppReady"],
+			["runUpgradeE2e"],
+			["reloadKnowledgePoller"],
+			["imHost.bootstrap"],
 		]);
-		expect(mocks.registerProtocolClient).toHaveBeenCalledWith({ isCliMode: false, devMainEntryPath });
-		expect(mocks.startWorkingCopyCleanup).toHaveBeenCalledWith(mocks.workingCopies);
-		expect(mocks.updaterService.setMainWindow).toHaveBeenCalledWith(mainWindow);
-		expect(handles.stopPresetAutoSync).toBe(mocks.stops.presetAutoSync);
-		expect(handles.stopWorktreeAutoCleanup).toBe(mocks.stops.worktreeAutoCleanup);
-		expect(handles.stopWorkingCopyCleanup).toBe(mocks.stops.workingCopyCleanup);
+		expect(handles.stopPresetAutoSync).toBe(fake.stops.presetAutoSync);
+		expect(handles.stopWorktreeAutoCleanup).toBe(fake.stops.worktreeAutoCleanup);
+		expect(handles.stopWorkingCopyCleanup).toBe(fake.stops.workingCopyCleanup);
 	});
 
 	it("托管运行时与 CLI、sandbox 探测延后 500ms，语音预热延后 8s", async () => {
-		const { ipc, log, runtimeManager, run } = setup();
+		const { run } = setup();
 		run();
-		mocks.calls.length = 0;
+		drain();
 
 		await vi.advanceTimersByTimeAsync(499);
-		expect(mocks.calls).toEqual([]);
+		expect(drain()).toEqual([]);
 		await vi.advanceTimersByTimeAsync(1);
-		expect(mocks.calls).toEqual(["initializeManagedRuntimeAndCli", "initializeSandboxCapability"]);
-		expect(mocks.initializeManagedRuntimeAndCli).toHaveBeenCalledWith({
-			runtimeManager,
-			appRoot,
-			devMainEntryPath,
-			packagedCliAppPath,
-			log,
-		});
-		expect(log.info).toHaveBeenCalledWith("sandbox startup probe", mocks.sandboxCapability, {
-			durationMs: expect.any(Number),
-		});
+		expect(drain()).toEqual([
+			["initializeManagedRuntimeAndCli", { runtimeManager, appRoot, devMainEntryPath, packagedCliAppPath, log }],
+			["initializeSandboxCapability"],
+			["info", "sandbox startup probe", fake.sandboxCapability, { durationMs: expect.any(Number) }],
+		]);
 
 		await vi.advanceTimersByTimeAsync(7_499);
-		expect(ipc.preloadSpeechInput).not.toHaveBeenCalled();
+		expect(drain()).toEqual([]);
 		await vi.advanceTimersByTimeAsync(1);
-		expect(ipc.preloadSpeechInput).toHaveBeenCalledOnce();
-		expect(log.error).not.toHaveBeenCalled();
+		expect(drain()).toEqual([["preloadSpeechInput"]]);
 	});
 
 	it("语音预热到点时主窗口已关闭就跳过", async () => {
-		const { window, ipc, run } = setup();
+		const { window, run } = setup();
 		run();
 		window.destroyed = true;
 
 		await vi.advanceTimersByTimeAsync(8_000);
 
-		expect(ipc.preloadSpeechInput).not.toHaveBeenCalled();
+		expect(eventNames()).not.toContain("preloadSpeechInput");
 	});
 
 	it("已有的后台任务句柄保持不变，不重复启动", () => {
 		const existing = {
-			stopPresetAutoSync: vi.fn(),
-			stopWorktreeAutoCleanup: vi.fn(),
-			stopWorkingCopyCleanup: vi.fn(),
+			stopPresetAutoSync: () => {},
+			stopWorktreeAutoCleanup: () => {},
+			stopWorkingCopyCleanup: () => {},
 		};
 		const { handles, run } = setup(existing);
 
 		run();
 
-		expect(mocks.startPresetModelsAutoSync).not.toHaveBeenCalled();
-		expect(mocks.startDesktopWorktreeAutoCleanup).not.toHaveBeenCalled();
-		expect(mocks.getDesktopWorkingCopies).not.toHaveBeenCalled();
-		expect(mocks.startWorkingCopyCleanup).not.toHaveBeenCalled();
+		for (const name of [
+			"startPresetModelsAutoSync",
+			"startDesktopWorktreeAutoCleanup",
+			"getDesktopWorkingCopies",
+			"startWorkingCopyCleanup",
+		]) {
+			expect(eventNames()).not.toContain(name);
+		}
 		expect(handles.stopPresetAutoSync).toBe(existing.stopPresetAutoSync);
 		expect(handles.stopWorktreeAutoCleanup).toBe(existing.stopWorktreeAutoCleanup);
 		expect(handles.stopWorkingCopyCleanup).toBe(existing.stopWorkingCopyCleanup);
@@ -229,23 +238,25 @@ describe("runAfterRendererContentPaint", () => {
 			imHost: new Error("sidecar failed"),
 			runtime: new Error("runtime failed"),
 		};
-		const { ensureAppMonitorInitialized, log, run } = setup();
-		ensureAppMonitorInitialized.mockRejectedValueOnce(errors.appMonitor);
-		mocks.syncAppshotGesture.mockRejectedValueOnce(errors.appshot);
-		mocks.reloadKnowledgePoller.mockRejectedValueOnce(errors.knowledge);
-		mocks.imHostBootstrap.mockRejectedValueOnce(errors.imHost);
-		mocks.initializeManagedRuntimeAndCli.mockRejectedValueOnce(errors.runtime);
+		fake.failures.set("ensureAppMonitorInitialized", errors.appMonitor);
+		fake.failures.set("syncAppshotGesture", errors.appshot);
+		fake.failures.set("reloadKnowledgePoller", errors.knowledge);
+		fake.failures.set("imHost.bootstrap", errors.imHost);
+		fake.failures.set("initializeManagedRuntimeAndCli", errors.runtime);
+		const { run } = setup();
 
 		run();
 		await vi.advanceTimersByTimeAsync(500);
 
-		expect(log.warn.mock.calls).toEqual([["app monitor background initialization failed", errors.appMonitor]]);
-		expect(log.error.mock.calls).toEqual([
-			["failed to sync appshot gesture", errors.appshot],
-			["failed to start knowledge poller:", errors.knowledge],
-			["im-host bootstrap failed", errors.imHost],
-			["deferred startup initialization failed", errors.runtime],
+		expect(fake.events.filter(([kind]) => kind === "warn" || kind === "error")).toEqual([
+			["warn", "app monitor background initialization failed", errors.appMonitor],
+			["error", "failed to sync appshot gesture", errors.appshot],
+			["error", "failed to start knowledge poller:", errors.knowledge],
+			["error", "im-host bootstrap failed", errors.imHost],
+			["error", "deferred startup initialization failed", errors.runtime],
 		]);
-		expect(mocks.initializeSandboxCapability).toHaveBeenCalledOnce();
+		expect(eventNames().filter((name) => name === "initializeSandboxCapability")).toEqual([
+			"initializeSandboxCapability",
+		]);
 	});
 });

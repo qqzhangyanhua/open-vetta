@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { HOST_BROWSER_OPEN_CHANNEL } from "../../shared/host-browser-ipc.js";
 import type { AppActionSystem } from "../app-actions/index.js";
 import type { RendererCdpConfiguration } from "../app-debug/ui/renderer-cdp.js";
@@ -7,135 +7,167 @@ import type { DesktopLocalRpcServerHandle } from "../local-rpc/server.js";
 import { startLocalRpcServer } from "./local-rpc.js";
 import type { MainLog, MainProcessHandles } from "./types.js";
 
-const mocks = vi.hoisted(() => ({
-	app: { isPackaged: false, quit: vi.fn() },
-	createActionRpcRuntime: vi.fn((runtime: unknown) => ({ kind: "actions", runtime })),
-	createAppDebugRuntime: vi.fn((_options: { rendererCdp: unknown; requestQuit: () => void }) => ({
-		kind: "debug-runtime",
-	})),
-	createDebugRpcRuntime: vi.fn((runtime: unknown) => ({ kind: "debug-rpc", runtime })),
-	createDesktopHostRpcRuntime: vi.fn((_deps: object) => ({ kind: "host" })),
-	startDesktopLocalRpcServer: vi.fn(async (_runtime: object, _options: object): Promise<unknown> => undefined),
-	getMainWindow: vi.fn((): unknown => null),
-	getDesktopTerminalServiceIfReady: vi.fn(() => ({ kind: "terminals" })),
-	getLocalPortsService: vi.fn(() => ({ kind: "local-ports" })),
-}));
+const fake = vi.hoisted(() => {
+	const events: unknown[][] = [];
+	const server: DesktopLocalRpcServerHandle = {
+		endpoint: { transport: "http", url: "http://127.0.0.1:4100", token: "token" },
+		close: async () => {},
+	};
+	return {
+		events,
+		server,
+		app: { isPackaged: false, quit: () => events.push(["app.quit"]) },
+		startError: undefined as Error | undefined,
+		mainWindow: null as unknown,
+		debugOptions: undefined as { rendererCdp: unknown; requestQuit: () => void } | undefined,
+		hostDeps: undefined as DesktopHostRpcDeps | undefined,
+	};
+});
 
-vi.mock("electron", () => ({ app: mocks.app }));
-vi.mock("../app-actions/rpc.js", () => ({ createActionRpcRuntime: mocks.createActionRpcRuntime }));
-vi.mock("../app-debug/index.js", () => ({ createAppDebugRuntime: mocks.createAppDebugRuntime }));
-vi.mock("../app-debug/rpc.js", () => ({ createDebugRpcRuntime: mocks.createDebugRpcRuntime }));
-vi.mock("../local-ports/host.js", () => ({ getLocalPortsService: mocks.getLocalPortsService }));
+vi.mock("electron", () => ({ app: fake.app }));
+vi.mock("../app-actions/rpc.js", () => ({
+	createActionRpcRuntime: (runtime: unknown) => ({ kind: "actions", runtime }),
+}));
+vi.mock("../app-debug/index.js", () => ({
+	createAppDebugRuntime: (options: { rendererCdp: unknown; requestQuit: () => void }) => {
+		fake.debugOptions = options;
+		return { kind: "debug-runtime" };
+	},
+}));
+vi.mock("../app-debug/rpc.js", () => ({
+	createDebugRpcRuntime: (runtime: unknown) => ({ kind: "debug-rpc", runtime }),
+}));
+vi.mock("../local-ports/host.js", () => ({ getLocalPortsService: () => ({ kind: "local-ports" }) }));
 vi.mock("../local-rpc/endpoint-file.js", () => ({
 	getLocalRpcServerEndpointFilePath: () => "/vetta/desktop-app/local-rpc.json",
 }));
-vi.mock("../local-rpc/host-runtime.js", () => ({ createDesktopHostRpcRuntime: mocks.createDesktopHostRpcRuntime }));
-vi.mock("../local-rpc/server.js", () => ({ startDesktopLocalRpcServer: mocks.startDesktopLocalRpcServer }));
-vi.mock("../terminal/host.js", () => ({ getDesktopTerminalServiceIfReady: mocks.getDesktopTerminalServiceIfReady }));
-vi.mock("../window-manager.js", () => ({ getMainWindow: mocks.getMainWindow }));
+vi.mock("../local-rpc/host-runtime.js", () => ({
+	createDesktopHostRpcRuntime: (deps: DesktopHostRpcDeps) => {
+		fake.hostDeps = deps;
+		return { kind: "host" };
+	},
+}));
+vi.mock("../local-rpc/server.js", () => ({
+	startDesktopLocalRpcServer: async (runtime: object, options: object): Promise<DesktopLocalRpcServerHandle> => {
+		fake.events.push(["startDesktopLocalRpcServer", runtime, options]);
+		if (fake.startError) throw fake.startError;
+		return fake.server;
+	},
+}));
+vi.mock("../terminal/host.js", () => ({ getDesktopTerminalServiceIfReady: () => ({ kind: "terminals" }) }));
+vi.mock("../window-manager.js", () => ({ getMainWindow: () => fake.mainWindow }));
 
 const actionRuntime = { kind: "action-runtime" };
 const actionSystem = { catalog: {}, runtime: actionRuntime } as unknown as AppActionSystem;
 const rendererCdp: RendererCdpConfiguration = { configured: false, reason: "not_development" };
-const server: DesktopLocalRpcServerHandle = {
-	endpoint: { transport: "http", url: "http://127.0.0.1:4100", token: "token" },
-	close: async () => {},
+const endpointOptions = { endpointFilePath: "/vetta/desktop-app/local-rpc.json" };
+const log: MainLog = {
+	info: (...args) => fake.events.push(["info", ...args]),
+	warn: (...args) => fake.events.push(["warn", ...args]),
+	error: (...args) => fake.events.push(["error", ...args]),
 };
 
-function start() {
-	const handles: MainProcessHandles = {};
-	const log: MainLog = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
-	const done = startLocalRpcServer({ actionSystem, rendererCdp, handles, log });
-	return { handles, log, done };
-}
-
-function hostDeps(): DesktopHostRpcDeps {
-	const [deps] = mocks.createDesktopHostRpcRuntime.mock.calls[0] as [DesktopHostRpcDeps];
-	return deps;
-}
-
 function fakeWindow({ destroyed = false, contentsDestroyed = false } = {}) {
+	const sent: unknown[][] = [];
 	return {
+		sent,
 		isDestroyed: () => destroyed,
-		webContents: { isDestroyed: () => contentsDestroyed, send: vi.fn() },
+		webContents: {
+			isDestroyed: () => contentsDestroyed,
+			send: (...args: unknown[]) => {
+				sent.push(args);
+			},
+		},
 	};
 }
 
 beforeEach(() => {
-	mocks.app.isPackaged = false;
-	mocks.startDesktopLocalRpcServer.mockResolvedValue(server);
-});
-
-afterEach(() => {
-	vi.clearAllMocks();
+	fake.events.length = 0;
+	fake.app.isPackaged = false;
+	fake.startError = undefined;
+	fake.mainWindow = null;
+	fake.debugOptions = undefined;
+	fake.hostDeps = undefined;
 });
 
 describe("startLocalRpcServer", () => {
 	it("开发态带上调试运行时，就绪后记下句柄供退出清理关闭", async () => {
-		const { handles, log, done } = start();
+		const handles: MainProcessHandles = {};
 
-		await done;
+		await startLocalRpcServer({ actionSystem, rendererCdp, handles, log });
 
-		expect(mocks.startDesktopLocalRpcServer).toHaveBeenCalledWith(
-			{
-				actions: { kind: "actions", runtime: actionRuntime },
-				debug: { kind: "debug-rpc", runtime: { kind: "debug-runtime" } },
-				host: { kind: "host" },
-			},
-			{ endpointFilePath: "/vetta/desktop-app/local-rpc.json" },
-		);
-		const [debugOptions] = mocks.createAppDebugRuntime.mock.calls[0] ?? [];
-		expect(debugOptions?.rendererCdp).toBe(rendererCdp);
-		debugOptions?.requestQuit();
-		expect(mocks.app.quit).toHaveBeenCalledOnce();
-		expect(handles.localRpcServer).toBe(server);
-		expect(log.info).toHaveBeenCalledWith("local RPC server ready", {
-			transport: "http",
-			url: "http://127.0.0.1:4100",
-			debugEnabled: true,
-		});
+		expect(fake.events).toEqual([
+			[
+				"startDesktopLocalRpcServer",
+				{
+					actions: { kind: "actions", runtime: actionRuntime },
+					debug: { kind: "debug-rpc", runtime: { kind: "debug-runtime" } },
+					host: { kind: "host" },
+				},
+				endpointOptions,
+			],
+			["info", "local RPC server ready", { transport: "http", url: "http://127.0.0.1:4100", debugEnabled: true }],
+		]);
+		expect(handles.localRpcServer).toBe(fake.server);
+		expect(fake.debugOptions?.rendererCdp).toBe(rendererCdp);
+
+		fake.events.length = 0;
+		fake.debugOptions?.requestQuit();
+		expect(fake.events).toEqual([["app.quit"]]);
 	});
 
 	it("打包版不开调试运行时", async () => {
-		mocks.app.isPackaged = true;
-		const { log, done } = start();
+		fake.app.isPackaged = true;
 
-		await done;
+		await startLocalRpcServer({ actionSystem, rendererCdp, handles: {}, log });
 
-		expect(mocks.createAppDebugRuntime).not.toHaveBeenCalled();
-		expect(mocks.startDesktopLocalRpcServer.mock.calls[0]?.[0]).toMatchObject({ debug: undefined });
-		expect(log.info).toHaveBeenCalledWith("local RPC server ready", expect.objectContaining({ debugEnabled: false }));
+		expect(fake.debugOptions).toBeUndefined();
+		expect(fake.events).toEqual([
+			[
+				"startDesktopLocalRpcServer",
+				{ actions: { kind: "actions", runtime: actionRuntime }, debug: undefined, host: { kind: "host" } },
+				endpointOptions,
+			],
+			["info", "local RPC server ready", { transport: "http", url: "http://127.0.0.1:4100", debugEnabled: false }],
+		]);
 	});
 
 	it("启动失败只记日志，不留句柄", async () => {
 		const error = new Error("EADDRINUSE");
-		mocks.startDesktopLocalRpcServer.mockRejectedValueOnce(error);
-		const { handles, log, done } = start();
+		fake.startError = error;
+		const handles: MainProcessHandles = {};
 
-		await expect(done).resolves.toBeUndefined();
+		await expect(startLocalRpcServer({ actionSystem, rendererCdp, handles, log })).resolves.toBeUndefined();
 
 		expect(handles.localRpcServer).toBeUndefined();
-		expect(log.error).toHaveBeenCalledWith("failed to start local RPC server", error);
+		expect(fake.events).toEqual([
+			["startDesktopLocalRpcServer", expect.anything(), endpointOptions],
+			["error", "failed to start local RPC server", error],
+		]);
 	});
 
 	it("宿主能力按需取终端与端口服务，浏览器打开请求只发给仍存活的主窗口", async () => {
-		const { done } = start();
-		await done;
-		const deps = hostDeps();
+		await startLocalRpcServer({ actionSystem, rendererCdp, handles: {}, log });
+		const deps = fake.hostDeps;
+		if (!deps) throw new Error("host RPC runtime was not created");
 		const payload = { workspaceId: "ws-1", url: "http://localhost:3000" };
 
 		expect(deps.getTerminals()).toEqual({ kind: "terminals" });
 		expect(deps.getLocalPorts()).toEqual({ kind: "local-ports" });
 
 		expect(deps.openBrowserUrl(payload)).toBe(false);
-		mocks.getMainWindow.mockReturnValue(fakeWindow({ destroyed: true }));
+		const destroyed = fakeWindow({ destroyed: true });
+		fake.mainWindow = destroyed;
 		expect(deps.openBrowserUrl(payload)).toBe(false);
-		mocks.getMainWindow.mockReturnValue(fakeWindow({ contentsDestroyed: true }));
+		const contentsDestroyed = fakeWindow({ contentsDestroyed: true });
+		fake.mainWindow = contentsDestroyed;
 		expect(deps.openBrowserUrl(payload)).toBe(false);
-
-		const win = fakeWindow();
-		mocks.getMainWindow.mockReturnValue(win);
+		const live = fakeWindow();
+		fake.mainWindow = live;
 		expect(deps.openBrowserUrl(payload)).toBe(true);
-		expect(win.webContents.send).toHaveBeenCalledWith(HOST_BROWSER_OPEN_CHANNEL, payload);
+
+		expect(destroyed.sent).toEqual([]);
+		expect(contentsDestroyed.sent).toEqual([]);
+		expect(live.sent).toEqual([[HOST_BROWSER_OPEN_CHANNEL, payload]]);
 	});
 });
