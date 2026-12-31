@@ -1,7 +1,5 @@
-import { i18n } from "@shared/i18n";
 import { useAtomValue, useSetAtom } from "jotai";
 import { useCallback, useEffect, useMemo } from "react";
-import type { DesktopThemeSnapshot } from "../../../preload/api-types/theme";
 import { resolvedThemeAtom, type ThemeMode, themeModeAtom, themeNameAtom } from "../store/atoms";
 import {
 	applyTheme,
@@ -14,20 +12,7 @@ import {
 	withThemeTransition,
 } from "../theme/apply";
 import { followThemePairingAtom } from "../theme/theme-pairing";
-import { DEFAULT_THEME_ID, getTheme, listThemes, resolveThemeId, themeLabel } from "../theme/themes";
-
-function getThemeSnapshot(): DesktopThemeSnapshot {
-	const storedMode = localStorage.getItem(MODE_STORAGE_KEY);
-	const storedThemeId = localStorage.getItem(THEME_STORAGE_KEY);
-	const root = document.documentElement;
-	const resolvedMode = root.getAttribute("data-mode");
-	return {
-		mode: storedMode === "light" || storedMode === "dark" || storedMode === "auto" ? storedMode : "dark",
-		themeId: resolveThemeId(storedThemeId && storedThemeId.length > 0 ? storedThemeId : DEFAULT_THEME_ID),
-		resolved: resolvedMode === "light" || resolvedMode === "dark" ? resolvedMode : null,
-		appliedThemeId: root.getAttribute("data-theme"),
-	};
-}
+import { DEFAULT_THEME_ID, getTheme, resolveThemeId } from "../theme/themes";
 
 /**
  * 换主题的唯一写入口：立即记下选择，返回「更新界面状态」的函数，由调用方放进过渡动画里执行。
@@ -126,8 +111,6 @@ export function useTheme() {
 export function useThemeController(): void {
 	const mode = useAtomValue(themeModeAtom);
 	const setResolved = useSetAtom(resolvedThemeAtom);
-	const stageThemeName = useStageThemeName();
-	const { setMode, setThemeName } = useThemeActions();
 
 	// applyInitialTheme() 已在 React 挂载前完成页面着色。这里仅异步同步 nativeTheme，
 	// auto 模式再用原生结果校正 matchMedia 的同步预估。
@@ -171,40 +154,4 @@ export function useThemeController(): void {
 		});
 		return unsubscribe;
 	}, [setResolved]);
-
-	useEffect(() => {
-		return window.vetta.theme.onModeRequested(({ mode: requestedMode }) => {
-			void setMode(requestedMode);
-		});
-	}, [setMode]);
-
-	useEffect(() => {
-		return window.vetta.theme.onChangeRequested(async ({ mode: requestedMode, themeId }) => {
-			if (requestedMode !== undefined) {
-				if (typeof themeId === "string") {
-					const nextThemeId = resolveThemeId(themeId);
-					stageThemeName(nextThemeId)();
-					await setMode(requestedMode, undefined, nextThemeId);
-					return getThemeSnapshot();
-				}
-				await setMode(requestedMode, undefined, themeId);
-				return getThemeSnapshot();
-			}
-			if (typeof themeId === "string") {
-				setThemeName(themeId);
-			}
-			return getThemeSnapshot();
-		});
-	}, [setMode, setThemeName, stageThemeName]);
-
-	useEffect(() => {
-		return window.vetta.theme.onStateRequested(getThemeSnapshot);
-	}, []);
-
-	useEffect(() => {
-		return window.vetta.theme.onHelpRequested(() => ({
-			state: getThemeSnapshot(),
-			themes: listThemes().map((theme) => ({ id: theme.id, label: themeLabel(theme, i18n.t) })),
-		}));
-	}, []);
 }

@@ -19,10 +19,6 @@ function installThemeApi(setNativeTheme: ReturnType<typeof vi.fn>): void {
 				set: setNativeTheme,
 				getNative: vi.fn(async () => ({ source: "dark", shouldUseDarkColors: true })),
 				onNativeChanged: subscribe,
-				onModeRequested: subscribe,
-				onChangeRequested: subscribe,
-				onStateRequested: subscribe,
-				onHelpRequested: subscribe,
 			},
 		},
 	});

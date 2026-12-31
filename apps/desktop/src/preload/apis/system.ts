@@ -1,4 +1,4 @@
-import type { IpcRenderer, IpcRendererEvent, WebUtils } from "electron";
+import type { IpcRenderer, WebUtils } from "electron";
 import { APP_SHELL_CHANNELS } from "../../shared/app-shell-ipc.js";
 import { HOST_BROWSER_OPEN_CHANNEL, type HostBrowserOpenPayload } from "../../shared/host-browser-ipc.js";
 import {
@@ -8,7 +8,6 @@ import {
 } from "../../shared/image-cache.js";
 import { PROJECTS_CHANNELS } from "../../shared/projects-ipc.js";
 import type { DesktopApi } from "../api.js";
-import type { DesktopThemeChangeRequest } from "../api-types/theme.js";
 import {
 	FS_NEEDS_PREVIEW_CONSENT_CHANNEL,
 	FS_READ_TEXT_PREVIEW_CHANNEL,
@@ -77,66 +76,6 @@ export function createSystemApi(
 			set: (mode) => invokeIpc(ipc, APP_SHELL_CHANNELS.THEME_SET, mode),
 			getNative: () => invokeIpc(ipc, APP_SHELL_CHANNELS.THEME_GET_NATIVE),
 			onNativeChanged: (handler) => onIpc(ipc, APP_SHELL_CHANNELS.THEME_NATIVE_CHANGED, handler),
-			onModeRequested: (handler) => onIpcEvent(ipc, "vetta:theme:mode-requested", handler),
-			onChangeRequested: (handler) => {
-				const listener = (_event: IpcRendererEvent, data: unknown) => {
-					const request = data as {
-						requestId?: unknown;
-						mode?: unknown;
-						themeId?: unknown;
-					};
-					if (typeof request.requestId !== "string") return;
-					const changeRequest: DesktopThemeChangeRequest = {};
-					if (request.mode === "light" || request.mode === "dark" || request.mode === "auto") {
-						changeRequest.mode = request.mode;
-					}
-					if (typeof request.themeId === "string") {
-						changeRequest.themeId = request.themeId;
-					}
-					void Promise.resolve(handler(changeRequest)).then(
-						(state) => ipc.send("vetta:theme:change-response", { requestId: request.requestId, state }),
-						(error: unknown) =>
-							ipc.send("vetta:theme:change-response", {
-								requestId: request.requestId,
-								error: error instanceof Error ? error.message : String(error),
-							}),
-					);
-				};
-				ipc.on("vetta:theme:change-requested", listener);
-				return () => ipc.removeListener("vetta:theme:change-requested", listener);
-			},
-			onStateRequested: (handler) => {
-				const listener = (_event: IpcRendererEvent, data: unknown) => {
-					const request = data as { requestId?: unknown };
-					if (typeof request.requestId !== "string") return;
-					void Promise.resolve(handler()).then(
-						(state) => ipc.send("vetta:theme:state-response", { requestId: request.requestId, state }),
-						(error: unknown) =>
-							ipc.send("vetta:theme:state-response", {
-								requestId: request.requestId,
-								error: error instanceof Error ? error.message : String(error),
-							}),
-					);
-				};
-				ipc.on("vetta:theme:state-requested", listener);
-				return () => ipc.removeListener("vetta:theme:state-requested", listener);
-			},
-			onHelpRequested: (handler) => {
-				const listener = (_event: IpcRendererEvent, data: unknown) => {
-					const request = data as { requestId?: unknown };
-					if (typeof request.requestId !== "string") return;
-					void Promise.resolve(handler()).then(
-						(help) => ipc.send("vetta:theme:help-response", { requestId: request.requestId, help }),
-						(error: unknown) =>
-							ipc.send("vetta:theme:help-response", {
-								requestId: request.requestId,
-								error: error instanceof Error ? error.message : String(error),
-							}),
-					);
-				};
-				ipc.on("vetta:theme:help-requested", listener);
-				return () => ipc.removeListener("vetta:theme:help-requested", listener);
-			},
 		},
 		fs: {
 			readDir: (dirPath) => ipc.invoke("vetta:fs:read-dir", dirPath),
