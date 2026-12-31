@@ -8,6 +8,8 @@ import { BindFlows } from "./bind-flows.js";
 import type { BindHookHost } from "./bind-hooks.js";
 import { createBindHooks } from "./bind-hooks.js";
 import { getImChannelDescriptor } from "./channels.js";
+import type { ClearChannelHost } from "./clear-channel.js";
+import { clearImChannel } from "./clear-channel.js";
 import {
 	defaultImConfig,
 	defaultImConfigPath,
@@ -92,10 +94,10 @@ export class ImHost {
 	// the sidebar refreshes without the user having to manually reload.
 	private stateChangeHandlers: Set<() => void> = new Set();
 
-	// The extracted hook modules reach this host only through here, at call
-	// time: config, credentials and state are replaced wholesale, so a
-	// module holding its own reference would go stale.
-	private readonly moduleHost: BindHookHost & RuntimeHookHost = {
+	// The extracted hook and clear-channel modules reach this host only
+	// through here, at call time: config, credentials and state are replaced
+	// wholesale, so a module holding its own reference would go stale.
+	private readonly moduleHost: BindHookHost & RuntimeHookHost & ClearChannelHost = {
 		statusStore: this.statusStore,
 		config: () => this.config,
 		replaceConfig: (next) => {
@@ -113,6 +115,7 @@ export class ImHost {
 		sidecar: () => this.manager,
 		dispatchBind: (platform, event) => this.bindFlows.dispatch(platform, event),
 		buildSidecarConfig: () => this.buildSidecarConfig(),
+		hasRequiredCredentials: () => this.hasRequiredCredentials(),
 		persistState: () => this.persistState(),
 		syncDeliveryChatStatus: () => this.syncDeliveryChatStatus(),
 		appendLog: (level, msg) => this.appendLog(level, msg),
@@ -250,62 +253,8 @@ export class ImHost {
 	 * config. Pairing channels keep running: the sidecar parks in
 	 * awaiting_bind, ready for the next scan.
 	 */
-	async clearChannel(transport: ImTransportSelector): Promise<{ ok: boolean; error?: string }> {
-		const descriptor = getImChannelDescriptor(transport);
-		const isActive = this.config.transport === transport;
-
-		// Pairing channels own state inside the sidecar (wechat credentials
-		// file, whatsapp session db, signal-cli config dir). Let the
-		// existing logout paths clear it while the sidecar is still up.
-		const sidecarOwnsSession =
-			descriptor.credentialKind === "qr-bind" || descriptor.credentialKind === "scan-or-static";
-		if (sidecarOwnsSession && isActive && this.manager.getCurrentChild()) {
-			if (transport === "wechat") this.manager.wechatLogout();
-			if (transport === "whatsapp") this.manager.whatsappLogout();
-			if (transport === "signal") this.manager.signalLogout();
-			// Feishu credentials live in the parent's stores, but the
-			// sidecar holds a copy in memory for the running transport.
-			if (transport === "feishu") this.manager.feishuLogout();
-		}
-
-		const nextConfig = descriptor.clearConfig(this.config);
-		const nextCredentials = descriptor.clearCredentials(this.credentials);
-		const mustDisable = isActive && !descriptor.hasRequiredCredentials(nextConfig, nextCredentials);
-
-		this.config = mustDisable ? { ...nextConfig, enabled: false } : nextConfig;
-		this.credentials = nextCredentials;
-
-		try {
-			saveImConfig(this.config);
-		} catch (err) {
-			return { ok: false, error: `save config failed: ${(err as Error).message}` };
-		}
-		try {
-			saveCredentials(this.credentials);
-		} catch (err) {
-			return { ok: false, error: `save credentials failed: ${(err as Error).message}` };
-		}
-
-		this.appendLog("info", `channel ${transport} disconnected by user`);
-
-		// A reconnected channel may be a different account, so its old chat
-		// id must not keep receiving automation results.
-		this.state = clearDeliveryChat(this.state, transport);
-		this.persistState();
-		this.syncDeliveryChatStatus();
-
-		if (!isActive) {
-			return { ok: true };
-		}
-		if (this.config.enabled && this.hasRequiredCredentials()) {
-			if (this.manager.getCurrentChild()) {
-				await this.manager.applyConfig(this.buildSidecarConfig());
-			}
-		} else {
-			await this.manager.stop();
-			this.statusStore.patch({ transport: "offline", lastError: undefined });
-		}
-		return { ok: true };
+	clearChannel(transport: ImTransportSelector): Promise<{ ok: boolean; error?: string }> {
+		return clearImChannel(this.moduleHost, transport);
 	}
 
 	getPublicConfig(): ImHostPublicConfig {
