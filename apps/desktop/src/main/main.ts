@@ -4,15 +4,11 @@ import { getVettaHomePath, VETTA_HOME_ENV } from "@vetta/action-rpc";
 import { setClientVersion } from "@vetta/ai";
 import { app, BrowserWindow, powerMonitor, protocol, session } from "electron";
 import { APP_RUNTIME_NAME } from "../shared/app-identity.js";
-import { HOST_BROWSER_OPEN_CHANNEL } from "../shared/host-browser-ipc.js";
 import { prewarmDesktopApplicationMcp } from "./agent-runtime/composition.js";
 import { whenLegacyAgentDataRetired } from "./agent-team-retirement/agent-team-retirement-startup.js";
 import { ActionApprovalBroker } from "./app-actions/approval-broker.js";
 import { createAppActionSystem } from "./app-actions/index.js";
-import { createActionRpcRuntime } from "./app-actions/rpc.js";
 import { APP_ASSET_PROTOCOL_PRIVILEGE, registerAppAssetProtocol } from "./app-asset-protocol.js";
-import { createAppDebugRuntime } from "./app-debug/index.js";
-import { createDebugRpcRuntime } from "./app-debug/rpc.js";
 import { configureRendererCdp } from "./app-debug/ui/renderer-cdp.js";
 import { applyAppIcon } from "./app-icon/app-icon-service.js";
 import { registerAppLifecycleIpc } from "./app-lifecycle.js";
@@ -42,10 +38,6 @@ import { hasActiveTerminals } from "./ipc/terminal.js";
 import { registerUiZoomIpc } from "./ipc/ui-zoom.js";
 import { registerKnowledgeIpc } from "./knowledge/ipc.js";
 import { reloadKnowledgePoller } from "./knowledge/poller.js";
-import { getLocalPortsService } from "./local-ports/host.js";
-import { getLocalRpcServerEndpointFilePath } from "./local-rpc/endpoint-file.js";
-import { createDesktopHostRpcRuntime } from "./local-rpc/host-runtime.js";
-import { startDesktopLocalRpcServer } from "./local-rpc/server.js";
 import { getAppLogger } from "./logger.js";
 import { MEDIA_PROTOCOL_PRIVILEGE, registerMediaProtocolHandler } from "./media-protocol.js";
 import { startPresetModelsAutoSync } from "./models/presets/sync.js";
@@ -74,12 +66,12 @@ import {
 	registerProtocolClient,
 	registerSecondInstanceHandler,
 } from "./startup/launch-requests.js";
+import { startLocalRpcServer } from "./startup/local-rpc.js";
 import { attachMainWindowLifecycle } from "./startup/main-window-lifecycle.js";
 import { initializeManagedRuntimeAndCli } from "./startup/managed-runtime.js";
 import { createRemoteAccess, startRemoteDesktopHostFromEnv } from "./startup/remote-access.js";
 import type { MainProcessHandles } from "./startup/types.js";
 import { getDesktopSwarmActivity } from "./swarm/swarm-activity.js";
-import { getDesktopTerminalServiceIfReady } from "./terminal/host.js";
 import { registerThemeProtocol, THEME_PROTOCOL_PRIVILEGE } from "./themes/theme-protocol.js";
 import { createTray } from "./tray-manager.js";
 import { consumePendingUpdateRelaunch } from "./update-relaunch-marker.js";
@@ -465,38 +457,7 @@ if (!gotSingleLock) {
 
 		// 本地 RPC 与 scheduler 可能在窗口内容完成前收到外部请求，保持尽早启动；
 		// 它们位于 markReady 之后，不再构成 renderer 的全局门闩。
-		void startDesktopLocalRpcServer(
-			{
-				actions: createActionRpcRuntime(actionSystem.runtime),
-				debug: app.isPackaged
-					? undefined
-					: createDebugRpcRuntime(createAppDebugRuntime({ rendererCdp, requestQuit: () => app.quit() })),
-				host: createDesktopHostRpcRuntime({
-					getTerminals: () => getDesktopTerminalServiceIfReady(),
-					getLocalPorts: () => getLocalPortsService(),
-					openBrowserUrl: (payload) => {
-						const win = getMainWindow();
-						if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return false;
-						win.webContents.send(HOST_BROWSER_OPEN_CHANNEL, payload);
-						return true;
-					},
-				}),
-			},
-			{
-				endpointFilePath: getLocalRpcServerEndpointFilePath(),
-			},
-		)
-			.then((server) => {
-				handles.localRpcServer = server;
-				mainLog.info("local RPC server ready", {
-					transport: server.endpoint.transport,
-					url: server.endpoint.url,
-					debugEnabled: !app.isPackaged,
-				});
-			})
-			.catch((err: unknown) => {
-				mainLog.error("failed to start local RPC server", err);
-			});
+		void startLocalRpcServer({ actionSystem, rendererCdp, handles, log: mainLog });
 
 		if (handles.teardownSchedulerIpc) {
 			handles.teardownSchedulerIpc();
