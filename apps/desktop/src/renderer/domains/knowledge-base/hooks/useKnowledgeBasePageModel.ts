@@ -1,4 +1,5 @@
 import { useNarrowScreen } from "@shared/hooks/useNarrowScreen";
+import { ipcErrorReason } from "@shared/lib/ipc-error";
 import {
 	activeKnowledgeBaseIdAtom,
 	activityPanelOpenAtom,
@@ -108,7 +109,7 @@ export function useKnowledgeBasePageModel() {
 		(err: unknown) => {
 			confirm({
 				title: t("settings:kbPageOpFailed"),
-				message: err instanceof Error ? err.message : String(err),
+				message: ipcErrorReason(err),
 				confirmLabel: t("settings:kbPageGotIt"),
 				onConfirm: () => {},
 			});

@@ -1,3 +1,4 @@
+import { ipcErrorReason } from "@shared/lib/ipc-error";
 import {
 	confirmDialogAtom,
 	ensureKnowledgePathLoadedAtom,
@@ -230,7 +231,7 @@ export function useKnowledgeContentsModel({ knowledgeBase, search }: UseKnowledg
 		(err: unknown) => {
 			confirm({
 				title: t("settings:kbPageOpFailed"),
-				message: err instanceof Error ? err.message : String(err),
+				message: ipcErrorReason(err),
 				confirmLabel: t("settings:kbPageGotIt"),
 				onConfirm: () => {},
 			});

@@ -1,4 +1,5 @@
 import { waitForCommittedPaint } from "@shared/lib/committed-paint";
+import { ipcErrorReason } from "@shared/lib/ipc-error";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type {
@@ -304,8 +305,7 @@ export function useCustomImageProvidersModel(
 			await reload();
 		} catch (cause) {
 			// 主进程的校验错误文案不含 key；key 只存在于 draft 里，不进错误。
-			const message =
-				cause instanceof Error ? cause.message.replace(/^Error invoking remote method '[^']+': /, "") : "";
+			const message = cause instanceof Error ? ipcErrorReason(cause) : "";
 			setError(t("agentSettings.imageGeneration.custom.errors.saveFailed", { message }));
 		} finally {
 			setSaving(false);

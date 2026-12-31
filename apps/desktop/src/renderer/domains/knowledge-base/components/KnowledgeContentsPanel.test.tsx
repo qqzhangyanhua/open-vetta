@@ -239,4 +239,28 @@ describe("KnowledgeContentsPanel when a write fails", () => {
 		expect(within(failure).getByText("An item with this name already exists: b.md")).toBeDefined();
 		expect(await screen.findByRole("button", { name: "b.md" })).toBeDefined();
 	});
+
+	it("shows only the reason when the failure comes back wrapped by Electron IPC", async () => {
+		renderAtRoot({
+			disk: new Set(["a.md", "b.md"]),
+			listed: ["a.md"],
+			writes: {
+				// 主进程 handler 抛的错误经 Electron 转回渲染端时的真实格式。
+				renameEntry: async (_kbId, _relPath, newName) => {
+					throw new Error(
+						`Error invoking remote method 'vetta:kb:rename-entry': Error: An item with this name already exists: ${newName}`,
+					);
+				},
+			},
+		});
+
+		fireEvent.contextMenu(screen.getByRole("button", { name: "a.md" }));
+		await userEvent.click(screen.getByRole("button", { name: "Rename" }));
+		const input = screen.getByRole("textbox");
+		await userEvent.clear(input);
+		await userEvent.type(input, "b.md{Enter}");
+
+		const failure = await screen.findByRole("dialog", { name: "Operation Failed" });
+		expect(within(failure).getByText("An item with this name already exists: b.md")).toBeDefined();
+	});
 });

@@ -21,13 +21,15 @@ function Harness(): JSX.Element {
 	return <ImageGenerationSettingsSection model={useImageGenerationSettingsModel()} />;
 }
 
-/** 主进程的替身：保存后列表随之变化，并记下越过 IPC 的内容。 */
+/** 主进程的替身：保存后列表随之变化，并记下越过 IPC 的内容；设了 saveFailure 就拒绝保存。 */
 let stored: CustomImageProviderSummary[];
 let saved: CustomImageProviderInput[];
 let requests: CustomImageModelsRequest[];
 let fetchResult: CustomImageModelsResult;
+let saveFailure: Error | null;
 
 async function save(input: CustomImageProviderInput): Promise<void> {
+	if (saveFailure) throw saveFailure;
 	saved.push(input);
 	const { apiKey: _apiKey, id = "new", ...service } = input;
 	stored = [...stored.filter((item) => item.id !== id), { ...service, id, hasApiKey: true }];
@@ -57,6 +59,7 @@ describe("ImageGenerationSettingsSection custom services", () => {
 		stored = [];
 		saved = [];
 		requests = [];
+		saveFailure = null;
 		vi.stubGlobal("matchMedia", (query: string) => ({
 			matches: false,
 			media: query,
@@ -132,6 +135,22 @@ describe("ImageGenerationSettingsSection custom services", () => {
 		fireEvent.change(second as HTMLElement, { target: { value: "m-2" } });
 		fireEvent.click(screen.getByRole("button", { name: "save", hidden: true }));
 		await screen.findByText("m-1 · m-2");
+	});
+
+	it("says why the main process refused to save, without the IPC wrapping", async () => {
+		// 主进程校验失败抛的 CustomImageProviderError 经 Electron 转回渲染端时的真实格式。
+		saveFailure = new Error(
+			"Error invoking remote method 'vetta:media:custom-image-providers:save': CustomImageProviderError: Base URL must not embed credentials",
+		);
+		render(<Harness />);
+		fireEvent.click(await screen.findByRole("button", { name: "add" }));
+		fillService();
+		fireEvent.change(screen.getByRole("textbox", { name: "model", hidden: true }), { target: { value: "m-1" } });
+		fireEvent.click(screen.getByRole("button", { name: "save", hidden: true }));
+
+		expect((await screen.findByRole("alert", { hidden: true })).textContent).toBe(
+			"errors.saveFailed Base URL must not embed credentials",
+		);
 	});
 
 	it("edits a saved service without retyping its key and marks models it already has", async () => {
