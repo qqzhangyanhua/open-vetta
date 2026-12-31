@@ -4,6 +4,7 @@ dist/
 .turbo/
 .astro/
 .vercel/
+.expo/
 *.log
 .DS_Store
 *.tsbuildinfo
