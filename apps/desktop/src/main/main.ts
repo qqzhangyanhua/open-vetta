@@ -98,6 +98,12 @@ import { initScheduler, shutdownScheduler } from "./scheduler/scheduler.js";
 import { initializeDesktopSchedulerService } from "./scheduler/scheduler-service.js";
 import { disposeSshPortForwardService } from "./ssh/port-forward-service.js";
 import { disposeSshRuntime } from "./ssh/ssh-runtime.js";
+import {
+	registerOpenFileHandler,
+	registerOpenUrlHandler,
+	registerProtocolClient,
+	registerSecondInstanceHandler,
+} from "./startup/launch-requests.js";
 import { attachMainWindowLifecycle } from "./startup/main-window-lifecycle.js";
 import type { MainProcessHandles } from "./startup/types.js";
 import { getDesktopSwarmActivity } from "./swarm/swarm-activity.js";
@@ -130,7 +136,6 @@ configureRemoteVideoEncoding(app.commandLine, process.platform, process.versions
 // app.whenReady() 和首屏窗口创建。详见 fix-path.ts。
 void fixPathAsync();
 
-const PROTOCOL = "vetta";
 // registerSchemesAsPrivileged 整个进程只能调用一次且须在 ready 前：
 // 所有自定义 scheme（插件、主题、应用资源、媒体流）的特权声明在此合并注册。
 protocol.registerSchemesAsPrivileged([
@@ -222,22 +227,6 @@ function ensureAppMonitorInitialized(): Promise<void> {
 	return handles.appMonitorInitializationPromise;
 }
 
-// Register the vetta:// protocol for pairing invites and other deep links.
-// Deferred until after renderer content paint (with isDefaultProtocolClient guard)
-// so Windows cold start avoids synchronous HKCU registry writes before app.whenReady().
-function registerProtocolClient(): void {
-	if (isCliMode) return;
-	if (!app.isPackaged && process.platform === "win32") {
-		if (!app.isDefaultProtocolClient(PROTOCOL, process.execPath, [devMainEntryPath])) {
-			app.setAsDefaultProtocolClient(PROTOCOL, process.execPath, [devMainEntryPath]);
-		}
-		return;
-	}
-	if (!app.isDefaultProtocolClient(PROTOCOL)) {
-		app.setAsDefaultProtocolClient(PROTOCOL);
-	}
-}
-
 const windowsTaskbarIdentity = isCliMode ? undefined : initWindowsTaskbarIdentity();
 
 function syncWindowsTaskbarIdentity(): void {
@@ -246,29 +235,11 @@ function syncWindowsTaskbarIdentity(): void {
 	});
 }
 
-/**
- * 深链入口（`vetta://pair/...` 等）：不解析具体路由，只负责把应用窗口叫回前台。
- * OAuth 回调曾经也走这里，随云服务下线一并移除（ADR-0156）。
- */
-function receiveProtocolUrl(rawUrl: string): void {
-	void rawUrl;
-	const mainWindow = getMainWindow();
-	if (mainWindow) {
-		if (mainWindow.isMinimized()) mainWindow.restore();
-		// loopback 回调时前台是浏览器，只 focus 窗口不足以把应用抢回来。
-		if (isMac) app.focus({ steal: true });
-		mainWindow.focus();
-	}
-}
-
 // 模型请求自报版本（OpenCode 的 User-Agent），版本号随发版自动跟上。
 setClientVersion(getAppVersion());
 
 // macOS: app may already be running when protocol URL is opened
-app.on("open-url", (event, url) => {
-	event.preventDefault();
-	receiveProtocolUrl(url);
-});
+registerOpenUrlHandler();
 
 // Windows/Linux: second instance passes URL via argv
 const gotSingleLock = isCliMode ? true : app.requestSingleInstanceLock();
@@ -277,22 +248,12 @@ pluginPackageOpenService?.enqueueFromArgv(process.argv);
 
 // macOS Finder sends associated files through open-file. The service queues
 // startup events until language, window, and plugin infrastructure are ready.
-app.on("open-file", (event, filePath) => {
-	if (!pluginPackageOpenService?.enqueue(filePath)) return;
-	event.preventDefault();
-});
+registerOpenFileHandler(pluginPackageOpenService);
 
 if (!gotSingleLock) {
 	app.exit(0);
 } else {
-	app.on("second-instance", (_event, argv) => {
-		const protocolUrl = argv.find((arg) => arg.startsWith(`${PROTOCOL}://`));
-		if (protocolUrl) {
-			receiveProtocolUrl(protocolUrl);
-		}
-		pluginPackageOpenService?.enqueueFromArgv(argv);
-		showMainWindow();
-	});
+	registerSecondInstanceHandler(pluginPackageOpenService);
 	app.whenReady().then(async () => {
 		if (cliMode) {
 			if (cliMode.kind === "agent-rpc") {
@@ -672,7 +633,7 @@ if (!gotSingleLock) {
 
 				// 协议注册、任务栏快捷方式同步、系统托盘与图片缓存清理均放到首屏内容绘制后，
 				// 避免在 cold start 关键路径上产生注册表/文件系统 I/O 与原生 UI 创建开销。
-				registerProtocolClient();
+				registerProtocolClient({ isCliMode, devMainEntryPath });
 				syncWindowsTaskbarIdentity();
 				createTray();
 				void cleanupOldImageCaches();
