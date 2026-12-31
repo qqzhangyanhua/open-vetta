@@ -3,12 +3,6 @@ import { type Dirent, watch } from "node:fs";
 import { mkdir, readdir, rm } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import type {
-	CodingAgentQuestionFunctionRequest,
-	CodingAgentQuestionResult,
-	CodingAgentSandboxAuthorizationDecision,
-	CodingAgentSandboxAuthorizationFunctionRequest,
-} from "@vetta/coding-agent/function-extensions";
-import type {
 	AgentPluginContinuationInvocation,
 	AgentPluginSystemPromptInvocation,
 	AgentPluginToolInvocation,
@@ -35,7 +29,6 @@ import type { RuntimeHost, SessionEvent, SessionExecutionMode, SettingsPatch } f
 import { sessionExtensionObservation } from "@vetta/runtime-core/session-extensions";
 import { assertProjectSupportsExecutionMode, isUnavailableModel } from "@vetta/runtime-desktop";
 import { BrowserWindow, ipcMain, type WebContents } from "electron";
-import type { DesktopMcpElicitationRequest, DesktopMcpElicitationResponse } from "../../shared/mcp-interaction.js";
 import { SESSION_SEARCH_CHANNELS } from "../../shared/session-search.js";
 import { DEFAULT_AGENT_MODE, isAgentMode, MODE_PROMPTS } from "../agent-modes/index.js";
 import { stopSessionBackgroundWork } from "../agent-runtime/stop-session-work.js";
@@ -58,20 +51,14 @@ import {
 	externalizeMessagesImagesForIpc,
 } from "../conversations/externalize-images-for-ipc.js";
 import { createInteractiveSessions } from "../conversations/interactive-sessions.js";
-import { getDesktopMcpElicitationBroker } from "../conversations/mcp-elicitation-broker.js";
-import { PendingInteractions } from "../conversations/pending-interactions.js";
-import { getDesktopPlanReviewBroker } from "../conversations/plan-review-broker.js";
 import { parsePromptRequest } from "../conversations/prompt-request-schema.js";
 import { RendererCalls } from "../conversations/renderer-calls.js";
-import { RendererInteractionRequests, sendToRenderer } from "../conversations/renderer-interaction-requests.js";
+import { sendToRenderer } from "../conversations/renderer-interaction-requests.js";
 import type { DesktopCodingAgentSessionConfig } from "../conversations/resolve-session-config.js";
-import { getDesktopSandboxAuthorizationBroker } from "../conversations/sandbox-authorization-broker.js";
 import { openSessionHistoryViewer, type SessionHistoryViewer } from "../conversations/session-history-viewer.js";
 import { isConversationSubCwd, readSessionCwdFromHeader } from "../conversations/session-paths.js";
 import { listRuntimeSessionProjects, listSessionHistory } from "../conversations/session-query-service.js";
-import { SessionWaitingPresentation } from "../conversations/session-waiting-presentation.js";
 import { slimSessionEventForIpc } from "../conversations/slim-session-event-for-ipc.js";
-import { getDesktopUserQuestionBroker } from "../conversations/user-question-broker.js";
 import { type DebugRequestData, writeDebugRequest } from "../debug-writer.js";
 import {
 	getDesktopExternalSessionContinueFrom,
@@ -81,7 +68,7 @@ import { getAppLogger } from "../logger.js";
 import { getDesktopMcpAppRegistry } from "../mcp/mcp-app-runtime.js";
 import { getDesktopMcpTaskCoordinator, getDesktopMcpTaskRegistry } from "../mcp/mcp-task-runtime.js";
 import { forgetMessageAnnotations } from "../message-annotations/host.js";
-import { forgetDeletedSessionAttention, notify } from "../notifications/index.js";
+import { forgetDeletedSessionAttention } from "../notifications/index.js";
 import { PetSessionPresentationController } from "../pet/pet-session-presentation-controller.js";
 import { sendPetCommandToWindow } from "../pet-window.js";
 import { setDesktopPluginHookInvoker } from "../plugins/coding-agent-hook-invocation.js";
@@ -112,9 +99,8 @@ import {
 	assertSessionKind,
 	normalizeMcpAppResourceRead,
 	normalizeMcpAppToolCall,
-	normalizeMcpElicitationResponse,
-	normalizeQuestionResult,
 } from "./session-guards.js";
+import { registerSessionInteractionsIpc } from "./session-interactions.js";
 import { readSwarmViewReplay, registerSessionSwarmIpc } from "./session-swarm.js";
 import { parseSessionTraceContext } from "./session-trace-context.js";
 import { readSettings, updateSettings } from "./settings.js";
@@ -174,30 +160,6 @@ async function rmExceptPreserved(dir: string, preserve: Set<string>): Promise<bo
 
 const sessionLog = getAppLogger("session");
 const pluginLog = getAppLogger("plugin");
-
-/**
- * 所有窗口共享的「这条会话在等用户」账本（模块级，跨 `registerSessionIpc` 调用存活）。
- * 账本本身只管记账，广播在下面这个包装里统一发。
- */
-const pendingInteractions = new PendingInteractions();
-
-/**
- * `sessionPath` 上某个交互请求开始/结束等待，并把最新计数广播给所有窗口。
- * 广播字段沿用 `hasPendingQuestion`，兼容既有订阅。
- */
-function setPendingInteraction(sessionPath: string, requestId: string, pending: boolean): void {
-	const changed = pending
-		? pendingInteractions.begin(sessionPath, requestId)
-		: pendingInteractions.end(sessionPath, requestId);
-	if (!changed) return;
-	const count = pendingInteractions.countOf(sessionPath);
-	broadcastToAllWindows(CHANNELS.PENDING_QUESTION_CHANGED, { sessionPath, hasPendingQuestion: count > 0, count });
-}
-
-/** 当前仍在等用户处理的会话快照；增量事件在窗口重载期间会丢，靠它收敛。 */
-function listPendingInteractions(): { sessionPath: string; count: number }[] {
-	return pendingInteractions.list();
-}
 
 async function deleteExternalInvocationsForSession(sessionPath: string): Promise<void> {
 	// Lazy: session ipc is registered before the invocation service is constructed.
@@ -283,12 +245,9 @@ export function registerSessionIpc(webContents: WebContents): SessionIpcHandle {
 	};
 
 	const pluginRuntimeSource = getDesktopCodingAgentPluginRuntimeSource();
-	const questionBroker = getDesktopUserQuestionBroker();
-	const mcpElicitationBroker = getDesktopMcpElicitationBroker();
 	const mcpTaskRegistry = getDesktopMcpTaskRegistry();
 	const mcpTaskCoordinator = getDesktopMcpTaskCoordinator();
 	const mcpAppRegistry = getDesktopMcpAppRegistry();
-	const sandboxAuthorizationBroker = getDesktopSandboxAuthorizationBroker();
 	const petPresentationController = new PetSessionPresentationController({ send: sendPetCommandToWindow });
 	const unsubscribeConversationListChanged = onConversationListChanged((event) => {
 		broadcastToAllWindows(CHANNELS.SESSIONS_CHANGED, event);
@@ -321,86 +280,15 @@ export function registerSessionIpc(webContents: WebContents): SessionIpcHandle {
 		releaseNotificationSubs,
 	} = createInteractiveSessions({ getRuntime, petPresentationController });
 
-	// 提问、计划审批、MCP 询问、沙箱授权都会让会话停下来等用户，共用同一套等待呈现：桌宠进入等待、
-	// 侧栏待办标记，以及「有问题待确认」系统提醒（点击跳转该 session；前台看着该 session 时自动抑制）。
-	const waiting = new SessionWaitingPresentation({
-		pet: petPresentationController,
-		getSessionPath: (sessionId) => getRuntime().getSessionPath(sessionId),
-		getSessionCwd: (sessionId) => sessionCwdMap.get(sessionId),
-		setPending: setPendingInteraction,
-		notifyPending: (sessionPath, cwd) => {
-			void notify({ type: "agent-question-pending", sessionPath, cwd });
-		},
-	});
-
-	// ask_user_question 后端：把请求送到渲染端「问答面板」，阻塞等用户提交/取消；中断、窗口销毁一律视为取消。
-	const questions = new RendererInteractionRequests<CodingAgentQuestionFunctionRequest, CodingAgentQuestionResult>({
-		target: webContents,
-		channel: CHANNELS.QUESTION_REQUEST,
-		cancelled: { cancelled: true, answers: [] },
-		onPresented: (request) => waiting.begin("question", request),
-		onSettled: (request) => waiting.end("question", request),
-	});
-	// 提问用户面板不再是用户开关：问答 handler 恒注入（能力始终在）。是否向 agent 暴露
-	// ask_user_question 改由该工具的 scope_use（仅 conversation/project 场景）决定。
-	const unregisterInteractiveQuestionHandler = questionBroker.setInteractiveHandler(questions.request);
-	const unregisterQuestionResolved = questionBroker.onQuestionResolved((event) => {
-		sendToRenderer(webContents, CHANNELS.QUESTION_RESOLVED, event);
-	});
-
-	// exit_plan_mode 后端：审批的挂起与应答由 broker 拥有，这里只把它接到本窗口。
-	// 计划等待审批与「有问题待回答」对用户是同一件事——会话在等你，复用同一个待办标记与通知。
-	const planReviewBroker = getDesktopPlanReviewBroker();
-	const unregisterPlanReviewPresenter = planReviewBroker.setPresenter({
-		present: (request) => {
-			if (!sendToRenderer(webContents, CHANNELS.PLAN_REVIEW_REQUEST, request)) {
-				planReviewBroker.respond(request.requestId, undefined);
-				return;
-			}
-			waiting.begin("plan-review", request);
-		},
-		resolved: (event) => {
-			waiting.end("plan-review", event);
-			sendToRenderer(webContents, CHANNELS.PLAN_REVIEW_RESOLVED, event);
-		},
-	});
-
-	const mcpElicitations = new RendererInteractionRequests<DesktopMcpElicitationRequest, DesktopMcpElicitationResponse>(
-		{
-			target: webContents,
-			channel: CHANNELS.MCP_ELICITATION_REQUEST,
-			cancelled: { action: "cancel" },
-			onPresented: (request) => waiting.begin("mcp-elicitation", request),
-			onSettled: (request) => waiting.end("mcp-elicitation", request),
-		},
-	);
-	const unregisterMcpElicitationHandler = mcpElicitationBroker.setInteractiveHandler(mcpElicitations.request);
-	const unregisterMcpElicitationResolved = mcpElicitationBroker.onResolved((event) => {
-		sendToRenderer(webContents, CHANNELS.MCP_ELICITATION_RESOLVED, event);
+	const interactions = registerSessionInteractionsIpc({
+		webContents,
+		getRuntime,
+		sessionCwdMap,
+		petPresentationController,
 	});
 	const unregisterMcpTasksChanged = mcpTaskRegistry.onChanged((event) => {
 		sendToRenderer(webContents, CHANNELS.MCP_TASKS_CHANGED, event);
 	});
-
-	const sandboxGrants = new RendererInteractionRequests<
-		CodingAgentSandboxAuthorizationFunctionRequest,
-		CodingAgentSandboxAuthorizationDecision
-	>({
-		target: webContents,
-		channel: CHANNELS.SANDBOX_GRANT_REQUEST,
-		cancelled: "deny",
-		onPresented: (request) => waiting.begin("sandbox", request),
-		onSettled: (request) => {
-			waiting.end("sandbox", request);
-			sendToRenderer(webContents, CHANNELS.SANDBOX_GRANT_RESOLVED, {
-				requestId: request.requestId,
-				sessionId: request.sessionId,
-			});
-		},
-	});
-	const unregisterSandboxAuthorizationHandler = sandboxAuthorizationBroker.setInteractiveHandler(
-		sandboxGrants.request,
-	);
 
 	ipcMain.handle(CHANNELS.PLUGIN_HOST_READY, (event) => {
 		if (event.sender !== webContents) return;
@@ -924,21 +812,6 @@ export function registerSessionIpc(webContents: WebContents): SessionIpcHandle {
 		);
 	});
 
-	ipcMain.handle(CHANNELS.QUESTION_LIST_PENDING, () => questionBroker.listPendingQuestions());
-	ipcMain.handle(CHANNELS.MCP_ELICITATION_LIST_PENDING, () => mcpElicitationBroker.listPending());
-	// 侧栏「这条会话在等你」的集合快照：事件只带增量，窗口重载后靠它收敛。
-	ipcMain.handle(CHANNELS.PENDING_QUESTION_LIST, () => listPendingInteractions());
-
-	ipcMain.handle(CHANNELS.QUESTION_RESPONSE, (_event, requestId: unknown, result: unknown) => {
-		assertNonEmptyString(requestId, "requestId");
-		questions.respond(requestId, normalizeQuestionResult(result));
-	});
-
-	ipcMain.handle(CHANNELS.PLAN_REVIEW_LIST_PENDING, () => planReviewBroker.listPending());
-	ipcMain.handle(CHANNELS.PLAN_REVIEW_RESPONSE, (_event, requestId: unknown, result: unknown) => {
-		assertNonEmptyString(requestId, "requestId");
-		planReviewBroker.respond(requestId, result);
-	});
 	ipcMain.handle(CHANNELS.PLAN_MODE_GET_STATE, (_event, sessionId: unknown) => {
 		assertNonEmptyString(sessionId, "sessionId");
 		return getRuntime().invokeSessionExtensionSync(sessionId, CODING_AGENT_PLAN_MODE_STATE_READ, undefined);
@@ -973,10 +846,6 @@ export function registerSessionIpc(webContents: WebContents): SessionIpcHandle {
 		return getGoalController().clear(sessionId, goalId);
 	});
 
-	ipcMain.handle(CHANNELS.MCP_ELICITATION_RESPONSE, (_event, requestId: unknown, result: unknown) => {
-		assertNonEmptyString(requestId, "requestId");
-		mcpElicitations.respond(requestId, normalizeMcpElicitationResponse(result));
-	});
 	ipcMain.handle(CHANNELS.MCP_TASKS_LIST, (_event, sessionId: unknown) => {
 		if (sessionId === undefined) return mcpTaskRegistry.listPublic();
 		assertNonEmptyString(sessionId, "sessionId");
@@ -1009,14 +878,6 @@ export function registerSessionIpc(webContents: WebContents): SessionIpcHandle {
 		assertMcpAppSender(event.sender, webContents);
 		assertNonEmptyString(id, "MCP App surface id");
 		return mcpAppRegistry.release(id);
-	});
-
-	ipcMain.handle(CHANNELS.SANDBOX_GRANT_LIST_PENDING, () => sandboxGrants.listRequests());
-	ipcMain.handle(CHANNELS.SANDBOX_GRANT_RESPONSE, (_event, requestId: unknown, decision: unknown) => {
-		assertNonEmptyString(requestId, "requestId");
-		const value: CodingAgentSandboxAuthorizationDecision =
-			decision === "allow_once" || decision === "allow_session" ? decision : "deny";
-		sandboxGrants.respond(requestId, value);
 	});
 
 	ipcMain.handle(CHANNELS.PLUGIN_TOOL_RESPONSE, (_event, requestId: unknown, result: unknown) => {
@@ -1297,10 +1158,7 @@ export function registerSessionIpc(webContents: WebContents): SessionIpcHandle {
 			viewer.close();
 		}
 		viewerSubs.clear();
-		questions.cancelAll();
-		planReviewBroker.cancelAll();
-		mcpElicitations.cancelAll();
-		sandboxGrants.cancelAll();
+		interactions.cancelAll();
 		// 进行中的工具调用已随上面 markUnavailable 作废租约而结算。
 		pluginHookCalls.respondAll({ error: "Plugin host renderer is unavailable" });
 		pluginContinuationCalls.respondAll({ value: null });
@@ -1400,21 +1258,13 @@ export function registerSessionIpc(webContents: WebContents): SessionIpcHandle {
 				unsubscribe();
 			}
 			subscriptionMap.clear();
-			questions.cancelAll();
-			planReviewBroker.cancelAll();
-			mcpElicitations.cancelAll();
-			sandboxGrants.cancelAll();
+			interactions.cancelAll();
 			// 进行中的工具调用已随上面 dispose 作废租约而结算。
 			pluginHookCalls.respondAll({ error: "Plugin host renderer disposed" });
 			pluginContinuationCalls.respondAll({ value: null });
 			pluginSystemPromptCalls.respondAll({ error: "Plugin host renderer disposed" });
-			unregisterInteractiveQuestionHandler();
-			unregisterPlanReviewPresenter();
-			unregisterQuestionResolved();
-			unregisterMcpElicitationHandler();
-			unregisterMcpElicitationResolved();
+			interactions.unregister();
 			unregisterMcpTasksChanged();
-			unregisterSandboxAuthorizationHandler();
 			pluginRuntimeSource.setToolInvoker(undefined);
 			setDesktopPluginHookInvoker(undefined);
 			pluginRuntimeSource.setContinuationInvoker(undefined);
