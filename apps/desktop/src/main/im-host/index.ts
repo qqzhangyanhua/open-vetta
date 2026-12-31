@@ -1,7 +1,6 @@
 import { mainT } from "../i18n/index.js";
 import { getAppLogger } from "../logger.js";
 import { probeModelProvider } from "../models/probe.js";
-import { electronProxyResolver, resolveSystemProxyEnv } from "../proxy/system-proxy-env.js";
 import { generatePairingCode, isAllowlistEmpty, PAIRING_TTL_SECONDS } from "./access-pairing.js";
 import { resolveImGatewayBinary } from "./binary-resolver.js";
 import { BindFlows } from "./bind-flows.js";
@@ -18,10 +17,9 @@ import {
 	defaultWhatsappStatePath,
 	type ImConfig,
 	type ImTransportSelector,
-	loadImConfig,
 	saveImConfig,
 } from "./config-store.js";
-import { defaultCredentialsPath, type ImCredentials, loadCredentials, saveCredentials } from "./credential-store.js";
+import { defaultCredentialsPath, type ImCredentials, saveCredentials } from "./credential-store.js";
 import type { LogEvent } from "./host-protocol.js";
 import { LogBuffer } from "./log-buffer.js";
 import { archiveLegacyFiles, detectLegacyImGateway, type LegacyDetection } from "./migration.js";
@@ -31,7 +29,9 @@ import { createRuntimeHooks } from "./runtime-hooks.js";
 import { composeSidecarConfig } from "./sidecar-config.js";
 import { type AutomationDeliveryFailure, type SidecarConfig, SidecarManager } from "./sidecar-manager.js";
 import { detectSignalCli } from "./signal-cli-locator.js";
-import { clearDeliveryChat, defaultImStatePath, type ImStateFile, loadImState, saveImState } from "./state-store.js";
+import type { StartupHost } from "./startup.js";
+import { bootstrapImHost, launchSidecar } from "./startup.js";
+import { clearDeliveryChat, defaultImStatePath, type ImStateFile, saveImState } from "./state-store.js";
 import { type ImBridgeStatus, StatusStore } from "./status-store.js";
 import type {
 	BindResult,
@@ -43,12 +43,6 @@ import type {
 	WechatBindEvent,
 	WhatsappBindEvent,
 } from "./types.js";
-
-/**
- * Host used to ask Electron which proxy the sidecar should take; its own
- * targets (Discord, Telegram, Slack, Feishu, …) are all public HTTPS endpoints.
- */
-const PROXY_PROBE_URL = "https://discord.com";
 
 // Bind-flow event and public config types live in types.ts; the IPC layer imports them from here.
 export type {
@@ -94,10 +88,11 @@ export class ImHost {
 	// the sidebar refreshes without the user having to manually reload.
 	private stateChangeHandlers: Set<() => void> = new Set();
 
-	// The extracted hook and clear-channel modules reach this host only
-	// through here, at call time: config, credentials and state are replaced
-	// wholesale, so a module holding its own reference would go stale.
-	private readonly moduleHost: BindHookHost & RuntimeHookHost & ClearChannelHost = {
+	// The extracted hook, clear-channel and start-up modules reach this host
+	// only through here, at call time: config, credentials, state and the
+	// proxy env are replaced wholesale, so a module holding its own
+	// reference would go stale.
+	private readonly moduleHost: BindHookHost & RuntimeHookHost & ClearChannelHost & StartupHost = {
 		statusStore: this.statusStore,
 		config: () => this.config,
 		replaceConfig: (next) => {
@@ -110,6 +105,9 @@ export class ImHost {
 		state: () => this.state,
 		replaceState: (next) => {
 			this.state = next;
+		},
+		replaceProxyEnv: (next) => {
+			this.proxyEnv = next;
 		},
 		stateChangeHandlers: () => this.stateChangeHandlers,
 		sidecar: () => this.manager,
@@ -141,27 +139,8 @@ export class ImHost {
 
 	/** One-time bootstrap on app.whenReady. Loads disk state and (if
 	 * enabled and credentials present) starts the sidecar. */
-	async bootstrap(): Promise<void> {
-		try {
-			this.config = loadImConfig();
-		} catch {
-			this.config = defaultImConfig();
-		}
-		try {
-			this.credentials = loadCredentials();
-		} catch {
-			this.credentials = {};
-		}
-		try {
-			this.state = loadImState();
-		} catch {
-			this.state = { version: 3, sessions: [] };
-		}
-		this.syncDeliveryChatStatus();
-
-		if (this.config.enabled && this.hasRequiredCredentials()) {
-			await this.startSidecar();
-		}
+	bootstrap(): Promise<void> {
+		return bootstrapImHost(this.moduleHost);
 	}
 
 	// =========================================================================
@@ -310,7 +289,7 @@ export class ImHost {
 			if (this.manager.getCurrentChild()) {
 				await this.manager.applyConfig(this.buildSidecarConfig());
 			} else {
-				await this.startSidecar();
+				await launchSidecar(this.moduleHost);
 			}
 		} else {
 			await this.manager.stop();
@@ -478,21 +457,6 @@ export class ImHost {
 	 */
 	private proxyEnv: Record<string, string> = {};
 
-	/**
-	 * Resolve the proxy the way Electron would and log the outcome, so a
-	 * "cannot reach the platform" report can be told apart from a bad
-	 * credential at a glance.
-	 */
-	private async refreshProxyEnv(): Promise<void> {
-		const resolved = await resolveSystemProxyEnv(electronProxyResolver, PROXY_PROBE_URL);
-		this.proxyEnv = resolved.env;
-		if (resolved.source === "system") {
-			this.appendLog("info", `sidecar proxy: following system proxy ${resolved.proxy}`);
-		} else if (resolved.source === "inherited") {
-			this.appendLog("info", "sidecar proxy: inheriting proxy environment from the app");
-		}
-	}
-
 	private buildSidecarConfig(): SidecarConfig {
 		if (!this.binaryPath) {
 			this.binaryPath = resolveImGatewayBinary().path;
@@ -505,23 +469,6 @@ export class ImHost {
 			proxyEnv: this.proxyEnv,
 			binaryPath: this.binaryPath,
 		});
-	}
-
-	private async startSidecar(): Promise<void> {
-		try {
-			await this.refreshProxyEnv();
-			const cfg = this.buildSidecarConfig();
-			this.statusStore.patch({ transport: "connecting", lastError: undefined });
-			await this.manager.start(cfg);
-		} catch (err) {
-			const msg = (err as Error).message;
-			this.statusStore.patch({
-				transport: "error",
-				lastError: msg,
-				lastErrorAt: new Date().toISOString(),
-			});
-			this.appendLog("error", `start sidecar failed: ${msg}`);
-		}
 	}
 
 	private appendLog(level: LogEvent["level"], msg: string): void {
