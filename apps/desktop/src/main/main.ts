@@ -52,12 +52,7 @@ import { startPresetModelsAutoSync } from "./models/presets/sync.js";
 import { startPetIdleGuard } from "./pet/pet-idle-guard.js";
 import { initializePetWindow } from "./pet-window.js";
 import { PluginActionService } from "./plugins/plugin-action-service.js";
-import {
-	discoverSystemPlugins,
-	listPlugins,
-	onPluginsChanged,
-	pluginDevLinkService,
-} from "./plugins/plugin-catalog.js";
+import { discoverSystemPlugins } from "./plugins/plugin-catalog.js";
 import { startConfiguredPluginDevWatches } from "./plugins/plugin-dev-bootstrap.js";
 import { migrateLegacyPluginSettings } from "./plugins/plugin-legacy-settings-migration.js";
 import { createDesktopPluginPackageOpenService } from "./plugins/plugin-package-open.js";
@@ -65,10 +60,6 @@ import { PLUGIN_PROTOCOL_PRIVILEGES, registerPluginProtocols } from "./plugins/p
 import { refreshDesktopProxy } from "./proxy/proxy-host.js";
 import { executeBeforeQuit, setQuitCleanup } from "./quit-cleanup.js";
 import { runMainQuitCleanup } from "./quit-cleanup-steps.js";
-import { getDesktopRemoteAccessManager } from "./remote-control/desktop-remote-access-instance.js";
-import { startDesktopRemoteDesktopHost } from "./remote-control/desktop-remote-desktop-host.js";
-import { RemotePluginCallBridge } from "./remote-control/remote-plugin-call.js";
-import { RemotePluginViewsHost } from "./remote-control/remote-plugin-views.js";
 import { configureRemoteVideoEncoding } from "./remote-control/remote-video-encoding.js";
 import { startRendererAfterSessionPreparation } from "./renderer-startup.js";
 import { getSharedRuntime, onSharedRuntimeCreated, peekSharedRuntime } from "./runtime.js";
@@ -85,6 +76,7 @@ import {
 } from "./startup/launch-requests.js";
 import { attachMainWindowLifecycle } from "./startup/main-window-lifecycle.js";
 import { initializeManagedRuntimeAndCli } from "./startup/managed-runtime.js";
+import { createRemoteAccess, startRemoteDesktopHostFromEnv } from "./startup/remote-access.js";
 import type { MainProcessHandles } from "./startup/types.js";
 import { getDesktopSwarmActivity } from "./swarm/swarm-activity.js";
 import { getDesktopTerminalServiceIfReady } from "./terminal/host.js";
@@ -178,10 +170,6 @@ if (cliMode?.kind === "agent-rpc") {
 	installMainDiagnostics();
 }
 const mainLog = getAppLogger("main");
-/** 项目自建的 Cloudflare 中继；用户可在配置里改成自己的部署。换托管时改这个域名的指向，不改地址。 */
-const DEFAULT_REMOTE_RELAY_BASE_URL = "wss://relay.openvetta.com";
-/** 以前的默认中继：之前配对的手机还记着它，电脑在那里也等着，直到告诉过手机新地址。 */
-const LEGACY_REMOTE_RELAY_BASE_URLS = ["wss://relay.flowerwine.dpdns.org"];
 const rendererCdp = configureRendererCdp({
 	isCliMode,
 	isPackaged: app.isPackaged,
@@ -311,20 +299,7 @@ if (!gotSingleLock) {
 				return win;
 			},
 		});
-		const remoteDesktopTarget = process.env.VETTA_REMOTE_DESKTOP_SIGNALING_URL;
-		const remoteDesktopToken = process.env.VETTA_REMOTE_DESKTOP_PAIRING_TOKEN;
-		if (remoteDesktopTarget && remoteDesktopToken) {
-			void startDesktopRemoteDesktopHost({
-				signalingUrl: remoteDesktopTarget,
-				pairingToken: remoteDesktopToken,
-				inputEnabled: process.env.VETTA_REMOTE_DESKTOP_INPUT_ENABLED === "true",
-				appRoot,
-				isPackaged: app.isPackaged,
-				devServerUrl: process.env.VETTA_DESKTOP_DEV_URL,
-			}).catch((error: unknown) => {
-				mainLog.error("remote desktop host failed to start", error);
-			});
-		}
+		startRemoteDesktopHostFromEnv({ appRoot, log: mainLog });
 		const rendererBootPaintPromise = appLifecycle.waitForRendererBootPaint();
 		const rendererContentPaintPromise = appLifecycle.waitForRendererContentPaint();
 		void rendererBootPaintPromise.then((result) => {
@@ -428,43 +403,11 @@ if (!gotSingleLock) {
 		const schedulerService = initializeDesktopSchedulerService(createDesktopSchedulerDependencies(getSharedRuntime));
 		const actionSystem = createAppActionSystem(actionApprovalBroker);
 		const pluginActionService = new PluginActionService(mainWindow.webContents, actionSystem.catalog);
-		// 手机渲染插件的工具调用视图（ADR-0173）：槽位清单由渲染进程推来，这里只缓存；
-		// 没有手机在线时不订阅任何东西。
-		const remotePluginCalls = new RemotePluginCallBridge({
-			send: (channel, request) => mainWindow.webContents.send(channel, request),
+		const { remotePluginCalls, remotePluginViews, remoteAccessManager } = createRemoteAccess({
+			mainWindow,
+			actionSystem,
+			appRoot,
 		});
-		const remotePluginViews = new RemotePluginViewsHost({
-			listPlugins,
-			devReloadToken: (pluginId) => pluginDevLinkService.getReloadToken(pluginId),
-			hostRoot: join(appRoot, app.isPackaged ? "" : "dist", "plugin-view-host"),
-			onPluginsChanged,
-			calls: remotePluginCalls,
-		});
-		// 手机接入：这里只构造，不开端口、不连中继。restore() 读到已配对设备才会
-		// 真正启动，没有手机时桌面端零负担。
-		const remoteAccessManager = getDesktopRemoteAccessManager(
-			process.env.VETTA_REMOTE_RELAY_BASE_URL ?? DEFAULT_REMOTE_RELAY_BASE_URL,
-			process.env.VETTA_REMOTE_DESKTOP_SIGNALING_URL && process.env.VETTA_REMOTE_DESKTOP_PAIRING_TOKEN
-				? undefined
-				: {
-						start: ({ relayBaseUrl, pairingId, desktopSecret, screenOnDemand }) =>
-							startDesktopRemoteDesktopHost({
-								signalingTarget: `${relayBaseUrl}/v2/desktop/${pairingId}/host#pairing=${encodeURIComponent(desktopSecret)}`,
-								// Started only for a phone allowed to control this desktop in Settings.
-								inputEnabled: true,
-								screenOnDemand,
-								appRoot,
-								isPackaged: app.isPackaged,
-								devServerUrl: process.env.VETTA_DESKTOP_DEV_URL,
-							}),
-					},
-			{
-				get: (actionId) => actionSystem.catalog.get(actionId),
-				run: (actionId, input, context) => actionSystem.runtime.run(actionId, input, context),
-			},
-			process.env.VETTA_REMOTE_RELAY_BASE_URL ? [] : LEGACY_REMOTE_RELAY_BASE_URLS,
-			remotePluginViews,
-		);
 
 		// Register IPC handlers
 		handles.ipcTeardown = registerAllIpc(mainWindow.webContents, {
