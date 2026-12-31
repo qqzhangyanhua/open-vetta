@@ -1612,7 +1612,14 @@
 		"phase": {
 			"preparingCopies": "Preparing the workers' working copies",
 			"commandQueued": "Waiting for another worker's tests or build",
-			"commandRunning": "Running"
+			"commandRunning": "Running",
+			"delegationStarting": "Opening the terminal",
+			"delegationWorking": "The external agent is working",
+			"delegationPermission": "Waiting for your approval in the bottom terminal",
+			"delegationQuestion": "Waiting for your answer in the bottom terminal",
+			"delegationAuth": "Waiting for you to sign in in the bottom terminal",
+			"delegationWaiting": "Waiting for you in the bottom terminal",
+			"delegationReadingReply": "Reading the reply"
 		},
 		"error": "Error",
 		"meta": "meta",
@@ -1624,6 +1631,7 @@
 	},
 	"toolLabel": {
 		"codemode": "Run script",
+		"externalDelegation": "Hand off to {{agent}}",
 		"codemodeCalls_one": "{{count}} call",
 		"codemodeCalls_other": "{{count}} calls",
 		"notLoaded": "Loaded, call again",
@@ -1632,6 +1640,7 @@
 			"bash": "Run command",
 			"codemode": "Run script",
 			"current_time": "Current time",
+			"delegate_to_external_agent": "Hand off to an external agent",
 			"dir_tree": "Directory tree",
 			"easy_use_vettaApp": "Use app",
 			"edit": "Edit",

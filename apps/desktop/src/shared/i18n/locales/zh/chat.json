@@ -1611,7 +1611,14 @@
 		"phase": {
 			"preparingCopies": "正在准备工蜂的工作副本",
 			"commandQueued": "等别的工蜂跑完测试或构建",
-			"commandRunning": "正在运行"
+			"commandRunning": "正在运行",
+			"delegationStarting": "正在打开终端",
+			"delegationWorking": "外部智能体工作中",
+			"delegationPermission": "在底部终端等你批准",
+			"delegationQuestion": "在底部终端等你回答",
+			"delegationAuth": "在底部终端等你登录",
+			"delegationWaiting": "在底部终端等你处理",
+			"delegationReadingReply": "正在读取回复"
 		},
 		"error": "Error",
 		"meta": "meta",
@@ -1623,6 +1630,7 @@
 	},
 	"toolLabel": {
 		"codemode": "运行脚本",
+		"externalDelegation": "交给 {{agent}}",
 		"codemodeCalls_other": "{{count}} 次调用",
 		"notLoaded": "已加载，需重新调用",
 		"alias": {
@@ -1630,6 +1638,7 @@
 			"bash": "执行命令",
 			"codemode": "运行脚本",
 			"current_time": "当前时间",
+			"delegate_to_external_agent": "交给外部智能体",
 			"dir_tree": "目录树",
 			"easy_use_vettaApp": "使用应用",
 			"edit": "修改",

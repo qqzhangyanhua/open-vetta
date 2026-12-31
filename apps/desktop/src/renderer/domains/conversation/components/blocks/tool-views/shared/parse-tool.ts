@@ -3,6 +3,8 @@ import { i18n } from "@shared/i18n";
 import { languageAtom, pluginAgentToolLabelsAtom, pluginI18nByIdAtom, type ToolCallBlock } from "@shared/store/atoms";
 import { resolvePluginText } from "@vetta-org/plugin-sdk";
 import { getDefaultStore } from "jotai";
+import { EXTERNAL_DELEGATION_TOOL_NAME } from "@/shared/external-delegation";
+import { externalAgentLabel } from "../../../external-invocation/external-agent-label";
 import { shortenPath } from "./format";
 
 /** Collapsed-row icon color: success and error keep a status, pending stays quiet. */
@@ -124,6 +126,8 @@ export function toolIcon(name: string): string {
 			return "icon-[mdi--tag-search-outline]";
 		case "kb_list_available_tags":
 			return "icon-[mdi--tag-multiple-outline]";
+		case EXTERNAL_DELEGATION_TOOL_NAME:
+			return "icon-[solar--arrow-right-up-linear]";
 		default:
 			return "icon-[mdi--wrench-outline]";
 	}
@@ -187,6 +191,10 @@ export function toolLabel(block: ToolCallBlock, aliased = false): { name: string
 				typeof first.header === "string" ? first.header : typeof first.question === "string" ? first.question : "";
 			detail = questions.length > 1 ? `${head} +${questions.length - 1}` : head;
 		}
+	} else if (name === EXTERNAL_DELEGATION_TOOL_NAME) {
+		const agent = externalAgentLabel(getStringArg(args, "agent") ?? undefined, (key) => i18n.t(`chat:${key}`));
+		displayName = i18n.t("chat:toolLabel.externalDelegation", { agent });
+		detail = truncateFirstLine(getStringArg(args, "task") ?? "", 80);
 	} else if (name === "easy_use_vettaApp") {
 		const actionId = args.actionId;
 		if (typeof actionId === "string") detail = actionId;

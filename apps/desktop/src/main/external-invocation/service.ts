@@ -73,6 +73,12 @@ export interface ExternalInvocationEntryData {
 	readonly endedAt: string | null;
 	readonly externalSessionId: string | null;
 	readonly ordinal: number;
+	readonly delegation?: ExternalInvocationDelegation;
+}
+
+/** penguin 用工具交出去的调用（ADR-0199）。用户自己「发给」的调用没有这一项。 */
+export interface ExternalInvocationDelegation {
+	readonly toolCallId: string;
 }
 
 export interface ExternalInvocationEntryStore {
@@ -98,6 +104,7 @@ export type ExternalInvocationEvent =
 			readonly ordinal: number;
 			readonly externalSessionId: string | null;
 			readonly startedAt: string;
+			readonly delegation?: ExternalInvocationDelegation;
 	  }
 	| {
 			readonly type: "queued";
@@ -107,6 +114,7 @@ export type ExternalInvocationEvent =
 			readonly prompt: string;
 			readonly ordinal: number;
 			readonly externalSessionId: string | null;
+			readonly delegation?: ExternalInvocationDelegation;
 	  }
 	| {
 			readonly type: "completed";
@@ -116,6 +124,7 @@ export type ExternalInvocationEvent =
 			readonly discardedBytes: number;
 			readonly externalSessionId: string | null;
 			readonly ordinal: number;
+			readonly delegation?: ExternalInvocationDelegation;
 	  }
 	| {
 			readonly type: "failed";
@@ -124,6 +133,7 @@ export type ExternalInvocationEvent =
 			readonly exitCode: number | null;
 			readonly reason: string;
 			readonly discardedBytes: number;
+			readonly delegation?: ExternalInvocationDelegation;
 	  }
 	| {
 			readonly type: "interrupted";
@@ -133,6 +143,7 @@ export type ExternalInvocationEvent =
 			readonly message: string;
 			readonly agentId?: string;
 			readonly prompt?: string;
+			readonly delegation?: ExternalInvocationDelegation;
 	  }
 	| {
 			readonly type: "output";
@@ -164,6 +175,8 @@ export interface ExternalInvocationService {
 		externalSessionId?: string | null;
 		newSession?: boolean;
 		historyResume?: { readonly externalSessionId: string; readonly cwd: string; readonly title?: string };
+		/** 委派总是开新终端：不复用、不排队、不续接，用户自己的调用也不会接到它上面。 */
+		delegation?: ExternalInvocationDelegation;
 		cols?: number;
 		rows?: number;
 	}): Promise<{ invocationId: string }>;
@@ -231,6 +244,7 @@ export function createExternalInvocationService(deps: {
 		readonly cwd: string;
 		readonly startedAt: string;
 		readonly historyResumeTitle?: string;
+		readonly delegation?: ExternalInvocationDelegation;
 	}): void;
 	onInput?(notice: {
 		readonly sessionId: string;
@@ -239,6 +253,7 @@ export function createExternalInvocationService(deps: {
 		readonly cwd: string;
 		readonly startedAt: string;
 		readonly data: string;
+		readonly delegation?: ExternalInvocationDelegation;
 	}): void;
 	onOutput?(notice: {
 		readonly sessionId: string;
@@ -255,6 +270,7 @@ export function createExternalInvocationService(deps: {
 		readonly cwd: string;
 		readonly startedAt: string;
 		readonly externalSessionId: string | null;
+		readonly delegation?: ExternalInvocationDelegation;
 	}): void;
 	onProgramStatus?(notice: {
 		readonly sessionId: string;
@@ -343,10 +359,19 @@ export function createExternalInvocationService(deps: {
 	}
 
 	function emit(event: ExternalInvocationEvent): void {
+		let delivered = event;
 		if (event.type !== "output" && event.type !== "truncated" && event.type !== "program-status") {
-			statusEvents.set(event.invocationId, event);
+			// 委派标记跟着每条状态事件走：只重放到终态时，渲染端也认得出这是 penguin 的调用。
+			const delegation = open.get(event.invocationId)?.data.delegation;
+			delivered = delegation ? { ...event, delegation } : event;
+			statusEvents.set(event.invocationId, delivered);
 		}
-		for (const listener of listeners.get(event.sessionId) ?? []) listener(event);
+		for (const listener of listeners.get(event.sessionId) ?? []) listener(delivered);
+	}
+
+	/** 用户自己「发给」的那条线：同一会话、同一代理，且不是 penguin 委派的。复用、排队、续接都只看这条线。 */
+	function inUserLane(owner: string, data: ExternalInvocationEntryData, sessionId: string, agentId: string): boolean {
+		return owner === sessionId && data.agentId === agentId && !data.delegation;
 	}
 
 	function setProgramStatus(
@@ -423,12 +448,12 @@ export function createExternalInvocationService(deps: {
 	function latestExternalSessionId(sessionId: string, agentId: string): string | null {
 		let found: string | null = null;
 		for (const entry of deps.entries.list()) {
-			if (entry.sessionId === sessionId && entry.data.agentId === agentId && entry.data.externalSessionId) {
+			if (inUserLane(entry.sessionId, entry.data, sessionId, agentId) && entry.data.externalSessionId) {
 				found = entry.data.externalSessionId;
 			}
 		}
 		for (const live of open.values()) {
-			if (live.sessionId === sessionId && live.data.agentId === agentId && live.data.externalSessionId) {
+			if (inUserLane(live.sessionId, live.data, sessionId, agentId) && live.data.externalSessionId) {
 				found = live.data.externalSessionId;
 			}
 		}
@@ -439,7 +464,7 @@ export function createExternalInvocationService(deps: {
 		let head: string | null = null;
 		let started = "";
 		for (const [id, live] of open) {
-			if (settled.has(id) || live.sessionId !== sessionId || live.data.agentId !== agentId) continue;
+			if (settled.has(id) || !inUserLane(live.sessionId, live.data, sessionId, agentId)) continue;
 			if (live.data.externalSessionId) continue;
 			if (live.data.status !== "running" && live.data.status !== "queued") continue;
 			if (!head || live.data.startedAt >= started) {
@@ -806,6 +831,7 @@ export function createExternalInvocationService(deps: {
 					cwd: data.cwd,
 					startedAt: data.startedAt,
 					externalSessionId,
+					...(data.delegation ? { delegation: data.delegation } : {}),
 				});
 			};
 			void appendForInvocation(invocationId, {
@@ -931,6 +957,7 @@ export function createExternalInvocationService(deps: {
 					cwd: current.data.cwd,
 					startedAt: current.data.startedAt,
 					data,
+					...(current.data.delegation ? { delegation: current.data.delegation } : {}),
 				});
 			}
 		},
@@ -1031,6 +1058,7 @@ export function createExternalInvocationService(deps: {
 				cwd: current.data.cwd,
 				startedAt: current.data.startedAt,
 				externalSessionId,
+				...(current.data.delegation ? { delegation: current.data.delegation } : {}),
 			});
 		},
 		async deleteSession(sessionId) {
@@ -1171,10 +1199,11 @@ export function createExternalInvocationService(deps: {
 			}
 			const adapter = findExternalAgentAdapter(request.agentId);
 			if (!adapter) throw new Error(`Unknown external agent: ${request.agentId}`);
-			if (adapter.processForm === "interactive" && !request.newSession) {
+			const newSession = request.newSession === true || request.delegation !== undefined;
+			if (adapter.processForm === "interactive" && !newSession) {
 				for (const [id, live] of open) {
 					if (settled.has(id)) continue;
-					if (live.sessionId !== request.sessionId || live.data.agentId !== adapter.id) continue;
+					if (!inUserLane(live.sessionId, live.data, request.sessionId, adapter.id)) continue;
 					if (live.data.status === "running" || live.data.status === "queued") {
 						return { invocationId: id };
 					}
@@ -1185,19 +1214,19 @@ export function createExternalInvocationService(deps: {
 			const directory = deps.artifactDirectory(request.sessionId);
 			mkdirSync(directory, { recursive: true });
 			const outputPath = join(directory, `${invocationId}.pty`);
-			const resumeId = request.newSession
+			const resumeId = newSession
 				? null
 				: (history?.externalSessionId ??
 					request.externalSessionId ??
 					latestExternalSessionId(request.sessionId, adapter.id));
-			const head = !request.newSession && !resumeId ? pendingHead(request.sessionId, adapter.id) : null;
+			const head = !newSession && !resumeId ? pendingHead(request.sessionId, adapter.id) : null;
 			const lock = resumeId
 				? lockKey(adapter.id, resumeId)
 				: head
 					? (lockOf.get(head) ?? `pending\0${head}`)
 					: `pending\0${invocationId}`;
 			const shouldQueue =
-				!request.newSession &&
+				!newSession &&
 				(Boolean(head) || Boolean(resumeId && (lockBusy(lock) || (queues.get(lock)?.length ?? 0) > 0)));
 			const ordinal = ordinalFor(adapter.id, resumeId, head);
 			const base = {
@@ -1210,6 +1239,7 @@ export function createExternalInvocationService(deps: {
 				startedAt,
 				externalSessionId: resumeId,
 				ordinal,
+				...(request.delegation ? { delegation: request.delegation } : {}),
 			};
 			const data: ExternalInvocationEntryData = {
 				...base,
@@ -1234,6 +1264,7 @@ export function createExternalInvocationService(deps: {
 				cwd,
 				startedAt,
 				...(history?.title ? { historyResumeTitle: history.title } : {}),
+				...(request.delegation ? { delegation: request.delegation } : {}),
 			});
 			const initialEntry: ExternalInvocationEntry = {
 				sessionId: request.sessionId,

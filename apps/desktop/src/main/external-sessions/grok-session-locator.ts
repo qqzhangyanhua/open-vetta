@@ -3,6 +3,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
+	EXTERNAL_SESSION_TOOL_IDS,
 	type ExternalSessionToolId,
 	findGrokSummaryHeader,
 	GROK_SUMMARY_SIDECAR_NAME,
@@ -70,6 +71,11 @@ export function detectGrokSessionsDirectory(
 	});
 	const exists = options.exists ?? isExistingDirectory;
 	return exists(path) ? { path } : {};
+}
+
+/** 外部调用的代理 id 对应的会话格式；会话文件读不懂的代理（agy、droid 等）返回 undefined。 */
+export function externalSessionToolOf(agentId: string): ExternalSessionToolId | undefined {
+	return EXTERNAL_SESSION_TOOL_IDS.find((id) => id === agentId);
 }
 
 /** Same as Grok: one well-known path under the user home, only if that directory exists. */

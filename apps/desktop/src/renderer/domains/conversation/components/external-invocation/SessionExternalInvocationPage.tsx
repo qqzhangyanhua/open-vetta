@@ -70,6 +70,8 @@ export interface ExternalInvocationClientEvent {
 	readonly externalSessionId?: string | null;
 	readonly startedAt?: string;
 	readonly facet?: ProgramStatusFacet | null;
+	/** penguin 用工具交出去的调用（ADR-0199）。 */
+	readonly delegation?: { readonly toolCallId: string };
 }
 
 export interface ExternalInvocationClient {
@@ -310,15 +312,19 @@ export function SessionExternalInvocationPage({
 	useEffect(() => {
 		if (!client || !sessionId || !cwd) return;
 		return client.subscribe(sessionId, (event) => {
-			if (event.externalSessionId) setResumeSessionId(event.externalSessionId);
-			if (event.type === "completed" || event.type === "failed" || event.type === "interrupted") {
+			if (event.externalSessionId && !event.delegation) setResumeSessionId(event.externalSessionId);
+			if (
+				!event.delegation &&
+				(event.type === "completed" || event.type === "failed" || event.type === "interrupted")
+			) {
 				bumpExternalInvocationAgentsVersion();
 				void reloadExternalInvocationOrigins();
 			}
 			const processForm =
 				event.processForm ?? detectedRef.current.find((agent) => agent.id === event.agentId)?.processForm;
 			const stamped = processForm ? { ...event, processForm } : event;
-			if (event.type === "output" || event.type === "truncated" || event.type === "program-status") {
+			// penguin 委派的终端只开到底部面板，对话里已有它的工具卡片，不再生成「发给」卡片。
+			if (event.type === "output" || event.type === "truncated" || event.type === "program-status" || event.delegation) {
 				onInvocationEvent?.(stamped);
 				return;
 			}

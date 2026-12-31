@@ -70,6 +70,7 @@ import {
 import { resolveDesktopRuntimeSessionRoots } from "../conversations/session-catalog-roots.js";
 import { resolveSessionDefaultExecutionMode } from "../conversations/session-default-execution-mode.js";
 import { resolveSessionListCwd } from "../conversations/session-paths.js";
+import { createExternalDelegationSessionExtensions } from "../external-invocation/delegate-tool.js";
 import { getDesktopExternalSessionFormat } from "../external-sessions/desktop-external-session-format.js";
 import { mainT } from "../i18n/index.js";
 import { getKnowledgeRoot } from "../knowledge/knowledge-layout.js";
@@ -242,7 +243,13 @@ export function createDesktopRuntimeComposition(): DesktopRuntimeComposition {
 						: sessionAssistance?.title;
 				},
 				createPromptRuntimeSources: createDesktopPromptRuntimeSources,
-				createSessionExtensionDefinitions: (sessionOptions) => createCuratedRecallSessionExtensions(sessionOptions),
+				createSessionExtensionDefinitions: (sessionOptions) => [
+					...createCuratedRecallSessionExtensions(sessionOptions),
+					// external-invocation/host 经 runtime.ts 依赖这里，等工具真要用时再按需加载。
+					...createExternalDelegationSessionExtensions(sessionOptions, async () =>
+						(await import("../external-invocation/host.js")).externalDelegationPorts(),
+					),
+				],
 				// Subagent types that declare isolation get a working copy (ADR-0181).
 				subagentWorkspacePort: createSubagentWorkspacePort(getDesktopWorkingCopies()),
 				swarmHost: createDesktopSwarmHostPort({

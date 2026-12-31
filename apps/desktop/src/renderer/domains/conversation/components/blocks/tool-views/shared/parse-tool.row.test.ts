@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 
+import { i18n, initI18n } from "@shared/i18n";
 import type { ToolCallBlock } from "@shared/store/atoms";
 import { describe, expect, it } from "vitest";
-import { toolCallDurationMs, toolCallIconColorClass, toolLabel } from "./parse-tool";
+import { EXTERNAL_DELEGATION_TOOL_NAME } from "@/shared/external-delegation";
+import { toolCallDurationMs, toolCallIconColorClass, toolIcon, toolLabel } from "./parse-tool";
 
 function block(toolName: string, args: Record<string, unknown>): ToolCallBlock {
 	return {
@@ -122,5 +124,22 @@ describe("toolLabel", () => {
 		expect(
 			toolLabel(block("mcp_github_search_code", { description: "查找重复会话的实现", path: "src" }), true),
 		).toEqual({ name: "查找重复会话的实现", detail: "src" });
+	});
+
+	it("labels external delegation calls with the agent name and first line of the task", async () => {
+		initI18n();
+		await i18n.changeLanguage("zh");
+		expect(toolIcon(EXTERNAL_DELEGATION_TOOL_NAME)).toBe("icon-[solar--arrow-right-up-linear]");
+		expect(
+			toolLabel(
+				block(EXTERNAL_DELEGATION_TOOL_NAME, {
+					agent: "claude-code",
+					task: "Add unit tests for parser\nKeep public API stable",
+				}),
+			),
+		).toEqual({
+			name: "交给 Claude Code",
+			detail: "Add unit tests for parser",
+		});
 	});
 });

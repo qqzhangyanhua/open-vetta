@@ -1,5 +1,6 @@
 import { SWARM_TOOL_PHASES } from "@vetta/coding-agent/session-extensions";
 import { describe, expect, it } from "vitest";
+import { EXTERNAL_DELEGATION_PHASES } from "../../../shared/external-delegation";
 import enChat from "../../../shared/i18n/locales/en/chat.json";
 import zhChat from "../../../shared/i18n/locales/zh/chat.json";
 import { toolPhaseText } from "./tool-phase";
@@ -16,6 +17,16 @@ describe("a tool call's phase", () => {
 				const text = toolPhaseText(phase, translate(chat as typeof zhChat) as never);
 				expect(text).toBeTruthy();
 				expect(text).not.toContain("swarm.");
+			}
+		}
+	});
+
+	it("words every external delegation phase in the user's language", () => {
+		for (const phase of Object.values(EXTERNAL_DELEGATION_PHASES)) {
+			for (const chat of [zhChat, enChat]) {
+				const text = toolPhaseText(phase, translate(chat as typeof zhChat) as never);
+				expect(text).toBeTruthy();
+				expect(text).not.toContain("external-delegation:");
 			}
 		}
 	});

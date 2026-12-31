@@ -349,6 +349,8 @@ export const DefaultInputBarConnector = memo(function DefaultInputBarConnector(p
 					failed: event.type === "failed",
 					failureReason: event.reason ?? null,
 					createIfMissing: event.type === "running",
+					// penguin 委派时它还在对话里干活，终端只放在底部面板，不铺满主区。
+					fill: !event.delegation,
 				});
 			},
 			onViewInTerminal: (invocationId) => {

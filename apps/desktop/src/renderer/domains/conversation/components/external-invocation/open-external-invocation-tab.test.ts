@@ -110,6 +110,27 @@ describe("openLiveExternalInvocation", () => {
 		expect(store.get(bottomPanelStateAtomFamily("/sessions/grok.jsonl")).filled).toBe(false);
 	});
 
+	it("keeps a delegated terminal in the bottom panel instead of filling the main area", () => {
+		store.set(activeSessionAtom, {
+			cwd: "/work/app",
+			sessionPath: "/sessions/grok.jsonl",
+			runtimeId: "rt-1",
+		});
+		openLiveExternalInvocation({
+			fallbackCwd: "/work/app",
+			invocationId: "inv-delegated",
+			status: "running",
+			agentLabel: "Claude Code",
+			agentId: "claude-code",
+			createIfMissing: true,
+			fill: false,
+		});
+		const panel = store.get(bottomPanelStateAtomFamily("/sessions/grok.jsonl"));
+		expect(panel.collapsed).toBe(false);
+		expect(panel.filled).toBe(false);
+		expect(findBottomPanelTab(panel.root, "inv-delegated")).toBeTruthy();
+	});
+
 	it("formats default conversation UUID subdirectory into a readable label and preserves agent identity on finish events", async () => {
 		initI18n();
 		await i18n.changeLanguage("zh");

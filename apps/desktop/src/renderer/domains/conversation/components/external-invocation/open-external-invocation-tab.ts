@@ -86,6 +86,8 @@ export function openLiveExternalInvocation(input: {
 	readonly failed?: boolean;
 	readonly failureReason?: string | null;
 	readonly createIfMissing?: boolean;
+	/** 第一次打开运行中的终端时是否铺满主区，默认铺满。 */
+	readonly fill?: boolean;
 }): void {
 	const target = liveExternalInvocationTarget(input);
 	if (!target) return;
@@ -110,7 +112,7 @@ export function openLiveExternalInvocation(input: {
 	});
 	// 新会话落地后面板主键会换，只在旧主键上铺满不会作用到正在看的这一块。
 	// 运行中的终端第一次打开时铺满主区；之后的状态更新不再强迫铺满，收起仍然有效。
-	if (input.status === "running" && input.createIfMissing !== false && !alreadyOpen) {
+	if (input.fill !== false && input.status === "running" && input.createIfMissing !== false && !alreadyOpen) {
 		store.set(dispatchBottomPanelAtomFamily(target.scopeKey), { type: "set-filled", filled: true });
 	}
 }

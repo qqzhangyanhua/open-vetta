@@ -288,6 +288,8 @@ export interface InputBarModel {
 					exitCode?: number | null;
 					reason?: string;
 					facet?: ProgramStatusFacet | null;
+					/** penguin 用工具交出去的调用（ADR-0199）。 */
+					delegation?: { readonly toolCallId: string };
 				}) => void,
 			): () => void;
 		} | null;
@@ -310,6 +312,8 @@ export interface InputBarModel {
 			readonly exitCode?: number | null;
 			readonly reason?: string;
 			readonly facet?: ProgramStatusFacet | null;
+			/** penguin 用工具交出去的调用（ADR-0199）。 */
+			readonly delegation?: { readonly toolCallId: string };
 		}) => void;
 		readonly onViewInTerminal?: (invocationId: string) => void;
 		readonly prompt: string;

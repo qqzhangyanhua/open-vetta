@@ -44,6 +44,8 @@ export interface ExternalInvocationEvent {
 	readonly externalSessionId?: string | null;
 	readonly startedAt?: string;
 	readonly facet?: ProgramStatusFacet | null;
+	/** penguin 用工具交出去的调用（ADR-0199）。 */
+	readonly delegation?: { readonly toolCallId: string };
 }
 
 export function createExternalInvocationApi(ipc: IpcRenderer): Pick<DesktopApi, "externalInvocations"> {

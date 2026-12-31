@@ -1000,6 +1000,96 @@ describe("external invocation service", () => {
 			rmSync(directory, { recursive: true, force: true });
 		}
 	});
+
+	it("keeps delegated invocations in their own lane without affecting user resume, sessionAgents, or origins", async () => {
+		const directory = mkdtempSync(join(tmpdir(), "vetta-ext-delegation-lane-"));
+		const sessionsRoot = join(directory, "grok-sessions");
+		const entries: ExternalInvocationEntry[] = [];
+		const procs: FakeProcess[] = [];
+		const startedArgs: Array<readonly string[]> = [];
+		const startedNotices: Array<{ invocationId: string; hasDelegation: boolean }> = [];
+		let idSeq = 0;
+
+		const service = createExternalInvocationService({
+			processes: {
+				async start(options) {
+					startedArgs.push(options.args);
+					const proc = new FakeProcess();
+					procs.push(proc);
+					return proc;
+				},
+			},
+			entries: {
+				append: (entry) => {
+					entries.push(entry);
+				},
+				list: () => entries,
+				forget: () => {},
+			},
+			artifactDirectory: (sessionId) => join(directory, "artifacts", sessionId),
+			clock: { now: () => Date.parse("2026-12-28T06:00:00.000Z") },
+			ids: { next: () => `id-${++idSeq}` },
+			sessionsDirectory: () => sessionsRoot,
+			onStarted: (notice) => {
+				startedNotices.push({ invocationId: notice.invocationId, hasDelegation: Boolean(notice.delegation) });
+			},
+		});
+
+		try {
+			const events: ExternalInvocationEvent[] = [];
+			service.subscribe("session-1", (event) => events.push(event), { replayOutput: false });
+
+			const delegated = await service.start({
+				sessionId: "session-1",
+				cwd: directory,
+				prompt: "delegated task",
+				agentId: "grok",
+				delegation: { toolCallId: "call-1" },
+			});
+			writeGrokSummary(sessionsRoot, "grok-delegated-sess", directory, "2026-12-28T06:01:00.000Z");
+			procs[0]?.emitExit(0);
+			await viWait();
+
+			expect(
+				events.some(
+					(event) =>
+						event.invocationId === delegated.invocationId &&
+						event.type === "completed" &&
+						event.delegation?.toolCallId === "call-1",
+				),
+			).toBe(true);
+			expect(service.origins()).toEqual([]);
+			expect(service.sessionAgents()).toEqual([]);
+
+			// 用户再发给同一个代理时，不得续接到委派开的外部会话上，也不会与运行中的委派互相复用。
+			const userRun = await service.start({
+				sessionId: "session-1",
+				cwd: directory,
+				prompt: "user task",
+				agentId: "grok",
+			});
+			const secondDelegated = await service.start({
+				sessionId: "session-1",
+				cwd: directory,
+				prompt: "delegated task 2",
+				agentId: "grok",
+				delegation: { toolCallId: "call-2" },
+			});
+			expect(userRun.invocationId).not.toBe(delegated.invocationId);
+			expect(secondDelegated.invocationId).not.toBe(userRun.invocationId);
+			expect(startedArgs[1]).not.toContain("grok-delegated-sess");
+			expect(startedNotices).toEqual([
+				{ invocationId: delegated.invocationId, hasDelegation: true },
+				{ invocationId: userRun.invocationId, hasDelegation: false },
+				{ invocationId: secondDelegated.invocationId, hasDelegation: true },
+			]);
+			expect(service.sessionAgents()).toEqual([
+				{ sessionId: "session-1", agentId: "grok", externalSessionId: null },
+			]);
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
+	});
 });
 
 async function viWait(): Promise<void> {
