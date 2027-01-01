@@ -1,5 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
-import type { PluginCommandApi, PluginNetworkApi } from "@vetta-org/plugin-sdk";
+import { describe, expect, it } from "vitest";
+import type {
+	PluginCommandApi,
+	PluginCommandRunOptions,
+	PluginNetworkApi,
+	PluginNetworkRequest,
+} from "@vetta-org/plugin-sdk";
 import {
 	buildIssueRunPrompt,
 	fetchIssueComments,
@@ -229,80 +234,103 @@ describe("mapGhApiError", () => {
 	});
 });
 
+interface SentCommand {
+	file: string;
+	args?: string[];
+	options?: PluginCommandRunOptions;
+}
+
+function ghApiCommand(apiPath: string): SentCommand {
+	return {
+		file: "gh",
+		args: ["api", apiPath],
+		options: {
+			timeoutMs: 20_000,
+			env: { GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1" },
+		},
+	};
+}
+
+function fakeCommand(reply: () => { stdout: string; stderr: string; exitCode: number }): {
+	command: PluginCommandApi;
+	commands: SentCommand[];
+} {
+	const commands: SentCommand[] = [];
+	const command = {
+		run: async (file: string, args?: string[], options?: PluginCommandRunOptions) => {
+			commands.push({ file, args, options });
+			return reply();
+		},
+	} as unknown as PluginCommandApi;
+	return { command, commands };
+}
+
+function ghReturning(items: unknown[]): { command: PluginCommandApi; commands: SentCommand[] } {
+	return fakeCommand(() => ({ stdout: JSON.stringify(items), stderr: "", exitCode: 0 }));
+}
+
+function fakeNetwork(body: unknown[] = []): { network: PluginNetworkApi; requests: PluginNetworkRequest[] } {
+	const requests: PluginNetworkRequest[] = [];
+	const network = {
+		request: async (request: PluginNetworkRequest) => {
+			requests.push(request);
+			return { ok: true, status: 200, statusText: "OK", headers: {}, body };
+		},
+	} as unknown as PluginNetworkApi;
+	return { network, requests };
+}
+
 describe("fetchOpenGithubIssues", () => {
 	const issue = issueJson();
 
 	it("uses the local gh login instead of the unauthenticated API", async () => {
-		const network = { request: vi.fn() } as unknown as PluginNetworkApi;
-		const command = {
-			run: vi.fn(async () => ({
-				stdout: JSON.stringify([issue]),
-				stderr: "",
-				exitCode: 0,
-			})),
-		} as unknown as PluginCommandApi;
+		const { network, requests } = fakeNetwork();
+		const { command, commands } = ghReturning([issue]);
 
 		await expect(fetchOpenGithubIssues(network, "acme", "app", command)).resolves.toEqual({
 			items: [issue],
 		});
-		expect(network.request).not.toHaveBeenCalled();
-		expect(command.run).toHaveBeenCalledWith(
-			"gh",
-			["api", "repos/acme/app/issues?state=open&per_page=100"],
-			{
-				timeoutMs: 20_000,
-				env: { GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1" },
-			},
-		);
+		expect(requests).toEqual([]);
+		expect(commands).toEqual([ghApiCommand("repos/acme/app/issues?state=open&per_page=100")]);
 	});
 
 	it("falls back to the unauthenticated API when gh is missing or not logged in", async () => {
-		const network = {
-			request: vi.fn(async () => ({
-				ok: true,
-				status: 200,
-				statusText: "OK",
-				headers: {},
-				body: [issue],
-			})),
-		} as unknown as PluginNetworkApi;
-		const missing = {
-			run: vi.fn(async () => {
-				throw new Error("Command failed to start: gh (ENOENT)");
-			}),
-		} as unknown as PluginCommandApi;
+		const { network, requests } = fakeNetwork([issue]);
+		const { command: missing } = fakeCommand(() => {
+			throw new Error("Command failed to start: gh (ENOENT)");
+		});
 
 		await expect(fetchOpenGithubIssues(network, "acme", "app", missing)).resolves.toEqual({
 			items: [issue],
 		});
 
-		const loggedOut = {
-			run: vi.fn(async () => ({
-				stdout: "",
-				stderr: "gh: To get started with GitHub CLI, please run: `gh auth login`",
-				exitCode: 1,
-			})),
-		} as unknown as PluginCommandApi;
+		const { command: loggedOut } = fakeCommand(() => ({
+			stdout: "",
+			stderr: "gh: To get started with GitHub CLI, please run: `gh auth login`",
+			exitCode: 1,
+		}));
 		await expect(fetchOpenGithubIssues(network, "acme", "app", loggedOut)).resolves.toEqual({
 			items: [issue],
 		});
-		expect(network.request).toHaveBeenCalledTimes(2);
+		const publicRequest = {
+			url: "https://api.github.com/repos/acme/app/issues?state=open&per_page=100",
+			method: "GET",
+		};
+		expect(requests).toEqual([publicRequest, publicRequest]);
 	});
 
 	it("returns a structured error when gh exits with an unreadable body", async () => {
-		const network = { request: vi.fn() } as unknown as PluginNetworkApi;
-		const command = {
-			run: vi.fn(async () => ({
-				stdout: "unknown shorthand flag: 'F' in -F",
-				stderr: "",
-				exitCode: 1,
-			})),
-		} as unknown as PluginCommandApi;
+		const { network, requests } = fakeNetwork();
+		const { command } = fakeCommand(() => ({
+			stdout: "unknown shorthand flag: 'F' in -F",
+			stderr: "",
+			exitCode: 1,
+		}));
 
 		await expect(fetchOpenGithubIssues(network, "acme", "app", command)).resolves.toEqual({
 			error: "non-json",
 		});
-		expect(network.request).not.toHaveBeenCalled();
+		expect(requests).toEqual([]);
 	});
 
 	it("requests the second page through gh and the unauthenticated URL", async () => {
@@ -316,60 +344,26 @@ describe("fetchOpenGithubIssues", () => {
 			"repos/acme/app/issues?state=open&per_page=100&page=2",
 		);
 
-		const network = {
-			request: vi.fn(async () => ({
-				ok: true,
-				status: 200,
-				statusText: "OK",
-				headers: {},
-				body: [issue],
-			})),
-		} as unknown as PluginNetworkApi;
-		const command = {
-			run: vi.fn(async () => ({
-				stdout: JSON.stringify([issue]),
-				stderr: "",
-				exitCode: 0,
-			})),
-		} as unknown as PluginCommandApi;
+		const { network, requests } = fakeNetwork([issue]);
+		const { command, commands } = ghReturning([issue]);
 
 		await expect(fetchOpenGithubIssues(network, "acme", "app", command, 2)).resolves.toEqual({
 			items: [issue],
 		});
-		expect(command.run).toHaveBeenCalledWith(
-			"gh",
-			["api", "repos/acme/app/issues?state=open&per_page=100&page=2"],
-			{
-				timeoutMs: 20_000,
-				env: { GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1" },
-			},
-		);
-		expect(network.request).not.toHaveBeenCalled();
+		expect(commands).toEqual([ghApiCommand("repos/acme/app/issues?state=open&per_page=100&page=2")]);
+		expect(requests).toEqual([]);
 	});
 
 	it("puts assignee=@me on the gh api path when fetching assigned issues", async () => {
-		const network = { request: vi.fn() } as unknown as PluginNetworkApi;
-		const command = {
-			run: vi.fn(async () => ({
-				stdout: JSON.stringify([issue]),
-				stderr: "",
-				exitCode: 0,
-			})),
-		} as unknown as PluginCommandApi;
+		const { network, requests } = fakeNetwork();
+		const { command, commands } = ghReturning([issue]);
 
 		await expect(
 			fetchOpenGithubIssues(network, "acme", "app", command, 1, { assignee: "me", label: null }),
 		).resolves.toEqual({ items: [issue] });
-		expect(command.run).toHaveBeenCalledWith(
-			"gh",
-			["api", "repos/acme/app/issues?state=open&per_page=100&assignee=@me"],
-			{
-				timeoutMs: 20_000,
-				env: { GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1" },
-			},
-		);
+		expect(commands).toEqual([ghApiCommand("repos/acme/app/issues?state=open&per_page=100&assignee=@me")]);
 		expect(githubOpenIssuesApiPath("acme", "app", 1, { assignee: "me", label: null })).toContain("assignee=@me");
-		expect(network.request).not.toHaveBeenCalled();
+		expect(requests).toEqual([]);
 	});
 
 	it("url-encodes a single label on both the gh path and the public URL", async () => {
@@ -381,39 +375,22 @@ describe("fetchOpenGithubIssues", () => {
 			"https://api.github.com/repos/acme/app/issues?state=open&per_page=100&labels=needs%3Ahelp",
 		);
 
-		const network = { request: vi.fn() } as unknown as PluginNetworkApi;
-		const command = {
-			run: vi.fn(async () => ({
-				stdout: JSON.stringify([issue]),
-				stderr: "",
-				exitCode: 0,
-			})),
-		} as unknown as PluginCommandApi;
+		const { network } = fakeNetwork();
+		const { command, commands } = ghReturning([issue]);
 		await fetchOpenGithubIssues(network, "acme", "app", command, 2, filter);
-		expect(command.run).toHaveBeenCalledWith(
-			"gh",
-			["api", "repos/acme/app/issues?state=open&per_page=100&page=2&labels=needs%3Ahelp"],
-			{
-				timeoutMs: 20_000,
-				env: { GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1" },
-			},
-		);
+		expect(commands).toEqual([ghApiCommand("repos/acme/app/issues?state=open&per_page=100&page=2&labels=needs%3Ahelp")]);
 	});
 
 	it("returns a structured error and skips api.github.com when unauthenticated fetch is assigned to me", async () => {
-		const network = { request: vi.fn() } as unknown as PluginNetworkApi;
-		const missing = {
-			run: vi.fn(async () => {
-				throw new Error("Command failed to start: gh (ENOENT)");
-			}),
-		} as unknown as PluginCommandApi;
-		const loggedOut = {
-			run: vi.fn(async () => ({
-				stdout: "",
-				stderr: "gh: To get started with GitHub CLI, please run: `gh auth login`",
-				exitCode: 1,
-			})),
-		} as unknown as PluginCommandApi;
+		const { network, requests } = fakeNetwork();
+		const { command: missing } = fakeCommand(() => {
+			throw new Error("Command failed to start: gh (ENOENT)");
+		});
+		const { command: loggedOut } = fakeCommand(() => ({
+			stdout: "",
+			stderr: "gh: To get started with GitHub CLI, please run: `gh auth login`",
+			exitCode: 1,
+		}));
 
 		await expect(
 			fetchOpenGithubIssues(network, "acme", "app", missing, 1, { assignee: "me", label: "bug" }),
@@ -421,7 +398,7 @@ describe("fetchOpenGithubIssues", () => {
 		await expect(
 			fetchOpenGithubIssues(network, "acme", "app", loggedOut, 1, { assignee: "me", label: null }),
 		).resolves.toEqual({ error: "assignee-needs-gh" });
-		expect(network.request).not.toHaveBeenCalled();
+		expect(requests).toEqual([]);
 	});
 });
 
@@ -434,47 +411,25 @@ describe("fetchIssueComments", () => {
 	};
 
 	it("uses the local gh login instead of the unauthenticated API", async () => {
-		const network = { request: vi.fn() } as unknown as PluginNetworkApi;
-		const command = {
-			run: vi.fn(async () => ({
-				stdout: JSON.stringify([comment]),
-				stderr: "",
-				exitCode: 0,
-			})),
-		} as unknown as PluginCommandApi;
+		const { network, requests } = fakeNetwork();
+		const { command, commands } = ghReturning([comment]);
 
 		await expect(fetchIssueComments(network, "acme", "app", 10, command)).resolves.toEqual({
 			items: [{ id: 99, login: "bob", body: "Looks good.", createdAt: "2026-01-04T00:00:00Z" }],
 		});
-		expect(network.request).not.toHaveBeenCalled();
-		expect(command.run).toHaveBeenCalledWith("gh", ["api", githubIssueCommentsApiPath("acme", "app", 10)], {
-			timeoutMs: 20_000,
-			env: { GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1" },
-		});
+		expect(requests).toEqual([]);
+		expect(commands).toEqual([ghApiCommand(githubIssueCommentsApiPath("acme", "app", 10))]);
 	});
 
 	it("falls back to the unauthenticated comments URL when gh is missing", async () => {
-		const network = {
-			request: vi.fn(async () => ({
-				ok: true,
-				status: 200,
-				statusText: "OK",
-				headers: {},
-				body: [comment],
-			})),
-		} as unknown as PluginNetworkApi;
-		const missing = {
-			run: vi.fn(async () => {
-				throw new Error("Command failed to start: gh (ENOENT)");
-			}),
-		} as unknown as PluginCommandApi;
+		const { network, requests } = fakeNetwork([comment]);
+		const { command: missing } = fakeCommand(() => {
+			throw new Error("Command failed to start: gh (ENOENT)");
+		});
 
 		await expect(fetchIssueComments(network, "acme", "app", 10, missing)).resolves.toEqual({
 			items: [{ id: 99, login: "bob", body: "Looks good.", createdAt: "2026-01-04T00:00:00Z" }],
 		});
-		expect(network.request).toHaveBeenCalledWith({
-			url: githubIssueCommentsUrl("acme", "app", 10),
-			method: "GET",
-		});
+		expect(requests).toEqual([{ url: githubIssueCommentsUrl("acme", "app", 10), method: "GET" }]);
 	});
 });

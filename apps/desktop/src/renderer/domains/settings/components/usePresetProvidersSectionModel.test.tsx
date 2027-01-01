@@ -77,6 +77,18 @@ function mockModels(overrides: Partial<ModelsApiMock> = {}): ModelsApiMock {
 	return models;
 }
 
+/** Signed-in accounts as the main process holds them, so a logout is only visible when it names the right provider. */
+function mockSignedInGrok(): Set<string> {
+	const signedIn = new Set<string>([GROK_PRESET_PROVIDER_ID]);
+	mockModels({
+		oauthStatus: vi.fn(async () => ({ grok: signedIn.has(GROK_PRESET_PROVIDER_ID) })),
+		logoutOAuth: vi.fn(async (providerId: string) => {
+			signedIn.delete(providerId);
+		}),
+	});
+	return signedIn;
+}
+
 function grokConfig(): ModelsConfigData {
 	return {
 		providers: {
@@ -135,8 +147,15 @@ describe("usePresetProvidersSectionModel SuperGrok login", () => {
 	});
 
 	it("cancels an in-flight SuperGrok login from the dialog", async () => {
-		const models = mockModels({
-			loginOAuth: vi.fn(() => new Promise(() => undefined)),
+		let settleLogin: ((result: { ok: boolean; cancelled: boolean }) => void) | undefined;
+		mockModels({
+			loginOAuth: vi.fn(
+				() =>
+					new Promise<{ ok: boolean; cancelled: boolean }>((resolve) => {
+						settleLogin = resolve;
+					}),
+			),
+			cancelOAuth: vi.fn(async () => settleLogin?.({ ok: false, cancelled: true })),
 		});
 		const { result } = renderHook(() =>
 			usePresetProvidersSectionModel({ config: { providers: {} }, saveConfig: vi.fn(async () => undefined) }),
@@ -150,13 +169,18 @@ describe("usePresetProvidersSectionModel SuperGrok login", () => {
 			result.current.onGrokDialogCancel();
 		});
 		expect(result.current.grokDialog.open).toBe(false);
-		expect(models.cancelOAuth).toHaveBeenCalled();
+
+		// Only a cancel that reached the main process settles the login first, so a later browser approval is ignored.
+		await act(async () => {
+			settleLogin?.({ ok: true, cancelled: false });
+		});
+		expect(result.current.grokLoggedIn).toBe(false);
+		expect(result.current.grokBusy).toBe(false);
+		expect(result.current.grokDialog.open).toBe(false);
 	});
 
 	it("signs out SuperGrok from the preset row", async () => {
-		const models = mockModels({
-			oauthStatus: vi.fn(async () => ({ grok: true })),
-		});
+		const signedIn = mockSignedInGrok();
 		const { result } = renderHook(() =>
 			usePresetProvidersSectionModel({ config: grokConfig(), saveConfig: vi.fn(async () => undefined) }),
 		);
@@ -165,14 +189,15 @@ describe("usePresetProvidersSectionModel SuperGrok login", () => {
 			await result.current.onGrokLogout();
 		});
 		expect(result.current.grokLoggedIn).toBe(false);
-		expect(models.logoutOAuth).toHaveBeenCalledWith(GROK_PRESET_PROVIDER_ID);
+		expect([...signedIn]).toEqual([]);
 	});
 
 	it("logs out SuperGrok when the Grok preset is removed", async () => {
-		const models = mockModels({
-			oauthStatus: vi.fn(async () => ({ grok: true })),
-		});
-		const saveConfig = vi.fn(async () => undefined);
+		const signedIn = mockSignedInGrok();
+		const saved: ModelsConfigData[] = [];
+		const saveConfig = async (next: ModelsConfigData) => {
+			saved.push(next);
+		};
 		const { result } = renderHook(() => usePresetProvidersSectionModel({ config: grokConfig(), saveConfig }));
 		await waitFor(() => expect(result.current.grokLoggedIn).toBe(true));
 		const grokRow = result.current.rows.find((row) => row.id === GROK_PRESET_PROVIDER_ID);
@@ -186,8 +211,9 @@ describe("usePresetProvidersSectionModel SuperGrok login", () => {
 		await act(async () => {
 			confirmation?.onConfirm(false);
 		});
-		expect(models.logoutOAuth).toHaveBeenCalledWith(GROK_PRESET_PROVIDER_ID);
-		expect(saveConfig).toHaveBeenCalled();
+		expect([...signedIn]).toEqual([]);
+		expect(result.current.grokLoggedIn).toBe(false);
+		expect(saved).toEqual([{ providers: {} }]);
 	});
 });
 

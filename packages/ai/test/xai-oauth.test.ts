@@ -238,8 +238,11 @@ describe("xAI OAuth device flow", () => {
 	it("cancels while waiting for the first token poll", async () => {
 		vi.useFakeTimers();
 		const controller = new AbortController();
-		const fetchMock = vi.fn(async () => jsonResponse(deviceCodeResponse()));
-		vi.stubGlobal("fetch", fetchMock);
+		const requested: string[] = [];
+		vi.stubGlobal("fetch", async (input: unknown) => {
+			requested.push(requestUrl(input));
+			return jsonResponse(deviceCodeResponse());
+		});
 
 		const loginPromise = loginXai(
 			loginCallbacks({
@@ -249,7 +252,7 @@ describe("xAI OAuth device flow", () => {
 		);
 
 		await expect(loginPromise).rejects.toThrow("Login cancelled");
-		expect(fetchMock).toHaveBeenCalledTimes(1);
+		expect(requested).toEqual(["https://auth.x.ai/oauth2/device/code"]);
 	});
 
 	it("refreshes tokens and preserves an unrotated refresh token", async () => {

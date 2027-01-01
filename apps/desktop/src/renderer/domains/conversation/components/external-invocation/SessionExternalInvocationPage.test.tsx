@@ -32,6 +32,15 @@ async function chooseRecipient(user: ReturnType<typeof userEvent.setup>, name: s
 	await user.click(await screen.findByRole("menuitem", { name }));
 }
 
+type StartRequest = Parameters<ExternalInvocationClient["start"]>[0];
+
+function recordStart(started: StartRequest[], invocationId = "inv-1"): ExternalInvocationClient["start"] {
+	return async (request) => {
+		started.push(request);
+		return { invocationId };
+	};
+}
+
 function expectRecipient(name: string): void {
 	expect(screen.getByLabelText("发给").textContent).toContain(name);
 }
@@ -58,11 +67,11 @@ function Harness({ client }: { client: ExternalInvocationClient }): JSX.Element 
 describe("session page external invocation", () => {
 	it("shows Grok copy, hides model and access, then updates the card from fake events", async () => {
 		const user = userEvent.setup();
-		const start = vi.fn(async () => ({ invocationId: "inv-1" }));
+		const started: StartRequest[] = [];
 		let listener: ((event: ExternalInvocationClientEvent) => void) | undefined;
 		const client: ExternalInvocationClient = {
 			listAgents: async () => [{ id: "grok", label: "Grok" }],
-			start,
+			start: recordStart(started),
 			subscribe: (_sessionId, next) => {
 				listener = next;
 				return () => {
@@ -79,15 +88,17 @@ describe("session page external invocation", () => {
 		expect(screen.queryByText("完全访问")).toBeNull();
 		await user.type(screen.getByLabelText("消息"), "fix the test");
 		await user.click(screen.getByRole("button", { name: "发给 Grok" }));
-		expect(start).toHaveBeenCalledWith({
-			sessionId: "session-1",
-			cwd: "/work/app",
-			prompt: "fix the test",
-			agentId: "grok",
-			referencedPaths: [],
-			externalSessionId: null,
-			newSession: false,
-		});
+		expect(started).toEqual([
+			{
+				sessionId: "session-1",
+				cwd: "/work/app",
+				prompt: "fix the test",
+				agentId: "grok",
+				referencedPaths: [],
+				externalSessionId: null,
+				newSession: false,
+			},
+		]);
 		await act(async () => {
 			listener?.({ type: "running", invocationId: "inv-1", prompt: "fix the test", agentId: "grok" });
 		});
@@ -149,10 +160,10 @@ describe("session page external invocation", () => {
 
 	it("refuses to send while an image is attached, then sends after it is removed, and hides skills", async () => {
 		const user = userEvent.setup();
-		const start = vi.fn(async () => ({ invocationId: "inv-1" }));
+		const started: StartRequest[] = [];
 		const client: ExternalInvocationClient = {
 			listAgents: async () => [{ id: "grok", label: "Grok" }],
-			start,
+			start: recordStart(started),
 			subscribe: () => () => undefined,
 		};
 		function Images(): JSX.Element {
@@ -181,7 +192,17 @@ describe("session page external invocation", () => {
 		await user.click(screen.getByRole("button", { name: "移除图片" }));
 		expect(screen.queryByText("Grok 不接收图片")).toBeNull();
 		await user.click(screen.getByRole("button", { name: "发给 Grok" }));
-		expect(start).toHaveBeenCalledWith(expect.objectContaining({ agentId: "grok", prompt: "look" }));
+		expect(started).toEqual([
+			{
+				sessionId: "session-1",
+				cwd: "/work/app",
+				prompt: "look",
+				agentId: "grok",
+				referencedPaths: [],
+				externalSessionId: null,
+				newSession: false,
+			},
+		]);
 	});
 
 	it("disables external agents in a remote project and explains why", async () => {
@@ -298,11 +319,16 @@ describe("session page external invocation", () => {
 
 	it("creates a Vetta session then sends to Grok from the new session page", async () => {
 		const user = userEvent.setup();
-		const start = vi.fn(async () => ({ invocationId: "inv-1" }));
-		const ensureSession = vi.fn(async () => ({ sessionId: "session-new", cwd: "/work/app" }));
+		const started: StartRequest[] = [];
+		const createdSessions: string[] = [];
+		const ensureSession = async () => {
+			const sessionId = `session-new-${createdSessions.length + 1}`;
+			createdSessions.push(sessionId);
+			return { sessionId, cwd: "/work/app" };
+		};
 		const client: ExternalInvocationClient = {
 			listAgents: async () => [{ id: "grok", label: "Grok" }],
-			start,
+			start: recordStart(started),
 			subscribe: () => () => undefined,
 		};
 		function NewSessionHarness(): JSX.Element {
@@ -325,24 +351,28 @@ describe("session page external invocation", () => {
 		expect(screen.queryByRole("button", { name: "开新会话" })).toBeNull();
 		await user.type(screen.getByLabelText("消息"), "fix from new session");
 		await user.click(screen.getByRole("button", { name: "发给 Grok" }));
-		await waitFor(() => expect(ensureSession).toHaveBeenCalledOnce());
-		expect(start).toHaveBeenCalledWith({
-			sessionId: "session-new",
-			cwd: "/work/app",
-			prompt: "fix from new session",
-			agentId: "grok",
-			referencedPaths: [],
-			externalSessionId: null,
-			newSession: false,
-		});
+		await waitFor(() =>
+			expect(started).toEqual([
+				{
+					sessionId: "session-new-1",
+					cwd: "/work/app",
+					prompt: "fix from new session",
+					agentId: "grok",
+					referencedPaths: [],
+					externalSessionId: null,
+					newSession: false,
+				},
+			]),
+		);
+		expect(createdSessions).toEqual(["session-new-1"]);
 	});
 
 	it("does not send to Grok on the new session page without a way to create a session", async () => {
 		const user = userEvent.setup();
-		const start = vi.fn();
+		const started: StartRequest[] = [];
 		const client: ExternalInvocationClient = {
 			listAgents: async () => [{ id: "grok", label: "Grok" }],
-			start,
+			start: recordStart(started),
 			subscribe: () => () => undefined,
 		};
 		function NewSessionHarness(): JSX.Element {
@@ -362,16 +392,16 @@ describe("session page external invocation", () => {
 		await chooseRecipient(user, "Grok");
 		expect((screen.getByRole("button", { name: "发给 Grok" }) as HTMLButtonElement).disabled).toBe(true);
 		await user.click(screen.getByRole("button", { name: "发给 Grok" }));
-		expect(start).not.toHaveBeenCalled();
+		expect(started).toEqual([]);
 	});
 
 	it("keeps the input bar to the switcher without stacking cards or permission copy", async () => {
 		const user = userEvent.setup();
-		const start = vi.fn(async () => ({ invocationId: "inv-1" }));
+		const started: StartRequest[] = [];
 		let listener: ((event: ExternalInvocationClientEvent) => void) | undefined;
 		const client: ExternalInvocationClient = {
 			listAgents: async () => [{ id: "grok", label: "Grok" }],
-			start,
+			start: recordStart(started),
 			subscribe: (_sessionId, next) => {
 				listener = next;
 				return () => {
@@ -399,7 +429,17 @@ describe("session page external invocation", () => {
 			"由 Grok 自己的权限设置决定，需要确认时会在终端里询问",
 		);
 		await user.click(screen.getByRole("button", { name: "发给 Grok" }));
-		expect(start).toHaveBeenCalledOnce();
+		expect(started).toEqual([
+			{
+				sessionId: "session-1",
+				cwd: "/work/app",
+				prompt: "hi",
+				agentId: "grok",
+				referencedPaths: [],
+				externalSessionId: null,
+				newSession: true,
+			},
+		]);
 		await act(async () => {
 			listener?.({
 				type: "running",
@@ -508,12 +548,12 @@ describe("session page external invocation", () => {
 
 	it("opens a new terminal as soon as the input bar sends to Grok", async () => {
 		const user = userEvent.setup();
-		const start = vi.fn(async () => ({ invocationId: "inv-new" }));
-		const onInvocationEvent = vi.fn();
+		const started: StartRequest[] = [];
+		const invocationEvents: ExternalInvocationClientEvent[] = [];
 		let send: (() => void) | null = null;
 		const client: ExternalInvocationClient = {
 			listAgents: async () => [{ id: "grok", label: "Grok", processForm: "interactive" }],
-			start,
+			start: recordStart(started, "inv-new"),
 			subscribe: () => () => undefined,
 		};
 		render(
@@ -527,29 +567,35 @@ describe("session page external invocation", () => {
 				onBindSend={(next) => {
 					send = next;
 				}}
-				onInvocationEvent={onInvocationEvent}
+				onInvocationEvent={(event) => invocationEvents.push(event)}
 			/>,
 		);
 		await chooseRecipient(user, "Grok");
 		await act(async () => {
 			send?.();
 		});
-		expect(start).toHaveBeenCalledWith(
-			expect.objectContaining({
-				agentId: "grok",
+		expect(started).toEqual([
+			{
+				sessionId: "session-1",
+				cwd: "/work/app",
 				prompt: "hello grok",
-				newSession: true,
+				agentId: "grok",
+				referencedPaths: [],
 				externalSessionId: null,
-			}),
-		);
+				newSession: true,
+			},
+		]);
 		await waitFor(() => {
-			expect(onInvocationEvent).toHaveBeenCalledWith(
-				expect.objectContaining({
+			expect(invocationEvents).toEqual([
+				{
 					type: "running",
 					invocationId: "inv-new",
 					agentId: "grok",
-				}),
-			);
+					prompt: "hello grok",
+					processForm: "interactive",
+					externalSessionId: null,
+				},
+			]);
 		});
 	});
 
@@ -558,12 +604,12 @@ describe("session page external invocation", () => {
 describe("external invocation terminal in the session", () => {
 	it("opens the tab after send, scrolls to that output, confirms a running close, and clears only a finished view", async () => {
 		const user = userEvent.setup();
-		const stop = vi.fn();
+		const stopped: string[] = [];
 		let listener: ((event: ExternalInvocationClientEvent) => void) | undefined;
 		const client: ExternalInvocationClient = {
 			listAgents: async () => [{ id: "grok", label: "Grok" }],
 			start: async () => ({ invocationId: "inv-1" }),
-			stop,
+			stop: (invocationId) => stopped.push(invocationId),
 			subscribe: (_sessionId, next) => {
 				listener = next;
 				return () => {
@@ -591,7 +637,7 @@ describe("external invocation terminal in the session", () => {
 		await user.click(screen.getByRole("button", { name: "关闭标签" }));
 		expect(screen.getByRole("dialog", { name: "停止这次调用？" })).toBeTruthy();
 		await user.click(screen.getByRole("button", { name: "停止" }));
-		expect(stop).toHaveBeenCalledWith("inv-1");
+		expect(stopped).toEqual(["inv-1"]);
 		expect(screen.queryByRole("region", { name: "外部调用" })).toBeNull();
 
 		await act(async () => {
@@ -711,16 +757,13 @@ describe("external invocation terminal in the session", () => {
 
 	it("appends a follow-up to the same tab with a separator, and a new session opens another tab", async () => {
 		const user = userEvent.setup();
-		const start = vi.fn(async (_request: Parameters<ExternalInvocationClient["start"]>[0]) => ({
-			invocationId: "inv-1",
-		}));
+		const started: StartRequest[] = [];
 		let listener: ((event: ExternalInvocationClientEvent) => void) | undefined;
-		let n = 1;
 		const client: ExternalInvocationClient = {
 			listAgents: async () => [{ id: "grok", label: "Grok" }],
 			start: async (request) => {
-				start(request);
-				return { invocationId: `inv-${n}` };
+				started.push(request);
+				return { invocationId: `inv-${started.length}` };
 			},
 			subscribe: (_sessionId, next) => {
 				listener = next;
@@ -754,11 +797,13 @@ describe("external invocation terminal in the session", () => {
 				ordinal: 1,
 			});
 		});
-		n = 2;
 		await user.clear(screen.getByLabelText("消息"));
 		await user.type(screen.getByLabelText("消息"), "and the lint");
 		await user.click(screen.getByRole("button", { name: "发给 Grok" }));
-		expect(start).toHaveBeenLastCalledWith(expect.objectContaining({ externalSessionId: "sess-9", newSession: false }));
+		expect(started).toEqual([
+			expect.objectContaining({ prompt: "fix the test", externalSessionId: null }),
+			expect.objectContaining({ prompt: "and the lint", externalSessionId: "sess-9", newSession: false }),
+		]);
 		await act(async () => {
 			listener?.({
 				type: "running",
@@ -779,12 +824,13 @@ describe("external invocation terminal in the session", () => {
 		expect(transcript).toContain("second");
 		expect(screen.getAllByText("第 2 次").length).toBeGreaterThan(0);
 
-		n = 3;
 		await user.click(screen.getByRole("button", { name: "开新会话" }));
 		await user.clear(screen.getByLabelText("消息"));
 		await user.type(screen.getByLabelText("消息"), "start over");
 		await user.click(screen.getByRole("button", { name: "发给 Grok" }));
-		expect(start).toHaveBeenLastCalledWith(expect.objectContaining({ newSession: true, externalSessionId: null }));
+		expect(started.slice(2)).toEqual([
+			expect.objectContaining({ prompt: "start over", externalSessionId: null, newSession: true }),
+		]);
 		await act(async () => {
 			listener?.({ type: "running", invocationId: "inv-3", prompt: "start over", agentId: "grok", ordinal: 1 });
 		});
@@ -793,12 +839,15 @@ describe("external invocation terminal in the session", () => {
 
 	it("cancels a queued card before it starts", async () => {
 		const user = userEvent.setup();
-		const stop = vi.fn();
+		const stopped: string[] = [];
 		let listener: ((event: ExternalInvocationClientEvent) => void) | undefined;
 		const client: ExternalInvocationClient = {
 			listAgents: async () => [{ id: "grok", label: "Grok" }],
 			start: async () => ({ invocationId: "inv-2" }),
-			stop,
+			stop: (invocationId) => {
+				stopped.push(invocationId);
+				listener?.({ type: "interrupted", invocationId, reason: "cancelled" });
+			},
 			subscribe: (_sessionId, next) => {
 				listener = next;
 				return () => {
@@ -826,13 +875,15 @@ describe("external invocation terminal in the session", () => {
 		});
 		expect(screen.getByText("排队中")).toBeTruthy();
 		await user.click(screen.getByRole("button", { name: "取消" }));
-		expect(stop).toHaveBeenCalledWith("inv-2");
+		expect(stopped).toEqual(["inv-2"]);
+		expect(screen.getByText("已中断（已取消）")).toBeTruthy();
+		expect(screen.queryByText("排队中")).toBeNull();
 	});
 
 	it("resumes from history into the current session, and a row click only opens the read-only view", async () => {
 		const user = userEvent.setup();
-		const start = vi.fn(async () => ({ invocationId: "inv-1" }));
-		const onOpenViewer = vi.fn();
+		const started: StartRequest[] = [];
+		const openedViewers: string[] = [];
 		getDefaultStore().set(activeInputDraftKeyAtom, "session-1");
 		Object.defineProperty(window, "vetta", {
 			configurable: true,
@@ -844,14 +895,14 @@ describe("external invocation terminal in the session", () => {
 		});
 		const client: ExternalInvocationClient = {
 			listAgents: async () => [{ id: "grok", label: "Grok" }],
-			start,
+			start: recordStart(started),
 			subscribe: () => () => undefined,
 		};
 		function Flow({ cwd }: { cwd: string }): JSX.Element {
 			const [prompt, setPrompt] = useState("");
 			return (
 				<>
-					<HistoryRow cwd={cwd} onOpenViewer={onOpenViewer} />
+					<HistoryRow cwd={cwd} onOpenViewer={(path) => openedViewers.push(path)} />
 					<SessionExternalInvocationPage
 						session={{ sessionId: "session-1", cwd: "/work/app" }}
 						client={client}
@@ -869,11 +920,11 @@ describe("external invocation terminal in the session", () => {
 		expect(await screen.findByRole("menuitem", { name: "Grok" })).toBeTruthy();
 		await user.keyboard("{Escape}");
 		await user.click(screen.getByRole("button", { name: "Fix the login bug" }));
-		expect(onOpenViewer).toHaveBeenCalledOnce();
-		expect(start).not.toHaveBeenCalled();
+		expect(openedViewers).toEqual(["/tmp/grok/summary.json"]);
+		expect(started).toEqual([]);
 		expect(screen.queryByText("续跑：Fix the login bug")).toBeNull();
 		await user.click(await screen.findByRole("button", { name: "在当前会话里用 Grok 续跑" }));
-		expect(start).not.toHaveBeenCalled();
+		expect(started).toEqual([]);
 		expectRecipient("Grok");
 		expect(screen.getByText("续跑：Fix the login bug")).toBeTruthy();
 		expect(screen.getByText("将在 /work/other 中续跑")).toBeTruthy();
@@ -882,16 +933,18 @@ describe("external invocation terminal in the session", () => {
 		await user.click(await screen.findByRole("button", { name: "在当前会话里用 Grok 续跑" }));
 		await user.type(screen.getByLabelText("消息"), "keep going");
 		await user.click(screen.getByRole("button", { name: "发给 Grok" }));
-		expect(start).toHaveBeenCalledWith({
-			sessionId: "session-1",
-			cwd: "/work/other",
-			prompt: "keep going",
-			agentId: "grok",
-			referencedPaths: [],
-			externalSessionId: "sess-9",
-			newSession: false,
-			historyResume: { externalSessionId: "sess-9", cwd: "/work/other" },
-		});
+		expect(started).toEqual([
+			{
+				sessionId: "session-1",
+				cwd: "/work/other",
+				prompt: "keep going",
+				agentId: "grok",
+				referencedPaths: [],
+				externalSessionId: "sess-9",
+				newSession: false,
+				historyResume: { externalSessionId: "sess-9", cwd: "/work/other" },
+			},
+		]);
 		view.rerender(<Flow cwd="/gone" />);
 		await waitFor(() =>
 			expect((screen.getByRole("button", { name: "在当前会话里用 Grok 续跑不可用：目录已不存在" }) as HTMLButtonElement).disabled).toBe(
@@ -912,13 +965,14 @@ function ExternalInvocationRunningWatch({
 	return null;
 }
 
-function HistoryRow({ cwd, onOpenViewer }: { cwd: string; onOpenViewer: () => void }): JSX.Element {
+function HistoryRow({ cwd, onOpenViewer }: { cwd: string; onOpenViewer: (path: string) => void }): JSX.Element {
+	const recordPath = "/tmp/grok/summary.json";
 	const offer = useExternalHistoryResumeOffer({
 		id: "sess-9",
 		cwd,
 		name: "Fix the login bug",
 		firstMessage: "Fix the login bug",
-		origin: { tool: "grok", path: "/tmp/grok/summary.json" },
+		origin: { tool: "grok", path: recordPath },
 	});
 	return (
 		<>
@@ -933,7 +987,7 @@ function HistoryRow({ cwd, onOpenViewer }: { cwd: string; onOpenViewer: () => vo
 				onOpenContextMenu={() => undefined}
 				onRename={() => undefined}
 				onRenameDone={() => undefined}
-				onSelect={onOpenViewer}
+				onSelect={() => onOpenViewer(recordPath)}
 			/>
 			{offer.visible ? (
 				<button type="button" disabled={offer.disabled} onClick={offer.onSelect}>

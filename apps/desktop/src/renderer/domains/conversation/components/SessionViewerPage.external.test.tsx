@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import type * as Jotai from "jotai";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -8,7 +8,6 @@ import { SessionViewerPage } from "./SessionViewerPage";
 
 const captured = vi.hoisted(() => ({
 	setHeader: vi.fn(),
-	feed: vi.fn(),
 	continuing: false,
 }));
 
@@ -54,10 +53,13 @@ vi.mock("../hooks/useSessionViewerPageModel", () => ({
 }));
 vi.mock("./ChatExportHost", () => ({ ChatExportHost: () => null }));
 vi.mock("./TranscriptConversation", () => ({
-	TranscriptConversation: (props: unknown) => {
-		captured.feed(props);
-		return <section />;
-	},
+	TranscriptConversation: ({ feedKey, messages }: { feedKey: string | null; messages: readonly { id: string }[] }) => (
+		<ol aria-label={feedKey ?? "no transcript"}>
+			{messages.map((message) => (
+				<li key={message.id}>{message.id}</li>
+			))}
+		</ol>
+	),
 }));
 
 afterEach(() => {
@@ -75,12 +77,8 @@ describe("SessionViewerPage external source banner", () => {
 		render(header);
 		expect(screen.getByText("sessionViewer.badge.readOnly")).toBeTruthy();
 		expect(screen.getByText("sessionViewer.continueFrom.action")).toBeTruthy();
-		expect(captured.feed).toHaveBeenCalledWith(
-			expect.objectContaining({
-				feedKey: "/tmp/grok/sessions/demo/a/summary.json",
-				messages: [{ id: "message-1" }],
-			}),
-		);
+		const transcript = screen.getByRole("list", { name: "/tmp/grok/sessions/demo/a/summary.json" });
+		expect(within(transcript).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["message-1"]);
 	});
 
 	it("shows a progress overlay while the briefing is being generated", () => {

@@ -1,6 +1,14 @@
 // @vitest-environment jsdom
 
-import type { DesktopMemoryApi, GlobalMemoryEntry, ProjectMemoryProject, SetMemoryPinnedInput } from "@/shared/memory";
+import type {
+	DesktopMemoryApi,
+	GlobalMemoryEntry,
+	MemoryKnownProject,
+	MemoryModelChoice,
+	ProjectMemoryProject,
+	SetMemoryPinnedInput,
+	UpdateMemoryEntry,
+} from "@/shared/memory";
 import { i18n, initI18n } from "@shared/i18n";
 import { confirmDialogAtom } from "@shared/store/atoms";
 import { act, cleanup, render, renderHook, screen, waitFor } from "@testing-library/react";
@@ -81,6 +89,96 @@ function projectEntry(id: string, text: string, category: GlobalMemoryEntry["cat
 	return { id, text, category, recordedAt: "2026-10-28" };
 }
 
+interface MemorySeed {
+	readonly entries?: readonly GlobalMemoryEntry[];
+	readonly projects?: readonly ProjectMemoryProject[];
+	readonly knownProjects?: readonly MemoryKnownProject[];
+	readonly models?: readonly MemoryModelChoice[];
+}
+
+interface MemoryWrite {
+	readonly method: keyof DesktopMemoryApi;
+	readonly input: unknown;
+}
+
+/** 像主进程那样存住写入结果：重新打开设置页会读回它们，writes 按顺序留下每次写请求。 */
+function memoryBackend(seed: MemorySeed = {}): { readonly api: DesktopMemoryApi; readonly writes: MemoryWrite[] } {
+	let entries = [...(seed.entries ?? [])];
+	let projects = [...(seed.projects ?? [])];
+	let readEnabled = true;
+	let projectReadEnabled = true;
+	let modelOverride: string | null = null;
+	const writes: MemoryWrite[] = [];
+	const append = (path: string, added: readonly GlobalMemoryEntry[]) => {
+		const target = projects.find((project) => project.path === path);
+		projects = target
+			? projects.map((project) =>
+					project === target ? { ...project, entries: [...project.entries, ...added] } : project,
+				)
+			: [...projects, { path, kind: "local", orphaned: false, entries: added }];
+	};
+	const take = (matches: (entry: GlobalMemoryEntry, path?: string) => boolean): GlobalMemoryEntry[] => {
+		const taken = [
+			...entries.filter((entry) => matches(entry)),
+			...projects.flatMap((project) => project.entries.filter((entry) => matches(entry, project.path))),
+		];
+		entries = entries.filter((entry) => !taken.includes(entry));
+		projects = projects
+			.map((project) => ({ ...project, entries: project.entries.filter((entry) => !taken.includes(entry)) }))
+			.filter((project) => project.entries.length > 0);
+		return taken;
+	};
+	const takeOrphaned = (input: { readonly path: string; readonly entryId?: string }) =>
+		take((entry, path) => path === input.path && (input.entryId === undefined || entry.id === input.entryId));
+	const api = client(async () => entries, {
+		listProjects: async () => projects,
+		listKnownProjects: async () => seed.knownProjects ?? [],
+		listModels: async () => seed.models ?? [],
+		getReadEnabled: async () => readEnabled,
+		setReadEnabled: async (enabled) => {
+			writes.push({ method: "setReadEnabled", input: enabled });
+			readEnabled = enabled;
+			return readEnabled;
+		},
+		getProjectReadEnabled: async () => projectReadEnabled,
+		setProjectReadEnabled: async (enabled) => {
+			writes.push({ method: "setProjectReadEnabled", input: enabled });
+			projectReadEnabled = enabled;
+			return projectReadEnabled;
+		},
+		getModelOverride: async () => modelOverride,
+		setModelOverride: async (modelKey) => {
+			writes.push({ method: "setModelOverride", input: modelKey });
+			modelOverride = modelKey;
+		},
+		updateEntry: async (input) => {
+			writes.push({ method: "updateEntry", input });
+			const updated = take((entry) => entry.id === input.id).map((entry) => ({
+				...entry,
+				text: input.text,
+				category: input.category,
+			}));
+			if (input.scope === "project" && input.projectPath) append(input.projectPath, updated);
+			else entries = [...entries, ...updated];
+		},
+		deleteEntry: async (id) => {
+			writes.push({ method: "deleteEntry", input: id });
+			take((entry) => entry.id === id);
+		},
+		deleteOrphanedProjectMemory: async (input) => {
+			writes.push({ method: "deleteOrphanedProjectMemory", input });
+			takeOrphaned(input);
+			return projects;
+		},
+		reattachOrphanedProjectMemory: async (input) => {
+			writes.push({ method: "reattachOrphanedProjectMemory", input });
+			append(input.targetPath, takeOrphaned(input));
+			return projects;
+		},
+	});
+	return { api, writes };
+}
+
 describe("设置页记忆列表", () => {
 	it("先显示正在读取，再列出日期、分类和正文", async () => {
 		let resolveList: (entries: GlobalMemoryEntry[]) => void = () => undefined;
@@ -129,14 +227,8 @@ describe("设置页记忆列表", () => {
 
 	it("默认打开读取开关，关掉后列表还在", async () => {
 		const user = userEvent.setup();
-		const setReadEnabled = vi.fn(async (enabled: boolean) => enabled);
-		render(
-			<MemorySettings
-				client={client(async () => [ENTRY], {
-					setReadEnabled,
-				})}
-			/>,
-		);
+		const backend = memoryBackend({ entries: [ENTRY] });
+		const { unmount } = render(<MemorySettings client={backend.api} />);
 		const toggle = await screen.findByRole("switch", { name: "在对话里使用全局记忆" });
 		expect(toggle.getAttribute("aria-checked")).toBe("true");
 		expect(toggle.getAttribute("title")).toBe("从下一条消息起生效");
@@ -145,10 +237,15 @@ describe("设置页记忆列表", () => {
 		expect(screen.queryByRole("textbox")).toBeNull();
 
 		await user.click(toggle);
-		expect(setReadEnabled).toHaveBeenCalledWith(false);
 		expect(toggle.getAttribute("aria-checked")).toBe("false");
 		expect(screen.getByText("我住在昆山")).toBeTruthy();
 		expect(screen.queryByText(/还没有全局记忆/)).toBeNull();
+		expect(backend.writes).toEqual([{ method: "setReadEnabled", input: false }]);
+
+		unmount();
+		render(<MemorySettings client={backend.api} />);
+		const reopened = await screen.findByRole("switch", { name: "在对话里使用全局记忆" });
+		expect(reopened.getAttribute("aria-checked")).toBe("false");
 	});
 
 	it("开关关闭时仍显示已保存的记忆", async () => {
@@ -160,39 +257,46 @@ describe("设置页记忆列表", () => {
 
 	it("可以选择记忆模型，也可以改回使用会话当前模型", async () => {
 		const user = userEvent.setup();
-		const setModelOverride = vi.fn(async () => undefined);
-		render(
-			<MemorySettings
-				client={client(async () => [], {
-					setModelOverride,
-					listModels: async () => [{ modelKey: "openai/memory-model", label: "Memory Model" }],
-				})}
-			/>,
-		);
+		const backend = memoryBackend({ models: [{ modelKey: "openai/memory-model", label: "Memory Model" }] });
+		const { unmount } = render(<MemorySettings client={backend.api} />);
 
 		expect(await screen.findByText("记忆模型")).toBeTruthy();
 		expect(screen.getByRole("button", { name: "不指定时，用这条会话当前的模型。" })).toBeTruthy();
 		await user.click(screen.getByRole("button", { name: "记忆模型" }));
 		await user.click(await screen.findByRole("menuitemradio", { name: "Memory Model" }));
-		await waitFor(() => expect(setModelOverride).toHaveBeenCalledWith("openai/memory-model"));
+		await waitFor(() =>
+			expect(backend.writes).toEqual([{ method: "setModelOverride", input: "openai/memory-model" }]),
+		);
 		expect(screen.getByRole("button", { name: "记忆模型" }).textContent).toContain("Memory Model");
 
+		unmount();
+		render(<MemorySettings client={backend.api} />);
+		await waitFor(() =>
+			expect(screen.getByRole("button", { name: "记忆模型" }).textContent).toContain("Memory Model"),
+		);
 		await user.click(screen.getByRole("button", { name: "记忆模型" }));
 		await user.click(await screen.findByRole("menuitemradio", { name: "使用会话当前模型" }));
-		await waitFor(() => expect(setModelOverride).toHaveBeenLastCalledWith(null));
+		await waitFor(() =>
+			expect(backend.writes).toEqual([
+				{ method: "setModelOverride", input: "openai/memory-model" },
+				{ method: "setModelOverride", input: null },
+			]),
+		);
 		expect(screen.getByRole("button", { name: "记忆模型" }).textContent).toContain("使用会话当前模型");
 	});
 
 	it("记忆模型读失败时仍可以改选或清空", async () => {
 		const user = userEvent.setup();
-		const setModelOverride = vi.fn(async () => undefined);
+		const modelWrites: (string | null)[] = [];
 		render(
 			<MemorySettings
 				client={client(async () => [], {
 					getModelOverride: async () => {
 						throw new Error("memory:invalid-model");
 					},
-					setModelOverride,
+					setModelOverride: async (modelKey) => {
+						modelWrites.push(modelKey);
+					},
 					listModels: async () => [{ modelKey: "openai/memory-model", label: "Memory Model" }],
 				})}
 			/>,
@@ -201,25 +305,17 @@ describe("设置页记忆列表", () => {
 		expect((await screen.findByRole("alert")).textContent).toContain("记忆模型设置无法读取");
 		await user.click(screen.getByRole("button", { name: "记忆模型" }));
 		await user.click(await screen.findByRole("menuitemradio", { name: "Memory Model" }));
-		await waitFor(() => expect(setModelOverride).toHaveBeenCalledWith("openai/memory-model"));
+		await waitFor(() => expect(modelWrites).toEqual(["openai/memory-model"]));
 
 		await user.click(screen.getByRole("button", { name: "记忆模型" }));
 		await user.click(await screen.findByRole("menuitemradio", { name: "使用会话当前模型" }));
-		await waitFor(() => expect(setModelOverride).toHaveBeenLastCalledWith(null));
+		await waitFor(() => expect(modelWrites).toEqual(["openai/memory-model", null]));
 	});
 
 	it("两个读取开关互相独立，关掉之后列表还在", async () => {
 		const user = userEvent.setup();
-		const setReadEnabled = vi.fn(async (enabled: boolean) => enabled);
-		const setProjectReadEnabled = vi.fn(async (enabled: boolean) => enabled);
-		render(
-			<MemorySettings
-				client={client(async () => [ENTRY], {
-					setReadEnabled,
-					setProjectReadEnabled,
-				})}
-			/>,
-		);
+		const backend = memoryBackend({ entries: [ENTRY] });
+		render(<MemorySettings client={backend.api} />);
 		const globalToggle = await screen.findByRole("switch", { name: "在对话里使用全局记忆" });
 		const projectToggle = screen.getByRole("switch", { name: "在对话里使用项目记忆" });
 		expect(globalToggle.getAttribute("aria-checked")).toBe("true");
@@ -227,14 +323,17 @@ describe("设置页记忆列表", () => {
 		expect(projectToggle.getAttribute("title")).toBe("从下一条消息起生效");
 
 		await user.click(projectToggle);
-		expect(setProjectReadEnabled).toHaveBeenCalledWith(false);
-		expect(setReadEnabled).not.toHaveBeenCalled();
+		expect(backend.writes).toEqual([{ method: "setProjectReadEnabled", input: false }]);
 		expect(projectToggle.getAttribute("aria-checked")).toBe("false");
 		expect(globalToggle.getAttribute("aria-checked")).toBe("true");
 		expect(screen.getByText("我住在昆山")).toBeTruthy();
 
 		await user.click(globalToggle);
-		expect(setReadEnabled).toHaveBeenCalledWith(false);
+		expect(backend.writes).toEqual([
+			{ method: "setProjectReadEnabled", input: false },
+			{ method: "setReadEnabled", input: false },
+		]);
+		expect(globalToggle.getAttribute("aria-checked")).toBe("false");
 		expect(projectToggle.getAttribute("aria-checked")).toBe("false");
 		expect(screen.getByText("我住在昆山")).toBeTruthy();
 		expect(screen.queryByText(/还没有全局记忆/)).toBeNull();
@@ -306,8 +405,6 @@ describe("设置页记忆列表", () => {
 
 	it("可以改文字、改分类、改范围，按分类筛选，并在确认后删除", async () => {
 		const user = userEvent.setup();
-		const updateEntry = vi.fn(async () => undefined);
-		const deleteEntry = vi.fn(async () => undefined);
 		const tea: GlobalMemoryEntry = {
 			id: "44444444-4444-4444-8444-444444444444",
 			text: "喜欢喝茶",
@@ -322,15 +419,8 @@ describe("设置页记忆列表", () => {
 				entries: [projectEntry("22222222-2222-4222-8222-222222222222", "这个仓库用 bun", "work")],
 			},
 		];
-		render(
-			<MemorySettings
-				client={client(async () => [ENTRY, tea], {
-					listProjects: async () => projects,
-					updateEntry,
-					deleteEntry,
-				})}
-			/>,
-		);
+		const backend = memoryBackend({ entries: [ENTRY, tea], projects });
+		const { unmount } = render(<MemorySettings client={backend.api} />);
 
 		expect(await screen.findByText("我住在昆山")).toBeTruthy();
 		expect(screen.getByText("喜欢喝茶")).toBeTruthy();
@@ -358,15 +448,17 @@ describe("设置页记忆列表", () => {
 		expect(screen.getByRole("button", { name: "保存这条记忆" }).getAttribute("title")).toBe("从下一条消息起生效");
 
 		await user.click(screen.getByRole("button", { name: "保存这条记忆" }));
-		await waitFor(() =>
-			expect(updateEntry).toHaveBeenCalledWith({
+		const moved: MemoryWrite = {
+			method: "updateEntry",
+			input: {
 				id: ENTRY.id,
 				text: "我住在苏州",
 				category: "family",
 				scope: "project",
 				projectPath: "/tmp/alpha",
-			}),
-		);
+			},
+		};
+		await waitFor(() => expect(backend.writes).toEqual([moved]));
 		expect(screen.queryByText("我住在昆山")).toBeNull();
 		expect(screen.queryByText("我住在苏州")).toBeNull();
 		expect(screen.getByText("喜欢喝茶")).toBeTruthy();
@@ -383,7 +475,7 @@ describe("设置页记忆列表", () => {
 
 		await user.click(screen.getByRole("button", { name: "删除「我住在苏州」" }));
 		expect(screen.getByText("我住在苏州")).toBeTruthy();
-		expect(deleteEntry).not.toHaveBeenCalled();
+		expect(backend.writes).toEqual([moved]);
 		expect(screen.getByRole("group", { name: "删除这条记忆？" }).textContent).toContain("从下一条消息起");
 		await user.click(screen.getByRole("button", { name: "取消" }));
 		expect(screen.queryByRole("group", { name: "删除这条记忆？" })).toBeNull();
@@ -391,7 +483,7 @@ describe("设置页记忆列表", () => {
 
 		await user.click(screen.getByRole("button", { name: "删除「我住在苏州」" }));
 		await user.click(screen.getByRole("button", { name: "确认删除" }));
-		await waitFor(() => expect(deleteEntry).toHaveBeenCalledWith(ENTRY.id));
+		await waitFor(() => expect(backend.writes).toEqual([moved, { method: "deleteEntry", input: ENTRY.id }]));
 		expect(screen.queryByText("我住在苏州")).toBeNull();
 		expect(screen.getByText("这个分类下没有记忆。")).toBeTruthy();
 
@@ -399,17 +491,31 @@ describe("设置页记忆列表", () => {
 		await user.click(await screen.findByRole("menuitemradio", { name: "全部分类" }));
 		expect(screen.getByText("这个仓库用 bun")).toBeTruthy();
 		expect(screen.queryByRole("button", { name: "新建" })).toBeNull();
+
+		unmount();
+		render(<MemorySettings client={backend.api} />);
+		expect(await screen.findByText("喜欢喝茶")).toBeTruthy();
+		expect(screen.queryByText("我住在昆山")).toBeNull();
+		await user.click(screen.getByRole("tab", { name: "项目" }));
+		expect(screen.getByText("这个仓库用 bun")).toBeTruthy();
+		expect(screen.queryByText("我住在苏州")).toBeNull();
 	});
 
 	it("保存还没返回时再点一次不会再发请求，编辑控件也不能改", async () => {
 		const user = userEvent.setup();
 		let releaseHook: (() => void) | undefined;
-		const updateEntry = vi.fn(
-			() =>
-				new Promise<void>((resolve) => {
-					releaseHook = resolve;
-				}),
-		);
+		const unchanged: UpdateMemoryEntry = {
+			id: ENTRY.id,
+			text: ENTRY.text,
+			category: ENTRY.category,
+			scope: "global",
+		};
+		const hookUpdates: UpdateMemoryEntry[] = [];
+		const updateEntry = (input: UpdateMemoryEntry) =>
+			new Promise<void>((resolve) => {
+				hookUpdates.push(input);
+				releaseHook = resolve;
+			});
 		const memoryClient = client(async () => [ENTRY], { updateEntry });
 		const { result } = renderHook(() => useMemorySettingsModel(memoryClient));
 		await waitFor(() => expect(result.current.status).toBe("ready"));
@@ -418,22 +524,22 @@ describe("设置页记忆列表", () => {
 			result.current.actions.saveEdit();
 			result.current.actions.saveEdit();
 		});
-		expect(updateEntry).toHaveBeenCalledTimes(1);
+		expect(hookUpdates).toEqual([unchanged]);
 
 		let releaseView: (() => void) | undefined;
-		const updateEntryView = vi.fn(
-			() =>
-				new Promise<void>((resolve) => {
-					releaseView = resolve;
-				}),
-		);
+		const viewUpdates: UpdateMemoryEntry[] = [];
+		const updateEntryView = (input: UpdateMemoryEntry) =>
+			new Promise<void>((resolve) => {
+				viewUpdates.push(input);
+				releaseView = resolve;
+			});
 		render(<MemorySettings client={client(async () => [ENTRY], { updateEntry: updateEntryView })} />);
 		await user.click(await screen.findByRole("button", { name: "编辑「我住在昆山」" }));
 		await user.click(screen.getByRole("button", { name: "保存这条记忆" }));
 		expect(screen.getByRole("textbox", { name: "记忆正文" })).toHaveProperty("disabled", true);
 		expect(screen.getByRole("button", { name: (name) => name === "分类" })).toHaveProperty("disabled", true);
 		expect(screen.getByRole("button", { name: (name) => name === "范围" })).toHaveProperty("disabled", true);
-		expect(updateEntryView).toHaveBeenCalledTimes(1);
+		expect(viewUpdates).toEqual([unchanged]);
 		releaseView?.();
 		await waitFor(() => expect(screen.queryByRole("textbox", { name: "记忆正文" })).toBeNull());
 		await act(async () => {
@@ -503,21 +609,26 @@ describe("设置页记忆列表", () => {
 
 	it("可以把一条标成常驻，写失败时回到原来的状态", async () => {
 		const user = userEvent.setup();
-		const setPinned = vi.fn(async (input: SetMemoryPinnedInput) => {
+		const pinRequests: SetMemoryPinnedInput[] = [];
+		const setPinned = async (input: SetMemoryPinnedInput) => {
+			pinRequests.push(input);
 			if (!input.pinned) throw new Error("memory:not-found");
 			return { ...ENTRY, pinned: true };
-		});
+		};
 		render(<MemorySettings client={client(async () => [ENTRY], { setPinned })} />);
 		const pin = await screen.findByRole("button", { name: "设为常驻：我住在昆山" });
 		expect(pin.getAttribute("aria-pressed")).toBe("false");
 
 		await user.click(pin);
-		expect(setPinned).toHaveBeenCalledWith({ id: ENTRY.id, scope: "global", pinned: true });
+		expect(pinRequests).toEqual([{ id: ENTRY.id, scope: "global", pinned: true }]);
 		const unpin = screen.getByRole("button", { name: "取消常驻：我住在昆山" });
 		expect(unpin.getAttribute("aria-pressed")).toBe("true");
 
 		await user.click(unpin);
-		expect(setPinned).toHaveBeenLastCalledWith({ id: ENTRY.id, scope: "global", pinned: false });
+		expect(pinRequests).toEqual([
+			{ id: ENTRY.id, scope: "global", pinned: true },
+			{ id: ENTRY.id, scope: "global", pinned: false },
+		]);
 		expect((await screen.findByRole("button", { name: "取消常驻：我住在昆山" })).getAttribute("aria-pressed")).toBe(
 			"true",
 		);
@@ -526,10 +637,14 @@ describe("设置页记忆列表", () => {
 	it("项目记忆的常驻只提交当前项目", async () => {
 		const user = userEvent.setup();
 		const projectId = "22222222-2222-4222-8222-222222222222";
-		const setPinned = vi.fn(async (input: SetMemoryPinnedInput) => ({
-			...projectEntry(projectId, "这个仓库用 bun", "work"),
-			...(input.pinned ? { pinned: true as const } : {}),
-		}));
+		const pinRequests: SetMemoryPinnedInput[] = [];
+		const setPinned = async (input: SetMemoryPinnedInput) => {
+			pinRequests.push(input);
+			return {
+				...projectEntry(projectId, "这个仓库用 bun", "work"),
+				...(input.pinned ? { pinned: true as const } : {}),
+			};
+		};
 		const projects: ProjectMemoryProject[] = [
 			{
 				path: "/tmp/alpha",
@@ -543,13 +658,9 @@ describe("设置页记忆列表", () => {
 
 		await user.click(screen.getByRole("tab", { name: "项目" }));
 		await user.click(screen.getByRole("button", { name: "设为常驻：这个仓库用 bun" }));
-		expect(setPinned).toHaveBeenCalledWith({
-			id: projectId,
-			scope: "project",
-			projectPath: "/tmp/alpha",
-			pinned: true,
-		});
-		expect(setPinned).toHaveBeenCalledTimes(1);
+		expect(pinRequests).toEqual([
+			{ id: projectId, scope: "project", projectPath: "/tmp/alpha", pinned: true },
+		]);
 		expect(screen.getByRole("button", { name: "取消常驻：这个仓库用 bun" }).getAttribute("aria-pressed")).toBe("true");
 	});
 
@@ -570,17 +681,8 @@ describe("设置页记忆列表", () => {
 			orphaned: false,
 			entries: [projectEntry("22222222-2222-4222-8222-222222222222", "这个仓库用 bun", "work")],
 		};
-		const deleteOrphanedProjectMemory = vi.fn(async (input: { path: string; entryId?: string }) =>
-			input.entryId ? [{ ...orphan, entries: orphan.entries.filter((entry) => entry.id !== input.entryId) }] : [live],
-		);
-		render(
-			<MemorySettings
-				client={client(async () => [], {
-					listProjects: async () => [live, orphan],
-					deleteOrphanedProjectMemory,
-				})}
-			/>,
-		);
+		const backend = memoryBackend({ projects: [live, orphan] });
+		render(<MemorySettings client={backend.api} />);
 		await user.click(await screen.findByRole("tab", { name: "项目" }));
 		expect(screen.getByText("项目已不存在")).toBeTruthy();
 		expect(screen.getByText("/tmp/gone")).toBeTruthy();
@@ -591,22 +693,30 @@ describe("设置页记忆列表", () => {
 
 		await user.click(screen.getByRole("button", { name: "删除这条记忆：旧事实" }));
 		const confirmation = getDefaultStore().get(confirmDialogAtom);
-		expect(deleteOrphanedProjectMemory).not.toHaveBeenCalled();
+		expect(backend.writes).toEqual([]);
 		expect(confirmation).toMatchObject({ variant: "danger", confirmLabel: "删除" });
 		confirmation?.onConfirm(false);
-		await waitFor(() => expect(deleteOrphanedProjectMemory).toHaveBeenCalledWith({
-			path: "/tmp/gone",
-			entryId: "44444444-4444-4444-8444-444444444444",
-		}));
+		const entryDeletion: MemoryWrite = {
+			method: "deleteOrphanedProjectMemory",
+			input: { path: "/tmp/gone", entryId: "44444444-4444-4444-8444-444444444444" },
+		};
+		await waitFor(() => expect(backend.writes).toEqual([entryDeletion]));
 		await waitFor(() => expect(screen.queryByText("旧事实")).toBeNull());
 		expect(screen.getByText("还留着")).toBeTruthy();
 
 		await user.click(screen.getByRole("button", { name: "删除这组记忆：/tmp/gone" }));
-		expect(deleteOrphanedProjectMemory).toHaveBeenCalledTimes(1);
+		expect(backend.writes).toEqual([entryDeletion]);
+		expect(screen.getByText("还留着")).toBeTruthy();
 		getDefaultStore().get(confirmDialogAtom)?.onConfirm(false);
-		await waitFor(() => expect(deleteOrphanedProjectMemory).toHaveBeenCalledWith({ path: "/tmp/gone" }));
+		await waitFor(() =>
+			expect(backend.writes).toEqual([
+				entryDeletion,
+				{ method: "deleteOrphanedProjectMemory", input: { path: "/tmp/gone" } },
+			]),
+		);
 		await waitFor(() => expect(screen.queryByText("项目已不存在")).toBeNull());
 		expect(screen.queryByText("还留着")).toBeNull();
+		expect(screen.getByText("这个仓库用 bun")).toBeTruthy();
 	});
 
 	it("把失联记忆重新挂到一个还没有记忆的项目", async () => {
@@ -623,34 +733,26 @@ describe("设置页记忆列表", () => {
 			orphaned: false,
 			entries: [projectEntry("22222222-2222-4222-8222-222222222222", "这个仓库用 bun", "work")],
 		};
-		const reattachOrphanedProjectMemory = vi.fn(async () => [
-			live,
-			{
-				path: "/tmp/fresh",
-				kind: "local" as const,
-				orphaned: false,
-				entries: orphan.entries,
-			},
-		]);
-		render(
-			<MemorySettings
-				client={client(async () => [], {
-					listProjects: async () => [live, orphan],
-					listKnownProjects: async () => [
-						{ path: "/tmp/alpha", kind: "local" },
-						{ path: "/tmp/fresh", kind: "local" },
-					],
-					reattachOrphanedProjectMemory,
-				})}
-			/>,
-		);
+		const backend = memoryBackend({
+			projects: [live, orphan],
+			knownProjects: [
+				{ path: "/tmp/alpha", kind: "local" },
+				{ path: "/tmp/fresh", kind: "local" },
+			],
+		});
+		render(<MemorySettings client={backend.api} />);
 		await user.click(await screen.findByRole("tab", { name: "项目" }));
 		expect(await screen.findByText("项目已不存在")).toBeTruthy();
 		await user.click(screen.getByRole("button", { name: "把这组记忆挂到的项目：/tmp/gone" }));
 		await user.click(await screen.findByRole("menuitemradio", { name: "/tmp/fresh" }));
 		await user.click(screen.getByRole("button", { name: "重新挂靠这组记忆：/tmp/gone" }));
 		await waitFor(() =>
-			expect(reattachOrphanedProjectMemory).toHaveBeenCalledWith({ path: "/tmp/gone", targetPath: "/tmp/fresh" }),
+			expect(backend.writes).toEqual([
+				{
+					method: "reattachOrphanedProjectMemory",
+					input: { path: "/tmp/gone", targetPath: "/tmp/fresh" },
+				},
+			]),
 		);
 		await waitFor(() => expect(screen.queryByText("项目已不存在")).toBeNull());
 		await user.click(screen.getByRole("button", { name: "筛选项目" }));

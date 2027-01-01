@@ -34,7 +34,8 @@ afterEach(() => {
 describe("useSessionViewerPageModel external Grok viewer", () => {
 	it("loads a Grok transcript into the read-only viewer with a source banner", async () => {
 		captured.subscribeViewer.mockImplementation(
-			async (_path: string, handler: (patch: { start: number; entries: unknown[] }) => void) => {
+			async (path: string, handler: (patch: { start: number; entries: unknown[] }) => void) => {
+				if (path !== "/tmp/grok/sessions/demo/a/summary.json") throw new Error(`no session file at ${path}`);
 				handler({
 					start: 0,
 					entries: [
@@ -83,7 +84,6 @@ describe("useSessionViewerPageModel external Grok viewer", () => {
 
 		await waitFor(() => expect(result.current.sourceBannerLabel).toBe("sessionViewer.sourceBanner.grok"));
 		expect(result.current.canContinueFrom).toBe(true);
-		expect(captured.subscribeViewer).toHaveBeenCalledWith(captured.path, expect.any(Function));
 		expect(result.current.messages.map((message) => message.kind)).toEqual(["user", "event", "agent"]);
 		expect(result.current.messages[1]).toMatchObject({
 			kind: "event",

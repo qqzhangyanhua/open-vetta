@@ -216,23 +216,22 @@ describe("input bar recipient placement", () => {
 	});
 
 	it("sends to an external recipient with the same round button, and hides it while the terminal continues the chat", () => {
-		const onEditorSend = vi.fn();
-		const onHandleSend = vi.fn();
+		const sentTo: string[] = [];
+		const onEditorSend = () => sentTo.push("Grok");
 		const ready = toolbarModel({
 			sendingExternally: true,
 			canSendExternally: true,
 			externalInvocation: { hideComposer: false, onEditorSend },
 			actions: {
 				handleAbort: () => undefined,
-				handleSend: onHandleSend,
+				handleSend: () => sentTo.push("penguin"),
 				handleSelectFiles: () => undefined,
 				handleSelectImages: () => undefined,
 			},
 		});
 		const view = render(<InputBarTrailingActions model={ready} />);
 		fireEvent.click(screen.getByRole("button", { name: "Send" }));
-		expect(onEditorSend).toHaveBeenCalledOnce();
-		expect(onHandleSend).not.toHaveBeenCalled();
+		expect(sentTo).toEqual(["Grok"]);
 
 		view.rerender(
 			<InputBarTrailingActions

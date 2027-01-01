@@ -174,10 +174,10 @@ function SlashEntry({
 describe("记忆审阅入口", () => {
 	it("/memory 打开审阅面板，并且不会把这句发给助手", async () => {
 		const user = userEvent.setup();
-		const onSend = vi.fn();
+		const sent: string[] = [];
 		render(
 			<ReviewHarness>
-				<SlashEntry filter="/memory" onSend={onSend} />
+				<SlashEntry filter="/memory" onSend={(text) => sent.push(text)} />
 			</ReviewHarness>,
 		);
 
@@ -186,15 +186,15 @@ describe("记忆审阅入口", () => {
 
 		expect(await screen.findByRole("region", { name: "审阅记忆" })).toBeTruthy();
 		expect(screen.getByText("正在通读这个会话…")).toBeTruthy();
-		expect(onSend).not.toHaveBeenCalled();
+		expect(sent).toEqual([]);
 	});
 
 	it.each(["/me", "/mem", "/记忆"])("%s 打开审阅面板，并且不会把这句发给助手", async (filter) => {
 		const user = userEvent.setup();
-		const onSend = vi.fn();
+		const sent: string[] = [];
 		render(
 			<ReviewHarness>
-				<SlashEntry filter={filter} onSend={onSend} />
+				<SlashEntry filter={filter} onSend={(text) => sent.push(text)} />
 			</ReviewHarness>,
 		);
 
@@ -202,21 +202,21 @@ describe("记忆审阅入口", () => {
 		await user.keyboard("{Enter}");
 
 		expect(await screen.findByRole("region", { name: "审阅记忆" })).toBeTruthy();
-		expect(onSend).not.toHaveBeenCalled();
+		expect(sent).toEqual([]);
 	});
 
 	it.each(["/m", "/compact"])("%s 仍是压缩上下文，不会打开审阅", async (filter) => {
 		const user = userEvent.setup();
-		const queueContextCompaction = vi.fn(async () => ({
-			status: "queued" as const,
-			id: "compact-1",
-			pendingCount: 1,
-		}));
+		const compactedRuntimes: string[] = [];
+		const queueContextCompaction = async (runtimeId: string) => {
+			compactedRuntimes.push(runtimeId);
+			return { status: "queued" as const, id: "compact-1", pendingCount: compactedRuntimes.length };
+		};
 		vi.stubGlobal("vetta", { session: { queueContextCompaction } });
-		const onSend = vi.fn();
+		const sent: string[] = [];
 		render(
 			<ReviewHarness>
-				<SlashEntry filter={filter} onSend={onSend} />
+				<SlashEntry filter={filter} onSend={(text) => sent.push(text)} />
 			</ReviewHarness>,
 		);
 
@@ -225,17 +225,17 @@ describe("记忆审阅入口", () => {
 		screen.getByRole("textbox", { name: "消息" }).focus();
 		await user.keyboard("{Enter}");
 
-		expect(queueContextCompaction).toHaveBeenCalledWith("runtime-1");
+		expect(compactedRuntimes).toEqual(["runtime-1"]);
 		expect(screen.queryByRole("region", { name: "审阅记忆" })).toBeNull();
-		expect(onSend).not.toHaveBeenCalled();
+		expect(sent).toEqual([]);
 	});
 
 	it.each(["/r", "/忆"])("%s 不插入生成记忆", async (filter) => {
 		const user = userEvent.setup();
-		const onSend = vi.fn();
+		const sent: string[] = [];
 		render(
 			<ReviewHarness>
-				<SlashEntry filter={filter} onSend={onSend} />
+				<SlashEntry filter={filter} onSend={(text) => sent.push(text)} />
 			</ReviewHarness>,
 		);
 
@@ -243,15 +243,15 @@ describe("记忆审阅入口", () => {
 		screen.getByRole("textbox", { name: "消息" }).focus();
 		await user.keyboard("{Enter}");
 		expect(screen.queryByRole("region", { name: "审阅记忆" })).toBeNull();
-		expect(onSend).not.toHaveBeenCalled();
+		expect(sent).toEqual([]);
 	});
 
 	it("点命令面板里的生成记忆也会打开同一个面板，不会发消息", async () => {
 		const user = userEvent.setup();
-		const onSend = vi.fn();
+		const sent: string[] = [];
 		render(
 			<ReviewHarness>
-				<SlashEntry filter="/memory" onSend={onSend} />
+				<SlashEntry filter="/memory" onSend={(text) => sent.push(text)} />
 			</ReviewHarness>,
 		);
 
@@ -259,7 +259,7 @@ describe("记忆审阅入口", () => {
 
 		expect(await screen.findByRole("region", { name: "审阅记忆" })).toBeTruthy();
 		expect(screen.getAllByRole("region", { name: "审阅记忆" })).toHaveLength(1);
-		expect(onSend).not.toHaveBeenCalled();
+		expect(sent).toEqual([]);
 	});
 
 	it("生成记忆只出现在最后一条已经结束的回复上", () => {

@@ -207,9 +207,9 @@ describe("desktop global memory service", () => {
 	});
 
 	it("does not call the model for an empty session and does not create a file", async () => {
-		const { service, complete, directory } = await createService(directories, { transcript: "   " });
+		const { service, requests, directory } = await createService(directories, { transcript: "   " });
 		await expect(service.generate("runtime-1")).resolves.toEqual({ status: "empty" });
-		expect(complete).not.toHaveBeenCalled();
+		expect(requests).toEqual([]);
 		await expect(service.save([])).resolves.toEqual([]);
 		await expect(readFile(globalMemoryFilePath(directory), "utf8")).rejects.toThrow();
 	});
@@ -319,28 +319,29 @@ describe("desktop global memory service", () => {
 	});
 
 	it("sends the memory model override and falls back to the session model when it is cleared", async () => {
-		const { service, complete, directory } = await createService(directories, {
+		const { service, requests, directory } = await createService(directories, {
 			completeText: "[]",
 		});
 		await expect(service.setModelOverride("not a model")).rejects.toThrow("memory:invalid-model");
 		await expect(service.setModelOverride("openai/other")).rejects.toThrow("memory:invalid-model");
 		await service.generate("runtime-1");
-		expect(complete.mock.calls[0]?.[0]?.modelKey).toBe("openai/session-model");
+		expect(requests.map((request) => request.modelKey)).toEqual(["openai/session-model"]);
 
 		await service.setModelOverride("openai/memory-model");
 		await service.generate("runtime-1");
-		expect(complete.mock.calls[1]?.[0]?.modelKey).toBe("openai/memory-model");
+		expect(requests.map((request) => request.modelKey)).toEqual(["openai/session-model", "openai/memory-model"]);
 
 		await service.setModelOverride(null);
 		await service.generate("runtime-1");
-		expect(complete.mock.calls[2]?.[0]?.modelKey).toBe("openai/session-model");
+		const sentModels = ["openai/session-model", "openai/memory-model", "openai/session-model"];
+		expect(requests.map((request) => request.modelKey)).toEqual(sentModels);
 
 		await writeFile(
 			memoryGenerationFilePath(directory),
 			JSON.stringify({ schemaVersion: 1, modelKey: "bad", cursors: [] }),
 		);
 		await expect(service.generate("runtime-1")).rejects.toThrow("memory:invalid-model");
-		expect(complete).toHaveBeenCalledTimes(3);
+		expect(requests.map((request) => request.modelKey)).toEqual(sentModels);
 	});
 
 	it("commits the saved batch when a later generate is already pending", async () => {
@@ -509,7 +510,7 @@ describe("desktop global memory service", () => {
 	});
 
 	it("replaces an unreadable model key and keeps the saved cursors", async () => {
-		const { service, complete, directory } = await createService(directories, {
+		const { service, complete, requests, directory } = await createService(directories, {
 			completeText: "[]",
 		});
 		await writeFile(
@@ -522,7 +523,7 @@ describe("desktop global memory service", () => {
 		);
 		await expect(service.getModelOverride()).rejects.toThrow("memory:invalid-model");
 		await expect(service.generate("runtime-1")).rejects.toThrow("memory:invalid-model");
-		expect(complete).not.toHaveBeenCalled();
+		expect(requests).toEqual([]);
 
 		await service.setModelOverride("openai/memory-model");
 		expect(JSON.parse(await readFile(memoryGenerationFilePath(directory), "utf8"))).toEqual({
@@ -1565,6 +1566,7 @@ function openService(
 	},
 ) {
 	const remaining = [...IDS];
+	const requests: MemoryModelRequest[] = [];
 	const complete = vi.fn(async (_request: MemoryModelRequest) => options?.completeText ?? "[]");
 	const entries = options?.entries ?? [
 		{
@@ -1588,11 +1590,14 @@ function openService(
 			return id;
 		},
 		source,
-		complete,
+		complete: (request) => {
+			requests.push(request);
+			return complete(request);
+		},
 		listModels: () => [{ modelKey: "openai/memory-model", label: "Memory Model" }],
 		...(options?.listKnownProjectPaths ? { listKnownProjectPaths: options.listKnownProjectPaths } : {}),
 	});
-	return { service, complete, source, directory };
+	return { service, complete, requests, source, directory };
 }
 
 async function createService(

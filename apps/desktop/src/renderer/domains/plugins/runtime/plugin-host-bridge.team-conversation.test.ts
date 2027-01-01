@@ -110,8 +110,10 @@ describe("plugin conversation bridge: team sessions", () => {
 
 describe("plugin conversation bridge: openSession", () => {
 	it("navigates to an existing session by cwd and sessionPath", async () => {
-		const open = vi.fn(async () => undefined);
-		atoms.openSessionFnRef.current = open;
+		const opened: Array<{ cwd: string; sessionPath: string | undefined }> = [];
+		atoms.openSessionFnRef.current = async (cwd, sessionPath) => {
+			opened.push({ cwd, sessionPath });
+		};
 		const bridge = await import("./plugin-host-bridge.js");
 		bridge.installPluginHostBridge();
 
@@ -120,6 +122,6 @@ describe("plugin conversation bridge: openSession", () => {
 			sessionPath: " /repo/sess.jsonl ",
 		});
 
-		expect(open).toHaveBeenCalledWith("/repo", "/repo/sess.jsonl");
+		expect(opened).toEqual([{ cwd: "/repo", sessionPath: "/repo/sess.jsonl" }]);
 	});
 });

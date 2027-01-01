@@ -2,7 +2,7 @@
 
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { PresetProvidersSectionModel } from "./usePresetProvidersSectionModel";
 
@@ -117,9 +117,8 @@ function grokRow(): PresetProvidersSectionModel["rows"][number] {
 
 describe("PresetProvidersSectionView SuperGrok login", () => {
 	it("puts SuperGrok login on the Grok row and opens the device-code dialog", async () => {
-		const onGrokLogin = vi.fn(async () => undefined);
-		const onGrokDialogCancel = vi.fn();
-		const model = {
+		const logins: string[] = [];
+		const baseModel = {
 			rows: [grokRow(), { ...grokRow(), id: "claude", displayName: "Claude" }],
 			error: null,
 			loading: false,
@@ -139,18 +138,32 @@ describe("PresetProvidersSectionView SuperGrok login", () => {
 			onRefreshCatalog: async () => undefined,
 			grokLoggedIn: false,
 			grokBusy: false,
-			grokDialog: { open: true, userCode: "ABCD-1234", url: "https://accounts.x.ai/oauth2/device", error: null },
-			onGrokLogin,
+			grokDialog: { open: false, userCode: "", url: "", error: null },
+			onGrokLogin: async () => undefined,
 			onGrokLogout: async () => undefined,
-			onGrokDialogCancel,
+			onGrokDialogCancel: () => undefined,
 			onGrokOpenPage: () => undefined,
 			onGrokCopyCode: () => undefined,
 		} satisfies PresetProvidersSectionModel;
 
-		render(<PresetProvidersSectionView model={model} />);
-		expect(screen.getByText("ABCD-1234")).toBeTruthy();
+		function Page() {
+			const [grokDialog, setGrokDialog] = useState<PresetProvidersSectionModel["grokDialog"]>(baseModel.grokDialog);
+			const onGrokLogin = async () => {
+				logins.push("grok");
+				setGrokDialog({
+					open: true,
+					userCode: "ABCD-1234",
+					url: "https://accounts.x.ai/oauth2/device",
+					error: null,
+				});
+			};
+			return <PresetProvidersSectionView model={{ ...baseModel, grokDialog, onGrokLogin }} />;
+		}
+		render(<Page />);
+		expect(screen.queryByText("ABCD-1234")).toBeNull();
 		await userEvent.click(screen.getByRole("button", { name: "grokSubscriptionLogin" }));
-		expect(onGrokLogin).toHaveBeenCalledOnce();
+		expect(screen.getByText("ABCD-1234")).toBeTruthy();
+		expect(logins).toEqual(["grok"]);
 		expect(screen.queryByRole("button", { name: "grokSubscriptionLogin" })).toBeTruthy();
 		expect(screen.getAllByText("claude").length).toBeGreaterThan(0);
 	});

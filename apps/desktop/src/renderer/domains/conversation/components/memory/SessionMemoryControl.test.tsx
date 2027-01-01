@@ -101,14 +101,18 @@ describe("会话记忆审阅", () => {
 	it("打开后先显示正在读取，改完候选再保存，会话仍可使用", async () => {
 		const user = userEvent.setup();
 		let release: (result: GenerateGlobalMemoryResult) => void = () => undefined;
-		const generate = vi.fn(
-			() =>
-				new Promise<GenerateGlobalMemoryResult>((resolve) => {
-					expect(screen.getByText("正在通读这个会话…")).toBeTruthy();
-					release = resolve;
-				}),
-		);
-		const save = vi.fn(async (_candidates: readonly SaveMemoryCandidate[]) => []);
+		const requestedRuntimes: string[] = [];
+		const generate = (runtimeId: string) =>
+			new Promise<GenerateGlobalMemoryResult>((resolve) => {
+				expect(screen.getByText("正在通读这个会话…")).toBeTruthy();
+				requestedRuntimes.push(runtimeId);
+				release = resolve;
+			});
+		const saved: (readonly SaveMemoryCandidate[])[] = [];
+		const save = async (candidates: readonly SaveMemoryCandidate[]) => {
+			saved.push(candidates);
+			return [];
+		};
 		render(
 			<Harness
 				runtimeId="runtime-1"
@@ -117,7 +121,7 @@ describe("会话记忆审阅", () => {
 		);
 
 		await openMenu(user);
-		await waitFor(() => expect(generate).toHaveBeenCalledWith("runtime-1"));
+		await waitFor(() => expect(requestedRuntimes).toEqual(["runtime-1"]));
 		expect((screen.getByRole("button", { name: "发送" }) as HTMLButtonElement).disabled).toBe(false);
 		expect(screen.getByText("正在通读这个会话…")).toBeTruthy();
 		await waitFor(() => {
@@ -152,9 +156,7 @@ describe("会话记忆审阅", () => {
 		await user.click(screen.getByRole("button", { name: "保存" }));
 
 		await waitFor(() => {
-			expect(save).toHaveBeenCalledWith([
-				{ id: CANDIDATE.id, text: "住在昆山", category: "work", scope: "global" },
-			]);
+			expect(saved).toEqual([[{ id: CANDIDATE.id, text: "住在昆山", category: "work", scope: "global" }]]);
 		});
 		await waitFor(() => {
 			expect(screen.queryByRole("region", { name: "审阅记忆" })).toBeNull();
@@ -164,7 +166,11 @@ describe("会话记忆审阅", () => {
 
 	it("可以把模型建议的项目范围改成全局后再保存", async () => {
 		const user = userEvent.setup();
-		const save = vi.fn(async (_candidates: readonly SaveMemoryCandidate[]) => []);
+		const saved: (readonly SaveMemoryCandidate[])[] = [];
+		const save = async (candidates: readonly SaveMemoryCandidate[]) => {
+			saved.push(candidates);
+			return [];
+		};
 		render(
 			<Harness
 				runtimeId="runtime-1"
@@ -190,57 +196,67 @@ describe("会话记忆审阅", () => {
 		await user.click(await screen.findByRole("option", { name: "这个项目" }));
 		await user.click(screen.getByRole("button", { name: "保存" }));
 		await waitFor(() => {
-			expect(save).toHaveBeenCalledWith([
-				{ id: CANDIDATE.id, text: "这个仓库用 bun", category: "work", scope: "global" },
-				{
-					id: "22222222-2222-4222-8222-222222222222",
-					text: "住在昆山",
-					category: "location",
-					scope: "project",
-				},
+			expect(saved).toEqual([
+				[
+					{ id: CANDIDATE.id, text: "这个仓库用 bun", category: "work", scope: "global" },
+					{
+						id: "22222222-2222-4222-8222-222222222222",
+						text: "住在昆山",
+						category: "location",
+						scope: "project",
+					},
+				],
 			]);
 		});
 	});
 
 	it("生成失败可以重试，关闭会丢掉还没保存的候选", async () => {
 		const user = userEvent.setup();
-		const generate = vi
-			.fn<DesktopMemoryApi["generate"]>()
-			.mockRejectedValueOnce(new Error("memory:generation-failed"))
-			.mockResolvedValueOnce({ status: "empty" });
-		const save = vi.fn(async () => []);
+		const requestedRuntimes: string[] = [];
+		const generate: DesktopMemoryApi["generate"] = async (runtimeId) => {
+			requestedRuntimes.push(runtimeId);
+			if (requestedRuntimes.length === 1) throw new Error("memory:generation-failed");
+			return { status: "empty" };
+		};
+		const saved: (readonly SaveMemoryCandidate[])[] = [];
+		const save = async (candidates: readonly SaveMemoryCandidate[]) => {
+			saved.push(candidates);
+			return [];
+		};
 		render(<Harness runtimeId="runtime-1" client={reviewClient({ generate, save })} />);
 
 		await openMenu(user);
 		expect((await screen.findByRole("alert")).textContent).toContain("生成失败，没有写入任何内容");
-		expect(save).not.toHaveBeenCalled();
+		expect(saved).toEqual([]);
 
 		await user.click(screen.getByRole("button", { name: "重试" }));
 		expect(await screen.findByText("没有可保存的新记忆")).toBeTruthy();
-		expect(generate).toHaveBeenCalledTimes(2);
+		expect(requestedRuntimes).toEqual(["runtime-1", "runtime-1"]);
 
 		await user.click(screen.getByRole("button", { name: "关闭" }));
 		expect(screen.queryByRole("region", { name: "审阅记忆" })).toBeNull();
-		expect(save).not.toHaveBeenCalled();
+		expect(saved).toEqual([]);
 	});
 
 	it("关闭后迟到的候选不会再打开面板", async () => {
 		const user = userEvent.setup();
 		let release: (result: GenerateGlobalMemoryResult) => void = () => undefined;
-		const generate = vi.fn(
-			() =>
-				new Promise<GenerateGlobalMemoryResult>((resolve) => {
-					release = resolve;
-				}),
-		);
+		const pending = new Promise<GenerateGlobalMemoryResult>((resolve) => {
+			release = resolve;
+		});
+		const requestedRuntimes: string[] = [];
+		const generate = (runtimeId: string) => {
+			requestedRuntimes.push(runtimeId);
+			return pending;
+		};
 		render(<Harness runtimeId="runtime-1" client={reviewClient({ generate, save: vi.fn() })} />);
 		await openMenu(user);
-		await waitFor(() => expect(generate).toHaveBeenCalled());
+		await waitFor(() => expect(requestedRuntimes).toEqual(["runtime-1"]));
 		expect(screen.getByText("正在通读这个会话…")).toBeTruthy();
 		await user.click(screen.getByRole("button", { name: "关闭" }));
 		await act(async () => {
 			release({ status: "candidates", candidates: [CANDIDATE] });
-			await generate.mock.results[0]?.value;
+			await pending;
 		});
 		expect(screen.queryByRole("region", { name: "审阅记忆" })).toBeNull();
 		expect(screen.queryByText("我住在昆山")).toBeNull();
@@ -325,7 +341,11 @@ describe("会话记忆审阅", () => {
 	it("更新候选对照旧内容和新内容，保存时替换原条目", async () => {
 		const user = userEvent.setup();
 		const replacesId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-		const save = vi.fn(async (_candidates: readonly SaveMemoryCandidate[]) => []);
+		const saved: (readonly SaveMemoryCandidate[])[] = [];
+		const save = async (candidates: readonly SaveMemoryCandidate[]) => {
+			saved.push(candidates);
+			return [];
+		};
 		render(
 			<Harness
 				runtimeId="runtime-1"
@@ -361,14 +381,16 @@ describe("会话记忆审阅", () => {
 		expect(screen.getByText("旧 住在昆山 → 新 搬到上海市")).toBeTruthy();
 		await user.click(screen.getByRole("button", { name: "保存" }));
 		await waitFor(() => {
-			expect(save).toHaveBeenCalledWith([
-				{ id: CANDIDATE.id, text: "搬到上海市", category: "location", scope: "global", replacesId },
-				{
-					id: "22222222-2222-4222-8222-222222222222",
-					text: "喜欢喝茶",
-					category: "preference",
-					scope: "global",
-				},
+			expect(saved).toEqual([
+				[
+					{ id: CANDIDATE.id, text: "搬到上海市", category: "location", scope: "global", replacesId },
+					{
+						id: "22222222-2222-4222-8222-222222222222",
+						text: "喜欢喝茶",
+						category: "preference",
+						scope: "global",
+					},
+				],
 			]);
 		});
 	});

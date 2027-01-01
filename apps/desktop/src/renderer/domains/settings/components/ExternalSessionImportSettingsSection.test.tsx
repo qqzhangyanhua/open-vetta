@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { ExternalSessionImportSettingsSection } from "./ExternalSessionImportSettingsSection";
 import type { ExternalSessionImportSettingsModel } from "./useExternalSessionImportSettingsModel";
@@ -55,8 +56,21 @@ function model(overrides: Partial<ExternalSessionImportSettingsModel> = {}): Ext
 
 describe("ExternalSessionImportSettingsSection", () => {
 	it("以独立分区展示多个工具开关和只读路径，不提供可编辑输入", async () => {
-		const current = model();
-		render(<ExternalSessionImportSettingsSection model={current} />);
+		const toggles: { id: string; enabled: boolean }[] = [];
+		function Page(): JSX.Element {
+			const initial = model();
+			const [tools, setTools] = useState(initial.tools);
+			const toggleEnabled: ExternalSessionImportSettingsModel["actions"]["toggleEnabled"] = (id, enabled) => {
+				toggles.push({ id, enabled });
+				setTools((current) => current.map((tool) => (tool.id === id ? { ...tool, enabled } : tool)));
+			};
+			return (
+				<ExternalSessionImportSettingsSection
+					model={{ ...initial, tools, actions: { ...initial.actions, toggleEnabled } }}
+				/>
+			);
+		}
+		render(<Page />);
 
 		expect(screen.getByRole("heading", { name: "外部工具会话导入" })).toBeTruthy();
 		expect(screen.getByRole("switch", { name: "Grok" })).toBeTruthy();
@@ -66,13 +80,16 @@ describe("ExternalSessionImportSettingsSection", () => {
 		expect(screen.queryByRole("button", { name: "指定目录" })).toBeNull();
 
 		await userEvent.click(screen.getByRole("switch", { name: "Grok" }));
-		expect(current.actions.toggleEnabled).toHaveBeenCalledWith("grok", true);
+		expect(toggles).toEqual([{ id: "grok", enabled: true }]);
+		expect(screen.getByRole("switch", { name: "Grok" }).getAttribute("aria-checked")).toBe("true");
+		expect(screen.getByRole("switch", { name: "Claude Code" }).getAttribute("aria-checked")).toBe("false");
 	});
 
 	it("仅在自动探测失败时出现手工指定入口", async () => {
-		const specifySessionDir: ExternalSessionImportSettingsModel["actions"]["specifySessionDir"] = vi.fn(
-			async () => undefined,
-		);
+		const requestedTools: string[] = [];
+		const specifySessionDir: ExternalSessionImportSettingsModel["actions"]["specifySessionDir"] = async (id) => {
+			requestedTools.push(id);
+		};
 		const current = model({
 			actions: {
 				specifySessionDir,
@@ -106,6 +123,6 @@ describe("ExternalSessionImportSettingsSection", () => {
 
 		expect(screen.getByRole("button", { name: "没有找到 Grok 的默认会话目录。" })).toBeTruthy();
 		await userEvent.click(screen.getByRole("button", { name: "指定目录" }));
-		expect(specifySessionDir).toHaveBeenCalledWith("grok");
+		expect(requestedTools).toEqual(["grok"]);
 	});
 });

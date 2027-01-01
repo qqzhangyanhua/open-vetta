@@ -119,32 +119,49 @@ describe("createSessionApi trace propagation", () => {
 	});
 
 	it("forwards continue-from-external requests through the dedicated channel", async () => {
-		const invoke = vi.fn(async () => ({ kind: "cwd_missing", suggestedCwd: "/missing" }));
-		const ipc = { invoke } as unknown as IpcRenderer;
+		const requests: unknown[][] = [];
+		const ipc = {
+			invoke: async (...request: unknown[]) => {
+				requests.push(request);
+				return { kind: "cwd_missing", suggestedCwd: "/missing" };
+			},
+		} as unknown as IpcRenderer;
 		const session = createSessionApi(ipc).session;
 
-		await session.continueFromExternal({
-			sessionPath: "/tmp/grok/summary.json",
-			cwdOverride: "/picked",
-			modelKey: "grok/grok-4.6",
-		});
+		await expect(
+			session.continueFromExternal({
+				sessionPath: "/tmp/grok/summary.json",
+				cwdOverride: "/picked",
+				modelKey: "grok/grok-4.6",
+			}),
+		).resolves.toEqual({ kind: "cwd_missing", suggestedCwd: "/missing" });
 
-		expect(invoke).toHaveBeenCalledWith("vetta:session:continue-from-external", {
-			sessionPath: "/tmp/grok/summary.json",
-			cwdOverride: "/picked",
-			modelKey: "grok/grok-4.6",
-		});
+		expect(requests).toEqual([
+			[
+				"vetta:session:continue-from-external",
+				{ sessionPath: "/tmp/grok/summary.json", cwdOverride: "/picked", modelKey: "grok/grok-4.6" },
+			],
+		]);
 	});
 
 	it("forwards find-external-imports requests through the dedicated channel", async () => {
-		const invoke = vi.fn(async () => undefined);
-		const ipc = { invoke } as unknown as IpcRenderer;
+		const requests: unknown[][] = [];
+		const existing = {
+			sessionId: "already-1",
+			sessionPath: "/tmp/vetta/already.conversation.jsonl",
+			cwd: "/workspace",
+			importedAt: 1,
+		};
+		const ipc = {
+			invoke: async (...request: unknown[]) => {
+				requests.push(request);
+				return existing;
+			},
+		} as unknown as IpcRenderer;
 		const session = createSessionApi(ipc).session;
 
-		await session.findExternalImports({ sessionPath: "/tmp/grok/summary.json" });
+		await expect(session.findExternalImports({ sessionPath: "/tmp/grok/summary.json" })).resolves.toEqual(existing);
 
-		expect(invoke).toHaveBeenCalledWith("vetta:session:find-external-imports", {
-			sessionPath: "/tmp/grok/summary.json",
-		});
+		expect(requests).toEqual([["vetta:session:find-external-imports", { sessionPath: "/tmp/grok/summary.json" }]]);
 	});
 });

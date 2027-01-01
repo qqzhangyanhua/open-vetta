@@ -11,6 +11,7 @@ import {
 	type PluginAiCompleteResult,
 	type PluginAiStreamOptions,
 	type PluginCommandApi,
+	type PluginCommandRunOptions,
 	type PluginContext,
 	type PluginConversationApi,
 	type PluginNetworkRequest,
@@ -18,6 +19,7 @@ import {
 	type PluginStorageApi,
 } from "@vetta-org/plugin-sdk";
 import plugin from "../src/index";
+import { TASK_REFINEMENT_SYSTEM_PROMPT } from "../src/task-refinement";
 
 interface RegisteredView {
 	id: string;
@@ -129,6 +131,27 @@ function installHostBridge(conversation: ConversationState): void {
 	});
 }
 
+interface SentCommand {
+	file: string;
+	args?: string[];
+	options?: PluginCommandRunOptions;
+}
+
+function gitRemoteCommand(cwd: string): SentCommand {
+	return { file: "git", args: ["remote", "-v"], options: { cwd, timeoutMs: 8_000 } };
+}
+
+function ghApiCommand(apiPath: string): SentCommand {
+	return {
+		file: "gh",
+		args: ["api", apiPath],
+		options: {
+			timeoutMs: 20_000,
+			env: { GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1" },
+		},
+	};
+}
+
 /** Minimal host context: only what activate() and the board view actually touch. */
 function interpolate(text: string, params?: Record<string, string | number>): string {
 	if (!params) return text;
@@ -201,19 +224,32 @@ function fakeContext(options?: {
 			listener({ sessionPath: "/repo/sess-1.jsonl", running: false, sessionId: "sess-1" });
 		}
 	};
-	const createSession = vi.fn(async (input: { cwd: string; title?: string }) => ({
-		sessionId: "sess-1",
-		sessionPath: "/repo/sess-1.jsonl",
-		cwd: input.cwd,
-	}));
-	const sendPrompt = vi.fn(async (_sessionId: string, _text: string) => {
+	const createdSessions: Array<{ cwd: string; title?: string }> = [];
+	const sentPrompts: Array<{ sessionId: string; text: string }> = [];
+	const openedSessions: Array<{ cwd: string; sessionPath: string }> = [];
+	const commands: SentCommand[] = [];
+	const folderPicks: Array<string | null> = [];
+	const aiRequests: PluginAiCompleteRequest[] = [];
+	const createSession = async (input: { cwd: string; title?: string }) => {
+		createdSessions.push(input);
+		return {
+			sessionId: "sess-1",
+			sessionPath: "/repo/sess-1.jsonl",
+			cwd: input.cwd,
+		};
+	};
+	const sendPrompt = async (sessionId: string, text: string) => {
+		sentPrompts.push({ sessionId, text });
 		if (options?.hangSend) return { status: "sent" as const };
 		queueMicrotask(emitIdle);
 		return { status: "sent" as const };
-	});
-	const abortSession = vi.fn(async () => undefined);
-	const openSession = vi.fn(async () => undefined);
-	const runCommand = vi.fn(async (file: string, _args?: string[], commandOptions?: { cwd?: string }) => {
+	};
+	const abortSession = async () => undefined;
+	const openSession = async (input: { cwd: string; sessionPath: string }) => {
+		openedSessions.push(input);
+	};
+	const runCommand = async (file: string, args?: string[], commandOptions?: PluginCommandRunOptions) => {
+		commands.push({ file, args, options: commandOptions });
 		if (file === "gh") {
 			if (options?.ghApi) {
 				return { stderr: "", ...options.ghApi };
@@ -221,7 +257,7 @@ function fakeContext(options?: {
 			throw new Error("Command failed to start: gh (ENOENT)");
 		}
 		if (file === "git" && options?.gitCommand) {
-			const handled = options.gitCommand(_args ?? [], commandOptions);
+			const handled = options.gitCommand(args ?? [], commandOptions);
 			if (handled) return { stderr: "", ...handled };
 		}
 		const remote =
@@ -231,8 +267,12 @@ function fakeContext(options?: {
 			stderr: "",
 			exitCode: remote?.exitCode ?? 0,
 		};
-	});
-	const openDirectory = vi.fn(options?.openDirectory ?? (async () => null));
+	};
+	const openDirectory = async () => {
+		const picked = (await options?.openDirectory?.()) ?? null;
+		folderPicks.push(picked);
+		return picked;
+	};
 	const ctx = {
 		i18n: {
 			locale: "en",
@@ -341,11 +381,11 @@ function fakeContext(options?: {
 			complete: async () => {
 				throw new Error("complete is unused");
 			},
-			stream:
-				options?.aiStream ??
-				(async () => {
-					throw new Error("stream is unused");
-				}),
+			stream: (request: PluginAiCompleteRequest, streamOptions?: PluginAiStreamOptions) => {
+				aiRequests.push(request);
+				if (!options?.aiStream) return Promise.reject(new Error("stream is unused"));
+				return options.aiStream(request, streamOptions);
+			},
 			chat: async () => {
 				throw new Error("chat is unused");
 			},
@@ -355,12 +395,13 @@ function fakeContext(options?: {
 		ctx,
 		registered,
 		notifications,
-		createSession,
-		sendPrompt,
-		openSession,
+		createdSessions,
+		sentPrompts,
+		openedSessions,
 		requests,
-		runCommand,
-		openDirectory,
+		commands,
+		folderPicks,
+		aiRequests,
 		readState: () => (files.has("state.json") ? JSON.parse(files.get("state.json") ?? "null") : null),
 	};
 }
@@ -565,13 +606,12 @@ describe("GitHub Issue board view", () => {
 
 	it("does not start a second Improve with AI request while one is in progress", async () => {
 		let resolveStream: ((result: PluginAiCompleteResult) => void) | undefined;
-		const stream = vi.fn(
-			() =>
+		const { ctx, registered, aiRequests } = fakeContext({
+			aiStream: () =>
 				new Promise<PluginAiCompleteResult>((resolve) => {
 					resolveStream = resolve;
 				}),
-		);
-		const { ctx, registered } = fakeContext({ aiStream: stream });
+		});
 		plugin.activate(ctx);
 		const view = boardView(registered);
 		render(<view.component pluginId="github-issue-board" viewId="board" />);
@@ -583,7 +623,9 @@ describe("GitHub Issue board view", () => {
 		});
 		expect(await screen.findByRole("button", { name: COPY["board.refine.busy"] })).toHaveProperty("disabled", true);
 		fireEvent.click(screen.getByRole("button", { name: COPY["board.refine.busy"] }));
-		expect(stream).toHaveBeenCalledTimes(1);
+		expect(aiRequests).toEqual([
+			{ systemPrompt: TASK_REFINEMENT_SYSTEM_PROMPT, prompt: "Fix login", temperature: 0.3 },
+		]);
 
 		await act(async () => {
 			resolveStream?.({
@@ -599,18 +641,14 @@ describe("GitHub Issue board view", () => {
 	});
 
 	it("improves a draft with the current conversation model", async () => {
-		const stream = vi.fn(async (request: PluginAiCompleteRequest) => {
-			expect(request.modelKey).toBe("grok/grok-4.6");
-			return {
+		const { ctx, registered, aiRequests } = fakeContext({
+			conversationModel: "grok/grok-4.6",
+			aiStream: async () => ({
 				modelKey: "grok/grok-4.6",
 				text: "## Background / Goal\n\nImproved login fix",
-				stopReason: "stop" as const,
+				stopReason: "stop",
 				usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
-			};
-		});
-		const { ctx, registered } = fakeContext({
-			conversationModel: "grok/grok-4.6",
-			aiStream: stream,
+			}),
 		});
 		plugin.activate(ctx);
 		const view = boardView(registered);
@@ -626,7 +664,14 @@ describe("GitHub Issue board view", () => {
 				"## Background / Goal\n\nImproved login fix",
 			);
 		});
-		expect(stream).toHaveBeenCalledTimes(1);
+		expect(aiRequests).toEqual([
+			{
+				modelKey: "grok/grok-4.6",
+				systemPrompt: TASK_REFINEMENT_SYSTEM_PROMPT,
+				prompt: "Fix login",
+				temperature: 0.3,
+			},
+		]);
 	});
 
 	it("streams an improved preview, lets the user edit it, then adds that prompt", async () => {
@@ -818,13 +863,14 @@ describe("GitHub Issue board view", () => {
 
 	it("improves an existing manual task from the current edit text and saves it", async () => {
 		const brief = "## Background / Goal\n\nFix login on mobile.";
-		const stream = vi.fn(async (_request: PluginAiCompleteRequest) => ({
-			modelKey: "default",
-			text: brief,
-			stopReason: "stop" as const,
-			usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
-		}));
-		const { ctx, registered, readState } = fakeContext({ aiStream: stream });
+		const { ctx, registered, readState, aiRequests } = fakeContext({
+			aiStream: async () => ({
+				modelKey: "default",
+				text: brief,
+				stopReason: "stop",
+				usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+			}),
+		});
 		plugin.activate(ctx);
 		const view = boardView(registered);
 		render(<view.component pluginId="github-issue-board" viewId="board" />);
@@ -837,7 +883,7 @@ describe("GitHub Issue board view", () => {
 		await act(async () => {
 			fireEvent.click(within(form).getByRole("button", { name: COPY["board.refine"] }));
 		});
-		expect(stream.mock.calls[0]?.[0]?.prompt).toBe("Fix login on mobile");
+		expect(aiRequests.map((request) => request.prompt)).toEqual(["Fix login on mobile"]);
 		const preview = await waitFor(() => {
 			const field = within(form).getByRole("textbox", { name: COPY["board.preview.label"] });
 			if (!(field instanceof HTMLTextAreaElement) || field.value !== brief) {
@@ -910,7 +956,7 @@ describe("GitHub Issue board view", () => {
 	});
 
 	it("edits a pending manual task and runs the updated prompt after remount", async () => {
-		const { ctx, registered, sendPrompt } = fakeContext();
+		const { ctx, registered, sentPrompts } = fakeContext();
 		plugin.activate(ctx);
 		const view = boardView(registered);
 		const first = render(<view.component pluginId="github-issue-board" viewId="board" />);
@@ -939,7 +985,7 @@ describe("GitHub Issue board view", () => {
 				within(taskRow("Fix the logout button")).getByRole("cell", { name: COPY["board.status.completed"] }),
 			).toBeTruthy();
 		});
-		expect(sendPrompt).toHaveBeenCalledWith("sess-1", "Fix the logout button");
+		expect(sentPrompts).toEqual([{ sessionId: "sess-1", text: "Fix the logout button" }]);
 	});
 
 	it("deletes a queued task after confirmation and keeps the rest after remount", async () => {
@@ -1168,7 +1214,7 @@ describe("GitHub Issue board view", () => {
 	});
 
 	it("retries a failed issue back to pending and runs the original prompt", async () => {
-		const { ctx, registered, createSession, sendPrompt } = fakeContext({
+		const { ctx, registered, createdSessions, sentPrompts } = fakeContext({
 			gitRemote: githubRemote("acme", "app"),
 			initialState: {
 				repoTarget: { owner: "acme", repo: "app" },
@@ -1221,8 +1267,8 @@ describe("GitHub Issue board view", () => {
 				}),
 			).toBeTruthy();
 		});
-		expect(createSession).toHaveBeenCalledWith({ cwd: "/repo", title: "Fix login" });
-		expect(sendPrompt).toHaveBeenCalledWith("sess-1", "The button does nothing.");
+		expect(createdSessions).toEqual([{ cwd: "/repo", title: "Fix login" }]);
+		expect(sentPrompts).toEqual([{ sessionId: "sess-1", text: "The button does nothing." }]);
 	});
 
 	it("stops a running task and unlocks the rest of the queue", async () => {
@@ -1258,7 +1304,7 @@ describe("GitHub Issue board view", () => {
 	});
 
 	it("prompts to open a project instead of starting a session when cwd is missing", async () => {
-		const { ctx, registered, notifications, createSession } = fakeContext({ cwd: null });
+		const { ctx, registered, notifications, createdSessions } = fakeContext({ cwd: null });
 		plugin.activate(ctx);
 		const view = boardView(registered);
 		render(<view.component pluginId="github-issue-board" viewId="board" />);
@@ -1267,12 +1313,12 @@ describe("GitHub Issue board view", () => {
 		await runDirectly("Fix the login button");
 
 		expect(notifications).toContain(COPY["board.error.noProject"]);
-		expect(createSession).not.toHaveBeenCalled();
+		expect(createdSessions).toEqual([]);
 		expect(within(taskRow("Fix the login button")).getByRole("cell", { name: COPY["board.status.pending"] })).toBeTruthy();
 	});
 
 	it("runs a pending task and marks it completed after a clean stop", async () => {
-		const { ctx, registered, createSession, sendPrompt } = fakeContext();
+		const { ctx, registered, createdSessions, sentPrompts } = fakeContext();
 		plugin.activate(ctx);
 		const view = boardView(registered);
 		render(<view.component pluginId="github-issue-board" viewId="board" />);
@@ -1285,12 +1331,12 @@ describe("GitHub Issue board view", () => {
 				within(taskRow("Fix the login button")).getByRole("cell", { name: COPY["board.status.completed"] }),
 			).toBeTruthy();
 		});
-		expect(createSession).toHaveBeenCalledWith({ cwd: "/repo", title: "Fix the login button" });
-		expect(sendPrompt).toHaveBeenCalledWith("sess-1", "Fix the login button");
+		expect(createdSessions).toEqual([{ cwd: "/repo", title: "Fix the login button" }]);
+		expect(sentPrompts).toEqual([{ sessionId: "sess-1", text: "Fix the login button" }]);
 	});
 
 	it("advances to the next pending task after a completed run when auto-advance is checked", async () => {
-		const { ctx, registered, createSession, openSession, readState } = fakeContext();
+		const { ctx, registered, createdSessions, openedSessions, readState } = fakeContext();
 		plugin.activate(ctx);
 		const view = boardView(registered);
 		render(<view.component pluginId="github-issue-board" viewId="board" />);
@@ -1316,8 +1362,11 @@ describe("GitHub Issue board view", () => {
 		expect(
 			within(taskRow("Fix the login button")).getByRole("cell", { name: COPY["board.status.completed"] }),
 		).toBeTruthy();
-		expect(createSession).toHaveBeenCalledTimes(2);
-		expect(openSession).not.toHaveBeenCalled();
+		expect(createdSessions).toEqual([
+			{ cwd: "/repo", title: "Fix the login button" },
+			{ cwd: "/repo", title: "Write the tests" },
+		]);
+		expect(openedSessions).toEqual([]);
 		expect(screen.getByRole("heading", { name: COPY["board.title"] })).toBeTruthy();
 	});
 
@@ -1349,7 +1398,7 @@ describe("GitHub Issue board view", () => {
 			).toBeTruthy();
 		});
 		expect(within(taskRow("Write the tests")).getByRole("cell", { name: COPY["board.status.pending"] })).toBeTruthy();
-		expect(hanging.createSession).toHaveBeenCalledTimes(1);
+		expect(hanging.createdSessions).toEqual([{ cwd: "/repo", title: "Fix the login button" }]);
 		first.unmount();
 
 		const idle = fakeContext();
@@ -1371,11 +1420,11 @@ describe("GitHub Issue board view", () => {
 			).toBeTruthy();
 		});
 		expect(within(taskRow("Write the tests")).getByRole("cell", { name: COPY["board.status.pending"] })).toBeTruthy();
-		expect(idle.createSession).toHaveBeenCalledTimes(1);
+		expect(idle.createdSessions).toEqual([{ cwd: "/repo", title: "Fix the login button" }]);
 	});
 
 	it("reuses the chosen skill for the next auto-advanced task", async () => {
-		const { ctx, registered, sendPrompt, openSession } = fakeContext({
+		const { ctx, registered, sentPrompts, openedSessions } = fakeContext({
 			skills: [listedSkill("implement", { alias: "impl" })],
 		});
 		plugin.activate(ctx);
@@ -1396,13 +1445,15 @@ describe("GitHub Issue board view", () => {
 				within(taskRow("Write the tests")).getByRole("cell", { name: COPY["board.status.completed"] }),
 			).toBeTruthy();
 		});
-		expect(sendPrompt).toHaveBeenNthCalledWith(1, "sess-1", "@skill:implement Fix the login button");
-		expect(sendPrompt).toHaveBeenNthCalledWith(2, "sess-1", "@skill:implement Write the tests");
-		expect(openSession).not.toHaveBeenCalled();
+		expect(sentPrompts).toEqual([
+			{ sessionId: "sess-1", text: "@skill:implement Fix the login button" },
+			{ sessionId: "sess-1", text: "@skill:implement Write the tests" },
+		]);
+		expect(openedSessions).toEqual([]);
 	});
 
 	it("lists enabled skills from the project and prefixes the chosen skill token", async () => {
-		const { ctx, registered, sendPrompt } = fakeContext({
+		const { ctx, registered, sentPrompts } = fakeContext({
 			skills: [
 				listedSkill("review"),
 				listedSkill("implement", { alias: "impl" }),
@@ -1431,11 +1482,11 @@ describe("GitHub Issue board view", () => {
 				within(taskRow("Fix the login button")).getByRole("cell", { name: COPY["board.status.completed"] }),
 			).toBeTruthy();
 		});
-		expect(sendPrompt).toHaveBeenCalledWith("sess-1", "@skill:implement Fix the login button");
+		expect(sentPrompts).toEqual([{ sessionId: "sess-1", text: "@skill:implement Fix the login button" }]);
 	});
 
 	it("filters run-menu skills by name, alias, or description and still runs the match", async () => {
-		const { ctx, registered, sendPrompt } = fakeContext({
+		const { ctx, registered, sentPrompts } = fakeContext({
 			skills: [
 				listedSkill("review", { description: "Look at the diff" }),
 				listedSkill("implement", { alias: "impl", description: "Write the code" }),
@@ -1481,7 +1532,7 @@ describe("GitHub Issue board view", () => {
 				within(taskRow("Fix the login button")).getByRole("cell", { name: COPY["board.status.completed"] }),
 			).toBeTruthy();
 		});
-		expect(sendPrompt).toHaveBeenCalledWith("sess-1", "@skill:implement Fix the login button");
+		expect(sentPrompts).toEqual([{ sessionId: "sess-1", text: "@skill:implement Fix the login button" }]);
 	});
 
 	it("keeps the run menu open when the skill list scrolls and closes when the table scrolls", async () => {
@@ -1530,7 +1581,7 @@ describe("GitHub Issue board view", () => {
 	});
 
 	it("sends issue comments when checked without storing them on the queued prompt", async () => {
-		const { ctx, registered, sendPrompt, readState } = fakeContext({
+		const { ctx, registered, sentPrompts, readState } = fakeContext({
 			gitRemote: githubRemote("acme", "app"),
 			issues: [
 				{
@@ -1571,7 +1622,8 @@ describe("GitHub Issue board view", () => {
 				}),
 			).toBeTruthy();
 		});
-		const sent = String(sendPrompt.mock.calls[0]?.[1]);
+		expect(sentPrompts).toHaveLength(1);
+		const sent = sentPrompts[0]?.text;
 		expect(sent).toContain("The button does nothing.");
 		expect(sent).toContain("Comments:");
 		expect(sent).toContain("bob: Looks good.");
@@ -1583,7 +1635,7 @@ describe("GitHub Issue board view", () => {
 	});
 
 	it("notifies and still runs the issue body when comments fail to load", async () => {
-		const { ctx, registered, sendPrompt, notifications } = fakeContext({
+		const { ctx, registered, sentPrompts, notifications } = fakeContext({
 			gitRemote: githubRemote("acme", "app"),
 			issues: [
 				{
@@ -1616,13 +1668,14 @@ describe("GitHub Issue board view", () => {
 			).toBeTruthy();
 		});
 		expect(notifications).toContain(COPY["board.error.commentsFallback"]);
-		const sent = String(sendPrompt.mock.calls[0]?.[1]);
+		expect(sentPrompts).toHaveLength(1);
+		const sent = sentPrompts[0]?.text;
 		expect(sent).toContain("The button does nothing.");
 		expect(sent).not.toContain("Comments:");
 	});
 
 	it("cancels the run chooser without starting a session", async () => {
-		const { ctx, registered, createSession } = fakeContext();
+		const { ctx, registered, createdSessions } = fakeContext();
 		plugin.activate(ctx);
 		const view = boardView(registered);
 		render(<view.component pluginId="github-issue-board" viewId="board" />);
@@ -1635,13 +1688,13 @@ describe("GitHub Issue board view", () => {
 		await act(async () => {
 			fireEvent.click(within(taskRow("Fix the login button")).getByRole("button", { name: COPY["board.run"] }));
 		});
-		expect(createSession).not.toHaveBeenCalled();
+		expect(createdSessions).toEqual([]);
 		expect(screen.queryByRole("button", { name: COPY["board.run.direct"] })).toBeNull();
 		expect(within(taskRow("Fix the login button")).getByRole("cell", { name: COPY["board.status.pending"] })).toBeTruthy();
 	});
 
 	it("opens the recorded conversation from a finished task", async () => {
-		const { ctx, registered, openSession } = fakeContext();
+		const { ctx, registered, openedSessions } = fakeContext();
 		plugin.activate(ctx);
 		const view = boardView(registered);
 		render(<view.component pluginId="github-issue-board" viewId="board" />);
@@ -1659,7 +1712,7 @@ describe("GitHub Issue board view", () => {
 				within(taskRow("Fix the login button")).getByRole("button", { name: COPY["board.openSession"] }),
 			);
 		});
-		expect(openSession).toHaveBeenCalledWith({ cwd: "/repo", sessionPath: "/repo/sess-1.jsonl" });
+		expect(openedSessions).toEqual([{ cwd: "/repo", sessionPath: "/repo/sess-1.jsonl" }]);
 	});
 
 	it("imports open issues from the project remote and does not enqueue duplicates", async () => {
@@ -1734,7 +1787,7 @@ describe("GitHub Issue board view", () => {
 	});
 
 	it("fetches issues from the current project's GitHub remote without typing owner/repo", async () => {
-		const { ctx, registered, requests, runCommand } = fakeContext({
+		const { ctx, registered, requests, commands } = fakeContext({
 			gitRemote: {
 				stdout: "origin\tgit@github.com:acme/app.git (fetch)\n",
 				exitCode: 0,
@@ -1756,10 +1809,10 @@ describe("GitHub Issue board view", () => {
 		expect(await screen.findByText("Working directory: /repo")).toBeTruthy();
 		await fetchIssues();
 
-		expect(runCommand).toHaveBeenCalledWith("git", ["remote", "-v"], {
-			cwd: "/repo",
-			timeoutMs: 8_000,
-		});
+		expect(commands).toEqual([
+			gitRemoteCommand("/repo"),
+			ghApiCommand("repos/acme/app/issues?state=open&per_page=100"),
+		]);
 		expect(screen.getByRole("cell", { name: "#10 Fix login" })).toBeTruthy();
 		expect(requests[0]?.url).toBe("https://api.github.com/repos/acme/app/issues?state=open&per_page=100");
 	});
@@ -1772,7 +1825,7 @@ describe("GitHub Issue board view", () => {
 			body: "The button does nothing.",
 			updated_at: "2026-01-02T03:04:05Z",
 		};
-		const { ctx, registered, requests, runCommand } = fakeContext({
+		const { ctx, registered, requests, commands } = fakeContext({
 			gitRemote: {
 				stdout: "origin\tgit@github.com:acme/app.git (fetch)\n",
 				exitCode: 0,
@@ -1785,14 +1838,10 @@ describe("GitHub Issue board view", () => {
 
 		await fetchIssues();
 
-		expect(runCommand).toHaveBeenCalledWith(
-			"gh",
-			["api", "repos/acme/app/issues?state=open&per_page=100"],
-			{
-				timeoutMs: 20_000,
-				env: { GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1" },
-			},
-		);
+		expect(commands).toEqual([
+			gitRemoteCommand("/repo"),
+			ghApiCommand("repos/acme/app/issues?state=open&per_page=100"),
+		]);
 		expect(requests).toHaveLength(0);
 		expect(screen.getByRole("cell", { name: "#10 Fix login" })).toBeTruthy();
 	});
@@ -1822,7 +1871,7 @@ describe("GitHub Issue board view", () => {
 		await fetchIssues();
 		expect(missingProject.notifications).toContain(COPY["board.error.noProject"]);
 		expect(missingProject.requests).toHaveLength(0);
-		expect(missingProject.runCommand).not.toHaveBeenCalled();
+		expect(missingProject.commands).toEqual([]);
 
 		cleanup();
 
@@ -1883,7 +1932,7 @@ describe("GitHub Issue board view", () => {
 	});
 
 	it("uses a workbench project to resolve git remote, fetch issues, and run in that folder", async () => {
-		const { ctx, registered, createSession, runCommand } = fakeContext({
+		const { ctx, registered, createdSessions, commands } = fakeContext({
 			cwd: null,
 			projects: [{ path: "/apps/web", name: "web" }],
 			gitRemoteByCwd: {
@@ -1910,12 +1959,15 @@ describe("GitHub Issue board view", () => {
 		await selectWorkspace("web");
 
 		expect(await screen.findByText("Working directory: /apps/web")).toBeTruthy();
-		expect(runCommand).toHaveBeenCalledWith("git", ["remote", "-v"], {
-			cwd: "/apps/web",
-			timeoutMs: 8_000,
-		});
 		await fetchIssues();
 		expect(screen.getByRole("cell", { name: "#11 Ship web" })).toBeTruthy();
+		// Selecting the project already fetched once; the button fetches again.
+		expect(commands).toEqual([
+			gitRemoteCommand("/apps/web"),
+			ghApiCommand("repos/acme/web/issues?state=open&per_page=100"),
+			gitRemoteCommand("/apps/web"),
+			ghApiCommand("repos/acme/web/issues?state=open&per_page=100"),
+		]);
 
 		await runDirectly("Ship web");
 		await waitFor(() => {
@@ -1925,11 +1977,11 @@ describe("GitHub Issue board view", () => {
 				}),
 			).toBeTruthy();
 		});
-		expect(createSession).toHaveBeenCalledWith({ cwd: "/apps/web", title: "Ship web" });
+		expect(createdSessions).toEqual([{ cwd: "/apps/web", title: "Ship web" }]);
 	});
 
 	it("fills owner and repo from git remote after the user picks a local folder", async () => {
-		const { ctx, registered, openDirectory, runCommand } = fakeContext({
+		const { ctx, registered, folderPicks, commands } = fakeContext({
 			openDirectory: async () => "/picked",
 			gitRemoteByCwd: {
 				"/picked": {
@@ -1949,16 +2001,17 @@ describe("GitHub Issue board view", () => {
 			fireEvent.click(pickFolder);
 		});
 
-		expect(openDirectory).toHaveBeenCalledTimes(1);
+		expect(folderPicks).toEqual(["/picked"]);
 		expect(await screen.findByText("Working directory: /picked")).toBeTruthy();
-		expect(runCommand).toHaveBeenCalledWith("git", ["remote", "-v"], {
-			cwd: "/picked",
-			timeoutMs: 8_000,
-		});
+		await readyFetchButton();
+		expect(commands).toEqual([
+			gitRemoteCommand("/picked"),
+			ghApiCommand("repos/acme/picked/issues?state=open&per_page=100"),
+		]);
 	});
 
 	it("keeps the current workspace when the folder picker is cancelled", async () => {
-		const { ctx, registered, openDirectory, runCommand } = fakeContext({
+		const { ctx, registered, folderPicks, commands } = fakeContext({
 			openDirectory: async () => null,
 		});
 		plugin.activate(ctx);
@@ -1973,9 +2026,9 @@ describe("GitHub Issue board view", () => {
 			fireEvent.click(pickFolder);
 		});
 
-		expect(openDirectory).toHaveBeenCalledTimes(1);
+		expect(folderPicks).toEqual([null]);
 		expect(screen.getByText("Working directory: /repo")).toBeTruthy();
-		expect(runCommand).not.toHaveBeenCalled();
+		expect(commands).toEqual([]);
 	});
 
 	it("refreshes an existing pending issue instead of duplicating it", async () => {
@@ -1988,7 +2041,7 @@ describe("GitHub Issue board view", () => {
 				updated_at: "2026-01-02T03:04:05Z",
 			},
 		];
-		const { ctx, registered, sendPrompt } = fakeContext({ gitRemote: githubRemote("acme", "app"), issues });
+		const { ctx, registered, sentPrompts } = fakeContext({ gitRemote: githubRemote("acme", "app"), issues });
 		plugin.activate(ctx);
 		const view = boardView(registered);
 		render(<view.component pluginId="github-issue-board" viewId="board" />);
@@ -2015,11 +2068,11 @@ describe("GitHub Issue board view", () => {
 				}),
 			).toBeTruthy();
 		});
-		expect(sendPrompt).toHaveBeenCalledWith("sess-1", expect.stringContaining("Click does nothing now."));
+		expect(sentPrompts).toEqual([{ sessionId: "sess-1", text: expect.stringContaining("Click does nothing now.") }]);
 	});
 
 	it("fetches issues automatically after selecting a workbench project", async () => {
-		const { ctx, registered, runCommand } = fakeContext({
+		const { ctx, registered, commands } = fakeContext({
 			cwd: null,
 			projects: [{ path: "/apps/web", name: "web" }],
 			gitRemoteByCwd: {
@@ -2043,11 +2096,11 @@ describe("GitHub Issue board view", () => {
 		render(<view.component pluginId="github-issue-board" viewId="board" />);
 
 		await selectWorkspace("web");
-		expect(runCommand).toHaveBeenCalledWith("git", ["remote", "-v"], {
-			cwd: "/apps/web",
-			timeoutMs: 8_000,
-		});
 		expect(await screen.findByRole("cell", { name: "#11 Ship web" })).toBeTruthy();
+		expect(commands).toEqual([
+			gitRemoteCommand("/apps/web"),
+			ghApiCommand("repos/acme/web/issues?state=open&per_page=100"),
+		]);
 	});
 
 	it("loads the next page of issues and hides load more on a short page", async () => {
@@ -2326,7 +2379,7 @@ describe("GitHub Issue board view", () => {
 	});
 
 	it("keeps the board in view when a task starts running and only opens the session on demand", async () => {
-		const { ctx, registered, openSession } = fakeContext({ hangSend: true });
+		const { ctx, registered, openedSessions } = fakeContext({ hangSend: true });
 		plugin.activate(ctx);
 		const view = boardView(registered);
 		render(<view.component pluginId="github-issue-board" viewId="board" />);
@@ -2339,13 +2392,13 @@ describe("GitHub Issue board view", () => {
 			).toBeTruthy();
 		});
 		expect(screen.getByRole("heading", { name: COPY["board.title"] })).toBeTruthy();
-		expect(openSession).not.toHaveBeenCalled();
+		expect(openedSessions).toEqual([]);
 		expect(within(taskRow("Fix the login button")).getByRole("button", { name: COPY["board.stop"] })).toBeTruthy();
 
 		await act(async () => {
 			fireEvent.click(within(taskRow("Fix the login button")).getByRole("button", { name: COPY["board.openSession"] }));
 		});
-		expect(openSession).toHaveBeenCalledWith({ cwd: "/repo", sessionPath: "/repo/sess-1.jsonl" });
+		expect(openedSessions).toEqual([{ cwd: "/repo", sessionPath: "/repo/sess-1.jsonl" }]);
 	});
 
 	it("keeps a live running issue when the host still reports that session", async () => {
@@ -2493,7 +2546,7 @@ describe("GitHub Issue board view", () => {
 			body: "The button does nothing.",
 			updated_at: "2026-01-02T03:04:05Z",
 		};
-		const { ctx, registered, requests, runCommand } = fakeContext({
+		const { ctx, registered, requests, commands } = fakeContext({
 			gitRemote: githubRemote("acme", "app"),
 			ghApi: { stdout: JSON.stringify([issue]), exitCode: 0 },
 		});
@@ -2505,14 +2558,10 @@ describe("GitHub Issue board view", () => {
 		await selectFilterOption(COPY["board.fetch.assignee"] ?? "", COPY["board.fetch.assignee.me"] ?? "");
 		await fetchIssues();
 
-		expect(runCommand).toHaveBeenCalledWith(
-			"gh",
-			["api", "repos/acme/app/issues?state=open&per_page=100&assignee=@me"],
-			{
-				timeoutMs: 20_000,
-				env: { GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1" },
-			},
-		);
+		expect(commands).toEqual([
+			gitRemoteCommand("/repo"),
+			ghApiCommand("repos/acme/app/issues?state=open&per_page=100&assignee=@me"),
+		]);
 		expect(requests).toHaveLength(0);
 		expect(screen.getByRole("cell", { name: "#10 Fix login" })).toBeTruthy();
 	});
@@ -2633,7 +2682,7 @@ describe("GitHub Issue board view", () => {
 			body: "The landing page.",
 			updated_at: "2026-01-03T00:00:00Z",
 		};
-		const { ctx, registered, runCommand } = fakeContext({
+		const { ctx, registered, commands } = fakeContext({
 			cwd: null,
 			projects: [{ path: "/apps/web", name: "web" }],
 			gitRemoteByCwd: {
@@ -2661,20 +2710,16 @@ describe("GitHub Issue board view", () => {
 			COPY["board.fetch.assignee.me"],
 		);
 		await selectWorkspace("web");
-		expect(runCommand).toHaveBeenCalledWith(
-			"gh",
-			["api", "repos/acme/web/issues?state=open&per_page=100&assignee=@me&labels=area"],
-			{
-				timeoutMs: 20_000,
-				env: { GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1" },
-			},
-		);
 		expect(await screen.findByRole("cell", { name: "#11 Ship web" })).toBeTruthy();
+		expect(commands).toEqual([
+			gitRemoteCommand("/apps/web"),
+			ghApiCommand("repos/acme/web/issues?state=open&per_page=100&assignee=@me&labels=area"),
+		]);
 	});
 
 	it("runs an issue task inside an isolated worktree when enabled and opens the conversation in that worktree", async () => {
 		const gitCalls: string[][] = [];
-		const { ctx, registered, createSession, openSession } = fakeContext({
+		const { ctx, registered, createdSessions, openedSessions } = fakeContext({
 			cwd: "/repo",
 			initialState: {
 				repoTarget: { owner: "acme", repo: "app" },
@@ -2729,13 +2774,11 @@ describe("GitHub Issue board view", () => {
 		fireEvent.click(await screen.findByRole("button", { name: COPY["board.run.direct"] }));
 
 		await waitFor(() => {
-			expect(createSession.mock.calls).toEqual([
-				[
-					{
-						cwd: "/repo/.vetta/worktrees/vetta-issue-42",
-						title: "Fix login timeout",
-					},
-				],
+			expect(createdSessions).toEqual([
+				{
+					cwd: "/repo/.vetta/worktrees/vetta-issue-42",
+					title: "Fix login timeout",
+				},
 			]);
 		});
 		expect(gitCalls).toContainEqual([
@@ -2749,13 +2792,11 @@ describe("GitHub Issue board view", () => {
 
 		fireEvent.click(screen.getByRole("button", { name: COPY["board.openSession"] }));
 		await waitFor(() => {
-			expect(openSession.mock.calls).toEqual([
-				[
-					{
-						cwd: "/repo/.vetta/worktrees/vetta-issue-42",
-						sessionPath: "/repo/sess-1.jsonl",
-					},
-				],
+			expect(openedSessions).toEqual([
+				{
+					cwd: "/repo/.vetta/worktrees/vetta-issue-42",
+					sessionPath: "/repo/sess-1.jsonl",
+				},
 			]);
 		});
 

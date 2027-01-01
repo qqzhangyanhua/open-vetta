@@ -192,7 +192,7 @@ describe("automation task executor", () => {
 			expect.objectContaining({ status: "success" }),
 			"all done",
 		);
-		expect(mocks.updateTaskLastRun).toHaveBeenCalledWith("task-1", "success");
+		expect(mocks.lastRunUpdates).toEqual([["task-1", "success"]]);
 		expect(mocks.attention).toEqual([]);
 		expect(isTaskRunning("task-1")).toBe(false);
 		expect(runtime.disposed).toEqual(["session-1"]);
@@ -219,7 +219,7 @@ describe("automation task executor", () => {
 		await executeTask(task(), runtime, { trigger: "schedule" });
 
 		expect(mocks.records.at(-1)).toMatchObject({ status: "failed", error: "provider down" });
-		expect(mocks.updateTaskLastRun).toHaveBeenCalledWith("task-1", "failed");
+		expect(mocks.lastRunUpdates).toEqual([["task-1", "failed"]]);
 		expect(mocks.attention).toEqual([["C:/sessions/new.jsonl", "unread-result"]]);
 	});
 

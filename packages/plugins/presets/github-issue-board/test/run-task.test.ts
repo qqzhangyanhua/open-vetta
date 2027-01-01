@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { addManualTask, EMPTY_STATE, hasRunningTask, type PluginState } from "../src/state";
 import {
 	detachBoardRuns,
@@ -40,9 +40,9 @@ function fakeSessions(options?: {
 	hangRunning?: boolean;
 }): {
 	sessions: BoardSessionPort;
-	create: BoardSessionPort["create"];
-	prompt: BoardSessionPort["prompt"];
-	abort: BoardSessionPort["abort"];
+	created: Array<{ cwd: string; title?: string }>;
+	sentPrompts: Array<{ sessionId: string; text: string }>;
+	abortedSessionIds: string[];
 	emitRunning: (running: boolean) => void;
 } {
 	const listeners = new Set<(event: { sessionPath: string; running: boolean; sessionId?: string }) => void>();
@@ -51,11 +51,16 @@ function fakeSessions(options?: {
 			listener({ sessionPath: SESSION_PATH, running, sessionId: RUNTIME_ID });
 		}
 	};
-	const create: BoardSessionPort["create"] = vi.fn(async () => {
+	const created: Array<{ cwd: string; title?: string }> = [];
+	const sentPrompts: Array<{ sessionId: string; text: string }> = [];
+	const abortedSessionIds: string[] = [];
+	const create: BoardSessionPort["create"] = async (input) => {
+		created.push(input);
 		if (options?.createError) throw options.createError;
 		return { sessionId: RUNTIME_ID, sessionPath: SESSION_PATH };
-	});
-	const prompt: BoardSessionPort["prompt"] = vi.fn(async () => {
+	};
+	const prompt: BoardSessionPort["prompt"] = async (sessionId, text) => {
+		sentPrompts.push({ sessionId, text });
 		if (options?.promptError) throw options.promptError;
 		if (options?.hangPrompt) return new Promise<never>(() => undefined);
 		const status = options?.promptStatus ?? "sent";
@@ -64,8 +69,10 @@ function fakeSessions(options?: {
 		}
 		if (!options?.hangRunning) queueMicrotask(() => emitRunning(false));
 		return { status };
-	});
-	const abort: BoardSessionPort["abort"] = vi.fn(async () => undefined);
+	};
+	const abort: BoardSessionPort["abort"] = async (sessionId) => {
+		abortedSessionIds.push(sessionId);
+	};
 	const sessions: BoardSessionPort = {
 		create,
 		prompt,
@@ -77,12 +84,12 @@ function fakeSessions(options?: {
 			};
 		},
 	};
-	return { sessions, create, prompt, abort, emitRunning };
+	return { sessions, created, sentPrompts, abortedSessionIds, emitRunning };
 }
 
 describe("runQueuedTask", () => {
 	it("marks the task completed when the background session stops running", async () => {
-		const { sessions, create, prompt } = fakeSessions();
+		const { sessions, created, sentPrompts } = fakeSessions();
 		const result = await runQueuedTask({
 			state: queuedState("Fix the login button"),
 			taskId: "task-1",
@@ -91,8 +98,8 @@ describe("runQueuedTask", () => {
 			now: () => 42,
 		});
 
-		expect(create).toHaveBeenCalledWith({ cwd: "/repo", title: "Fix the login button" });
-		expect(prompt).toHaveBeenCalledWith(RUNTIME_ID, "Fix the login button");
+		expect(created).toEqual([{ cwd: "/repo", title: "Fix the login button" }]);
+		expect(sentPrompts).toEqual([{ sessionId: RUNTIME_ID, text: "Fix the login button" }]);
 		expect(result.notice).toBeNull();
 		expect(result.state.tasks[0]).toMatchObject({
 			status: "completed",
@@ -102,7 +109,7 @@ describe("runQueuedTask", () => {
 	});
 
 	it("prefixes the implement skill token without changing the stored prompt", async () => {
-		const { sessions, prompt } = fakeSessions();
+		const { sessions, sentPrompts } = fakeSessions();
 		const result = await runQueuedTask({
 			state: queuedState("Fix the login button"),
 			taskId: "task-1",
@@ -111,12 +118,14 @@ describe("runQueuedTask", () => {
 			now: () => 42,
 			skill: IMPLEMENT_SKILL,
 		});
-		expect(prompt).toHaveBeenCalledWith(RUNTIME_ID, "@skill:implement Fix the login button");
+		expect(sentPrompts).toEqual([
+			{ sessionId: RUNTIME_ID, text: "@skill:implement Fix the login button" },
+		]);
 		expect(result.state.tasks[0]?.promptText).toBe("Fix the login button");
 	});
 
 	it("sends override prompt text without changing the stored prompt", async () => {
-		const { sessions, prompt } = fakeSessions();
+		const { sessions, sentPrompts } = fakeSessions();
 		const result = await runQueuedTask({
 			state: queuedState("Fix the login button"),
 			taskId: "task-1",
@@ -126,10 +135,9 @@ describe("runQueuedTask", () => {
 			skill: "review",
 			sendPromptText: "Issue body\n\nComments:\nbob: Looks good.",
 		});
-		expect(prompt).toHaveBeenCalledWith(
-			RUNTIME_ID,
-			"@skill:review Issue body\n\nComments:\nbob: Looks good.",
-		);
+		expect(sentPrompts).toEqual([
+			{ sessionId: RUNTIME_ID, text: "@skill:review Issue body\n\nComments:\nbob: Looks good." },
+		]);
 		expect(result.state.tasks[0]?.promptText).toBe("Fix the login button");
 	});
 
@@ -142,7 +150,7 @@ describe("runQueuedTask", () => {
 	});
 
 	it("marks the task failed when prompt returns failed without waiting for running events", async () => {
-		const { sessions, abort } = fakeSessions({ promptStatus: "failed", promptMessage: "prompt rejected" });
+		const { sessions, abortedSessionIds } = fakeSessions({ promptStatus: "failed", promptMessage: "prompt rejected" });
 		const result = await runQueuedTask({
 			state: queuedState("Fix the login button"),
 			taskId: "task-1",
@@ -151,7 +159,7 @@ describe("runQueuedTask", () => {
 			now: () => 7,
 		});
 
-		expect(abort).not.toHaveBeenCalled();
+		expect(abortedSessionIds).toEqual([]);
 		expect(result.notice).toBeNull();
 		expect(result.state.tasks[0]).toMatchObject({
 			status: "failed",
@@ -170,7 +178,7 @@ describe("runQueuedTask", () => {
 			cwd: "/repo",
 			now: () => 3,
 		});
-		expect(createFail.prompt).not.toHaveBeenCalled();
+		expect(createFail.sentPrompts).toEqual([]);
 		expect(created.state.tasks[0]).toMatchObject({
 			status: "failed",
 			error: "cannot open session",
@@ -184,7 +192,7 @@ describe("runQueuedTask", () => {
 			cwd: "/repo",
 			now: () => 4,
 		});
-		expect(promptFail.create).toHaveBeenCalled();
+		expect(promptFail.created).toEqual([{ cwd: "/repo", title: "Fix the login button" }]);
 		expect(sent.state.tasks[0]).toMatchObject({
 			status: "failed",
 			sessionId: SESSION_PATH,
@@ -193,7 +201,7 @@ describe("runQueuedTask", () => {
 	});
 
 	it("refuses to start a session and asks to open a project when cwd is missing", async () => {
-		const { sessions, create, prompt } = fakeSessions();
+		const { sessions, created, sentPrompts } = fakeSessions();
 		const result = await runQueuedTask({
 			state: queuedState("Fix the login button"),
 			taskId: "task-1",
@@ -202,8 +210,8 @@ describe("runQueuedTask", () => {
 			now: () => 1,
 		});
 
-		expect(create).not.toHaveBeenCalled();
-		expect(prompt).not.toHaveBeenCalled();
+		expect(created).toEqual([]);
+		expect(sentPrompts).toEqual([]);
 		expect(result.notice).toBe("no-project");
 		expect(result.state.tasks[0]?.status).toBe("pending");
 	});
@@ -230,7 +238,7 @@ describe("runQueuedTask", () => {
 		await running;
 		controller.abort();
 		const aborted = await first;
-		expect(hanging.abort).toHaveBeenCalledWith(RUNTIME_ID);
+		expect(hanging.abortedSessionIds).toEqual([RUNTIME_ID]);
 		expect(aborted.state.tasks[0]).toMatchObject({
 			status: "failed",
 			error: "Stopped",
@@ -247,7 +255,7 @@ describe("runQueuedTask", () => {
 			now: () => 11,
 		});
 		expect(second.state.tasks[1]).toMatchObject({ status: "completed" });
-		expect(finishing.prompt).toHaveBeenCalledWith(RUNTIME_ID, "Add docs");
+		expect(finishing.sentPrompts).toEqual([{ sessionId: RUNTIME_ID, text: "Add docs" }]);
 	});
 
 	it("runs the session in the prepared worktree cwd and records worktree metadata on the task", async () => {
@@ -356,7 +364,7 @@ describe("followRunningTask", () => {
 	});
 
 	it("marks a live background run failed when the user aborts", async () => {
-		const { sessions, abort } = fakeSessions({ hangRunning: true });
+		const { sessions, abortedSessionIds } = fakeSessions({ hangRunning: true });
 		const controller = new AbortController();
 		const pending = followRunningTask({
 			state: runningState(),
@@ -369,7 +377,7 @@ describe("followRunningTask", () => {
 		});
 		controller.abort();
 		const result = await pending;
-		expect(abort).toHaveBeenCalledWith(RUNTIME_ID);
+		expect(abortedSessionIds).toEqual([RUNTIME_ID]);
 		expect(result.state.tasks[0]).toMatchObject({
 			status: "failed",
 			error: "Stopped",

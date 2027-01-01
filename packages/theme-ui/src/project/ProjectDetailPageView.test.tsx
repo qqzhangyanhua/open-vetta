@@ -15,7 +15,7 @@ afterEach(() => {
 });
 
 function renderView(overrides: Partial<ProjectDetailPageViewProps> = {}) {
-	const handlers = { open: vi.fn(), change: vi.fn(), tab: vi.fn(), save: vi.fn(), openAutomation: vi.fn(), openAll: vi.fn() };
+	const handlers = { open: vi.fn(), change: vi.fn(), tab: vi.fn(), save: vi.fn(), openAll: vi.fn() };
 	const labels: ProjectDetailPageViewProps["labels"] = {
 		showInFolderTitle: "Folder", persona: "Persona",
 		unsavedChanges: "Unsaved", saved: "Saved", saveFailed: "Failed", save: "Save",
@@ -36,7 +36,7 @@ function renderView(overrides: Partial<ProjectDetailPageViewProps> = {}) {
 		isDirty: false, labels, loading: false, onContentChange: handlers.change, onEditorBlur: vi.fn(),
 		onEditorFocus: vi.fn(), onSave: handlers.save,
 		onShowInFolder: vi.fn(), onDocumentChange: handlers.tab,
-		onOpenRecentSession: handlers.open, onOpenAutomation: handlers.openAutomation, onOpenAllAutomations: handlers.openAll,
+		onOpenRecentSession: handlers.open, onOpenAutomation: vi.fn(), onOpenAllAutomations: handlers.openAll,
 		automations: [],
 		projectTypeLabel: null, saveStatus: "idle",
 		sessionCountLabel: "2 sessions", taskCountLabel: null, textareaRef: { current: null },
@@ -145,7 +145,9 @@ describe("Project detail", () => {
 	});
 
 	it("switches between recent sessions and automations with tabs", () => {
+		const openedAutomations: string[] = [];
 		const handlers = renderView({
+			onOpenAutomation: (id) => openedAutomations.push(id),
 			automations: [
 				{ id: "t1", name: "Daily digest", date: "October 14", disabled: false, running: true },
 				{ id: "t2", name: "Weekly sweep", date: null, disabled: true, running: false },
@@ -168,7 +170,7 @@ describe("Project detail", () => {
 		expect(block?.textContent).not.toContain("Continue project");
 		const row = [...block!.querySelectorAll("button")].find((b) => b.textContent?.includes("Daily digest"));
 		act(() => row?.click());
-		expect(handlers.openAutomation).toHaveBeenCalledWith("t1");
+		expect(openedAutomations).toEqual(["t1"]);
 		const all = [...block!.querySelectorAll("button")].find((b) => b.textContent === "View all");
 		act(() => all?.click());
 		expect(handlers.openAll).toHaveBeenCalled();
