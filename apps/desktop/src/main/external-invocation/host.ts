@@ -234,6 +234,7 @@ export function externalInvocationService(): ExternalInvocationService {
 				releasePortSource(notice.sessionId, notice.invocationId);
 			},
 			onProgramStatus: (notice) => notifier.handle(notice),
+			onEntryWriteFailed: (error) => log.warn("external invocation entry write failed", error),
 			onSessionDeleted: (sessionId) => {
 				naming.forgetSession(sessionId);
 				notifier.forgetSession(sessionId);

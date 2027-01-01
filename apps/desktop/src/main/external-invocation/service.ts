@@ -298,6 +298,8 @@ export function createExternalInvocationService(deps: {
 		readonly current: ProgramStatusFacet | null;
 	}): void;
 	onSessionDeleted?(sessionId: string): void;
+	/** 账本写不进去时，调用照常推进，只把原因交出去记日志。 */
+	onEntryWriteFailed?(error: unknown): void;
 }): ExternalInvocationService {
 	const listeners = new Map<string, Set<(event: ExternalInvocationEvent) => void>>();
 	const MAX_SAVED_OUTPUT_ENTRIES = 8;
@@ -340,6 +342,9 @@ export function createExternalInvocationService(deps: {
 	const processes = new Map<string, ExternalInvocationProcess>();
 	const open = new Map<string, { sessionId: string; data: ExternalInvocationEntryData }>();
 	const settled = new Set<string>();
+	/** 正在开工作副本的调用，还没进 `open`；会话被删时从这里撤掉。 */
+	const preparing = new Map<string, string>();
+	let closed = false;
 	const statusEvents = new Map<string, ExternalInvocationEvent>();
 	const programStatuses = new Map<string, ExternalInvocationProgramStatusSnapshot>();
 	const runningListeners = new Set<(sessionIds: readonly string[]) => void>();
@@ -462,10 +467,25 @@ export function createExternalInvocationService(deps: {
 		};
 		const next = previous ? previous.then(run, run) : run();
 		entryChains.set(invocationId, next);
-		void next.finally(() => {
+		const forget = (): void => {
 			if (entryChains.get(invocationId) === next) entryChains.delete(invocationId);
-		});
+		};
+		// 不用 finally：它会把拒绝再传给一个没人接的 Promise。
+		void next.then(forget, forget);
 		return next;
+	}
+
+	async function recordForInvocation(invocationId: string, entry: ExternalInvocationEntry): Promise<void> {
+		try {
+			await appendForInvocation(invocationId, entry);
+		} catch (error) {
+			deps.onEntryWriteFailed?.(error);
+		}
+	}
+
+	/** 拉起进程要等账号环境和 PTY，等的时候调用可能已被停掉、随会话删掉，或应用正在退出。 */
+	function launchCancelled(invocationId: string): boolean {
+		return closed || settled.has(invocationId) || !open.has(invocationId);
 	}
 
 	function lockKey(agentId: string, externalSessionId: string): string {
@@ -654,20 +674,20 @@ export function createExternalInvocationService(deps: {
 
 	async function launch(invocationId: string): Promise<void> {
 		const current = open.get(invocationId);
-		if (!current || settled.has(invocationId)) return;
+		if (!current || launchCancelled(invocationId)) return;
 		const adapter = findExternalAgentAdapter(current.data.agentId);
 		if (!adapter) return;
 		let data = current.data;
 		if (data.status === "queued") {
 			data = { ...data, status: "running" };
 			open.set(invocationId, { sessionId: current.sessionId, data });
-			void appendForInvocation(invocationId, {
+			void recordForInvocation(invocationId, {
 				sessionId: current.sessionId,
 				entryId: deps.ids.next(),
 				customType: EXTERNAL_INVOCATION_CUSTOM_TYPE,
 				timestamp: timestamp(),
 				data,
-			}).catch(() => {});
+			});
 		}
 		emit({
 			type: "running",
@@ -691,6 +711,7 @@ export function createExternalInvocationService(deps: {
 			} catch {
 				launchOverlay = null;
 			}
+			if (launchCancelled(invocationId)) return;
 		}
 		if (launchOverlay?.sessionsRoot !== undefined) {
 			sessionsRootOf.set(invocationId, launchOverlay.sessionsRoot);
@@ -713,23 +734,26 @@ export function createExternalInvocationService(deps: {
 				...(unsetEnvKeys ? { unsetEnvKeys } : {}),
 			});
 		} catch (error) {
+			if (launchCancelled(invocationId)) return;
 			const reason = error instanceof Error ? error.message : String(error);
 			const endedAt = timestamp();
 			settled.add(invocationId);
-			await appendForInvocation(invocationId, {
+			const failed: ExternalInvocationEntryData = {
+				...data,
+				status: "failed",
+				exitCode: null,
+				failureReason: reason,
+				interruptReason: null,
+				discardedBytes: 0,
+				endedAt,
+			};
+			open.set(invocationId, { sessionId: current.sessionId, data: failed });
+			await recordForInvocation(invocationId, {
 				sessionId: current.sessionId,
 				entryId: deps.ids.next(),
 				customType: EXTERNAL_INVOCATION_CUSTOM_TYPE,
 				timestamp: endedAt,
-				data: {
-					...data,
-					status: "failed",
-					exitCode: null,
-					failureReason: reason,
-					interruptReason: null,
-					discardedBytes: 0,
-					endedAt,
-				},
+				data: failed,
 			});
 			emit({
 				type: "failed",
@@ -740,6 +764,10 @@ export function createExternalInvocationService(deps: {
 				discardedBytes: 0,
 			});
 			release(invocationId, data.externalSessionId);
+			return;
+		}
+		if (launchCancelled(invocationId)) {
+			process.kill();
 			return;
 		}
 		processes.set(invocationId, process);
@@ -861,13 +889,13 @@ export function createExternalInvocationService(deps: {
 					...(data.delegation ? { delegation: data.delegation } : {}),
 				});
 			};
-			void appendForInvocation(invocationId, {
+			void recordForInvocation(invocationId, {
 				sessionId: current.sessionId,
 				entryId: deps.ids.next(),
 				customType: EXTERNAL_INVOCATION_CUSTOM_TYPE,
 				timestamp: endedAt,
 				data: finished,
-			}).then(publishExit, publishExit);
+			}).then(publishExit);
 		});
 	}
 
@@ -996,8 +1024,7 @@ export function createExternalInvocationService(deps: {
 			const current = open.get(invocationId);
 			if (!current || settled.has(invocationId)) return;
 			const proc = processes.get(invocationId);
-			if (!proc) {
-				if (current.data.status !== "queued") return;
+			if (current.data.status === "queued") {
 				settled.add(invocationId);
 				for (const [lock, waiting] of queues)
 					queues.set(
@@ -1006,20 +1033,22 @@ export function createExternalInvocationService(deps: {
 					);
 				const endedAt = timestamp();
 				const message = INTERRUPT_MESSAGE.cancelled;
-				void appendForInvocation(invocationId, {
+				const cancelled: ExternalInvocationEntryData = {
+					...current.data,
+					status: "interrupted",
+					exitCode: null,
+					failureReason: message,
+					interruptReason: "cancelled",
+					endedAt,
+				};
+				open.set(invocationId, { sessionId: current.sessionId, data: cancelled });
+				void recordForInvocation(invocationId, {
 					sessionId: current.sessionId,
 					entryId: deps.ids.next(),
 					customType: EXTERNAL_INVOCATION_CUSTOM_TYPE,
 					timestamp: endedAt,
-					data: {
-						...current.data,
-						status: "interrupted",
-						exitCode: null,
-						failureReason: message,
-						interruptReason: "cancelled",
-						endedAt,
-					},
-				}).catch(() => {});
+					data: cancelled,
+				});
 				emit({
 					type: "interrupted",
 					sessionId: current.sessionId,
@@ -1032,7 +1061,8 @@ export function createExternalInvocationService(deps: {
 				return;
 			}
 			settled.add(invocationId);
-			proc.kill();
+			// 进程还没拉起来时没有东西可杀，由 launch 在拿到进程后自己收掉。
+			proc?.kill();
 			processes.delete(invocationId);
 			setProgramStatus(
 				invocationId,
@@ -1053,21 +1083,23 @@ export function createExternalInvocationService(deps: {
 			const endedAt = timestamp();
 			const message = INTERRUPT_MESSAGE.user;
 			const externalSessionId = locatedExternalSessionId(current.data);
-			void appendForInvocation(invocationId, {
+			const interrupted: ExternalInvocationEntryData = {
+				...current.data,
+				externalSessionId,
+				status: "interrupted",
+				exitCode: null,
+				failureReason: message,
+				interruptReason: "user",
+				endedAt,
+			};
+			open.set(invocationId, { sessionId: current.sessionId, data: interrupted });
+			void recordForInvocation(invocationId, {
 				sessionId: current.sessionId,
 				entryId: deps.ids.next(),
 				customType: EXTERNAL_INVOCATION_CUSTOM_TYPE,
 				timestamp: endedAt,
-				data: {
-					...current.data,
-					externalSessionId,
-					status: "interrupted",
-					exitCode: null,
-					failureReason: message,
-					interruptReason: "user",
-					endedAt,
-				},
-			}).catch(() => {});
+				data: interrupted,
+			});
 			emit({
 				type: "interrupted",
 				sessionId: current.sessionId,
@@ -1091,6 +1123,7 @@ export function createExternalInvocationService(deps: {
 		async deleteSession(sessionId) {
 			const locks = new Set<string>();
 			const doomed: string[] = [];
+			for (const [id, owner] of preparing) if (owner === sessionId) preparing.delete(id);
 			for (const [id, live] of open) {
 				if (live.sessionId !== sessionId) continue;
 				doomed.push(id);
@@ -1160,6 +1193,7 @@ export function createExternalInvocationService(deps: {
 			return latestExternalAgentBySession(deps.entries.list());
 		},
 		shutdown() {
+			closed = true;
 			for (const [invocationId, proc] of processes) {
 				settled.add(invocationId);
 				proc.kill();
@@ -1250,7 +1284,17 @@ export function createExternalInvocationService(deps: {
 				}
 			}
 			const invocationId = deps.ids.next();
-			const copy = request.isolated ? await openWorkingCopy(invocationId, cwd) : null;
+			let copy: WorkingCopy | null = null;
+			if (request.isolated) {
+				preparing.set(invocationId, request.sessionId);
+				let wanted = false;
+				try {
+					copy = await openWorkingCopy(invocationId, cwd);
+				} finally {
+					wanted = preparing.delete(invocationId);
+				}
+				if (!wanted || closed) throw new Error("External invocation was cancelled before it started");
+			}
 			const startedAt = timestamp();
 			const directory = deps.artifactDirectory(request.sessionId);
 			mkdirSync(directory, { recursive: true });
@@ -1333,7 +1377,7 @@ export function createExternalInvocationService(deps: {
 			lockOf.set(invocationId, lock);
 			// 立即发起账本写入（本地 jsonl 同步落盘）与 PTY 启动并发：
 			// 不等待 runtime metadata 异步持久化，消除外部 CLI 启动前的串行延迟。
-			void appendForInvocation(invocationId, initialEntry).catch(() => {});
+			void recordForInvocation(invocationId, initialEntry);
 
 			await launch(invocationId);
 			return {

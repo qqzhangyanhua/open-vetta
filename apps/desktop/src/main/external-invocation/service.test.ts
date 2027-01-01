@@ -66,6 +66,9 @@ class FakeProcess implements ExternalInvocationProcess {
 
 function harness(options?: {
 	failStart?: Error;
+	failAppend?: Error;
+	/** 启动停在这一步，直到测试放行。 */
+	holdLaunchAt?: "environment" | "process";
 	limit?: number;
 	outputFlushDebounceMs?: number;
 	openWorkingCopy?: (input: { readonly id: string; readonly dir: string }) => Promise<OpenResult>;
@@ -74,6 +77,11 @@ function harness(options?: {
 	const events: ExternalInvocationEvent[] = [];
 	const started: Array<{ file: string; args: readonly string[]; cwd: string }> = [];
 	const procs: FakeProcess[] = [];
+	const writeFailures: unknown[] = [];
+	let releaseLaunch = (): void => {};
+	const launchGate = new Promise<void>((resolve) => {
+		releaseLaunch = resolve;
+	});
 	let now = Date.parse("2026-09-24T06:00:00.000Z");
 	let nextId = 0;
 	const directory = mkdtempSync(join(tmpdir(), "vetta-external-invocation-"));
@@ -82,6 +90,7 @@ function harness(options?: {
 		processes: {
 			async start(request) {
 				started.push(request);
+				if (options?.holdLaunchAt === "process") await launchGate;
 				if (options?.failStart) throw options.failStart;
 				const proc = new FakeProcess();
 				procs.push(proc);
@@ -90,6 +99,7 @@ function harness(options?: {
 		},
 		entries: {
 			append(entry) {
+				if (options?.failAppend) throw options.failAppend;
 				entries.push(entry);
 			},
 			list() {
@@ -107,6 +117,15 @@ function harness(options?: {
 		outputLimitBytes: options?.limit,
 		outputFlushDebounceMs: options?.outputFlushDebounceMs,
 		sessionsDirectory: () => sessionsRoot,
+		onEntryWriteFailed: (error) => writeFailures.push(error),
+		...(options?.holdLaunchAt === "environment"
+			? {
+					resolveLaunchEnvironment: async () => {
+						await launchGate;
+						return null;
+					},
+				}
+			: {}),
 		...(options?.openWorkingCopy ? { workingCopies: { open: options.openWorkingCopy } } : {}),
 	});
 	const unsubscribe = service.subscribe("session-1", (event) => events.push(event));
@@ -118,6 +137,8 @@ function harness(options?: {
 		procs,
 		directory,
 		sessionsRoot,
+		writeFailures,
+		releaseLaunch,
 		unsubscribe,
 		advance: (ms: number) => {
 			now += ms;
@@ -1197,6 +1218,159 @@ describe("external invocation service", () => {
 		expect(h.service.describe("session-1", started.invocationId)?.status).toBe("completed");
 		expect(h.service.describe("session-2", started.invocationId)).toBeNull();
 		expect(h.service.describe("session-1", "unknown")).toBeNull();
+	});
+
+	it("describes a stopped call as interrupted and a call that never started as failed", async () => {
+		const stopped = harness();
+		const first = await stopped.service.start({
+			sessionId: "session-1",
+			cwd: "/work/app",
+			prompt: "x",
+			agentId: "grok",
+		});
+		stopped.service.stop(first.invocationId);
+		expect(stopped.service.describe("session-1", first.invocationId)).toMatchObject({
+			status: "interrupted",
+			interruptReason: "user",
+		});
+
+		const failed = harness({ failStart: new Error("Executable not found: grok") });
+		const second = await failed.service.start({
+			sessionId: "session-1",
+			cwd: "/work/app",
+			prompt: "x",
+			agentId: "grok",
+		});
+		expect(failed.service.describe("session-1", second.invocationId)).toMatchObject({
+			status: "failed",
+			failureReason: "Executable not found: grok",
+		});
+	});
+
+	it("still tells the user how the call ended when its entries cannot be written", async () => {
+		const diskFull = new Error("ENOSPC");
+		const h = harness({ failAppend: diskFull, failStart: new Error("Executable not found: grok") });
+		await h.service.start({ sessionId: "session-1", cwd: "/work/app", prompt: "x", agentId: "grok" });
+		await viWait();
+		expect(h.events.map((event) => event.type)).toEqual(["running", "failed"]);
+		expect(h.writeFailures).toEqual([diskFull, diskFull]);
+	});
+
+	describe.each(["environment", "process"] as const)(
+		"cancelled while the launch is waiting for its %s",
+		(holdLaunchAt) => {
+			async function launching() {
+				const h = harness({ holdLaunchAt });
+				const start = h.service.start({
+					sessionId: "session-1",
+					cwd: "/work/app",
+					prompt: "slow",
+					agentId: "grok",
+				});
+				await viWait();
+				const invocationId = h.events[0]?.invocationId ?? "";
+				expect(h.events.map((event) => event.type)).toEqual(["running"]);
+				return {
+					...h,
+					invocationId,
+					finishLaunch: async () => {
+						h.releaseLaunch();
+						await start;
+						await viWait();
+					},
+				};
+			}
+			const alive = (procs: readonly FakeProcess[]) => procs.filter((proc) => !proc.killed);
+
+			it("stops when the user stops it, and leaves no process behind", async () => {
+				const h = await launching();
+				h.service.stop(h.invocationId);
+				expect(h.events.at(-1)).toMatchObject({ type: "interrupted", reason: "user" });
+				await h.finishLaunch();
+				expect(alive(h.procs)).toEqual([]);
+				expect(h.events.map((event) => event.type)).toEqual(["running", "interrupted"]);
+				expect(h.entries.map((entry) => entry.data.status)).toEqual(["running", "interrupted"]);
+			});
+
+			it("lets the same agent be started again after the stop", async () => {
+				const h = await launching();
+				h.service.stop(h.invocationId);
+				await h.finishLaunch();
+				const again = await h.service.start({
+					sessionId: "session-1",
+					cwd: "/work/app",
+					prompt: "again",
+					agentId: "grok",
+				});
+				expect(again.invocationId).not.toBe(h.invocationId);
+				expect(alive(h.procs)).toHaveLength(1);
+			});
+
+			it("leaves no process or record behind when the session is deleted", async () => {
+				const h = await launching();
+				await h.service.deleteSession("session-1");
+				await h.finishLaunch();
+				expect(alive(h.procs)).toEqual([]);
+				expect(h.entries).toEqual([]);
+				expect(existsSync(join(h.directory, "session-1"))).toBe(false);
+			});
+
+			it("leaves no process behind on shutdown, and recovery marks the call interrupted by app exit", async () => {
+				const h = await launching();
+				h.service.shutdown();
+				await h.finishLaunch();
+				expect(alive(h.procs)).toEqual([]);
+				await h.service.recover();
+				expect(h.entries.at(-1)?.data).toMatchObject({ status: "interrupted", interruptReason: "app-exit" });
+			});
+		},
+	);
+
+	it("does not report a launch failure for a call the user already stopped", async () => {
+		const h = harness({ holdLaunchAt: "process", failStart: new Error("spawn failed") });
+		const start = h.service.start({ sessionId: "session-1", cwd: "/work/app", prompt: "x", agentId: "grok" });
+		await viWait();
+		h.service.stop(h.events[0]?.invocationId ?? "");
+		h.releaseLaunch();
+		await start;
+		expect(h.events.map((event) => event.type)).toEqual(["running", "interrupted"]);
+		expect(h.entries.at(-1)?.data.status).toBe("interrupted");
+	});
+
+	it("does not start an isolated call whose session is deleted while its working copy is being made", async () => {
+		let finishCopy = (): void => {};
+		const copyReady = new Promise<void>((resolve) => {
+			finishCopy = resolve;
+		});
+		const h = harness({
+			openWorkingCopy: async ({ id, dir }) => {
+				await copyReady;
+				return {
+					kind: "copy",
+					copy: {
+						id,
+						kind: "git-worktree",
+						coordinatorDir: dir,
+						path: `/copies/${id}`,
+						cwd: `/copies/${id}`,
+						status: "open",
+					},
+				};
+			},
+		});
+		const start = h.service.start({
+			sessionId: "session-1",
+			cwd: "/work/app",
+			prompt: "x",
+			agentId: "grok",
+			isolated: true,
+		});
+		const outcome = expect(start).rejects.toThrow("External invocation was cancelled before it started");
+		await h.service.deleteSession("session-1");
+		finishCopy();
+		await outcome;
+		expect(h.procs).toEqual([]);
+		expect(h.entries).toEqual([]);
 	});
 });
 

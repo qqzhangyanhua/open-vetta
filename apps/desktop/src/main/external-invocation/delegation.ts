@@ -99,7 +99,7 @@ export async function runExternalDelegation(
 			...(request.isolated ? { isolated: true } : {}),
 		});
 		invocationId ??= started.invocationId;
-		// 进程还没拉起时的 stop 不起作用；start 返回后进程已登记，再停一次。
+		// 开工作副本时还没有调用 id，那时的中止停不到它；start 返回后补停一次。
 		if (request.signal.aborted) service.stop(started.invocationId);
 		const end = await ended;
 		return {
