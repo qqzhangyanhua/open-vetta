@@ -3,6 +3,7 @@ import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promise
 import { join } from "node:path";
 import { getVettaHomePath } from "@vetta/action-rpc";
 import type { AutomationSessionLink, ScheduledTask, TaskExecutionRecord } from "../../shared/automation.js";
+import { getAppLogger } from "../logger.js";
 import { type LegacyMigrationContext, type LegacyScheduledTask, migrateLegacyTask } from "./automation-migration.js";
 
 export type { ScheduledTask, TaskExecutionRecord } from "../../shared/automation.js";
@@ -15,6 +16,11 @@ const RECORDS_DIR = join(CONFIG_DIR, "task-records");
 const SCHEDULER_STATE_FILE = join(CONFIG_DIR, "automation-scheduler-state.json");
 
 const STORE_VERSION = 2;
+
+const log = getAppLogger("scheduler");
+
+/** 任务文件读得出来，但内容已经损坏。 */
+class CorruptTaskStoreError extends Error {}
 
 interface AutomationStoreFile {
 	version: number;
@@ -46,9 +52,10 @@ async function writeAtomic(path: string, content: string): Promise<void> {
  */
 async function migrateLegacyStore(): Promise<ScheduledTask[] | undefined> {
 	if (!existsSync(LEGACY_TASKS_FILE)) return undefined;
+	const data = await readFile(LEGACY_TASKS_FILE, "utf-8");
 	let legacy: LegacyScheduledTask[];
 	try {
-		legacy = JSON.parse(await readFile(LEGACY_TASKS_FILE, "utf-8")) as LegacyScheduledTask[];
+		legacy = JSON.parse(data) as LegacyScheduledTask[];
 		if (!Array.isArray(legacy)) return undefined;
 	} catch {
 		return undefined;
@@ -66,29 +73,56 @@ async function migrateLegacyStore(): Promise<ScheduledTask[] | undefined> {
 
 let migrationPromise: Promise<void> | undefined;
 
-/** 进程内只尝试一次迁移；迁移上下文须在首次读取前注入。 */
+/** 迁移成功后进程内不再尝试，失败则留给下一次读取重试；迁移上下文须在首次读取前注入。 */
 function ensureMigrated(): Promise<void> {
 	migrationPromise ??= (async () => {
 		if (!existsSync(TASKS_FILE)) await migrateLegacyStore();
-	})().catch(() => {});
+	})().catch((error) => {
+		migrationPromise = undefined;
+		throw error;
+	});
 	return migrationPromise;
 }
 
-export async function loadTasks(): Promise<ScheduledTask[]> {
-	await ensureDirectories().catch(() => {});
+/** 只有文件不存在才算「没有任务」，其它读取失败一律抛出。 */
+async function readTasks(): Promise<ScheduledTask[]> {
 	await ensureMigrated();
 	let data: string;
 	try {
 		data = await readFile(TASKS_FILE, "utf-8");
-	} catch {
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+		throw error;
+	}
+	let parsed: Partial<AutomationStoreFile> | null;
+	try {
+		parsed = JSON.parse(data) as Partial<AutomationStoreFile> | null;
+	} catch (error) {
+		throw new CorruptTaskStoreError("Automation store is not valid JSON", { cause: error });
+	}
+	if (!Array.isArray(parsed?.tasks)) throw new CorruptTaskStoreError("Automation store has no task list");
+	return parsed.tasks;
+}
+
+/** 供展示与排程读取：读不出来时按没有任务处理，不拖垮启动。要写回的走 {@link mutateTasks}。 */
+export async function loadTasks(): Promise<ScheduledTask[]> {
+	try {
+		return await readTasks();
+	} catch (error) {
+		log.error("failed to read automations", error);
 		return [];
 	}
+}
+
+/** 写入会整份覆盖文件，所以读不出原有任务时必须失败；已损坏的先挪到一旁。 */
+async function readTasksForWrite(): Promise<ScheduledTask[]> {
 	try {
-		const parsed = JSON.parse(data) as AutomationStoreFile;
-		return Array.isArray(parsed.tasks) ? parsed.tasks : [];
-	} catch {
-		// 实在无法解析：备份损坏文件后返回空，至少不让原始数据被后续写入覆盖。
-		await rename(TASKS_FILE, `${TASKS_FILE}.corrupt-${Date.now()}`).catch(() => {});
+		return await readTasks();
+	} catch (error) {
+		if (!(error instanceof CorruptTaskStoreError)) throw error;
+		const backup = `${TASKS_FILE}.corrupt-${Date.now()}`;
+		await rename(TASKS_FILE, backup);
+		log.error(`damaged automations moved to ${backup}`, error);
 		return [];
 	}
 }
@@ -104,7 +138,7 @@ async function saveTasks(tasks: readonly ScheduledTask[]): Promise<void> {
 export async function mutateTasks<T>(mutate: (tasks: ScheduledTask[]) => T | Promise<T>): Promise<T> {
 	let result!: T;
 	const run = async (): Promise<void> => {
-		const tasks = await loadTasks();
+		const tasks = await readTasksForWrite();
 		result = await mutate(tasks);
 		await saveTasks(tasks);
 	};
