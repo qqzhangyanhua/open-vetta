@@ -4,7 +4,14 @@ import { existsSync, realpathSync } from "node:fs";
 import { appendFile, copyFile, mkdir, readFile, realpath, stat, utimes } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { NESTED_WORKTREES_DIR } from "../../shared/worktrees-ipc.js";
-import { isInside, parseWorktreeList, repoDirName, type WorktreeEntry } from "./worktree-model.js";
+import {
+	branchDirName,
+	isInside,
+	parseWorktreeList,
+	repoDirName,
+	sessionCwdInWorktree,
+	type WorktreeEntry,
+} from "./worktree-model.js";
 import { worktreesRoot } from "./worktree-state.js";
 
 /**
@@ -170,6 +177,45 @@ export async function readIfExists(path: string): Promise<Buffer | null> {
 	} catch {
 		return null;
 	}
+}
+
+export interface CreatedWorktreeResult {
+	worktreePath: string;
+	sessionCwd: string;
+	branch: string;
+}
+
+export async function branchExists(repo: string, branch: string): Promise<boolean> {
+	return (await git(repo, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`])).code === 0;
+}
+
+function uniqueDir(base: string): string {
+	if (!existsSync(base)) return base;
+	for (let n = 2; ; n++) {
+		const candidate = `${base}-${n}`;
+		if (!existsSync(candidate)) return candidate;
+	}
+}
+
+/** Run `git worktree add` with `{path}` standing for a fresh directory in `newWorktreesDir`. */
+export async function addWorktree(
+	checkout: Checkout,
+	branch: string,
+	args: readonly string[],
+): Promise<{ worktreePath: string; sessionCwd: string; startCommit: string }> {
+	const target = uniqueDir(join(newWorktreesDir(checkout), branchDirName(branch)));
+	if (!checkout.bareRepo) await excludeNestedWorktrees(checkout.main);
+	await mkdir(dirname(target), { recursive: true });
+	await gitOk(
+		checkout.main,
+		args.map((arg) => (arg === "{path}" ? target : arg)),
+	);
+	const path = real(target);
+	return {
+		worktreePath: path,
+		sessionCwd: sessionCwdInWorktree(checkout.toplevel, checkout.realProject, path),
+		startCommit: (await gitOk(path, ["rev-parse", "HEAD"])).trim(),
+	};
 }
 
 /**

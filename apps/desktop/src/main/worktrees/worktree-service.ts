@@ -1,74 +1,68 @@
-import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
-import { formatWorktreeArchiveFailureError, type WorktreeSetupSource } from "../../shared/worktrees-ipc.js";
+import { readdir, rename, rm } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { getAppLogger } from "../logger.js";
 import { WORKTREE_TRASH_MARK } from "../storage/storage-rules.js";
-import { rememberBeforeApply } from "./worktree-apply-undo.js";
-import { copyWorktreeEntry } from "./worktree-cow-copy.js";
+import { appliedStateOf, type WorktreeApplied } from "./worktree-apply.js";
 import {
+	addWorktree,
+	branchExists,
 	type Checkout,
-	contentId,
-	excludeNestedWorktrees,
+	type CreatedWorktreeResult,
 	git,
 	gitOk,
 	isManagedWorktree,
 	locate,
-	newWorktreesDir,
 	notifyChanged,
-	readIfExists,
 	real,
-	snapshotTree,
 } from "./worktree-git.js";
 import {
-	branchDirName,
-	decideApply,
 	isInside,
-	looksBinary,
-	mergeSetupCopyPaths,
-	type PendingFile,
-	type PullRequestSummary,
-	parseOrcaYamlSetupConfig,
-	parseRawDiff,
-	parseSetupConfig,
-	parseWorktreeInclude,
 	parseWorktreeList,
-	pendingResolved,
-	pickGitHubRemote,
-	pullRequestBranch,
-	pullRequestFromApi,
-	pullRequestFromGh,
 	sessionCwdInWorktree,
-	setupConfigHash,
 	suggestBranchName,
 	uniqueBranchName,
 	VETTA_BRANCH_PREFIX,
-	type WorktreeSetupConfig,
 } from "./worktree-model.js";
+import { runApprovedWorktreeArchiveCommands } from "./worktree-setup.js";
 import { snapshotWorktree } from "./worktree-snapshots.js";
 import {
-	type ApplyUndoFile,
-	appliedRecordOf,
-	approvedSetupHash,
-	approveSetup,
 	autoNamedWorktreeOf,
-	awaitingMerges,
 	type CreatedWorktree,
 	createdWorktree,
 	createdWorktrees,
 	forgetWorktree,
 	projectCwdForWorktreeSession,
 	projectOfWorktree,
-	rememberApplied,
 	rememberCreatedWorktree,
 	rememberWorktreeSession,
-	settleMerge,
 	updateCreatedWorktree,
 } from "./worktree-state.js";
 
-export { onWorktreesChanged } from "./worktree-git.js";
+export {
+	type ApplyToProjectResult,
+	applyWorktreeToProject,
+	type SettledMerge,
+	takeSettledMerge,
+	type WorktreeApplied,
+} from "./worktree-apply.js";
+export { type CreatedWorktreeResult, onWorktreesChanged } from "./worktree-git.js";
+export {
+	createPullRequestWorktree,
+	listPullRequests,
+	type PullRequestListing,
+	type PullRequestSources,
+	type PullRequestWorktreeResult,
+} from "./worktree-pull-requests.js";
+export {
+	approveWorktreeSetup,
+	buildWorktreeHookEnv,
+	copyWorktreeSetupFiles,
+	readWorktreeSetup,
+	runWorktreeSetupCommand,
+	type SetupCommandResult,
+	type WorktreeSetupPlan,
+} from "./worktree-setup.js";
 
 /**
  * Git worktree sessions (ADR-0172): list a project's worktrees, create one
@@ -76,12 +70,7 @@ export { onWorktreesChanged } from "./worktree-git.js";
  * changes back into the project directory, and remove it again.
  */
 
-const SETUP_TIMEOUT_MS = 15 * 60_000;
-const KILL_GRACE_MS = 3_000;
-const OUTPUT_TAIL_CHARS = 20_000;
-const SETUP_FILE = join(".vetta", "worktrees.json");
-const ORCA_YAML_FILE = "orca.yaml";
-const WORKTREE_INCLUDE_FILE = ".worktreeinclude";
+const log = getAppLogger("worktrees");
 
 /** A worktree other than the project directory that a session can run in. */
 export interface WorktreeOption {
@@ -102,6 +91,45 @@ export interface ProjectWorktrees {
 	branches: string[];
 	worktrees: WorktreeOption[];
 	suggestedBranch: string;
+}
+
+/** A session's worktree, as its badge and the delete dialog show it. */
+export interface SessionWorktree {
+	worktreePath: string;
+	branch: string | null;
+	managed: boolean;
+	/** Has changes not committed. */
+	dirty: boolean;
+	/** Commits at its HEAD the project directory's HEAD does not have; null when unknown. */
+	aheadCommits: number | null;
+	/** The Vetta project the session is listed under; the repository's main checkout when not known. */
+	projectCwd: string;
+	applied: WorktreeApplied | null;
+}
+
+export interface RemoveWorktreeOptions {
+	/** Skip running `.vetta/worktrees.json` / `orca.yaml` `archive` commands (e.g. "Remove anyway" after a failure). */
+	readonly skipArchive?: boolean;
+}
+
+/** A worktree as the project page's management list shows it. */
+export interface WorktreeDetail extends WorktreeOption {
+	/** Files with uncommitted changes. */
+	changedFiles: number;
+	/** Commits on its branch that the project directory's branch does not have; null when unknown. */
+	aheadCommits: number | null;
+	applied: WorktreeApplied | null;
+}
+
+/**
+ * What the storage settings make of a directory under the worktrees root:
+ * `orphan` when Git no longer knows it, `finished` when removing it loses nothing
+ * (clean with nothing the project directory lacks, or applied in full), otherwise
+ * `unfinished`. `evidence` says why, for the user and for Vetta.
+ */
+export interface StorageWorktreeVerdict {
+	state: "orphan" | "finished" | "unfinished";
+	evidence: string[];
 }
 
 function optionsOf(checkout: Checkout): WorktreeOption[] {
@@ -167,20 +195,6 @@ export async function checkoutProjectBranch(input: {
 	return { branch };
 }
 
-export interface CreatedWorktreeResult {
-	worktreePath: string;
-	sessionCwd: string;
-	branch: string;
-}
-
-function uniqueDir(base: string): string {
-	if (!existsSync(base)) return base;
-	for (let n = 2; ; n++) {
-		const candidate = `${base}-${n}`;
-		if (!existsSync(candidate)) return candidate;
-	}
-}
-
 /**
  * Create a worktree for `projectCwd` on `branch`. An existing local branch is
  * checked out; otherwise the branch is created from `startPoint`. Without a
@@ -216,31 +230,6 @@ export async function createProjectWorktree(input: {
 	});
 	notifyChanged();
 	return { worktreePath: target.worktreePath, sessionCwd: target.sessionCwd, branch };
-}
-
-async function branchExists(repo: string, branch: string): Promise<boolean> {
-	return (await git(repo, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`])).code === 0;
-}
-
-/** Run `git worktree add` with `{path}` standing for a fresh directory in `newWorktreesDir`. */
-async function addWorktree(
-	checkout: Checkout,
-	branch: string,
-	args: readonly string[],
-): Promise<{ worktreePath: string; sessionCwd: string; startCommit: string }> {
-	const target = uniqueDir(join(newWorktreesDir(checkout), branchDirName(branch)));
-	if (!checkout.bareRepo) await excludeNestedWorktrees(checkout.main);
-	await mkdir(dirname(target), { recursive: true });
-	await gitOk(
-		checkout.main,
-		args.map((arg) => (arg === "{path}" ? target : arg)),
-	);
-	const path = real(target);
-	return {
-		worktreePath: path,
-		sessionCwd: sessionCwdInWorktree(checkout.toplevel, checkout.realProject, path),
-		startCommit: (await gitOk(path, ["rev-parse", "HEAD"])).trim(),
-	};
 }
 
 /**
@@ -283,87 +272,6 @@ export async function resolveWorktreeSessionCwd(projectCwd: string, worktreePath
 	if (!option) throw new Error(`Not a worktree of this project: ${worktreePath}`);
 	rememberWorktreeSession(option.sessionCwd, projectCwd);
 	return option.sessionCwd;
-}
-
-/** A session's worktree, as its badge and the delete dialog show it. */
-export interface SessionWorktree {
-	worktreePath: string;
-	branch: string | null;
-	managed: boolean;
-	/** Has changes not committed. */
-	dirty: boolean;
-	/** Commits at its HEAD the project directory's HEAD does not have; null when unknown. */
-	aheadCommits: number | null;
-	/** The Vetta project the session is listed under; the repository's main checkout when not known. */
-	projectCwd: string;
-	applied: WorktreeApplied | null;
-}
-
-/** The last time a worktree was applied to the project directory. */
-export interface WorktreeApplied {
-	at: number;
-	/** Nothing in the worktree changed since: everything it holds is in the project directory. */
-	current: boolean;
-	/** Files that apply left to merge by hand or by an agent. */
-	unresolved: number;
-	/** The apply changed project files and can still be undone, once. */
-	undoable: boolean;
-}
-
-async function unresolvedCount(pending: readonly PendingFile[]): Promise<number> {
-	const resolved = await Promise.all(
-		pending.map(async (file) => pendingResolved(file, await readIfExists(file.path), contentId)),
-	);
-	return resolved.filter((done) => !done).length;
-}
-
-/** A worktree whose apply left files to merge, now that every one of them was dealt with. */
-export interface SettledMerge {
-	worktreePath: string;
-	/** The Vetta project its sessions are listed under; the repository's main checkout when none. */
-	projectCwd: string;
-	/** How many files were left to merge. */
-	files: number;
-}
-
-/**
- * A worktree whose pending files were all dealt with, by an agent or by hand; null
- * when none. Each is reported once, and one at a time: the window tells the user
- * about one, and asks for the next once that is closed.
- */
-export async function takeSettledMerge(): Promise<SettledMerge | null> {
-	for (const [worktreePath, applied] of awaitingMerges()) {
-		if (!existsSync(worktreePath)) {
-			settleMerge(worktreePath);
-			continue;
-		}
-		if ((await unresolvedCount(applied.pending)) > 0) continue;
-		settleMerge(worktreePath);
-		return {
-			worktreePath,
-			projectCwd: projectOfWorktree(worktreePath) ?? applied.projectRoot,
-			files: applied.pending.length,
-		};
-	}
-	return null;
-}
-
-/** Null when the worktree was never applied. */
-async function appliedStateOf(worktree: string): Promise<WorktreeApplied | null> {
-	const applied = appliedRecordOf(worktree);
-	if (!applied) return null;
-	const temp = await mkdtemp(join(tmpdir(), "vetta-worktree-state-"));
-	try {
-		const tree = await snapshotTree(worktree, temp).catch(() => null);
-		return {
-			at: applied.at,
-			current: tree === applied.tree,
-			unresolved: await unresolvedCount(applied.pending),
-			undoable: (applied.undo?.length ?? 0) > 0,
-		};
-	} finally {
-		await rm(temp, { recursive: true, force: true });
-	}
 }
 
 /**
@@ -423,11 +331,6 @@ export async function describeSessionWorktree(sessionCwd: string): Promise<Sessi
 	};
 }
 
-export interface RemoveWorktreeOptions {
-	/** Skip running `.vetta/worktrees.json` / `orca.yaml` `archive` commands (e.g. "Remove anyway" after a failure). */
-	readonly skipArchive?: boolean;
-}
-
 /**
  * Remove a linked worktree, Vetta's or one made elsewhere; never a repository's main
  * checkout, nor the worktree a project directory sits in (`projectCwd`). Its branch
@@ -477,8 +380,6 @@ export async function removeWorktree(
 	return { branchDeleted, snapshot: kept };
 }
 
-const log = getAppLogger("worktrees");
-
 /**
  * Throw a worktree away without waiting for its files: renaming it aside is instant
  * on the same filesystem (a sibling always is), then Git forgets it and the files go
@@ -511,383 +412,6 @@ async function sweepTrash(parent: string): Promise<void> {
 			.filter((name) => name.startsWith(".") && name.includes(WORKTREE_TRASH_MARK))
 			.map((name) => rm(join(parent, name), { recursive: true, force: true }).catch(() => undefined)),
 	);
-}
-
-/** The lifecycle config `.vetta/worktrees.json` (or `orca.yaml` / `.worktreeinclude`) asks for, and whether the user allowed this version to run. */
-export interface WorktreeSetupPlan {
-	copy: string[];
-	setup: string[];
-	archive: string[];
-	source: WorktreeSetupSource;
-	hash: string;
-	approved: boolean;
-}
-
-async function mainCheckoutOf(worktreePath: string): Promise<string | null> {
-	const knownRepo = createdWorktree(real(worktreePath))?.repo;
-	if (knownRepo && existsSync(knownRepo)) return real(knownRepo);
-	const checkout = await locate(worktreePath, { prune: false });
-	return checkout?.main ?? null;
-}
-
-async function readTextIfExists(filePath: string): Promise<string | null> {
-	try {
-		return await readFile(filePath, "utf8");
-	} catch {
-		return null;
-	}
-}
-
-async function setupOfMain(main: string): Promise<{ main: string; plan: WorktreeSetupPlan } | null> {
-	const [vettaRaw, orcaRaw, includeRaw] = await Promise.all([
-		readTextIfExists(join(main, SETUP_FILE)),
-		readTextIfExists(join(main, ORCA_YAML_FILE)),
-		readTextIfExists(join(main, WORKTREE_INCLUDE_FILE)),
-	]);
-	const includePaths = includeRaw ? parseWorktreeInclude(includeRaw) : [];
-	const vettaConfig = vettaRaw ? parseSetupConfig(vettaRaw) : null;
-	const orcaConfig = !vettaConfig && orcaRaw ? parseOrcaYamlSetupConfig(orcaRaw) : null;
-
-	let config: WorktreeSetupConfig | null = null;
-	let source: WorktreeSetupSource = ".vetta/worktrees.json";
-	if (vettaConfig) {
-		config = {
-			...vettaConfig,
-			copy: mergeSetupCopyPaths(vettaConfig.copy, includePaths),
-		};
-		source = ".vetta/worktrees.json";
-	} else if (orcaConfig) {
-		config = {
-			...orcaConfig,
-			copy: mergeSetupCopyPaths(orcaConfig.copy, includePaths),
-		};
-		source = "orca.yaml";
-	} else if (includePaths.length > 0) {
-		config = { copy: includePaths, setup: [], archive: [] };
-		source = ".worktreeinclude";
-	}
-	if (!config) return null;
-	const hash = setupConfigHash(config);
-	return { main, plan: { ...config, source, hash, approved: approvedSetupHash(main) === hash } };
-}
-
-async function setupOf(worktreePath: string): Promise<{ main: string; plan: WorktreeSetupPlan } | null> {
-	const main = await mainCheckoutOf(worktreePath);
-	return main ? setupOfMain(main) : null;
-}
-
-export async function readWorktreeSetup(worktreePath: string): Promise<WorktreeSetupPlan | null> {
-	return (await setupOf(worktreePath))?.plan ?? null;
-}
-
-/** Allow the commands of the setup version `hash` to run for this repository. */
-export async function approveWorktreeSetup(worktreePath: string, hash: string): Promise<void> {
-	const found = await setupOf(worktreePath);
-	if (!found || found.plan.hash !== hash) throw new Error("The worktree setup changed; review it again");
-	approveSetup(found.main, hash);
-}
-
-/**
- * Clone or copy the files/directories the setup lists from the main checkout
- * (using OS Copy-on-Write when supported); missing or unsafe ones are skipped.
- */
-export async function copyWorktreeSetupFiles(worktreePath: string): Promise<string[]> {
-	const found = await setupOf(worktreePath);
-	if (!found) return [];
-	const copied: string[] = [];
-	for (const path of found.plan.copy) {
-		const entry = await copyWorktreeEntry(found.main, worktreePath, path);
-		if (entry) copied.push(entry.path);
-	}
-	return copied;
-}
-
-export interface SetupCommandResult {
-	exitCode: number;
-	/** The end of what the command printed. */
-	output: string;
-}
-
-export function buildWorktreeHookEnv(
-	main: string,
-	worktreePath: string,
-	branch?: string | null,
-	baseEnv: NodeJS.ProcessEnv = process.env,
-): NodeJS.ProcessEnv {
-	const resolvedMain = resolve(main);
-	const resolvedWorktree = resolve(worktreePath);
-	const workspaceName = basename(resolvedWorktree);
-	// Fresh worktrees have no local `.turbo/cache`; share the main checkout's cache when
-	// the repository uses Turborepo so setup builds don't cold-compile every package.
-	const turboCache =
-		!baseEnv.TURBO_CACHE_DIR && existsSync(join(resolvedMain, "turbo.json"))
-			? { TURBO_CACHE_DIR: join(resolvedMain, ".turbo", "cache") }
-			: {};
-	return {
-		...baseEnv,
-		...turboCache,
-		GIT_TERMINAL_PROMPT: baseEnv.GIT_TERMINAL_PROMPT ?? "0",
-		GCM_INTERACTIVE: baseEnv.GCM_INTERACTIVE ?? "never",
-		VETTA_ROOT_PATH: resolvedMain,
-		VETTA_WORKTREE_PATH: resolvedWorktree,
-		VETTA_WORKSPACE_NAME: workspaceName,
-		...(branch ? { VETTA_WORKTREE_BRANCH: branch } : {}),
-		// Compatibility aliases so existing Orca and Conductor lifecycle scripts run unmodified.
-		ORCA_ROOT_PATH: resolvedMain,
-		ORCA_WORKTREE_PATH: resolvedWorktree,
-		ORCA_WORKSPACE_NAME: workspaceName,
-		CONDUCTOR_ROOT_PATH: resolvedMain,
-		CONDUCTOR_WORKSPACE_PATH: resolvedWorktree,
-		CONDUCTOR_WORKSPACE_NAME: workspaceName,
-	};
-}
-
-async function branchOfWorktree(worktreePath: string): Promise<string | null> {
-	const resolved = real(worktreePath);
-	const known = createdWorktree(resolved)?.branch;
-	if (known) return known;
-	const head = await git(resolved, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
-	return head.code === 0 ? head.stdout.trim() || null : null;
-}
-
-/** Run setup command `index` in the worktree. Refuses a version the user has not approved. */
-export async function runWorktreeSetupCommand(worktreePath: string, index: number): Promise<SetupCommandResult> {
-	const found = await setupOf(worktreePath);
-	const command = found?.plan.setup[index];
-	if (!found || command === undefined) throw new Error("No such setup command");
-	if (!found.plan.approved) throw new Error("The worktree setup has not been approved");
-	const branch = await branchOfWorktree(worktreePath);
-	return runShell(command, resolve(worktreePath), buildWorktreeHookEnv(found.main, worktreePath, branch));
-}
-
-async function runApprovedWorktreeArchiveCommands(
-	main: string,
-	worktreePath: string,
-	branch: string | null,
-): Promise<void> {
-	const found = await setupOfMain(main);
-	if (!found || found.plan.archive.length === 0 || !found.plan.approved) return;
-	const env = buildWorktreeHookEnv(main, worktreePath, branch);
-	const cwd = resolve(worktreePath);
-	for (const command of found.plan.archive) {
-		const result = await runShell(command, cwd, env);
-		if (result.exitCode !== 0) {
-			throw new Error(
-				formatWorktreeArchiveFailureError({
-					command,
-					exitCode: result.exitCode,
-					output: result.output,
-				}),
-			);
-		}
-	}
-}
-
-function terminateChildTree(pid: number | undefined, signal: NodeJS.Signals): void {
-	if (!pid) return;
-	if (process.platform === "win32") {
-		execFile("taskkill", ["/T", "/F", "/PID", String(pid)], { windowsHide: true }, () => undefined);
-		return;
-	}
-	try {
-		process.kill(-pid, signal);
-	} catch {
-		try {
-			process.kill(pid, signal);
-		} catch {
-			// Already exited.
-		}
-	}
-}
-
-function runShell(
-	command: string,
-	cwd: string,
-	env: NodeJS.ProcessEnv = process.env,
-	timeoutMs = SETUP_TIMEOUT_MS,
-): Promise<SetupCommandResult> {
-	const [file, args] =
-		process.platform === "win32"
-			? [process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", command]]
-			: [process.env.SHELL || "/bin/sh", ["-lc", command]];
-	return new Promise((done) => {
-		let output = "";
-		let settled = false;
-		const append = (chunk: Buffer): void => {
-			output = (output + chunk.toString("utf8")).slice(-OUTPUT_TAIL_CHARS);
-		};
-		const child = spawn(file, args, {
-			cwd,
-			env,
-			stdio: ["ignore", "pipe", "pipe"],
-			detached: process.platform !== "win32",
-			windowsHide: true,
-			windowsVerbatimArguments: true,
-		});
-		let killGraceTimer: ReturnType<typeof setTimeout> | undefined;
-		const finish = (result: SetupCommandResult): void => {
-			if (settled) return;
-			settled = true;
-			clearTimeout(timer);
-			clearTimeout(killGraceTimer);
-			done(result);
-		};
-		const timer = setTimeout(() => {
-			terminateChildTree(child.pid, "SIGTERM");
-			killGraceTimer = setTimeout(() => terminateChildTree(child.pid, "SIGKILL"), KILL_GRACE_MS);
-			killGraceTimer.unref?.();
-		}, timeoutMs);
-		child.stdout?.on("data", append);
-		child.stderr?.on("data", append);
-		child.on("error", (error) => {
-			finish({ exitCode: -1, output: `${output}\n${error.message}`.trim() });
-		});
-		child.on("close", (code) => {
-			finish({ exitCode: code ?? -1, output });
-		});
-	});
-}
-
-export interface ApplyToProjectResult {
-	/** The repository's main checkout the paths below are relative to. */
-	projectRoot: string;
-	/** Files now in the project directory as the worktree has them (or merged cleanly). */
-	applied: string[];
-	/** Text files both sides changed in the same place: written with conflict markers. */
-	conflicts: string[];
-	/** Files both sides changed that cannot be merged line by line (binary, or deleted on one side): left as the project directory has them. */
-	unmerged: string[];
-	/** Symlinks and submodules, which are not carried over. */
-	skipped: string[];
-}
-
-/**
- * Carry everything the worktree changed since it forked from the project
- * directory's branch — committed or not — into the project directory, file by
- * file with a three-way merge. Only working-tree files are written: the project
- * directory's branch and index stay as they are.
- */
-export async function applyWorktreeToProject(worktreePath: string): Promise<ApplyToProjectResult> {
-	const checkout = await locate(worktreePath);
-	if (!checkout || checkout.toplevel === checkout.main) throw new Error(`Not a worktree: ${worktreePath}`);
-	const worktree = checkout.toplevel;
-	const project = checkout.main;
-	const base = (
-		await gitOk(worktree, ["merge-base", "HEAD", (await gitOk(project, ["rev-parse", "HEAD"])).trim()])
-	).trim();
-	const temp = await mkdtemp(join(tmpdir(), "vetta-worktree-apply-"));
-	const result: ApplyToProjectResult = { projectRoot: project, applied: [], conflicts: [], unmerged: [], skipped: [] };
-	const undo: ApplyUndoFile[] = [];
-	try {
-		const tree = await snapshotTree(worktree, temp);
-		const changes = parseRawDiff(
-			await gitOk(worktree, ["diff-tree", "-r", "-z", "--raw", "--no-renames", base, tree]),
-		);
-		for (const change of changes) {
-			if (change.mode === "120000" || change.mode === "160000") {
-				result.skipped.push(change.path);
-				continue;
-			}
-			const target = join(project, change.path);
-			const baseContent = change.before
-				? (await git(project, ["cat-file", "--filters", `--path=${change.path}`, change.before], undefined, true))
-						.stdout
-				: null;
-			const ours = await readIfExists(target);
-			const theirs = change.after ? await readIfExists(join(worktree, change.path)) : null;
-			const decision = decideApply({
-				base: contentId(baseContent),
-				project: contentId(ours),
-				worktree: contentId(theirs),
-				binary: [baseContent, ours, theirs].some((content) => content !== null && looksBinary(content)),
-			});
-			if (decision === "unchanged") continue;
-			if (decision === "conflict") {
-				result.unmerged.push(change.path);
-				continue;
-			}
-			if (decision === "take-worktree") {
-				undo.push({
-					path: change.path,
-					...(await rememberBeforeApply(project, change.path, ours)),
-					after: contentId(theirs),
-				});
-				if (theirs === null) {
-					await rm(target, { force: true });
-				} else {
-					await mkdir(dirname(target), { recursive: true });
-					await writeFile(target, theirs);
-					if (change.mode === "100755") await chmod(target, 0o755);
-				}
-				result.applied.push(change.path);
-				continue;
-			}
-			const [oursFile, baseFile, theirsFile] = ["ours", "base", "theirs"].map((name) => join(temp, name));
-			await writeFile(oursFile, ours ?? Buffer.alloc(0));
-			await writeFile(baseFile, baseContent ?? Buffer.alloc(0));
-			await writeFile(theirsFile, theirs ?? Buffer.alloc(0));
-			const merged = await git(
-				project,
-				["merge-file", "-p", "-L", "project", "-L", "fork point", "-L", "worktree", oursFile, baseFile, theirsFile],
-				undefined,
-				true,
-			);
-			// Exit status is the number of conflicts; a negative one (255 here) is a failure.
-			if (merged.code < 0 || merged.code >= 128) {
-				result.unmerged.push(change.path);
-				continue;
-			}
-			undo.push({
-				path: change.path,
-				...(await rememberBeforeApply(project, change.path, ours)),
-				after: contentId(merged.stdout),
-			});
-			await writeFile(target, merged.stdout);
-			(merged.code === 0 ? result.applied : result.conflicts).push(change.path);
-		}
-		const pending: PendingFile[] = [
-			...result.conflicts.map((path) => ({ path: join(project, path), kind: "conflict" as const, contentId: null })),
-			...(await Promise.all(
-				result.unmerged.map(async (path) => ({
-					path: join(project, path),
-					kind: "unmerged" as const,
-					contentId: contentId(await readIfExists(join(project, path))),
-				})),
-			)),
-		];
-		rememberApplied(worktree, {
-			tree,
-			at: Date.now(),
-			projectRoot: project,
-			pending,
-			awaiting: pending.length > 0,
-			undo,
-		});
-	} finally {
-		await rm(temp, { recursive: true, force: true });
-	}
-	notifyChanged();
-	return result;
-}
-
-/** A worktree as the project page's management list shows it. */
-export interface WorktreeDetail extends WorktreeOption {
-	/** Files with uncommitted changes. */
-	changedFiles: number;
-	/** Commits on its branch that the project directory's branch does not have; null when unknown. */
-	aheadCommits: number | null;
-	applied: WorktreeApplied | null;
-}
-
-/**
- * What the storage settings make of a directory under the worktrees root:
- * `orphan` when Git no longer knows it, `finished` when removing it loses nothing
- * (clean with nothing the project directory lacks, or applied in full), otherwise
- * `unfinished`. `evidence` says why, for the user and for Vetta.
- */
-export interface StorageWorktreeVerdict {
-	state: "orphan" | "finished" | "unfinished";
-	evidence: string[];
 }
 
 export async function judgeWorktreeForStorage(worktreePath: string): Promise<StorageWorktreeVerdict> {
@@ -950,167 +474,4 @@ export async function describeWorktreeDetails(projectCwd: string): Promise<Workt
 			};
 		}),
 	);
-}
-
-/** Where pull requests are read from. `gh` knows private repositories; the public API needs no login. */
-export interface PullRequestSources {
-	gh(args: readonly string[], cwd: string): Promise<unknown | undefined>;
-	api(path: string): Promise<unknown | undefined>;
-}
-
-const GH_TIMEOUT_MS = 20_000;
-
-const defaultSources: PullRequestSources = {
-	gh: (args, cwd) =>
-		new Promise((done) => {
-			execFile(
-				"gh",
-				[...args],
-				{
-					cwd,
-					env: { ...process.env, GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1" },
-					timeout: GH_TIMEOUT_MS,
-					maxBuffer: 16 * 1024 * 1024,
-					windowsHide: true,
-				},
-				(error, stdout) => {
-					if (error) return done(undefined);
-					try {
-						done(JSON.parse(String(stdout)));
-					} catch {
-						done(undefined);
-					}
-				},
-			);
-		}),
-	api: async (path) => {
-		try {
-			const response = await fetch(`https://api.github.com${path}`, {
-				headers: {
-					Accept: "application/vnd.github+json",
-					"User-Agent": "Vetta",
-					"X-GitHub-Api-Version": "2022-11-28",
-				},
-				signal: AbortSignal.timeout(GH_TIMEOUT_MS),
-			});
-			return response.ok ? await response.json() : undefined;
-		} catch {
-			return undefined;
-		}
-	},
-};
-
-export type PullRequestListing =
-	| { status: "ok"; repo: string; pulls: PullRequestSummary[] }
-	/** No remote on github.com. */
-	| { status: "no-github" }
-	/** Neither `gh` nor the public API answered: a private repository without `gh`, offline, or rate-limited. */
-	| { status: "unavailable"; repo: string };
-
-const PR_FIELDS = "number,title,author,headRefName,isCrossRepository,isDraft";
-
-async function githubOf(checkout: Checkout) {
-	const remotes = await git(checkout.main, ["config", "--get-regexp", "^remote\\..*\\.url$"]);
-	return remotes.code === 0 ? pickGitHubRemote(remotes.stdout) : null;
-}
-
-/** The repository's open pull requests, most recently updated first. */
-export async function listPullRequests(
-	projectCwd: string,
-	sources: PullRequestSources = defaultSources,
-): Promise<PullRequestListing | null> {
-	const checkout = await locate(projectCwd);
-	if (!checkout) return null;
-	const github = await githubOf(checkout);
-	if (!github) return { status: "no-github" };
-	const repo = `${github.owner}/${github.repo}`;
-	const fromGh = await sources.gh(
-		["pr", "list", "--repo", repo, "--state", "open", "--limit", "100", "--json", PR_FIELDS],
-		checkout.main,
-	);
-	if (Array.isArray(fromGh)) {
-		return { status: "ok", repo, pulls: fromGh.flatMap((item) => pullRequestFromGh(item) ?? []) };
-	}
-	const fromApi = await sources.api(`/repos/${repo}/pulls?state=open&sort=updated&direction=desc&per_page=100`);
-	if (Array.isArray(fromApi)) {
-		return { status: "ok", repo, pulls: fromApi.flatMap((item) => pullRequestFromApi(item, github) ?? []) };
-	}
-	return { status: "unavailable", repo };
-}
-
-export interface PullRequestWorktreeResult extends CreatedWorktreeResult {
-	/** The pull request was already checked out in this worktree; nothing was created. */
-	reused: boolean;
-}
-
-/**
- * Check pull request `number` out in a worktree. A branch of the same
- * repository is checked out under its own name, tracking the remote, so
- * pushing updates the pull request; a fork's goes on `pr/<n>`. When the
- * pull request is checked out in a worktree already, that one is returned.
- */
-export async function createPullRequestWorktree(
-	input: { projectCwd: string; number: number },
-	sources: PullRequestSources = defaultSources,
-): Promise<PullRequestWorktreeResult> {
-	const checkout = await locate(input.projectCwd);
-	if (!checkout) throw new Error("Not a Git repository");
-	const github = await githubOf(checkout);
-	if (!github) throw new Error("This repository has no GitHub remote");
-	const repo = `${github.owner}/${github.repo}`;
-	const fromGh = await sources.gh(
-		["pr", "view", String(input.number), "--repo", repo, "--json", PR_FIELDS],
-		checkout.main,
-	);
-	const pr =
-		pullRequestFromGh(fromGh) ??
-		pullRequestFromApi(await sources.api(`/repos/${repo}/pulls/${input.number}`), github);
-	// Without details the pull request is still reachable as `pull/<n>/head`, like a fork's.
-	const sameRepo = pr !== null && !pr.crossRepository;
-	const branch = pullRequestBranch(pr ?? { number: input.number, headRef: "", crossRepository: true });
-	if ((await git(checkout.main, ["check-ref-format", "--branch", branch])).code !== 0) {
-		throw new Error(`Invalid branch name: ${branch}`);
-	}
-
-	const checkedOut = checkout.entries.find((entry) => entry.branch === branch);
-	if (checkedOut?.path === checkout.main) {
-		throw new Error(`The project directory has ${branch} checked out; switch it to another branch first`);
-	}
-	if (checkedOut) {
-		return {
-			worktreePath: checkedOut.path,
-			sessionCwd: sessionCwdInWorktree(checkout.toplevel, checkout.realProject, checkedOut.path),
-			branch,
-			reused: true,
-		};
-	}
-
-	let start: string;
-	if (sameRepo) {
-		const tracking = `refs/remotes/${github.remote}/${pr.headRef}`;
-		await gitOk(checkout.main, ["fetch", github.remote, `+refs/heads/${pr.headRef}:${tracking}`]);
-		start = tracking;
-	} else {
-		await gitOk(checkout.main, ["fetch", github.remote, `+refs/pull/${input.number}/head`]);
-		start = (await gitOk(checkout.main, ["rev-parse", "FETCH_HEAD"])).trim();
-	}
-	const exists = await branchExists(checkout.main, branch);
-	const target = await addWorktree(
-		checkout,
-		branch,
-		exists
-			? ["worktree", "add", "{path}", branch]
-			: ["worktree", "add", ...(sameRepo ? ["--track"] : []), "-b", branch, "{path}", start],
-	);
-	// A local branch left from an earlier checkout catches up when it can do so without merging.
-	if (exists) await git(target.worktreePath, ["merge", "--ff-only", start]);
-	rememberCreatedWorktree(target.worktreePath, {
-		repo: checkout.main,
-		branch,
-		startCommit: (await gitOk(target.worktreePath, ["rev-parse", "HEAD"])).trim(),
-		createdBranch: !exists,
-		pullRequest: input.number,
-	});
-	notifyChanged();
-	return { worktreePath: target.worktreePath, sessionCwd: target.sessionCwd, branch, reused: false };
 }
