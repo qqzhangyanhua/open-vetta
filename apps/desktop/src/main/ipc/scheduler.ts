@@ -1,27 +1,11 @@
-import { ipcMain, type WebContents } from "electron";
+import type { WebContents } from "electron";
 import type { AutomationTaskEvent, AutomationTaskInput, AutomationTaskPatch } from "../../shared/automation.js";
+import { sendIpc } from "../../shared/ipc-contract.js";
+import { SCHEDULER_CHANNELS } from "../../shared/scheduler-ipc.js";
 import { getDesktopInboundWebhookServiceIfReady } from "../scheduler/inbound-webhook-service.js";
 import type { SchedulerService } from "../scheduler/scheduler-service.js";
 import { getRunningTaskIds } from "../scheduler/task-executor.js";
-
-const CHANNELS = {
-	GET_TASKS: "vetta:scheduler:get-tasks",
-	CREATE_TASK: "vetta:scheduler:create-task",
-	UPDATE_TASK: "vetta:scheduler:update-task",
-	DELETE_TASK: "vetta:scheduler:delete-task",
-	TOGGLE_TASK: "vetta:scheduler:toggle-task",
-	DISABLE_TASK: "vetta:scheduler:disable-task",
-	GET_RECORDS: "vetta:scheduler:get-records",
-	GET_RUNNING: "vetta:scheduler:get-running",
-	GET_SESSION_LINKS: "vetta:scheduler:get-session-links",
-	RUN_NOW: "vetta:scheduler:run-now",
-	ABORT: "vetta:scheduler:abort",
-	INBOUND_WEBHOOK_GET: "vetta:scheduler:inbound-webhook-get",
-	INBOUND_WEBHOOK_SET_ENABLED: "vetta:scheduler:inbound-webhook-set-enabled",
-	INBOUND_WEBHOOK_REVEAL: "vetta:scheduler:inbound-webhook-reveal",
-	INBOUND_WEBHOOK_ROTATE: "vetta:scheduler:inbound-webhook-rotate",
-	EVENT: "vetta:scheduler:event",
-} as const;
+import { composeDisposers, handleIpc } from "./typed-ipc.js";
 
 export type TaskEvent = AutomationTaskEvent;
 
@@ -33,69 +17,87 @@ export function emitTaskEvent(event: TaskEvent): void {
 	}
 }
 
+function requireTaskId(value: unknown): string {
+	if (typeof value !== "string" || !value.trim()) {
+		throw new Error("scheduler: taskId must be a non-empty string");
+	}
+	return value;
+}
+
+function requireObject<T>(value: unknown, label: string): T {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		throw new Error(`scheduler: ${label} must be an object`);
+	}
+	return value as T;
+}
+
 export function registerSchedulerIpc(webContents: WebContents, service: SchedulerService): () => void {
 	const eventHandler = (event: TaskEvent) => {
-		webContents.send(CHANNELS.EVENT, event);
+		sendIpc(webContents, SCHEDULER_CHANNELS.EVENT, event);
 	};
 	eventHandlers.add(eventHandler);
 	const unsubscribeTasksChanged = service.onTasksChanged(() => {
 		emitTaskEvent({ type: "tasks.changed" });
 	});
 
-	ipcMain.handle(CHANNELS.GET_TASKS, async () => await service.listTasks());
-	ipcMain.handle(CHANNELS.CREATE_TASK, async (_, task: AutomationTaskInput) => await service.createTask(task));
-	ipcMain.handle(CHANNELS.UPDATE_TASK, async (_, id: string, patch: AutomationTaskPatch) => {
-		await service.updateTask(id, patch);
-	});
-	ipcMain.handle(CHANNELS.DELETE_TASK, async (_, id: string) => {
-		await service.deleteTask(id);
-	});
-	ipcMain.handle(CHANNELS.TOGGLE_TASK, async (_, id: string) => {
-		await service.toggleTask(id);
-	});
-	ipcMain.handle(CHANNELS.DISABLE_TASK, async (_, id: string) => {
-		await service.setEnabled(id, false);
-	});
-	ipcMain.handle(CHANNELS.GET_RECORDS, async (_, taskId: string) => await service.getHistory(taskId));
-	ipcMain.handle(CHANNELS.GET_RUNNING, async () => getRunningTaskIds());
-	ipcMain.handle(CHANNELS.GET_SESSION_LINKS, async () => await service.listSessionLinks());
-	ipcMain.handle(CHANNELS.ABORT, async (_, taskId: string) => {
-		await service.abort(taskId);
-	});
-	ipcMain.handle(CHANNELS.RUN_NOW, async (_, taskId: string) => {
-		await service.runNow(taskId);
-	});
-	ipcMain.handle(CHANNELS.INBOUND_WEBHOOK_GET, async (_, taskId: unknown) => {
-		if (typeof taskId !== "string" || !taskId.trim()) throw new Error("scheduler: taskId must be a non-empty string");
-		const webhooks = getDesktopInboundWebhookServiceIfReady();
-		if (!webhooks) throw new Error("Inbound webhook service is not initialized");
-		return await webhooks.getStatus(taskId);
-	});
-	ipcMain.handle(CHANNELS.INBOUND_WEBHOOK_SET_ENABLED, async (_, taskId: unknown, enabled: unknown) => {
-		if (typeof taskId !== "string" || !taskId.trim()) throw new Error("scheduler: taskId must be a non-empty string");
-		if (typeof enabled !== "boolean") throw new Error("scheduler: enabled must be a boolean");
-		const webhooks = getDesktopInboundWebhookServiceIfReady();
-		if (!webhooks) throw new Error("Inbound webhook service is not initialized");
-		return await webhooks.setEnabled(taskId, enabled);
-	});
-	ipcMain.handle(CHANNELS.INBOUND_WEBHOOK_REVEAL, async (_, taskId: unknown) => {
-		if (typeof taskId !== "string" || !taskId.trim()) throw new Error("scheduler: taskId must be a non-empty string");
-		const webhooks = getDesktopInboundWebhookServiceIfReady();
-		if (!webhooks) throw new Error("Inbound webhook service is not initialized");
-		return await webhooks.revealSecret(taskId);
-	});
-	ipcMain.handle(CHANNELS.INBOUND_WEBHOOK_ROTATE, async (_, taskId: unknown) => {
-		if (typeof taskId !== "string" || !taskId.trim()) throw new Error("scheduler: taskId must be a non-empty string");
-		const webhooks = getDesktopInboundWebhookServiceIfReady();
-		if (!webhooks) throw new Error("Inbound webhook service is not initialized");
-		return await webhooks.rotateSecret(taskId);
-	});
-
-	return () => {
-		unsubscribeTasksChanged();
-		eventHandlers.delete(eventHandler);
-		for (const channel of Object.values(CHANNELS)) {
-			if (channel !== CHANNELS.EVENT) ipcMain.removeHandler(channel);
-		}
-	};
+	return composeDisposers(
+		unsubscribeTasksChanged,
+		() => {
+			eventHandlers.delete(eventHandler);
+		},
+		handleIpc(SCHEDULER_CHANNELS.GET_TASKS, async () => await service.listTasks()),
+		handleIpc(
+			SCHEDULER_CHANNELS.CREATE_TASK,
+			async (_event, task) => await service.createTask(requireObject<AutomationTaskInput>(task, "task")),
+		),
+		handleIpc(SCHEDULER_CHANNELS.UPDATE_TASK, async (_event, id, patch) => {
+			await service.updateTask(requireTaskId(id), requireObject<AutomationTaskPatch>(patch, "patch"));
+		}),
+		handleIpc(SCHEDULER_CHANNELS.DELETE_TASK, async (_event, id) => {
+			await service.deleteTask(requireTaskId(id));
+		}),
+		handleIpc(SCHEDULER_CHANNELS.TOGGLE_TASK, async (_event, id) => {
+			await service.toggleTask(requireTaskId(id));
+		}),
+		handleIpc(SCHEDULER_CHANNELS.DISABLE_TASK, async (_event, id) => {
+			await service.setEnabled(requireTaskId(id), false);
+		}),
+		handleIpc(
+			SCHEDULER_CHANNELS.GET_RECORDS,
+			async (_event, taskId) => await service.getHistory(requireTaskId(taskId)),
+		),
+		handleIpc(SCHEDULER_CHANNELS.GET_RUNNING, async () => getRunningTaskIds()),
+		handleIpc(SCHEDULER_CHANNELS.GET_SESSION_LINKS, async () => await service.listSessionLinks()),
+		handleIpc(SCHEDULER_CHANNELS.ABORT, async (_event, taskId) => {
+			await service.abort(requireTaskId(taskId));
+		}),
+		handleIpc(SCHEDULER_CHANNELS.RUN_NOW, async (_event, taskId) => {
+			await service.runNow(requireTaskId(taskId));
+		}),
+		handleIpc(SCHEDULER_CHANNELS.INBOUND_WEBHOOK_GET, async (_event, taskId) => {
+			const id = requireTaskId(taskId);
+			const webhooks = getDesktopInboundWebhookServiceIfReady();
+			if (!webhooks) throw new Error("Inbound webhook service is not initialized");
+			return await webhooks.getStatus(id);
+		}),
+		handleIpc(SCHEDULER_CHANNELS.INBOUND_WEBHOOK_SET_ENABLED, async (_event, taskId, enabled) => {
+			const id = requireTaskId(taskId);
+			if (typeof enabled !== "boolean") throw new Error("scheduler: enabled must be a boolean");
+			const webhooks = getDesktopInboundWebhookServiceIfReady();
+			if (!webhooks) throw new Error("Inbound webhook service is not initialized");
+			return await webhooks.setEnabled(id, enabled);
+		}),
+		handleIpc(SCHEDULER_CHANNELS.INBOUND_WEBHOOK_REVEAL, async (_event, taskId) => {
+			const id = requireTaskId(taskId);
+			const webhooks = getDesktopInboundWebhookServiceIfReady();
+			if (!webhooks) throw new Error("Inbound webhook service is not initialized");
+			return await webhooks.revealSecret(id);
+		}),
+		handleIpc(SCHEDULER_CHANNELS.INBOUND_WEBHOOK_ROTATE, async (_event, taskId) => {
+			const id = requireTaskId(taskId);
+			const webhooks = getDesktopInboundWebhookServiceIfReady();
+			if (!webhooks) throw new Error("Inbound webhook service is not initialized");
+			return await webhooks.rotateSecret(id);
+		}),
+	);
 }

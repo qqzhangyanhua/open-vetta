@@ -1,20 +1,12 @@
 import { probeShellPaths, type ShellCandidate } from "@vetta/runtime-node/coding";
-import { ipcMain } from "electron";
+import { RUNTIMES_CHANNELS } from "../../shared/runtimes-ipc.js";
 import { readAgentSettingsDocument, updateAgentSettingsDocument } from "../agent-settings/settings-document-store.js";
 import { getRuntimeManager } from "../runtimes/manager.js";
 import { detectShellCandidatePathsAsync } from "../runtimes/shell-candidates.js";
 import type { RuntimeType } from "../runtimes/types.js";
+import { composeDisposers, handleIpc } from "./typed-ipc.js";
 
-export const RUNTIMES_CHANNELS = {
-	GET_STATUS: "vetta:runtimes:get-status",
-	REINSTALL: "vetta:runtimes:reinstall",
-	REDETECT: "vetta:runtimes:redetect",
-	INSTALL_GIT: "vetta:runtimes:install-git",
-	LIST_SHELL_CANDIDATES: "vetta:runtimes:list-shell-candidates",
-	PROBE_SHELL_VERSIONS: "vetta:runtimes:probe-shell-versions",
-	GET_SHELL_PATH: "vetta:runtimes:get-shell-path",
-	SET_SHELL_PATH: "vetta:runtimes:set-shell-path",
-} as const;
+export { RUNTIMES_CHANNELS };
 
 /**
  * 读当前 `shellPath`。
@@ -37,48 +29,33 @@ function writeShellPath(path: string | null): void {
 }
 
 export function registerRuntimesIpc(): () => void {
-	ipcMain.handle(RUNTIMES_CHANNELS.GET_STATUS, async () => {
-		return getRuntimeManager().getStatus();
-	});
-
-	ipcMain.handle(RUNTIMES_CHANNELS.REINSTALL, async (_event, type: unknown) => {
-		if (type !== "node" && type !== "python") {
-			throw new Error(`invalid runtime type: ${String(type)}`);
-		}
-		return getRuntimeManager().reinstall(type as RuntimeType);
-	});
-
-	ipcMain.handle(RUNTIMES_CHANNELS.REDETECT, async () => {
-		return getRuntimeManager().redetect();
-	});
-
-	ipcMain.handle(RUNTIMES_CHANNELS.INSTALL_GIT, async () => {
-		return getRuntimeManager().installGit();
-	});
-
-	// 两段式：这里异步并发返回候选（并发异步 `where`/`which`，不阻塞主进程），
-	// 版本号走 PROBE_SHELL_VERSIONS 异步补。
-	ipcMain.handle(RUNTIMES_CHANNELS.LIST_SHELL_CANDIDATES, async (): Promise<ShellCandidate[]> => {
-		return detectShellCandidatePathsAsync();
-	});
-
-	ipcMain.handle(RUNTIMES_CHANNELS.PROBE_SHELL_VERSIONS, async (_event, paths: unknown) => {
-		if (!Array.isArray(paths) || paths.some((path) => typeof path !== "string")) {
-			throw new Error("invalid shell paths");
-		}
-		return probeShellPaths(paths as string[]);
-	});
-
-	ipcMain.handle(RUNTIMES_CHANNELS.GET_SHELL_PATH, () => readShellPath());
-
-	ipcMain.handle(RUNTIMES_CHANNELS.SET_SHELL_PATH, (_event, path: unknown) => {
-		if (path !== null && typeof path !== "string") {
-			throw new Error(`invalid shell path: ${String(path)}`);
-		}
-		writeShellPath(path);
-	});
-
-	return () => {
-		for (const channel of Object.values(RUNTIMES_CHANNELS)) ipcMain.removeHandler(channel);
-	};
+	return composeDisposers(
+		handleIpc(RUNTIMES_CHANNELS.GET_STATUS, async () => getRuntimeManager().getStatus()),
+		handleIpc(RUNTIMES_CHANNELS.REINSTALL, async (_event, type) => {
+			if (type !== "node" && type !== "python") {
+				throw new Error(`invalid runtime type: ${String(type)}`);
+			}
+			return getRuntimeManager().reinstall(type as RuntimeType);
+		}),
+		handleIpc(RUNTIMES_CHANNELS.REDETECT, async () => getRuntimeManager().redetect()),
+		handleIpc(RUNTIMES_CHANNELS.INSTALL_GIT, async () => getRuntimeManager().installGit()),
+		// 两段式：这里异步并发返回候选（并发异步 `where`/`which`，不阻塞主进程），
+		// 版本号走 PROBE_SHELL_VERSIONS 异步补。
+		handleIpc(RUNTIMES_CHANNELS.LIST_SHELL_CANDIDATES, async (): Promise<ShellCandidate[]> => {
+			return detectShellCandidatePathsAsync();
+		}),
+		handleIpc(RUNTIMES_CHANNELS.PROBE_SHELL_VERSIONS, async (_event, paths) => {
+			if (!Array.isArray(paths) || paths.some((path) => typeof path !== "string")) {
+				throw new Error("invalid shell paths");
+			}
+			return probeShellPaths(paths as string[]);
+		}),
+		handleIpc(RUNTIMES_CHANNELS.GET_SHELL_PATH, () => readShellPath()),
+		handleIpc(RUNTIMES_CHANNELS.SET_SHELL_PATH, (_event, path) => {
+			if (path !== null && typeof path !== "string") {
+				throw new Error(`invalid shell path: ${String(path)}`);
+			}
+			writeShellPath(path);
+		}),
+	);
 }

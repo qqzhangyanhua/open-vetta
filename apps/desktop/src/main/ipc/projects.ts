@@ -1,15 +1,6 @@
-import { ipcMain } from "electron";
+import { PROJECTS_CHANNELS } from "../../shared/projects-ipc.js";
 import { getDesktopProjectService } from "../projects/project-service-instance.js";
-
-const CHANNELS = {
-	LIST: "vetta:projects:list",
-	CREATE: "vetta:projects:create",
-	OPEN: "vetta:projects:open",
-	RENAME: "vetta:projects:rename",
-	ARCHIVE: "vetta:projects:archive",
-	UNARCHIVE: "vetta:projects:unarchive",
-	REMOVE: "vetta:projects:remove",
-} as const;
+import { composeDisposers, handleIpc } from "./typed-ipc.js";
 
 function asString(value: unknown): string {
 	return typeof value === "string" ? value : "";
@@ -27,30 +18,22 @@ function asOptionalString(value: unknown): string | undefined {
  * 变更广播也只有后者发。这里把渲染进程接回同一个服务，写入只剩一条路径。
  */
 export function registerProjectsIpc(): () => void {
-	ipcMain.handle(CHANNELS.LIST, () => getDesktopProjectService().list());
-
-	ipcMain.handle(CHANNELS.CREATE, (_event, input: unknown) => {
-		const raw = (input ?? {}) as Record<string, unknown>;
-		return getDesktopProjectService().create(asString(raw.name), asOptionalString(raw.path));
-	});
-
-	ipcMain.handle(CHANNELS.OPEN, (_event, input: unknown) => {
-		const raw = (input ?? {}) as Record<string, unknown>;
-		return getDesktopProjectService().open(asString(raw.path), asOptionalString(raw.name));
-	});
-
-	ipcMain.handle(CHANNELS.RENAME, (_event, input: unknown) => {
-		const raw = (input ?? {}) as Record<string, unknown>;
-		return getDesktopProjectService().rename(asString(raw.path), asString(raw.name));
-	});
-
-	ipcMain.handle(CHANNELS.ARCHIVE, (_event, path: unknown) => getDesktopProjectService().archive(asString(path)));
-
-	ipcMain.handle(CHANNELS.UNARCHIVE, (_event, path: unknown) => getDesktopProjectService().unarchive(asString(path)));
-
-	ipcMain.handle(CHANNELS.REMOVE, (_event, path: unknown) => getDesktopProjectService().remove(asString(path)));
-
-	return () => {
-		for (const channel of Object.values(CHANNELS)) ipcMain.removeHandler(channel);
-	};
+	return composeDisposers(
+		handleIpc(PROJECTS_CHANNELS.LIST, () => getDesktopProjectService().list()),
+		handleIpc(PROJECTS_CHANNELS.CREATE, (_event, input) => {
+			const raw = (input ?? {}) as Record<string, unknown>;
+			return getDesktopProjectService().create(asString(raw.name), asOptionalString(raw.path));
+		}),
+		handleIpc(PROJECTS_CHANNELS.OPEN, (_event, input) => {
+			const raw = (input ?? {}) as Record<string, unknown>;
+			return getDesktopProjectService().open(asString(raw.path), asOptionalString(raw.name));
+		}),
+		handleIpc(PROJECTS_CHANNELS.RENAME, (_event, input) => {
+			const raw = (input ?? {}) as Record<string, unknown>;
+			return getDesktopProjectService().rename(asString(raw.path), asString(raw.name));
+		}),
+		handleIpc(PROJECTS_CHANNELS.ARCHIVE, (_event, path) => getDesktopProjectService().archive(asString(path))),
+		handleIpc(PROJECTS_CHANNELS.UNARCHIVE, (_event, path) => getDesktopProjectService().unarchive(asString(path))),
+		handleIpc(PROJECTS_CHANNELS.REMOVE, (_event, path) => getDesktopProjectService().remove(asString(path))),
+	);
 }

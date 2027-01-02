@@ -1,43 +1,48 @@
-import { ipcMain, type WebContents } from "electron";
+import type { WebContents } from "electron";
 import type { DownloadStartParams } from "../../preload/api-types/downloads.js";
+import { DOWNLOAD_CHANNELS } from "../../shared/downloads-ipc.js";
+import { sendIpc } from "../../shared/ipc-contract.js";
 import { getDesktopDownloadService } from "../downloads/download-service.js";
-
-const DOWNLOAD_CHANNELS = {
-	START: "vetta:downloads:start",
-	PAUSE: "vetta:downloads:pause",
-	RESUME: "vetta:downloads:resume",
-	CANCEL: "vetta:downloads:cancel",
-	REMOVE: "vetta:downloads:remove",
-	LIST: "vetta:downloads:list",
-	OPEN_FILE: "vetta:downloads:open-file",
-	SHOW_IN_FOLDER: "vetta:downloads:show-in-folder",
-	GET_DEFAULT_DIR: "vetta:downloads:get-default-dir",
-	EVENT: "vetta:downloads:event",
-} as const;
+import { composeDisposers, handleIpc } from "./typed-ipc.js";
 
 export { DOWNLOAD_CHANNELS };
+
+function requireDownloadId(value: unknown): string {
+	if (typeof value !== "string" || !value.trim()) {
+		throw new Error("downloads: id must be a non-empty string");
+	}
+	return value;
+}
+
+function requireStartParams(value: unknown): DownloadStartParams {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		throw new Error("downloads: start params must be an object");
+	}
+	const params = value as Record<string, unknown>;
+	if (typeof params.url !== "string" || !params.url.trim()) {
+		throw new Error("downloads: url must be a non-empty string");
+	}
+	return params as unknown as DownloadStartParams;
+}
 
 export function registerDownloadsIpc(webContents: WebContents): () => void {
 	const downloads = getDesktopDownloadService();
 	const detachEventSink = downloads.attachEventSink((event) => {
-		if (!webContents.isDestroyed()) webContents.send(DOWNLOAD_CHANNELS.EVENT, event);
+		if (!webContents.isDestroyed()) sendIpc(webContents, DOWNLOAD_CHANNELS.EVENT, event);
 	});
-	ipcMain.handle(DOWNLOAD_CHANNELS.START, (_event, params: DownloadStartParams) => downloads.start(params));
-	ipcMain.handle(DOWNLOAD_CHANNELS.PAUSE, (_event, id: string) => downloads.pause(id));
-	ipcMain.handle(DOWNLOAD_CHANNELS.RESUME, (_event, id: string) => downloads.resume(id));
-	ipcMain.handle(DOWNLOAD_CHANNELS.CANCEL, (_event, id: string) => downloads.cancel(id));
-	ipcMain.handle(DOWNLOAD_CHANNELS.REMOVE, (_event, id: string, deleteFile: boolean) =>
-		downloads.remove(id, deleteFile),
-	);
-	ipcMain.handle(DOWNLOAD_CHANNELS.LIST, () => downloads.list());
-	ipcMain.handle(DOWNLOAD_CHANNELS.OPEN_FILE, (_event, id: string) => downloads.openFile(id));
-	ipcMain.handle(DOWNLOAD_CHANNELS.SHOW_IN_FOLDER, (_event, id: string) => downloads.showInFolder(id));
-	ipcMain.handle(DOWNLOAD_CHANNELS.GET_DEFAULT_DIR, () => downloads.getDefaultDir());
 
-	return () => {
-		detachEventSink();
-		for (const channel of Object.values(DOWNLOAD_CHANNELS)) {
-			if (channel !== DOWNLOAD_CHANNELS.EVENT) ipcMain.removeHandler(channel);
-		}
-	};
+	return composeDisposers(
+		detachEventSink,
+		handleIpc(DOWNLOAD_CHANNELS.START, (_event, params) => downloads.start(requireStartParams(params))),
+		handleIpc(DOWNLOAD_CHANNELS.PAUSE, (_event, id) => downloads.pause(requireDownloadId(id))),
+		handleIpc(DOWNLOAD_CHANNELS.RESUME, (_event, id) => downloads.resume(requireDownloadId(id))),
+		handleIpc(DOWNLOAD_CHANNELS.CANCEL, (_event, id) => downloads.cancel(requireDownloadId(id))),
+		handleIpc(DOWNLOAD_CHANNELS.REMOVE, (_event, id, deleteFile) =>
+			downloads.remove(requireDownloadId(id), deleteFile === true),
+		),
+		handleIpc(DOWNLOAD_CHANNELS.LIST, () => downloads.list()),
+		handleIpc(DOWNLOAD_CHANNELS.OPEN_FILE, (_event, id) => downloads.openFile(requireDownloadId(id))),
+		handleIpc(DOWNLOAD_CHANNELS.SHOW_IN_FOLDER, (_event, id) => downloads.showInFolder(requireDownloadId(id))),
+		handleIpc(DOWNLOAD_CHANNELS.GET_DEFAULT_DIR, () => downloads.getDefaultDir()),
+	);
 }

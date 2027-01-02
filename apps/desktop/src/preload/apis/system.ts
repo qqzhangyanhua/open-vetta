@@ -13,11 +13,12 @@ import { MEDIA_CHANNELS } from "../../shared/media-ipc.js";
 import { MODELS_CHANNELS } from "../../shared/models-ipc.js";
 import { PERMISSIONS_CHANNELS } from "../../shared/permissions-ipc.js";
 import { PROJECTS_CHANNELS } from "../../shared/projects-ipc.js";
+import { RUNTIMES_CHANNELS } from "../../shared/runtimes-ipc.js";
 import { SETTINGS_CHANNELS } from "../../shared/settings-ipc.js";
 import { SKILLS_CHANNELS } from "../../shared/skills-ipc.js";
 import { UPDATER_CHANNELS } from "../../shared/updater-ipc.js";
 import type { DesktopApi } from "../api.js";
-import { invokeIpc, onIpc, onIpcEvent, onIpcVoidEvent } from "./helper.js";
+import { invokeIpc, onIpc, onIpcEvent } from "./helper.js";
 
 export function createSystemApi(
 	ipc: IpcRenderer,
@@ -147,7 +148,7 @@ export function createSystemApi(
 			checkSandboxDirectory: (path) => invokeIpc(ipc, CONFIG_CHANNELS.CHECK_SANDBOX_DIRECTORY, path),
 			recheckSandbox: () => invokeIpc(ipc, CONFIG_CHANNELS.RECHECK_SANDBOX),
 			onShortcutsChanged: (handler) => onIpcEvent(ipc, "vetta:shortcuts:changed", handler),
-			onProjectsChanged: (handler) => onIpcVoidEvent(ipc, PROJECTS_CHANNELS.CHANGED, handler),
+			onProjectsChanged: (handler) => onIpc(ipc, PROJECTS_CHANNELS.CHANGED, handler),
 		},
 		knowledge: {
 			scanNow: () => ipc.invoke("vetta:kb:scan-now"),
@@ -216,14 +217,14 @@ export function createSystemApi(
 			getAudioMetadata: (filePath) => invokeIpc(ipc, MEDIA_CHANNELS.AUDIO_METADATA, filePath),
 		},
 		runtimes: {
-			getStatus: () => ipc.invoke("vetta:runtimes:get-status"),
-			reinstall: (type) => ipc.invoke("vetta:runtimes:reinstall", type),
-			redetect: () => ipc.invoke("vetta:runtimes:redetect"),
-			installGit: () => ipc.invoke("vetta:runtimes:install-git"),
-			listShellCandidates: () => ipc.invoke("vetta:runtimes:list-shell-candidates"),
-			probeShellVersions: (paths) => ipc.invoke("vetta:runtimes:probe-shell-versions", paths),
-			getShellPath: () => ipc.invoke("vetta:runtimes:get-shell-path"),
-			setShellPath: (path) => ipc.invoke("vetta:runtimes:set-shell-path", path),
+			getStatus: () => invokeIpc(ipc, RUNTIMES_CHANNELS.GET_STATUS),
+			reinstall: (type) => invokeIpc(ipc, RUNTIMES_CHANNELS.REINSTALL, type),
+			redetect: () => invokeIpc(ipc, RUNTIMES_CHANNELS.REDETECT),
+			installGit: () => invokeIpc(ipc, RUNTIMES_CHANNELS.INSTALL_GIT),
+			listShellCandidates: () => invokeIpc(ipc, RUNTIMES_CHANNELS.LIST_SHELL_CANDIDATES),
+			probeShellVersions: (paths) => invokeIpc(ipc, RUNTIMES_CHANNELS.PROBE_SHELL_VERSIONS, paths),
+			getShellPath: () => invokeIpc(ipc, RUNTIMES_CHANNELS.GET_SHELL_PATH),
+			setShellPath: (path) => invokeIpc(ipc, RUNTIMES_CHANNELS.SET_SHELL_PATH, path),
 		},
 		settings: {
 			getModelTransport: () => invokeIpc(ipc, SETTINGS_CHANNELS.GET_MODEL_TRANSPORT),

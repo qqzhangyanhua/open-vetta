@@ -1,17 +1,7 @@
-import { ipcMain } from "electron";
+import { WEBHOOK_CHANNELS } from "../../shared/webhook-ipc.js";
 import type { WebhookCreateInput, WebhookMessage, WebhookUpdatePatch } from "../webhook/index.js";
 import { getWebhookManager } from "../webhook/index.js";
-
-const CHANNELS = {
-	LIST: "vetta:webhook:list",
-	LIST_PROVIDERS: "vetta:webhook:list-providers",
-	CREATE: "vetta:webhook:create",
-	UPDATE: "vetta:webhook:update",
-	DELETE: "vetta:webhook:delete",
-	TOGGLE: "vetta:webhook:toggle",
-	TEST: "vetta:webhook:test",
-	SEND: "vetta:webhook:send",
-} as const;
+import { composeDisposers, handleIpc } from "./typed-ipc.js";
 
 function assertNonEmptyString(value: unknown, field: string): asserts value is string {
 	if (typeof value !== "string" || value.length === 0) {
@@ -19,59 +9,55 @@ function assertNonEmptyString(value: unknown, field: string): asserts value is s
 	}
 }
 
+function asObject<T>(value: unknown, field: string): T {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		throw new Error(`invalid ${field}`);
+	}
+	return value as T;
+}
+
 export function registerWebhookIpc(): () => void {
 	const manager = getWebhookManager();
 
-	ipcMain.handle(CHANNELS.LIST, () => manager.list());
-
-	ipcMain.handle(CHANNELS.LIST_PROVIDERS, () => manager.listProviderDescriptors());
-
-	ipcMain.handle(CHANNELS.CREATE, (_event, payload: WebhookCreateInput) => {
-		try {
-			return { ok: true as const, endpoint: manager.create(payload) };
-		} catch (err) {
-			return { ok: false as const, error: (err as Error).message };
-		}
-	});
-
-	ipcMain.handle(CHANNELS.UPDATE, (_event, id: unknown, patch: WebhookUpdatePatch) => {
-		assertNonEmptyString(id, "id");
-		try {
-			return { ok: true as const, endpoint: manager.update(id, patch) };
-		} catch (err) {
-			return { ok: false as const, error: (err as Error).message };
-		}
-	});
-
-	ipcMain.handle(CHANNELS.DELETE, (_event, id: unknown) => {
-		assertNonEmptyString(id, "id");
-		manager.delete(id);
-		return { ok: true as const };
-	});
-
-	ipcMain.handle(CHANNELS.TOGGLE, (_event, id: unknown, enabled: unknown) => {
-		assertNonEmptyString(id, "id");
-		if (typeof enabled !== "boolean") throw new Error("invalid enabled");
-		try {
-			return { ok: true as const, endpoint: manager.setEnabled(id, enabled) };
-		} catch (err) {
-			return { ok: false as const, error: (err as Error).message };
-		}
-	});
-
-	ipcMain.handle(CHANNELS.TEST, async (_event, id: unknown) => {
-		assertNonEmptyString(id, "id");
-		return manager.test(id);
-	});
-
-	ipcMain.handle(CHANNELS.SEND, async (_event, id: unknown, message: WebhookMessage) => {
-		assertNonEmptyString(id, "id");
-		return manager.send(id, message);
-	});
-
-	return () => {
-		for (const channel of Object.values(CHANNELS)) {
-			ipcMain.removeHandler(channel);
-		}
-	};
+	return composeDisposers(
+		handleIpc(WEBHOOK_CHANNELS.LIST, () => manager.list()),
+		handleIpc(WEBHOOK_CHANNELS.LIST_PROVIDERS, () => manager.listProviderDescriptors()),
+		handleIpc(WEBHOOK_CHANNELS.CREATE, (_event, payload) => {
+			try {
+				return { ok: true as const, endpoint: manager.create(asObject<WebhookCreateInput>(payload, "payload")) };
+			} catch (err) {
+				return { ok: false as const, error: (err as Error).message };
+			}
+		}),
+		handleIpc(WEBHOOK_CHANNELS.UPDATE, (_event, id, patch) => {
+			assertNonEmptyString(id, "id");
+			try {
+				return { ok: true as const, endpoint: manager.update(id, asObject<WebhookUpdatePatch>(patch, "patch")) };
+			} catch (err) {
+				return { ok: false as const, error: (err as Error).message };
+			}
+		}),
+		handleIpc(WEBHOOK_CHANNELS.DELETE, (_event, id) => {
+			assertNonEmptyString(id, "id");
+			manager.delete(id);
+			return { ok: true as const };
+		}),
+		handleIpc(WEBHOOK_CHANNELS.TOGGLE, (_event, id, enabled) => {
+			assertNonEmptyString(id, "id");
+			if (typeof enabled !== "boolean") throw new Error("invalid enabled");
+			try {
+				return { ok: true as const, endpoint: manager.setEnabled(id, enabled) };
+			} catch (err) {
+				return { ok: false as const, error: (err as Error).message };
+			}
+		}),
+		handleIpc(WEBHOOK_CHANNELS.TEST, async (_event, id) => {
+			assertNonEmptyString(id, "id");
+			return manager.test(id);
+		}),
+		handleIpc(WEBHOOK_CHANNELS.SEND, async (_event, id, message) => {
+			assertNonEmptyString(id, "id");
+			return manager.send(id, asObject<WebhookMessage>(message, "message"));
+		}),
+	);
 }

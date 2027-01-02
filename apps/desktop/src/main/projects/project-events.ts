@@ -1,4 +1,5 @@
 import { BrowserWindow } from "electron";
+import { sendIpc } from "../../shared/ipc-contract.js";
 import { PROJECTS_CHANNELS } from "../../shared/projects-ipc.js";
 
 /**
@@ -8,6 +9,6 @@ import { PROJECTS_CHANNELS } from "../../shared/projects-ipc.js";
 export function broadcastProjectsChanged(): void {
 	for (const win of BrowserWindow.getAllWindows()) {
 		if (win.isDestroyed() || win.webContents.isDestroyed()) continue;
-		win.webContents.send(PROJECTS_CHANNELS.CHANGED);
+		sendIpc(win.webContents, PROJECTS_CHANNELS.CHANGED);
 	}
 }
