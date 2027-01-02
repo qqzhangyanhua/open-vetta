@@ -1,5 +1,5 @@
 import type { HistoryEntry } from "@vetta/runtime-core";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { DesktopSessionHistoryInfo } from "../../shared/session-access.js";
 import type { DesktopSessionSearchRequest, DesktopSessionSearchResult } from "../../shared/session-search.js";
 import { mergeSessionSearchResults } from "../../shared/session-search-results.js";
@@ -20,13 +20,25 @@ function message(
 	return { type: "message", entryId, message: { role, content, timestamp: 1 } } as HistoryEntry;
 }
 function fixture(histories: Record<string, HistoryEntry[]> = {}, maxCacheCharacters?: number) {
-	const listSessions = vi.fn(async () => [session("title", "季度路线图", 20), session("messages", undefined, 10)]);
-	const readHistory = vi.fn(async (path: string) => ({ history: histories[path] ?? [] }));
-	const readFingerprint = vi.fn(async (path: string) => path);
+	let sessions: DesktopSessionHistoryInfo[] = [session("title", "季度路线图", 20), session("messages", undefined, 10)];
+	const listQueue: Array<() => Promise<DesktopSessionHistoryInfo[]>> = [];
+	const listCalls: string[] = [];
+	const readHistoryPaths: string[] = [];
+	let fingerprintValue: string | null = null;
+	let readHistoryOverride: ((path: string) => Promise<{ history: HistoryEntry[] }>) | null = null;
+
 	const engine = new SessionSearchService({
-		listSessions,
-		readHistory,
-		readFingerprint,
+		listSessions: async (source) => {
+			listCalls.push(source.cwd);
+			const queued = listQueue.shift();
+			return queued ? queued() : sessions;
+		},
+		readHistory: async (path) => {
+			readHistoryPaths.push(path);
+			if (readHistoryOverride) return readHistoryOverride(path);
+			return { history: histories[path] ?? [] };
+		},
+		readFingerprint: async (path) => fingerprintValue ?? path,
 		maxCacheCharacters,
 		now: () => 1,
 		yieldToEventLoop: async () => {},
@@ -43,7 +55,24 @@ function fixture(histories: Record<string, HistoryEntry[]> = {}, maxCacheCharact
 		);
 		return { results, ...summary };
 	};
-	return { engine, search, listSessions, readHistory, readFingerprint };
+	return {
+		engine,
+		search,
+		listCalls,
+		readHistoryPaths,
+		setSessions(next: DesktopSessionHistoryInfo[]) {
+			sessions = next;
+		},
+		queueListSessions(provider: () => Promise<DesktopSessionHistoryInfo[]>) {
+			listQueue.push(provider);
+		},
+		setFingerprint(next: string) {
+			fingerprintValue = next;
+		},
+		setReadHistory(next: (path: string) => Promise<{ history: HistoryEntry[] }>) {
+			readHistoryOverride = next;
+		},
+	};
 }
 
 describe("SessionSearchService", () => {
@@ -99,10 +128,10 @@ describe("SessionSearchService", () => {
 	});
 	it("returns the matching section of a long title without reading its message history", async () => {
 		const f = fixture();
-		f.listSessions.mockResolvedValue([session("long-title", `${"背景".repeat(200)}预算计划`)]);
+		f.setSessions([session("long-title", `${"背景".repeat(200)}预算计划`)]);
 		const { results } = await f.search({ query: "预算" });
 		expect(results[0].match).toMatchObject({ field: "title", snippet: expect.stringContaining("预算") });
-		expect(f.readHistory).not.toHaveBeenCalled();
+		expect(f.readHistoryPaths).toEqual([]);
 	});
 	it("keeps the newest matches across sources and message hits even after title hits reach the cap", async () => {
 		const f = fixture({ newest: [message("assistant", [{ type: "text", text: "hit" }])] });
@@ -114,7 +143,7 @@ describe("SessionSearchService", () => {
 	});
 	it("filters both title and body candidates before reading history or applying the cap", async () => {
 		const f = fixture({ body: [message("user", "hit")] });
-		f.listSessions.mockResolvedValue([
+		f.setSessions([
 			session("old", "hit", 9),
 			session("start", "hit", 10),
 			session("body", undefined, 19),
@@ -124,11 +153,11 @@ describe("SessionSearchService", () => {
 		]);
 		const { results } = await f.search({ query: "hit", modifiedFrom: 10, modifiedBefore: 20, limit: 2 });
 		expect(results.map((entry) => entry.session.path)).toEqual(["body", "start"]);
-		expect(f.readHistory.mock.calls.map(([path]) => path)).toEqual(["body"]);
+		expect(f.readHistoryPaths).toEqual(["body"]);
 	});
 	it("supports either time bound independently", async () => {
 		const f = fixture();
-		f.listSessions.mockResolvedValue([session("new", "hit", 20), session("old", "hit", 10)]);
+		f.setSessions([session("new", "hit", 20), session("old", "hit", 10)]);
 		expect((await f.search({ query: "hit", modifiedFrom: 20 })).results.map((entry) => entry.session.path)).toEqual([
 			"new",
 		]);
@@ -138,23 +167,23 @@ describe("SessionSearchService", () => {
 	});
 	it("does not read older bodies once they cannot enter the newest result window", async () => {
 		const f = fixture();
-		f.listSessions.mockResolvedValue([session("title", "hit", 30), session("older-body", undefined, 20)]);
+		f.setSessions([session("title", "hit", 30), session("older-body", undefined, 20)]);
 		expect((await f.search({ query: "hit", limit: 1 })).results[0].session.path).toBe("title");
-		expect(f.readHistory).not.toHaveBeenCalled();
+		expect(f.readHistoryPaths).toEqual([]);
 	});
 	it("reuses unchanged user text, rechecks fingerprints, and refreshes renamed/deleted metadata", async () => {
 		const f = fixture({ messages: [message("user", "first")] });
 		await f.search({ query: "first" });
 		await f.search({ query: "first" });
-		expect(f.listSessions).toHaveBeenCalledTimes(1);
-		expect(f.readHistory).toHaveBeenCalledTimes(2);
+		expect(f.listCalls).toHaveLength(1);
+		expect(f.readHistoryPaths).toHaveLength(2);
 		f.engine.invalidate();
 		await f.search({ query: "first" });
-		expect(f.readHistory).toHaveBeenCalledTimes(2);
-		f.readFingerprint.mockResolvedValue("changed");
+		expect(f.readHistoryPaths).toHaveLength(2);
+		f.setFingerprint("changed");
 		await f.search({ query: "first" });
-		expect(f.readHistory).toHaveBeenCalledTimes(4);
-		f.listSessions.mockResolvedValue([session("title", "renamed")]);
+		expect(f.readHistoryPaths).toHaveLength(4);
+		f.setSessions([session("title", "renamed")]);
 		f.engine.invalidate();
 		expect((await f.search({ query: "renamed" })).results).toHaveLength(1);
 		expect((await f.search({ query: "first" })).results).toHaveLength(0);
@@ -165,7 +194,8 @@ describe("SessionSearchService", () => {
 		const blocked = new Promise<DesktopSessionHistoryInfo[]>((done) => {
 			release = done;
 		});
-		f.listSessions.mockResolvedValueOnce([session("title", "hit")]).mockReturnValueOnce(blocked);
+		f.queueListSessions(async () => [session("title", "hit")]);
+		f.queueListSessions(() => blocked);
 		let sawHit!: () => void;
 		const hit = new Promise<void>((done) => {
 			sawHit = done;
@@ -177,17 +207,27 @@ describe("SessionSearchService", () => {
 			new AbortController().signal,
 		);
 		await hit;
-		expect(f.readHistory).not.toHaveBeenCalled();
+		expect(f.readHistoryPaths).toEqual([]);
 		release([]);
 		await run;
 	});
 	it("emits even one message hit immediately and cancellation stops remaining reads", async () => {
 		const f = fixture({ title: [message("user", "hit")], messages: [message("user", "hit")] });
 		const controller = new AbortController();
-		const onResult = vi.fn(() => controller.abort());
-		await expect(f.engine.searchStream({ query: "hit" }, sources, onResult, controller.signal)).rejects.toThrow();
-		expect(onResult).toHaveBeenCalledOnce();
-		expect(f.readHistory).toHaveBeenCalledTimes(1);
+		const emitted: DesktopSessionSearchResult[] = [];
+		await expect(
+			f.engine.searchStream(
+				{ query: "hit" },
+				sources,
+				(result) => {
+					emitted.push(result);
+					controller.abort();
+				},
+				controller.signal,
+			),
+		).rejects.toThrow();
+		expect(emitted).toHaveLength(1);
+		expect(f.readHistoryPaths).toHaveLength(1);
 	});
 	it("applies type and project filters before reading history or enforcing the result cap", async () => {
 		const f = fixture();
@@ -207,7 +247,7 @@ describe("SessionSearchService", () => {
 		const capped = await f.search({ query: "hit" }, catalog);
 		expect(capped.results).toHaveLength(100);
 		expect(capped.limited).toBe(true);
-		expect(f.readHistory).not.toHaveBeenCalled();
+		expect(f.readHistoryPaths).toEqual([]);
 	});
 	it.each(["user", "assistant"] as const)(
 		"evicts cached %s text instead of retaining unbounded histories",
@@ -215,39 +255,40 @@ describe("SessionSearchService", () => {
 			const f = fixture({ title: [message(role, "first")], messages: [message(role, "other")] }, 10);
 			await f.search({ query: "missing" });
 			await f.search({ query: "missing" });
-			expect(f.readHistory).toHaveBeenCalledTimes(4);
+			expect(f.readHistoryPaths).toHaveLength(4);
 		},
 	);
 	it("refreshes assistant replies when their history fingerprint changes", async () => {
 		const f = fixture({ messages: [message("assistant", [{ type: "text", text: "draft" }])] });
-		f.listSessions.mockResolvedValue([session("messages")]);
+		f.setSessions([session("messages")]);
 		expect((await f.search({ query: "draft" })).results[0].match.field).toBe("assistantMessage");
 		await f.search({ query: "draft" });
-		expect(f.readHistory).toHaveBeenCalledTimes(1);
-		f.readFingerprint.mockResolvedValue("updated");
-		f.readHistory.mockResolvedValue({ history: [message("assistant", [{ type: "text", text: "final reply" }])] });
+		expect(f.readHistoryPaths).toEqual(["messages"]);
+		f.setFingerprint("updated");
+		f.setReadHistory(async () => ({ history: [message("assistant", [{ type: "text", text: "final reply" }])] }));
 		expect((await f.search({ query: "final reply" })).results[0].match.snippet).toBe("final reply");
 		expect((await f.search({ query: "draft" })).results).toEqual([]);
-		expect(f.readHistory).toHaveBeenCalledTimes(2);
+		expect(f.readHistoryPaths).toEqual(["messages", "messages"]);
 	});
 	it("does not cache metadata invalidated while its read was still pending", async () => {
 		const f = fixture();
 		let release!: (value: DesktopSessionHistoryInfo[]) => void;
-		f.listSessions.mockReturnValueOnce(
-			new Promise((done) => {
-				release = done;
-			}),
+		f.queueListSessions(
+			() =>
+				new Promise((done) => {
+					release = done;
+				}),
 		);
 		const first = f.search({ query: "title" });
 		f.engine.invalidate();
 		release([session("old", "title")]);
 		await first;
-		f.listSessions.mockResolvedValue([session("new", "title")]);
+		f.setSessions([session("new", "title")]);
 		expect((await f.search({ query: "title" })).results[0]?.session.path).toBe("new");
 	});
 	it("keeps title hits when files are unreadable and reports partial results", async () => {
 		const f = fixture();
-		f.readHistory.mockImplementation(() => {
+		f.setReadHistory(async () => {
 			throw new Error("corrupt");
 		});
 		const result = await f.search({ query: "季度" });

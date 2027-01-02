@@ -142,11 +142,8 @@ describe("DesktopRuntimeBackendPool", () => {
 		const cwd = await temporaryDirectory("desktop-session-instances-");
 		const agents = new RuntimeAgentRuntime();
 		publishCodingAgentExecutionRuntimeDefinition(agents);
-		const disposeMcp = vi.fn(async () => undefined);
-		const createMcpRuntimeSource = vi.fn(async () => ({
-			source: { refresh: async () => ({ tools: [] }) },
-			dispose: disposeMcp,
-		}));
+		let createMcpCount = 0;
+		let disposeMcpCount = 0;
 		const pool = new DesktopRuntimeBackendPool({
 			compositionDefaults: {
 				agentRuntime: { runtime: agents },
@@ -155,7 +152,15 @@ describe("DesktopRuntimeBackendPool", () => {
 				initialThinkingLevel: "off",
 				resolveSystemPromptOptions: resolveTestSystemPromptOptions,
 			},
-			createMcpRuntimeSource,
+			createMcpRuntimeSource: async () => {
+				createMcpCount += 1;
+				return {
+					source: { refresh: async () => ({ tools: [] }) },
+					dispose: async () => {
+						disposeMcpCount += 1;
+					},
+				};
+			},
 		});
 		const runtime = new RuntimeHost({ sessionBackend: pool, getDefaultExecutionMode: () => "full-access" });
 		pools.push(pool);
@@ -171,19 +176,19 @@ describe("DesktopRuntimeBackendPool", () => {
 			expect(secondInstance).toBeDefined();
 			expect(firstInstance).not.toBe(secondInstance);
 			expect(pool.readScopeCount()).toBe(1);
-			expect(createMcpRuntimeSource).toHaveBeenCalledOnce();
+			expect(createMcpCount).toBe(1);
 
 			await runtime.disposeSession(first.sessionId);
 			expect(agents.getSession(first.sessionId)).toBeUndefined();
 			expect(agents.getSession(second.sessionId)?.instanceId).toBe(secondInstance);
-			expect(disposeMcp).not.toHaveBeenCalled();
+			expect(disposeMcpCount).toBe(0);
 			expect(pool.readScopeCount()).toBe(1);
 			await runtime.disposeSession(second.sessionId);
 			expect(agents.snapshot().instances).toEqual([]);
 			expect(pool.readScopeCount()).toBe(0);
-			expect(disposeMcp).toHaveBeenCalledOnce();
+			expect(disposeMcpCount).toBe(1);
 			await pool.dispose();
-			expect(disposeMcp).toHaveBeenCalledOnce();
+			expect(disposeMcpCount).toBe(1);
 		} finally {
 			await runtime.disposeAllSessions();
 			await pool.dispose();
@@ -331,7 +336,11 @@ describe("DesktopRuntimeBackendPool", () => {
 		}
 
 		const overrideCwd = await temporaryDirectory("desktop-runtime-override-persistence-");
-		const overrideFactory = vi.fn(() => createInMemoryConversationPersistence());
+		let overrideFactoryCalls = 0;
+		const overrideFactory = () => {
+			overrideFactoryCalls += 1;
+			return createInMemoryConversationPersistence();
+		};
 		let capturedOverrideFactory: CodingAgentRuntimeCompositionOptions["createConversationPersistence"] | undefined;
 		const overridePool = new DesktopRuntimeBackendPool({
 			compositionDefaults: {
@@ -355,13 +364,13 @@ describe("DesktopRuntimeBackendPool", () => {
 
 		await overrideRuntime.createSession({ cwd: overrideCwd, model: MODEL, scenario: "batch" });
 		expect(capturedOverrideFactory).toBe(overrideFactory);
-		expect(overrideFactory).toHaveBeenCalledTimes(1);
+		expect(overrideFactoryCalls).toBe(1);
 	});
 
 	it("forwards the scope-specific Tool Result policy from the Desktop composition root", async () => {
 		const cwd = await temporaryDirectory("desktop-runtime-result-policy-");
 		const resultPolicy: CodingToolResultPolicy = { project: async (result) => result };
-		const createCodingToolResultPolicy = vi.fn(() => resultPolicy);
+		const policyInputs: Array<{ cwd: string; agentDir?: string }> = [];
 		let capturedPolicy: CodingToolResultPolicy | undefined;
 		const pool = new DesktopRuntimeBackendPool({
 			compositionDefaults: {
@@ -370,7 +379,10 @@ describe("DesktopRuntimeBackendPool", () => {
 				initialThinkingLevel: "off",
 				resolveSystemPromptOptions: resolveTestSystemPromptOptions,
 			},
-			createCodingToolResultPolicy,
+			createCodingToolResultPolicy: (input) => {
+				policyInputs.push(input);
+				return resultPolicy;
+			},
 			createComposition: async (options) => {
 				capturedPolicy = options.codingToolResultPolicy;
 				return await createCodingAgentRuntimeComposition(options);
@@ -382,7 +394,7 @@ describe("DesktopRuntimeBackendPool", () => {
 
 		await runtime.createSession({ cwd, agentDir, model: MODEL, scenario: "batch" });
 
-		expect(createCodingToolResultPolicy).toHaveBeenCalledWith({ cwd, agentDir });
+		expect(policyInputs).toEqual([{ cwd, agentDir }]);
 		expect(capturedPolicy).toBe(resultPolicy);
 	});
 
@@ -545,7 +557,7 @@ describe("DesktopRuntimeBackendPool", () => {
 			releaseFirstDispose = resolve;
 		});
 		let compositions = 0;
-		const createComposition = vi.fn(async (options: CodingAgentRuntimeCompositionOptions) => {
+		const createComposition = async (options: CodingAgentRuntimeCompositionOptions) => {
 			const composition = await createCodingAgentRuntimeComposition(options);
 			compositions += 1;
 			const index = compositions;
@@ -559,7 +571,7 @@ describe("DesktopRuntimeBackendPool", () => {
 					await composition.dispose();
 				},
 			};
-		});
+		};
 		const pool = new DesktopRuntimeBackendPool({
 			compositionDefaults: {
 				modelRegistry: modelRegistry(),
@@ -580,7 +592,7 @@ describe("DesktopRuntimeBackendPool", () => {
 
 		const second = await runtime.createSession({ cwd, model: MODEL, scenario: "batch" });
 		await disposing;
-		expect(createComposition).toHaveBeenCalledTimes(2);
+		expect(compositions).toBe(2);
 		expect(pool.readScopeCount()).toBe(1);
 		expect(runtime.getSessionPath(second.sessionId)).toBeDefined();
 		await runtime.disposeSession(second.sessionId);
@@ -604,8 +616,8 @@ describe("DesktopRuntimeBackendPool", () => {
 		const source = {
 			refresh: async () => ({ tools: [] }),
 		} satisfies McpRuntimeToolSource;
-		const dispose = vi.fn(async () => undefined);
-		const createMcpRuntimeSource = vi.fn(async () => ({ source, dispose }));
+		const mcpRequests: Array<{ cwd: string; agentDir?: string }> = [];
+		let disposeCount = 0;
 		let capturedSource: McpRuntimeToolSource | undefined;
 		const pool = new DesktopRuntimeBackendPool({
 			compositionDefaults: {
@@ -614,7 +626,15 @@ describe("DesktopRuntimeBackendPool", () => {
 				initialThinkingLevel: "off",
 				resolveSystemPromptOptions: resolveTestSystemPromptOptions,
 			},
-			createMcpRuntimeSource,
+			createMcpRuntimeSource: async (input) => {
+				mcpRequests.push(input);
+				return {
+					source,
+					dispose: async () => {
+						disposeCount += 1;
+					},
+				};
+			},
 			createComposition: async (options) => {
 				capturedSource = options.mcpSource;
 				return await createCodingAgentRuntimeComposition(options);
@@ -630,25 +650,21 @@ describe("DesktopRuntimeBackendPool", () => {
 		await runtime.createSession({ cwd, model: MODEL, scenario: "batch" });
 		await runtime.createSession({ cwd, model: MODEL, scenario: "batch" });
 
-		expect(createMcpRuntimeSource).toHaveBeenCalledTimes(1);
-		expect(createMcpRuntimeSource).toHaveBeenCalledWith({ cwd, agentDir: undefined });
+		expect(mcpRequests).toEqual([{ cwd, agentDir: undefined }]);
 		expect(capturedSource).toBe(source);
 		await runtime.disposeAllSessions();
-		expect(dispose).toHaveBeenCalledTimes(1);
+		expect(disposeCount).toBe(1);
 		expect(pool.readScopeCount()).toBe(0);
 		expect(pool.readMcpScopeCount()).toBe(0);
 		await pool.dispose();
-		expect(dispose).toHaveBeenCalledTimes(1);
+		expect(disposeCount).toBe(1);
 	});
 
 	it("releases a composition when its last session is disposed and keeps a shared MCP source", async () => {
 		const firstCwd = await temporaryDirectory("desktop-runtime-shared-mcp-first-");
 		const secondCwd = await temporaryDirectory("desktop-runtime-shared-mcp-second-");
-		const dispose = vi.fn(async () => undefined);
-		const createMcpRuntimeSource = vi.fn(async () => ({
-			source: { refresh: async () => ({ tools: [] }) },
-			dispose,
-		}));
+		let createMcpCount = 0;
+		let disposeCount = 0;
 		const pool = new DesktopRuntimeBackendPool({
 			compositionDefaults: {
 				modelRegistry: modelRegistry(),
@@ -656,7 +672,15 @@ describe("DesktopRuntimeBackendPool", () => {
 				initialThinkingLevel: "off",
 				resolveSystemPromptOptions: resolveTestSystemPromptOptions,
 			},
-			createMcpRuntimeSource,
+			createMcpRuntimeSource: async () => {
+				createMcpCount += 1;
+				return {
+					source: { refresh: async () => ({ tools: [] }) },
+					dispose: async () => {
+						disposeCount += 1;
+					},
+				};
+			},
 			resolveMcpRuntimeScope: () => ({ cwd: firstCwd }),
 		});
 		const runtime = new RuntimeHost({
@@ -669,16 +693,16 @@ describe("DesktopRuntimeBackendPool", () => {
 		const first = await runtime.createSession({ cwd: firstCwd, model: MODEL, scenario: "batch" });
 		const second = await runtime.createSession({ cwd: secondCwd, model: MODEL, scenario: "batch" });
 		expect(pool.readScopeCount()).toBe(2);
-		expect(createMcpRuntimeSource).toHaveBeenCalledOnce();
+		expect(createMcpCount).toBe(1);
 
 		await runtime.disposeSession(first.sessionId);
 		expect(pool.readScopeCount()).toBe(1);
-		expect(dispose).not.toHaveBeenCalled();
+		expect(disposeCount).toBe(0);
 		expect(pool.readMcpScopeCount()).toBe(1);
 
 		await runtime.disposeSession(second.sessionId);
 		expect(pool.readScopeCount()).toBe(0);
-		expect(dispose).toHaveBeenCalledOnce();
+		expect(disposeCount).toBe(1);
 		expect(pool.readMcpScopeCount()).toBe(0);
 	});
 
@@ -686,8 +710,8 @@ describe("DesktopRuntimeBackendPool", () => {
 		const cwd = await temporaryDirectory("desktop-runtime-hook-adapter-");
 		const hostFactory: EcosystemHookAdapterFactory = async () => undefined;
 		const scopedFactory: EcosystemHookAdapterFactory = async () => undefined;
-		const createHookAdapterFactories = vi.fn(() => [scopedFactory]);
-		const createSessionHookAdapterFactories = vi.fn(() => [scopedFactory]);
+		const scopeHookInputs: unknown[] = [];
+		const sessionHookInputs: Array<{ scope: unknown; session: unknown }> = [];
 		let capturedFactories: readonly EcosystemHookAdapterFactory[] | undefined;
 		const pool = new DesktopRuntimeBackendPool({
 			compositionDefaults: {
@@ -697,8 +721,14 @@ describe("DesktopRuntimeBackendPool", () => {
 				resolveSystemPromptOptions: resolveTestSystemPromptOptions,
 				additionalHookAdapterFactories: [hostFactory],
 			},
-			createHookAdapterFactories,
-			createSessionHookAdapterFactories,
+			createHookAdapterFactories: (scope) => {
+				scopeHookInputs.push(scope);
+				return [scopedFactory];
+			},
+			createSessionHookAdapterFactories: (scope, session) => {
+				sessionHookInputs.push({ scope, session });
+				return [scopedFactory];
+			},
 			createComposition: async (options) => {
 				capturedFactories = options.additionalHookAdapterFactories;
 				return await createCodingAgentRuntimeComposition(options);
@@ -713,14 +743,14 @@ describe("DesktopRuntimeBackendPool", () => {
 
 		await runtime.createSession({ cwd, model: MODEL, scenario: "batch" });
 
-		expect(createHookAdapterFactories).toHaveBeenCalledWith(
-			expect.objectContaining({ cwd, agentDir: undefined, scenario: "batch" }),
-		);
+		expect(scopeHookInputs).toEqual([expect.objectContaining({ cwd, agentDir: undefined, scenario: "batch" })]);
 		expect(capturedFactories).toEqual([hostFactory, scopedFactory]);
-		expect(createSessionHookAdapterFactories).toHaveBeenCalledWith(
-			expect.objectContaining({ cwd, scenario: "batch" }),
-			expect.objectContaining({ sessionId: expect.any(String), isPluginEnabled: expect.any(Function) }),
-		);
+		expect(sessionHookInputs).toEqual([
+			{
+				scope: expect.objectContaining({ cwd, scenario: "batch" }),
+				session: expect.objectContaining({ sessionId: expect.any(String), isPluginEnabled: expect.any(Function) }),
+			},
+		]);
 	});
 
 	it("reuses one MCP source across isolated runtime scopes with the same MCP scope", async () => {
@@ -730,8 +760,8 @@ describe("DesktopRuntimeBackendPool", () => {
 		const source = {
 			refresh: async () => ({ tools: [] }),
 		} satisfies McpRuntimeToolSource;
-		const dispose = vi.fn(async () => undefined);
-		const createMcpRuntimeSource = vi.fn(async () => ({ source, dispose }));
+		const mcpRequests: Array<{ cwd: string; agentDir?: string }> = [];
+		let disposeCount = 0;
 		const pool = new DesktopRuntimeBackendPool({
 			compositionDefaults: {
 				modelRegistry: modelRegistry(),
@@ -739,7 +769,15 @@ describe("DesktopRuntimeBackendPool", () => {
 				initialThinkingLevel: "off",
 				resolveSystemPromptOptions: resolveTestSystemPromptOptions,
 			},
-			createMcpRuntimeSource,
+			createMcpRuntimeSource: async (input) => {
+				mcpRequests.push(input);
+				return {
+					source,
+					dispose: async () => {
+						disposeCount += 1;
+					},
+				};
+			},
 			resolveMcpRuntimeScope: ({ agentDir }) => ({ cwd: rootCwd, agentDir }),
 		});
 		const runtime = new RuntimeHost({
@@ -754,11 +792,10 @@ describe("DesktopRuntimeBackendPool", () => {
 
 		expect(pool.readScopeCount()).toBe(2);
 		expect(pool.readMcpScopeCount()).toBe(1);
-		expect(createMcpRuntimeSource).toHaveBeenCalledTimes(1);
-		expect(createMcpRuntimeSource).toHaveBeenCalledWith({ cwd: rootCwd, agentDir: undefined });
+		expect(mcpRequests).toEqual([{ cwd: rootCwd, agentDir: undefined }]);
 		await runtime.disposeAllSessions();
 		await pool.dispose();
-		expect(dispose).toHaveBeenCalledTimes(1);
+		expect(disposeCount).toBe(1);
 	});
 
 	it("reuses a prewarmed MCP source for the first runtime scope", async () => {
@@ -766,8 +803,7 @@ describe("DesktopRuntimeBackendPool", () => {
 		const source = {
 			refresh: async () => ({ tools: [] }),
 		} satisfies McpRuntimeToolSource;
-		const dispose = vi.fn(async () => undefined);
-		const createMcpRuntimeSource = vi.fn(async () => ({ source, dispose }));
+		let createMcpCount = 0;
 		const pool = new DesktopRuntimeBackendPool({
 			compositionDefaults: {
 				modelRegistry: modelRegistry(),
@@ -775,7 +811,10 @@ describe("DesktopRuntimeBackendPool", () => {
 				initialThinkingLevel: "off",
 				resolveSystemPromptOptions: resolveTestSystemPromptOptions,
 			},
-			createMcpRuntimeSource,
+			createMcpRuntimeSource: async () => {
+				createMcpCount += 1;
+				return { source, dispose: async () => undefined };
+			},
 		});
 		const runtime = new RuntimeHost({
 			sessionBackend: pool,
@@ -787,7 +826,7 @@ describe("DesktopRuntimeBackendPool", () => {
 		await pool.prewarmMcp({ cwd });
 		await runtime.createSession({ cwd, model: MODEL, scenario: "batch" });
 
-		expect(createMcpRuntimeSource).toHaveBeenCalledTimes(1);
+		expect(createMcpCount).toBe(1);
 		expect(pool.readMcpScopeCount()).toBe(1);
 	});
 
@@ -796,7 +835,7 @@ describe("DesktopRuntimeBackendPool", () => {
 		const source = {
 			refresh: async () => ({ tools: [] }),
 		} satisfies McpRuntimeToolSource;
-		const dispose = vi.fn(async () => undefined);
+		let disposeCount = 0;
 		const pool = new DesktopRuntimeBackendPool({
 			compositionDefaults: {
 				modelRegistry: modelRegistry(),
@@ -804,7 +843,12 @@ describe("DesktopRuntimeBackendPool", () => {
 				initialThinkingLevel: "off",
 				resolveSystemPromptOptions: resolveTestSystemPromptOptions,
 			},
-			createMcpRuntimeSource: async () => ({ source, dispose }),
+			createMcpRuntimeSource: async () => ({
+				source,
+				dispose: async () => {
+					disposeCount += 1;
+				},
+			}),
 			createComposition: async () => {
 				throw new Error("composition failed");
 			},
@@ -819,10 +863,10 @@ describe("DesktopRuntimeBackendPool", () => {
 		await expect(runtime.createSession({ cwd, model: MODEL, scenario: "batch" })).rejects.toThrow(
 			"composition failed",
 		);
-		expect(dispose).not.toHaveBeenCalled();
+		expect(disposeCount).toBe(0);
 		expect(pool.readScopeCount()).toBe(0);
 		await pool.dispose();
-		expect(dispose).toHaveBeenCalledTimes(1);
+		expect(disposeCount).toBe(1);
 	});
 
 	describe("没有可用模型时(openvetta/open-vetta#91)", () => {

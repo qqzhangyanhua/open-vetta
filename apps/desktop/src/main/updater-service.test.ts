@@ -6,6 +6,8 @@ import { resolveUpdateMode, UpdaterService } from "./updater-service.js";
 
 class FakeUpdateEngine implements UpdateEngine {
 	checkResult: UpdateEngineCheckResult | null = null;
+	checkError: Error | null = null;
+	checkCalls = 0;
 	installCalls = 0;
 	cancelCalls = 0;
 	private progressHandler: ((progress: ProgressInfo) => void) | null = null;
@@ -13,6 +15,8 @@ class FakeUpdateEngine implements UpdateEngine {
 	private resolveDownload: ((paths: string[]) => void) | null = null;
 
 	async checkForUpdates(): Promise<UpdateEngineCheckResult | null> {
+		this.checkCalls += 1;
+		if (this.checkError) throw this.checkError;
 		return this.checkResult;
 	}
 
@@ -281,27 +285,25 @@ describe("UpdaterService", () => {
 
 	it("keeps checking on a schedule while the app stays open", async () => {
 		const engine = createUpToDateEngine();
-		const checkSpy = vi.spyOn(engine, "checkForUpdates");
 		const service = new UpdaterService(engine, "0.5.21", "in-app", translate, { periodicCheckIntervalMs: 60_000 });
 
 		await service.onAppReady();
 		await vi.advanceTimersByTimeAsync(0);
-		expect(checkSpy).toHaveBeenCalledTimes(1);
+		expect(engine.checkCalls).toBe(1);
 
 		await vi.advanceTimersByTimeAsync(60_000);
-		expect(checkSpy).toHaveBeenCalledTimes(2);
+		expect(engine.checkCalls).toBe(2);
 
 		await vi.advanceTimersByTimeAsync(60_000);
-		expect(checkSpy).toHaveBeenCalledTimes(3);
+		expect(engine.checkCalls).toBe(3);
 
 		service.dispose();
 		await vi.advanceTimersByTimeAsync(60_000);
-		expect(checkSpy).toHaveBeenCalledTimes(3);
+		expect(engine.checkCalls).toBe(3);
 	});
 
 	it("does not re-check while an update is already available or downloading", async () => {
 		const engine = createAvailableEngine();
-		const checkSpy = vi.spyOn(engine, "checkForUpdates");
 		const service = new UpdaterService(engine, "0.5.21", "in-app", translate, {
 			autoDownloadDelayMs: 10_000_000,
 			periodicCheckIntervalMs: 60_000,
@@ -312,14 +314,13 @@ describe("UpdaterService", () => {
 		expect(service.getState().phase).toBe("available");
 
 		await vi.advanceTimersByTimeAsync(180_000);
-		expect(checkSpy).toHaveBeenCalledTimes(1);
+		expect(engine.checkCalls).toBe(1);
 
 		service.dispose();
 	});
 
 	it("checks again after the machine wakes from sleep", async () => {
 		const engine = createUpToDateEngine();
-		const checkSpy = vi.spyOn(engine, "checkForUpdates");
 		const resume = createResumeEvents();
 		const service = new UpdaterService(engine, "0.5.21", "in-app", translate, {
 			periodicCheckIntervalMs: 600_000,
@@ -329,24 +330,24 @@ describe("UpdaterService", () => {
 
 		await service.onAppReady();
 		await vi.advanceTimersByTimeAsync(0);
-		expect(checkSpy).toHaveBeenCalledTimes(1);
+		expect(engine.checkCalls).toBe(1);
 
 		// 距离上一次检查太近的唤醒（合盖再开、切换电源）不应重复请求更新源。
 		await vi.advanceTimersByTimeAsync(30_000);
 		resume.emit();
 		await vi.advanceTimersByTimeAsync(0);
-		expect(checkSpy).toHaveBeenCalledTimes(1);
+		expect(engine.checkCalls).toBe(1);
 
 		await vi.advanceTimersByTimeAsync(60_000);
 		resume.emit();
 		await vi.advanceTimersByTimeAsync(0);
-		expect(checkSpy).toHaveBeenCalledTimes(2);
+		expect(engine.checkCalls).toBe(2);
 
 		// 唤醒补查后周期重新对齐，补查之后的一个完整间隔才再查一次。
 		await vi.advanceTimersByTimeAsync(599_000);
-		expect(checkSpy).toHaveBeenCalledTimes(2);
+		expect(engine.checkCalls).toBe(2);
 		await vi.advanceTimersByTimeAsync(1_000);
-		expect(checkSpy).toHaveBeenCalledTimes(3);
+		expect(engine.checkCalls).toBe(3);
 
 		service.dispose();
 		expect(resume.listenerCount()).toBe(0);
@@ -354,7 +355,6 @@ describe("UpdaterService", () => {
 
 	it("syncs opportunistically when the user opens the settings menu", async () => {
 		const engine = createUpToDateEngine();
-		const checkSpy = vi.spyOn(engine, "checkForUpdates");
 		const service = new UpdaterService(engine, "0.5.21", "in-app", translate, {
 			backgroundCheckMinGapMs: 60_000,
 			periodicCheckIntervalMs: 600_000,
@@ -362,16 +362,16 @@ describe("UpdaterService", () => {
 
 		await service.onAppReady();
 		await vi.advanceTimersByTimeAsync(0);
-		expect(checkSpy).toHaveBeenCalledTimes(1);
+		expect(engine.checkCalls).toBe(1);
 
 		// 反复开合菜单不应反复请求更新源。
 		await service.syncInBackground();
 		await service.syncInBackground();
-		expect(checkSpy).toHaveBeenCalledTimes(1);
+		expect(engine.checkCalls).toBe(1);
 
 		await vi.advanceTimersByTimeAsync(60_000);
 		await service.syncInBackground();
-		expect(checkSpy).toHaveBeenCalledTimes(2);
+		expect(engine.checkCalls).toBe(2);
 
 		service.dispose();
 	});
@@ -385,11 +385,11 @@ describe("UpdaterService", () => {
 		await service.check();
 		void service.startDownload();
 		expect(service.getState().phase).toBe("downloading");
+		const checksBeforeSync = engine.checkCalls;
 
-		const checkSpy = vi.spyOn(engine, "checkForUpdates");
 		await service.syncInBackground();
 
-		expect(checkSpy).not.toHaveBeenCalled();
+		expect(engine.checkCalls).toBe(checksBeforeSync);
 		expect(service.getState().phase).toBe("downloading");
 		service.cancel();
 		service.dispose();
@@ -400,7 +400,6 @@ describe("UpdaterService", () => {
 		["external", { phase: "idle", externallyManaged: true }],
 	] as const)("keeps %s installs off the update feed", async (mode, expected) => {
 		const engine = new FakeUpdateEngine();
-		const checkSpy = vi.spyOn(engine, "checkForUpdates");
 		const service = new UpdaterService(engine, "1.0.0", mode, translate);
 
 		await service.onAppReady();
@@ -409,7 +408,7 @@ describe("UpdaterService", () => {
 
 		expect(checked).toMatchObject({ currentVersion: "1.0.0", ...expected });
 		expect(await service.startDownload()).toEqual(checked);
-		expect(checkSpy).not.toHaveBeenCalled();
+		expect(engine.checkCalls).toBe(0);
 	});
 
 	it.each([
@@ -426,9 +425,7 @@ describe("UpdaterService", () => {
 	it("tells a package without an update source to update through its install channel instead of failing every check", async () => {
 		const engine = new FakeUpdateEngine();
 		// 假如还去检查，就会像线上一样得到 ENOENT，状态变成 error。
-		vi.spyOn(engine, "checkForUpdates").mockRejectedValue(
-			new Error("ENOENT: no such file or directory, open 'resources\\app-update.yml'"),
-		);
+		engine.checkError = new Error("ENOENT: no such file or directory, open 'resources\\app-update.yml'");
 		const mode = resolveUpdateMode({ isPackaged: true, updaterActive: true, hasUpdateSource: false });
 		const service = new UpdaterService(engine, "0.6.41", mode, translate, { periodicCheckIntervalMs: 0 });
 
@@ -437,6 +434,7 @@ describe("UpdaterService", () => {
 
 		expect(checked).toMatchObject({ phase: "idle", currentVersion: "0.6.41", externallyManaged: true });
 		expect(checked.error).toBeUndefined();
+		expect(engine.checkCalls).toBe(0);
 		service.dispose();
 	});
 });
