@@ -14,6 +14,7 @@ import { locateExternalInvocationTranscript } from "../external-invocation/trans
 import {
 	discardExternalWorkingCopy,
 	landExternalWorkingCopy,
+	restoreExternalWorkingCopy,
 	reviewExternalWorkingCopy,
 } from "../external-invocation/working-copy.js";
 import { getDesktopWorkingCopies } from "../working-copies/desktop-working-copies.js";
@@ -185,6 +186,9 @@ export function registerExternalInvocationIpc(): ExternalInvocationIpcHandle {
 				{ copies: getDesktopWorkingCopies(), stop: (id) => externalInvocationService().stop(id) },
 				invocationIdOf(invocationId),
 			),
+		),
+		handleIpc(EXTERNAL_INVOCATION_TYPED_CHANNELS.RESTORE_WORKING_COPY, (_event, invocationId) =>
+			restoreExternalWorkingCopy(getDesktopWorkingCopies(), invocationIdOf(invocationId)),
 		),
 		handleIpc(EXTERNAL_INVOCATION_TYPED_CHANNELS.TRANSCRIPT, async (_event, sessionId, invocationId) => {
 			if (typeof sessionId !== "string" || sessionId.length === 0) {

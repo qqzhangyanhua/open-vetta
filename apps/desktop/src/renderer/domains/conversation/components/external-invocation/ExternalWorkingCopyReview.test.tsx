@@ -26,7 +26,14 @@ const CHANGED: Review = {
 	],
 };
 
-function fakeCopies(reviews: Review[], land: ExternalWorkingCopyLandResult = { status: "landed", files: [] }) {
+function fakeCopies(
+	reviews: Review[],
+	options: {
+		land?: ExternalWorkingCopyLandResult;
+		restoreError?: Error;
+	} = {},
+) {
+	const land = options.land ?? { status: "landed", files: [] };
 	const calls: string[] = [];
 	const client: ExternalWorkingCopyClient = {
 		reviewWorkingCopy: async (invocationId) => {
@@ -39,6 +46,10 @@ function fakeCopies(reviews: Review[], land: ExternalWorkingCopyLandResult = { s
 		},
 		discardWorkingCopy: async (invocationId) => {
 			calls.push(`discard ${invocationId}`);
+		},
+		restoreWorkingCopy: async (invocationId) => {
+			calls.push(`restore ${invocationId}`);
+			if (options.restoreError) throw options.restoreError;
 		},
 	};
 	return { client, calls };
@@ -70,7 +81,7 @@ describe("the working copy review on an external call's card", () => {
 
 	it("merges into the project only while the agent is not working, and names the files that conflict", async () => {
 		const user = userEvent.setup();
-		const { client, calls } = fakeCopies([CHANGED], { status: "conflicted", files: ["src/a.ts"] });
+		const { client, calls } = fakeCopies([CHANGED], { land: { status: "conflicted", files: ["src/a.ts"] } });
 		const view = renderReview(client, true);
 		const land = await screen.findByRole("button", { name: "合入项目" });
 		expect(land).toHaveProperty("disabled", true);
@@ -93,8 +104,7 @@ describe("the working copy review on an external call's card", () => {
 	it("reports a merge and shows the copy has nothing left to merge", async () => {
 		const user = userEvent.setup();
 		const { client } = fakeCopies([CHANGED, { state: "open", files: [] }], {
-			status: "landed",
-			files: ["src/a.ts", "logo.png"],
+			land: { status: "landed", files: ["src/a.ts", "logo.png"] },
 		});
 		renderReview(client);
 
@@ -118,6 +128,35 @@ describe("the working copy review on an external call's card", () => {
 		expect(await screen.findByText("副本已丢弃")).toBeTruthy();
 		expect(calls).toContain("discard inv-1");
 		expect(screen.queryByRole("button", { name: "丢弃" })).toBeNull();
+		expect(screen.getByRole("button", { name: "恢复副本" })).toBeTruthy();
+	});
+
+	it("restores a discarded copy and reloads its changed files for merging", async () => {
+		const user = userEvent.setup();
+		const { client, calls } = fakeCopies([CHANGED, { state: "discarded" }, CHANGED]);
+		renderReview(client);
+
+		await user.click(await screen.findByRole("button", { name: "丢弃" }));
+		await user.click(screen.getByRole("button", { name: "确认丢弃" }));
+		const restoreButton = await screen.findByRole("button", { name: "恢复副本" });
+
+		await user.click(restoreButton);
+
+		expect(await screen.findByText("副本里改了 2 个文件")).toBeTruthy();
+		expect(screen.getByRole("button", { name: "合入项目" })).toBeTruthy();
+		expect(calls).toContain("restore inv-1");
+	});
+
+	it("reports an error when restoring a discarded copy fails", async () => {
+		const user = userEvent.setup();
+		const { client } = fakeCopies([{ state: "discarded" }], {
+			restoreError: new Error("snapshot ref missing"),
+		});
+		renderReview(client);
+
+		await user.click(await screen.findByRole("button", { name: "恢复副本" }));
+
+		expect(await screen.findByRole("status")).toHaveProperty("textContent", "操作失败：snapshot ref missing");
 	});
 
 	it("offers nothing to do once the copy is gone", async () => {

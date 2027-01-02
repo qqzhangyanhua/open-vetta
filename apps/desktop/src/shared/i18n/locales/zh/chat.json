@@ -881,6 +881,7 @@
 			"discardConfirm": "确认丢弃",
 			"discardCancel": "保留",
 			"discarded": "副本已丢弃",
+			"restore": "恢复副本",
 			"gone": "副本已不存在"
 		},
 		"conversation": {

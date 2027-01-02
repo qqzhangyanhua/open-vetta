@@ -106,6 +106,8 @@ export function createExternalInvocationApi(ipc: IpcRenderer): Pick<DesktopApi, 
 				invokeIpc(ipc, EXTERNAL_INVOCATION_TYPED_CHANNELS.LAND_WORKING_COPY, invocationId),
 			discardWorkingCopy: (invocationId) =>
 				invokeIpc(ipc, EXTERNAL_INVOCATION_TYPED_CHANNELS.DISCARD_WORKING_COPY, invocationId),
+			restoreWorkingCopy: (invocationId) =>
+				invokeIpc(ipc, EXTERNAL_INVOCATION_TYPED_CHANNELS.RESTORE_WORKING_COPY, invocationId),
 			transcript: (sessionId, invocationId) =>
 				invokeIpc(ipc, EXTERNAL_INVOCATION_TYPED_CHANNELS.TRANSCRIPT, sessionId, invocationId),
 		},

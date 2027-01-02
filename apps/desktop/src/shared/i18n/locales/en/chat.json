@@ -884,6 +884,7 @@
 			"discardConfirm": "Discard copy",
 			"discardCancel": "Keep",
 			"discarded": "Working copy discarded",
+			"restore": "Restore copy",
 			"gone": "The working copy no longer exists"
 		},
 		"conversation": {

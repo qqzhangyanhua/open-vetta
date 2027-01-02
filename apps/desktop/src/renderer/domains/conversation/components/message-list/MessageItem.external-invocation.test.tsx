@@ -81,6 +81,7 @@ describe("external invocation history card", () => {
 				},
 				landWorkingCopy: async () => ({ status: "landed", files: [] }),
 				discardWorkingCopy: async () => undefined,
+				restoreWorkingCopy: async () => undefined,
 			},
 		});
 		const card = (invocationId: string, workingCopyId?: string): JSX.Element => {

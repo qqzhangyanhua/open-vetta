@@ -128,6 +128,7 @@ function createFakeApi(options?: {
 		reviewWorkingCopy: async () => ({ state: "gone" }),
 		landWorkingCopy: async () => ({ status: "landed", files: [] }),
 		discardWorkingCopy: async () => undefined,
+		restoreWorkingCopy: async () => undefined,
 		transcript: async () => ({ state: "unavailable" }),
 	};
 

@@ -119,6 +119,19 @@ export function ExternalWorkingCopyReview({
 					)}
 				</div>
 			) : null}
+			{review.state === "discarded" ? (
+				<div className="flex flex-wrap items-center gap-1.5">
+					<Button
+						type="button"
+						variant="secondary"
+						size="xs"
+						disabled={model.busy}
+						onClick={() => void model.restore()}
+					>
+						{t("externalInvocation.workingCopy.restore")}
+					</Button>
+				</div>
+			) : null}
 			{model.outcome ? (
 				<p role="status" className="m-0 text-muted-foreground">
 					{outcomeText(model.outcome, t)}

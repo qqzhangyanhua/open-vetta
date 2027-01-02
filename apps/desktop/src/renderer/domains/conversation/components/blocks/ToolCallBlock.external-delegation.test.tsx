@@ -43,6 +43,7 @@ function stubWorkingCopies(): string[] {
 		},
 		landWorkingCopy: async () => ({ status: "landed", files: [] }),
 		discardWorkingCopy: async () => undefined,
+		restoreWorkingCopy: async () => undefined,
 	};
 	vi.stubGlobal("vetta", { externalInvocations: copies });
 	return reviewed;

@@ -8,7 +8,7 @@ import type {
 
 export type ExternalWorkingCopyClient = Pick<
 	DesktopExternalInvocationsApi,
-	"reviewWorkingCopy" | "landWorkingCopy" | "discardWorkingCopy"
+	"reviewWorkingCopy" | "landWorkingCopy" | "discardWorkingCopy" | "restoreWorkingCopy"
 >;
 
 export type ExternalWorkingCopyReviewState =
@@ -67,6 +67,11 @@ export function useExternalWorkingCopyReview(
 		discard: () =>
 			act(async () => {
 				await client.discardWorkingCopy(invocationId);
+				return null;
+			}),
+		restore: () =>
+			act(async () => {
+				await client.restoreWorkingCopy(invocationId);
 				return null;
 			}),
 	};

@@ -4,6 +4,7 @@ import {
 	discardExternalWorkingCopy,
 	externalWorkingCopyId,
 	landExternalWorkingCopy,
+	restoreExternalWorkingCopy,
 	reviewExternalWorkingCopy,
 } from "./working-copy.js";
 
@@ -105,5 +106,20 @@ describe("external working copies", () => {
 		);
 
 		expect(steps).toEqual(["stop inv-1", "discard external-inv-1"]);
+	});
+
+	it("restores a discarded copy by its external invocation id", async () => {
+		const restored: string[] = [];
+		await restoreExternalWorkingCopy(
+			{
+				restore: async (id) => {
+					restored.push(id);
+					return { ...COPY, status: "open" };
+				},
+			},
+			"inv-1",
+		);
+
+		expect(restored).toEqual(["external-inv-1"]);
 	});
 });

@@ -14,6 +14,7 @@ export const EXTERNAL_INVOCATION_TYPED_CHANNELS = {
 		"external-invocation:land-working-copy",
 	),
 	DISCARD_WORKING_COPY: invokeChannel<[invocationId: string], void>("external-invocation:discard-working-copy"),
+	RESTORE_WORKING_COPY: invokeChannel<[invocationId: string], void>("external-invocation:restore-working-copy"),
 	TRANSCRIPT: invokeChannel<[sessionId: string, invocationId: string], ExternalInvocationTranscript>(
 		"external-invocation:transcript",
 	),

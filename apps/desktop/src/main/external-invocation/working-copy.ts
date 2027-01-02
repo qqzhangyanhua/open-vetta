@@ -55,6 +55,14 @@ export async function discardExternalWorkingCopy(
 	await deps.copies.discard(externalWorkingCopyId(invocationId));
 }
 
+/** 恢复已丢弃的副本，把快照里的改动放回副本路径以便继续审阅或合入（ADR-0200）。 */
+export async function restoreExternalWorkingCopy(
+	copies: Pick<WorkingCopyPort, "restore">,
+	invocationId: string,
+): Promise<void> {
+	await copies.restore(externalWorkingCopyId(invocationId));
+}
+
 function reviewFile(change: WorkingCopyChange, budget: number): ExternalWorkingCopyFile {
 	const kind = change.before === null ? "added" : change.after === null ? "deleted" : "modified";
 	const base = { path: change.path, change: kind } as const;
