@@ -1,7 +1,8 @@
-import { ipcMain } from "electron";
 import type { UserMessageClipboardWriteRequest } from "../../shared/clipboard.js";
+import { CLIPBOARD_CHANNELS } from "../../shared/clipboard-ipc.js";
 import { writeClipboardImage } from "../clipboard/image-clipboard.js";
 import { pasteUserMessageClipboard, writeUserMessageClipboard } from "../clipboard/user-message-clipboard.js";
+import { composeDisposers, handleIpc } from "./typed-ipc.js";
 
 function isUserMessageClipboardWriteRequest(value: unknown): value is UserMessageClipboardWriteRequest {
 	if (typeof value !== "object" || value === null) return false;
@@ -28,26 +29,22 @@ function isUserMessageClipboardWriteRequest(value: unknown): value is UserMessag
  * native clipboard because `ClipboardItem` support varies by platform.
  */
 export function registerClipboardIpc(): () => void {
-	ipcMain.handle("vetta:clipboard:write-image", async (_event, dataUrl: unknown): Promise<void> => {
-		if (typeof dataUrl !== "string") throw new Error("Invalid image data URL");
-		writeClipboardImage(dataUrl);
-	});
-	ipcMain.handle("vetta:clipboard:write-user-message", async (_event, request: unknown): Promise<void> => {
-		if (!isUserMessageClipboardWriteRequest(request)) {
-			throw new Error("Invalid user message clipboard request");
-		}
-		await writeUserMessageClipboard(request);
-	});
-	ipcMain.handle("vetta:clipboard:paste-user-message", async (_event, sessionId: unknown) => {
-		if (typeof sessionId !== "string" || sessionId.trim().length === 0) {
-			throw new Error("Invalid clipboard image cache session");
-		}
-		return pasteUserMessageClipboard(sessionId);
-	});
-
-	return () => {
-		ipcMain.removeHandler("vetta:clipboard:write-image");
-		ipcMain.removeHandler("vetta:clipboard:write-user-message");
-		ipcMain.removeHandler("vetta:clipboard:paste-user-message");
-	};
+	return composeDisposers(
+		handleIpc(CLIPBOARD_CHANNELS.WRITE_IMAGE, async (_event, dataUrl) => {
+			if (typeof dataUrl !== "string") throw new Error("Invalid image data URL");
+			writeClipboardImage(dataUrl);
+		}),
+		handleIpc(CLIPBOARD_CHANNELS.WRITE_USER_MESSAGE, async (_event, request) => {
+			if (!isUserMessageClipboardWriteRequest(request)) {
+				throw new Error("Invalid user message clipboard request");
+			}
+			await writeUserMessageClipboard(request);
+		}),
+		handleIpc(CLIPBOARD_CHANNELS.PASTE_USER_MESSAGE, async (_event, sessionId) => {
+			if (typeof sessionId !== "string" || sessionId.trim().length === 0) {
+				throw new Error("Invalid clipboard image cache session");
+			}
+			return pasteUserMessageClipboard(sessionId);
+		}),
+	);
 }

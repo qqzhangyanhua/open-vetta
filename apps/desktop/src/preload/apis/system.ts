@@ -1,5 +1,6 @@
 import type { IpcRenderer, WebUtils } from "electron";
 import { APP_SHELL_CHANNELS } from "../../shared/app-shell-ipc.js";
+import { CLIPBOARD_CHANNELS } from "../../shared/clipboard-ipc.js";
 import { HOST_BROWSER_OPEN_CHANNEL, type HostBrowserOpenPayload } from "../../shared/host-browser-ipc.js";
 import {
 	PERSIST_IMAGE_FILES_CHANNEL,
@@ -7,6 +8,8 @@ import {
 	STAGE_LOCAL_ATTACHMENTS_CHANNEL,
 } from "../../shared/image-cache.js";
 import { PROJECTS_CHANNELS } from "../../shared/projects-ipc.js";
+import { SETTINGS_CHANNELS } from "../../shared/settings-ipc.js";
+import { UPDATER_CHANNELS } from "../../shared/updater-ipc.js";
 import type { DesktopApi } from "../api.js";
 import {
 	FS_NEEDS_PREVIEW_CONSENT_CHANNEL,
@@ -165,11 +168,11 @@ export function createSystemApi(
 			set: (config) => ipc.invoke("vetta:models:set", config),
 			getDiagnostics: () => ipc.invoke("vetta:models:get-diagnostics"),
 			copyApiKey: (providerId) => ipc.invoke("vetta:models:copy-api-key", providerId),
-			listPresets: () => ipc.invoke("vetta:models:list-presets"),
-			takeMagpieHandoverNotice: () => ipc.invoke("vetta:models:take-magpie-handover-notice"),
+			listPresets: () => invokeIpc(ipc, SETTINGS_CHANNELS.LIST_PRESETS),
+			takeMagpieHandoverNotice: () => invokeIpc(ipc, SETTINGS_CHANNELS.TAKE_MAGPIE_HANDOVER_NOTICE),
 			refreshPresetModels: (providerId, apiKey, baseUrl) =>
-				ipc.invoke("vetta:models:refresh-preset-models", providerId, apiKey, baseUrl),
-			refreshPresetCatalog: () => ipc.invoke("vetta:models:refresh-preset-catalog"),
+				invokeIpc(ipc, SETTINGS_CHANNELS.REFRESH_PRESET_MODELS, providerId, apiKey, baseUrl),
+			refreshPresetCatalog: () => invokeIpc(ipc, SETTINGS_CHANNELS.REFRESH_PRESET_CATALOG),
 			onPresetsUpdated: (handler) => onIpcVoidEvent(ipc, "vetta:models:presets-updated", handler),
 			probe: (ref) => ipc.invoke("vetta:models:probe", ref),
 			fetchProviderModels: (providerName) => ipc.invoke("vetta:models:fetch-provider-models", providerName),
@@ -216,8 +219,8 @@ export function createSystemApi(
 			setShellPath: (path) => ipc.invoke("vetta:runtimes:set-shell-path", path),
 		},
 		settings: {
-			getModelTransport: () => ipc.invoke("vetta:settings:get-model-transport"),
-			setModelTransport: (transport) => ipc.invoke("vetta:settings:set-model-transport", transport),
+			getModelTransport: () => invokeIpc(ipc, SETTINGS_CHANNELS.GET_MODEL_TRANSPORT),
+			setModelTransport: (transport) => invokeIpc(ipc, SETTINGS_CHANNELS.SET_MODEL_TRANSPORT, transport),
 		},
 		shell: {
 			showInFolder: (fullPath) => invokeIpc(ipc, APP_SHELL_CHANNELS.SHELL_SHOW_IN_FOLDER, fullPath),
@@ -227,9 +230,9 @@ export function createSystemApi(
 				onIpcEvent<HostBrowserOpenPayload>(ipc, HOST_BROWSER_OPEN_CHANNEL, handler),
 		},
 		clipboard: {
-			writeImage: (dataUrl) => ipc.invoke("vetta:clipboard:write-image", dataUrl),
-			writeUserMessage: (request) => ipc.invoke("vetta:clipboard:write-user-message", request),
-			pasteUserMessage: (sessionId) => ipc.invoke("vetta:clipboard:paste-user-message", sessionId),
+			writeImage: (dataUrl) => invokeIpc(ipc, CLIPBOARD_CHANNELS.WRITE_IMAGE, dataUrl),
+			writeUserMessage: (request) => invokeIpc(ipc, CLIPBOARD_CHANNELS.WRITE_USER_MESSAGE, request),
+			pasteUserMessage: (sessionId) => invokeIpc(ipc, CLIPBOARD_CHANNELS.PASTE_USER_MESSAGE, sessionId),
 		},
 		window: {
 			minimize: () => invokeIpc(ipc, APP_SHELL_CHANNELS.WINDOW_MINIMIZE),
@@ -243,16 +246,16 @@ export function createSystemApi(
 				invokeIpc(ipc, APP_SHELL_CHANNELS.WINDOW_CAPTURE_REGION, rect, defaultFileName),
 		},
 		updater: {
-			check: () => ipc.invoke("vetta:updater:check"),
-			sync: () => ipc.invoke("vetta:updater:sync"),
-			getState: () => ipc.invoke("vetta:updater:get-state"),
-			getCurrentVersion: () => ipc.invoke("vetta:updater:get-current-version"),
-			getCurrentReleaseNote: () => ipc.invoke("vetta:updater:get-current-release-note"),
-			download: () => ipc.invoke("vetta:updater:download"),
-			install: () => ipc.invoke("vetta:updater:install"),
-			dismiss: () => ipc.invoke("vetta:updater:dismiss"),
-			cancel: () => ipc.invoke("vetta:updater:cancel"),
-			onStateChanged: (handler) => onIpcEvent(ipc, "vetta:updater:state", handler),
+			check: () => invokeIpc(ipc, UPDATER_CHANNELS.CHECK),
+			sync: () => invokeIpc(ipc, UPDATER_CHANNELS.SYNC),
+			getState: () => invokeIpc(ipc, UPDATER_CHANNELS.GET_STATE),
+			getCurrentVersion: () => invokeIpc(ipc, UPDATER_CHANNELS.GET_CURRENT_VERSION),
+			getCurrentReleaseNote: () => invokeIpc(ipc, UPDATER_CHANNELS.GET_CURRENT_RELEASE_NOTE),
+			download: () => invokeIpc(ipc, UPDATER_CHANNELS.DOWNLOAD),
+			install: () => invokeIpc(ipc, UPDATER_CHANNELS.INSTALL),
+			dismiss: () => invokeIpc(ipc, UPDATER_CHANNELS.DISMISS),
+			cancel: () => invokeIpc(ipc, UPDATER_CHANNELS.CANCEL),
+			onStateChanged: (handler) => onIpc(ipc, UPDATER_CHANNELS.STATE_CHANGED, handler),
 		},
 		debug: {
 			parseToolCalls: (sessionPath) => ipc.invoke("vetta:debug:parse-tool-calls", sessionPath),

@@ -1,19 +1,18 @@
 import type { IpcRenderer } from "electron";
+import { THEMES_CHANNELS } from "../../shared/themes-ipc.js";
 import type { DesktopApi } from "../api.js";
-import type { DesktopThemeStorageChangedEvent } from "../api-types/themes.js";
-import { onIpcEvent } from "./helper.js";
+import { invokeIpc, onIpc } from "./helper.js";
 
 export function createThemesApi(ipc: IpcRenderer): Pick<DesktopApi, "themes"> {
 	return {
 		themes: {
-			list: () => ipc.invoke("vetta:themes:list"),
+			list: () => invokeIpc(ipc, THEMES_CHANNELS.LIST),
 			storage: {
-				getAll: (themeId) => ipc.invoke("vetta:themes:storage:get-all", themeId),
-				set: (themeId, key, value) => ipc.invoke("vetta:themes:storage:set", themeId, key, value),
-				remove: (themeId, key) => ipc.invoke("vetta:themes:storage:remove", themeId, key),
-				clear: (themeId) => ipc.invoke("vetta:themes:storage:clear", themeId),
-				onChanged: (handler) =>
-					onIpcEvent<DesktopThemeStorageChangedEvent>(ipc, "vetta:themes:storage:changed", handler),
+				getAll: (themeId) => invokeIpc(ipc, THEMES_CHANNELS.STORAGE_GET_ALL, themeId),
+				set: (themeId, key, value) => invokeIpc(ipc, THEMES_CHANNELS.STORAGE_SET, themeId, key, value),
+				remove: (themeId, key) => invokeIpc(ipc, THEMES_CHANNELS.STORAGE_REMOVE, themeId, key),
+				clear: (themeId) => invokeIpc(ipc, THEMES_CHANNELS.STORAGE_CLEAR, themeId),
+				onChanged: (handler) => onIpc(ipc, THEMES_CHANNELS.STORAGE_CHANGED, handler),
 			},
 		},
 	};

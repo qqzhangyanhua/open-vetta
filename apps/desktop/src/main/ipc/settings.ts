@@ -1,9 +1,10 @@
-import { ipcMain } from "electron";
+import { SETTINGS_CHANNELS } from "../../shared/settings-ipc.js";
 import { getModelTransport, setModelTransport } from "../agent-settings/model-transport-settings.js";
 import { readAgentSettingsDocument, updateAgentSettingsDocument } from "../agent-settings/settings-document-store.js";
 import { startLegacyMagpieMigration, takeMagpieHandoverNotice } from "../models/magpie-handover.js";
 import { startModelsConfigWatcher } from "../models/model-settings-host.js";
 import { listPresetProviders, refreshPresetCatalog, refreshPresetModels } from "../models/presets/sync.js";
+import { composeDisposers, handleIpc } from "./typed-ipc.js";
 
 export function readSettings(): Record<string, unknown> {
 	return readAgentSettingsDocument();
@@ -33,49 +34,33 @@ export function registerSettingsIpc(): () => void {
 		});
 	}
 
-	ipcMain.handle("vetta:settings:get-model-transport", () => getModelTransport());
+	// Magpie 这类外部程序会直接改 models.json，盯住它，免得要重启才看得到。
+	const stopModelsConfigWatcher = startModelsConfigWatcher();
+	// Magpie 改为在其 Agents 页接入:旧版在 Vetta 里启用的条目升级后删掉,界面加载好后领取提示弹一次。
+	startLegacyMagpieMigration();
 
-	ipcMain.handle("vetta:settings:set-model-transport", (_event, value: unknown) => setModelTransport(value));
-
-	// 预设服务商目录内置在客户端(见 ADR-0050);模型清单取自 models.dev 公共目录,免 key 可见。
-	ipcMain.handle("vetta:models:list-presets", async () => {
-		return listPresetProviders();
-	});
-
-	// 手动刷新某预设服务商的模型列表:只拉不写,由渲染层连同 key 一起落盘。
-	ipcMain.handle(
-		"vetta:models:refresh-preset-models",
-		async (_event, providerId: unknown, apiKey: unknown, baseUrl: unknown) => {
+	return composeDisposers(
+		stopModelsConfigWatcher,
+		handleIpc(SETTINGS_CHANNELS.GET_MODEL_TRANSPORT, () => getModelTransport()),
+		handleIpc(SETTINGS_CHANNELS.SET_MODEL_TRANSPORT, (_event, value) => setModelTransport(value)),
+		// 预设服务商目录内置在客户端(见 ADR-0050);模型清单取自 models.dev 公共目录,免 key 可见。
+		handleIpc(SETTINGS_CHANNELS.LIST_PRESETS, async () => listPresetProviders()),
+		// 手动刷新某预设服务商的模型列表:只拉不写,由渲染层连同 key 一起落盘。
+		handleIpc(SETTINGS_CHANNELS.REFRESH_PRESET_MODELS, async (_event, providerId, apiKey, baseUrl) => {
 			if (typeof providerId !== "string" || !providerId.trim()) {
-				return { models: [], error: { code: "unknown-provider", params: { provider: String(providerId) } } };
+				return {
+					models: [],
+					error: { code: "unknown-provider" as const, params: { provider: String(providerId) } },
+				};
 			}
 			return refreshPresetModels(
 				providerId.trim(),
 				typeof apiKey === "string" ? apiKey : undefined,
 				typeof baseUrl === "string" ? baseUrl : undefined,
 			);
-		},
+		}),
+		// 手动刷新公共目录:清掉失败冷却强制重拉,错误原样回给渲染层。
+		handleIpc(SETTINGS_CHANNELS.REFRESH_PRESET_CATALOG, async () => refreshPresetCatalog()),
+		handleIpc(SETTINGS_CHANNELS.TAKE_MAGPIE_HANDOVER_NOTICE, () => takeMagpieHandoverNotice()),
 	);
-
-	// 手动刷新公共目录:清掉失败冷却强制重拉,错误原样回给渲染层。
-	ipcMain.handle("vetta:models:refresh-preset-catalog", async () => {
-		return refreshPresetCatalog();
-	});
-
-	// Magpie 这类外部程序会直接改 models.json，盯住它，免得要重启才看得到。
-	const stopModelsConfigWatcher = startModelsConfigWatcher();
-	// Magpie 改为在其 Agents 页接入:旧版在 Vetta 里启用的条目升级后删掉,界面加载好后领取提示弹一次。
-	startLegacyMagpieMigration();
-	ipcMain.handle("vetta:models:take-magpie-handover-notice", () => takeMagpieHandoverNotice());
-
-	return () => {
-		stopModelsConfigWatcher();
-		ipcMain.removeHandler("vetta:settings:get-server-url");
-		ipcMain.removeHandler("vetta:models:list-presets");
-		ipcMain.removeHandler("vetta:models:take-magpie-handover-notice");
-		ipcMain.removeHandler("vetta:models:refresh-preset-catalog");
-		ipcMain.removeHandler("vetta:models:refresh-preset-models");
-		ipcMain.removeHandler("vetta:settings:get-model-transport");
-		ipcMain.removeHandler("vetta:settings:set-model-transport");
-	};
 }

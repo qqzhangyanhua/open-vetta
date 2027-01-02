@@ -1,62 +1,38 @@
-import { app, ipcMain } from "electron";
+import { app } from "electron";
+import { UPDATER_CHANNELS } from "../../shared/updater-ipc.js";
 import { readCurrentReleaseNote } from "../current-release-note.js";
 import { getAppLanguage } from "../i18n/index.js";
 import { getAppVersion, updaterService } from "../updater.js";
+import { composeDisposers, handleIpc } from "./typed-ipc.js";
 
 export function registerUpdaterIpc(): () => void {
-	ipcMain.handle("vetta:updater:check", async () => {
-		return updaterService.check();
-	});
-
-	ipcMain.handle("vetta:updater:sync", async () => {
-		await updaterService.syncInBackground();
-	});
-
-	ipcMain.handle("vetta:updater:get-state", () => {
-		return updaterService.getState();
-	});
-
-	ipcMain.handle("vetta:updater:get-current-version", () => {
-		return getAppVersion();
-	});
-
-	ipcMain.handle("vetta:updater:get-current-release-note", () => {
-		return (
-			readCurrentReleaseNote({
-				version: getAppVersion(),
-				isPackaged: app.isPackaged,
-				resourcesPath: process.resourcesPath,
-				cwd: process.cwd(),
-				language: getAppLanguage(),
-			}) ?? null
-		);
-	});
-
-	ipcMain.handle("vetta:updater:download", async () => {
-		return updaterService.startDownload();
-	});
-
-	ipcMain.handle("vetta:updater:install", async () => {
-		await updaterService.install();
-	});
-
-	ipcMain.handle("vetta:updater:dismiss", () => {
-		updaterService.dismissReady();
-	});
-
-	ipcMain.handle("vetta:updater:cancel", () => {
-		updaterService.cancel();
-	});
-
-	return () => {
-		ipcMain.removeHandler("vetta:updater:check");
-		ipcMain.removeHandler("vetta:updater:sync");
-		ipcMain.removeHandler("vetta:updater:get-state");
-		ipcMain.removeHandler("vetta:updater:get-current-version");
-		ipcMain.removeHandler("vetta:updater:get-current-release-note");
-		ipcMain.removeHandler("vetta:updater:download");
-		ipcMain.removeHandler("vetta:updater:install");
-		ipcMain.removeHandler("vetta:updater:dismiss");
-		ipcMain.removeHandler("vetta:updater:cancel");
-	};
+	return composeDisposers(
+		handleIpc(UPDATER_CHANNELS.CHECK, async () => updaterService.check()),
+		handleIpc(UPDATER_CHANNELS.SYNC, async () => {
+			await updaterService.syncInBackground();
+		}),
+		handleIpc(UPDATER_CHANNELS.GET_STATE, () => updaterService.getState()),
+		handleIpc(UPDATER_CHANNELS.GET_CURRENT_VERSION, () => getAppVersion()),
+		handleIpc(UPDATER_CHANNELS.GET_CURRENT_RELEASE_NOTE, () => {
+			return (
+				readCurrentReleaseNote({
+					version: getAppVersion(),
+					isPackaged: app.isPackaged,
+					resourcesPath: process.resourcesPath,
+					cwd: process.cwd(),
+					language: getAppLanguage(),
+				}) ?? null
+			);
+		}),
+		handleIpc(UPDATER_CHANNELS.DOWNLOAD, async () => updaterService.startDownload()),
+		handleIpc(UPDATER_CHANNELS.INSTALL, async () => {
+			await updaterService.install();
+		}),
+		handleIpc(UPDATER_CHANNELS.DISMISS, () => {
+			updaterService.dismissReady();
+		}),
+		handleIpc(UPDATER_CHANNELS.CANCEL, () => {
+			updaterService.cancel();
+		}),
+	);
 }

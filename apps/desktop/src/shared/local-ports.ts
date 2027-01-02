@@ -1,3 +1,5 @@
+import { eventChannel, invokeChannel } from "./ipc-contract.js";
+
 export type LocalPortProtocol = "http" | "https" | "unknown";
 
 export type LocalPortHostKind = "loopback" | "private-ip" | "public-ip" | "custom";
@@ -50,14 +52,22 @@ export interface LocalPortScanResult {
 	readonly ports: readonly LocalListeningPort[];
 }
 
+export interface TerminateLocalProcessRequest {
+	readonly pid: number;
+	readonly force?: boolean;
+}
+
 export interface TerminateLocalProcessResult {
 	readonly exited: boolean;
 }
 
+/** 本机端口扫描与终端 URL 嗅探模块的 IPC 合同（ADR-0198）。 */
 export const LOCAL_PORTS_CHANNELS = {
-	scan: "local-ports:scan",
-	listAdvertised: "local-ports:list-advertised",
-	watchAdvertised: "local-ports:watch-advertised",
-	advertisedChanged: "local-ports:advertised-changed",
-	terminateProcess: "local-ports:terminate-process",
+	scan: invokeChannel<[cwd: string], LocalPortScanResult>("local-ports:scan"),
+	listAdvertised: invokeChannel<[cwd?: string], readonly LocalAdvertisedUrl[]>("local-ports:list-advertised"),
+	watchAdvertised: invokeChannel<[], void>("local-ports:watch-advertised"),
+	advertisedChanged: eventChannel("local-ports:advertised-changed"),
+	terminateProcess: invokeChannel<[request: TerminateLocalProcessRequest], TerminateLocalProcessResult>(
+		"local-ports:terminate-process",
+	),
 } as const;

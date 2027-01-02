@@ -2,9 +2,10 @@ import { basename } from "node:path";
 import type { BrowserWindow } from "electron";
 
 import type { UpdaterState } from "../preload/api-types/updater.js";
+import { sendIpc } from "../shared/ipc-contract.js";
+import { UPDATER_CHANNELS } from "../shared/updater-ipc.js";
 import type { UpdateEngine, UpdateEngineDownload, UpdateEngineInfo } from "./updater-engine.js";
 
-const EVENT_CHANNEL = "vetta:updater:state";
 const DEFAULT_AUTO_DOWNLOAD_DELAY_MS = 20_000;
 const DEFAULT_AUTO_DOWNLOAD_RETRY_DELAYS_MS = [30_000, 120_000, 600_000];
 const DEFAULT_DOWNLOAD_STALL_TIMEOUT_MS = 120_000;
@@ -430,6 +431,6 @@ export class UpdaterService {
 	private emit(): void {
 		const win = this.mainWindow;
 		if (!win || win.isDestroyed()) return;
-		win.webContents.send(EVENT_CHANNEL, this.state);
+		sendIpc(win.webContents, UPDATER_CHANNELS.STATE_CHANGED, this.state);
 	}
 }
