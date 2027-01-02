@@ -1,6 +1,6 @@
 import { PassThrough } from "node:stream";
 import { describe, expect, test, vi } from "vitest";
-import { createRpcCommandDispatcher, type RpcFrameOutput } from "../../src/rpc/rpc-command-dispatcher.js";
+import { createRpcCommandDispatcher } from "../../src/rpc/rpc-command-dispatcher.js";
 import { type RpcFrameTransport, runRpcModeWithCapabilities } from "../../src/rpc/rpc-mode.js";
 import {
 	RPC_FULL_SESSION_PROFILE,
@@ -12,10 +12,10 @@ import type { RpcCommand, RpcResponse, RpcSessionState, RpcSlashCommand } from "
 
 describe("RPC command dispatcher", () => {
 	test("dispatches the complete valid command surface through grouped capabilities", async () => {
-		const session = createSessionCapabilities();
-		const output = vi.fn<RpcFrameOutput>();
+		const { session, log } = createSessionCapabilities();
+		const emittedFrames: unknown[] = [];
 		const longOperationController = new AbortController();
-		const dispatch = createRpcCommandDispatcher(session, output, {
+		const dispatch = createRpcCommandDispatcher(session, (frame) => emittedFrames.push(frame), {
 			longOperationSignal: longOperationController.signal,
 		});
 		const commands: RpcCommand[] = [
@@ -72,19 +72,19 @@ describe("RPC command dispatcher", () => {
 			success: true,
 			data: { text: undefined },
 		});
-		expect(required(session.session).setName).toHaveBeenCalledWith("named");
-		expect(required(session.session).newSession).toHaveBeenCalledWith("parent.jsonl");
-		expect(required(session.context).compact).toHaveBeenCalledWith("keep facts", longOperationController.signal);
-		expect(required(session.memory).flushMemory).toHaveBeenCalledWith(longOperationController.signal);
-		expect(required(session.bash).execute).toHaveBeenCalledWith("echo ok", longOperationController.signal);
-		expect(output).not.toHaveBeenCalled();
+		expect(log.sessionNames).toEqual(["named"]);
+		expect(log.newSessionParents).toEqual(["parent.jsonl"]);
+		expect(log.compactCalls).toEqual([{ customInstructions: "keep facts", signal: longOperationController.signal }]);
+		expect(log.flushMemorySignals).toEqual([longOperationController.signal]);
+		expect(log.bashCalls).toEqual([{ command: "echo ok", signal: longOperationController.signal }]);
+		expect(emittedFrames).toEqual([]);
 	});
 
 	test("acknowledges prompt immediately and reports its later failure as a correlated response", async () => {
-		const session = createSessionCapabilities();
-		required(session.turn).prompt = vi.fn(async () => {
+		const { session } = createSessionCapabilities();
+		required(session.turn).prompt = async () => {
 			throw new Error("provider failed");
-		});
+		};
 		const frames: unknown[] = [];
 		const backgroundTasks: Promise<void>[] = [];
 		const dispatch = createRpcCommandDispatcher(session, (frame) => frames.push(frame), {
@@ -111,7 +111,7 @@ describe("RPC command dispatcher", () => {
 	});
 
 	test("preserves empty session-name validation without invoking the session", async () => {
-		const session = createSessionCapabilities();
+		const { session, log } = createSessionCapabilities();
 		const dispatch = createRpcCommandDispatcher(session, () => {});
 
 		await expect(dispatch({ id: "name", type: "set_session_name", name: "   " })).resolves.toEqual({
@@ -124,14 +124,14 @@ describe("RPC command dispatcher", () => {
 			phase: "command",
 			recoverability: "user_action",
 		});
-		expect(required(session.session).setName).not.toHaveBeenCalled();
+		expect(log.sessionNames).toEqual([]);
 	});
 
 	test("returns a correlated error when a synchronous control command rejects", async () => {
-		const session = createSessionCapabilities();
-		required(session.session).switchSession = vi.fn(async () => {
+		const { session } = createSessionCapabilities();
+		required(session.session).switchSession = async () => {
 			throw new Error("target session is locked");
-		});
+		};
 		const dispatch = createRpcCommandDispatcher(session, () => {});
 
 		await expect(
@@ -152,21 +152,21 @@ describe("RPC command dispatcher", () => {
 		const session: RpcSessionCapabilities = {
 			profile: RPC_IM_SESSION_PROFILE,
 			turn: {
-				prompt: vi.fn(async () => {}),
-				steer: vi.fn(async () => {}),
-				followUp: vi.fn(async () => {}),
-				abort: vi.fn(async () => {}),
+				prompt: async () => {},
+				steer: async () => {},
+				followUp: async () => {},
+				abort: async () => {},
 			},
 			state: {
-				readState: vi.fn(async () => createRpcState()),
-				readMessages: vi.fn(() => []),
+				readState: async () => createRpcState(),
+				readMessages: () => [],
 			},
-			memory: { flushMemory: vi.fn(async () => 0) },
-			commands: { readCommands: vi.fn(() => []) },
-			initialize: vi.fn(async () => {}),
-			subscribe: vi.fn(() => () => {}),
-			shutdown: vi.fn(async () => {}),
-			dispose: vi.fn(async () => {}),
+			memory: { flushMemory: async () => 0 },
+			commands: { readCommands: () => [] },
+			initialize: async () => {},
+			subscribe: () => () => {},
+			shutdown: async () => {},
+			dispose: async () => {},
 		};
 		const dispatch = createRpcCommandDispatcher(session, () => {});
 
@@ -183,24 +183,29 @@ describe("RPC command dispatcher", () => {
 	});
 
 	test("wires validated JSONL frames, session events and awaited transport cleanup", async () => {
-		const session = createSessionCapabilities();
+		const { session, log } = createSessionCapabilities();
 		let initialization: RpcSessionInitialization | undefined;
 		let eventListener: ((event: unknown) => void) | undefined;
-		const unsubscribe = vi.fn();
-		session.initialize = vi.fn(async (input) => {
+		let unsubscribeCount = 0;
+		session.initialize = async (input) => {
 			initialization = input;
-		});
-		session.subscribe = vi.fn((listener) => {
+		};
+		session.subscribe = (listener) => {
 			eventListener = listener;
-			return unsubscribe;
-		});
+			return () => {
+				unsubscribeCount += 1;
+			};
+		};
 		const input = new PassThrough();
 		const output = new PassThrough();
 		const chunks: Buffer[] = [];
 		output.on("data", (chunk: Buffer) => chunks.push(chunk));
-		const exit = vi.fn();
+		const exitCodes: number[] = [];
 
-		void runRpcModeWithCapabilities(session, createRpcModeOptions(input, output, exit));
+		void runRpcModeWithCapabilities(
+			session,
+			createRpcModeOptions(input, output, (code) => exitCodes.push(code)),
+		);
 		await vi.waitFor(() => expect(initialization).toBeDefined());
 
 		input.write('{"id":"state","type":"get_state"}\n');
@@ -228,53 +233,59 @@ describe("RPC command dispatcher", () => {
 		]);
 
 		input.end();
-		await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0));
-		expect(unsubscribe).toHaveBeenCalledOnce();
-		expect(session.dispose).toHaveBeenCalledOnce();
+		await vi.waitFor(() => expect(exitCodes).toEqual([0]));
+		expect(unsubscribeCount).toBe(1);
+		expect(log.disposeCount).toBe(1);
 	});
 
 	test("drains an accepted command before disposing after input closes", async () => {
-		const session = createSessionCapabilities();
+		const { session, log } = createSessionCapabilities();
 		let initialization: RpcSessionInitialization | undefined;
 		let resolveState: ((state: RpcSessionState) => void) | undefined;
-		const unsubscribe = vi.fn();
-		session.initialize = vi.fn(async (input) => {
+		let readStateCount = 0;
+		let unsubscribeCount = 0;
+		session.initialize = async (input) => {
 			initialization = input;
-		});
-		session.subscribe = vi.fn(() => unsubscribe);
-		required(session.state).readState = vi.fn(
-			() =>
-				new Promise<RpcSessionState>((resolve) => {
-					resolveState = resolve;
-				}),
-		);
+		};
+		session.subscribe = () => () => {
+			unsubscribeCount += 1;
+		};
+		required(session.state).readState = () => {
+			readStateCount += 1;
+			return new Promise<RpcSessionState>((resolve) => {
+				resolveState = resolve;
+			});
+		};
 		const input = new PassThrough();
 		const output = new PassThrough();
 		const chunks: Buffer[] = [];
 		output.on("data", (chunk: Buffer) => chunks.push(chunk));
-		const exit = vi.fn();
+		const exitCodes: number[] = [];
 
-		void runRpcModeWithCapabilities(session, createRpcModeOptions(input, output, exit));
+		void runRpcModeWithCapabilities(
+			session,
+			createRpcModeOptions(input, output, (code) => exitCodes.push(code)),
+		);
 		await vi.waitFor(() => expect(initialization).toBeDefined());
 		input.write('{"id":"drain-state","type":"get_state"}\n');
-		await vi.waitFor(() => expect(required(session.state).readState).toHaveBeenCalledOnce());
+		await vi.waitFor(() => expect(readStateCount).toBe(1));
 		input.end();
-		await vi.waitFor(() => expect(unsubscribe).toHaveBeenCalledOnce());
-		expect(session.dispose).not.toHaveBeenCalled();
+		await vi.waitFor(() => expect(unsubscribeCount).toBe(1));
+		expect(log.disposeCount).toBe(0);
 
 		required(resolveState)(createRpcState());
-		await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0));
+		await vi.waitFor(() => expect(exitCodes).toEqual([0]));
 		expect(readOutputFrames(chunks)).toEqual([
 			expect.objectContaining({ id: "drain-state", command: "get_state", success: true }),
 		]);
-		expect(session.dispose).toHaveBeenCalledOnce();
+		expect(log.disposeCount).toBe(1);
 	});
 
 	test("cancels transport-scoped long operations before draining handlers and disposing", async () => {
-		const session = createSessionCapabilities();
+		const { session } = createSessionCapabilities();
 		const lifecycle: string[] = [];
 		const signals: AbortSignal[] = [];
-		required(session.context).compact = vi.fn((_customInstructions, signal) =>
+		required(session.context).compact = (_customInstructions, signal) =>
 			settleWhenAborted(
 				signal,
 				{
@@ -284,85 +295,92 @@ describe("RPC command dispatcher", () => {
 				},
 				() => lifecycle.push("compact-aborted"),
 				signals,
-			),
-		);
-		required(session.memory).flushMemory = vi.fn((signal) =>
-			settleWhenAborted(signal, 0, () => lifecycle.push("memory-aborted"), signals),
-		);
-		required(session.bash).execute = vi.fn((_command, signal) =>
+			);
+		required(session.memory).flushMemory = (signal) =>
+			settleWhenAborted(signal, 0, () => lifecycle.push("memory-aborted"), signals);
+		required(session.bash).execute = (_command, signal) =>
 			settleWhenAborted(
 				signal,
 				{ output: "", exitCode: undefined, cancelled: true, truncated: false },
 				() => lifecycle.push("bash-aborted"),
 				signals,
-			),
-		);
-		session.dispose = vi.fn(async () => {
+			);
+		session.dispose = async () => {
 			lifecycle.push("dispose");
-		});
+		};
 		const input = new PassThrough();
 		const output = new PassThrough();
-		const exit = vi.fn();
+		const exitCodes: number[] = [];
 
-		void runRpcModeWithCapabilities(session, createRpcModeOptions(input, output, exit));
+		void runRpcModeWithCapabilities(
+			session,
+			createRpcModeOptions(input, output, (code) => exitCodes.push(code)),
+		);
 		input.write('{"id":"held-compact","type":"compact"}\n');
 		input.write('{"id":"held-memory","type":"flush_memory"}\n');
 		input.write('{"id":"held-bash","type":"bash","command":"hold"}\n');
 		await vi.waitFor(() => expect(signals).toHaveLength(3));
 		input.end();
-		await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0));
+		await vi.waitFor(() => expect(exitCodes).toEqual([0]));
 
 		expect(new Set(signals).size).toBe(1);
 		expect(lifecycle).toEqual(["compact-aborted", "memory-aborted", "bash-aborted", "dispose"]);
 	});
 
 	test("waits for an accepted prompt background task after session disposal before exiting", async () => {
-		const session = createSessionCapabilities();
+		const { session, log } = createSessionCapabilities();
 		let finishPrompt: (() => void) | undefined;
-		required(session.turn).prompt = vi.fn(
-			() =>
-				new Promise<void>((resolve) => {
-					finishPrompt = resolve;
-				}),
-		);
+		let promptCount = 0;
+		required(session.turn).prompt = () => {
+			promptCount += 1;
+			return new Promise<void>((resolve) => {
+				finishPrompt = resolve;
+			});
+		};
 		const input = new PassThrough();
 		const output = new PassThrough();
-		const exit = vi.fn();
+		const exitCodes: number[] = [];
 
-		void runRpcModeWithCapabilities(session, createRpcModeOptions(input, output, exit));
+		void runRpcModeWithCapabilities(
+			session,
+			createRpcModeOptions(input, output, (code) => exitCodes.push(code)),
+		);
 		input.write('{"id":"background-prompt","type":"prompt","message":"hold"}\n');
-		await vi.waitFor(() => expect(required(session.turn).prompt).toHaveBeenCalledOnce());
+		await vi.waitFor(() => expect(promptCount).toBe(1));
 		input.end();
-		await vi.waitFor(() => expect(session.dispose).toHaveBeenCalledOnce());
-		expect(exit).not.toHaveBeenCalled();
+		await vi.waitFor(() => expect(log.disposeCount).toBe(1));
+		expect(exitCodes).toEqual([]);
 
 		required(finishPrompt)();
-		await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0));
+		await vi.waitFor(() => expect(exitCodes).toEqual([0]));
 	});
 
 	test("settles a prompt waiting on the Host Bridge before transport exit", async () => {
-		const session = createSessionCapabilities();
+		const { session } = createSessionCapabilities();
 		let initialization: RpcSessionInitialization | undefined;
-		session.initialize = vi.fn(async (input) => {
+		session.initialize = async (input) => {
 			initialization = input;
-		});
-		required(session.turn).prompt = vi.fn(async () => {
+		};
+		required(session.turn).prompt = async () => {
 			await required(required(initialization).hostBridge).sendAttachment({ path: "file.txt", kind: "file" });
-		});
+		};
 		const input = new PassThrough();
 		const output = new PassThrough();
 		const chunks: Buffer[] = [];
 		output.on("data", (chunk: Buffer) => chunks.push(chunk));
-		const exit = vi.fn();
+		const exitCodes: number[] = [];
 
-		void runRpcModeWithCapabilities(session, createRpcModeOptions(input, output, exit, true));
+		void runRpcModeWithCapabilities(
+			session,
+			createRpcModeOptions(input, output, (code) => exitCodes.push(code), true),
+		);
 		await vi.waitFor(() => expect(initialization).toBeDefined());
 		input.write('{"id":"host-prompt","type":"prompt","message":"send"}\n');
 		await vi.waitFor(() =>
 			expect(readOutputFrames(chunks).some((frame) => isFrameType(frame, "host_request"))).toBe(true),
 		);
 		input.end();
-		await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0));
+		await vi.waitFor(() => expect(exitCodes).toEqual([0]));
 
 		expect(
 			readOutputFrames(chunks).filter(
@@ -375,29 +393,32 @@ describe("RPC command dispatcher", () => {
 	});
 
 	test("cancels a prompt waiting on Extension UI before transport exit", async () => {
-		const session = createSessionCapabilities();
+		const { session } = createSessionCapabilities();
 		let initialization: RpcSessionInitialization | undefined;
 		let confirmation: boolean | undefined;
-		session.initialize = vi.fn(async (input) => {
+		session.initialize = async (input) => {
 			initialization = input;
-		});
-		required(session.turn).prompt = vi.fn(async () => {
+		};
+		required(session.turn).prompt = async () => {
 			confirmation = await required(initialization).uiContext.confirm("Confirm", "Continue?");
-		});
+		};
 		const input = new PassThrough();
 		const output = new PassThrough();
 		const chunks: Buffer[] = [];
 		output.on("data", (chunk: Buffer) => chunks.push(chunk));
-		const exit = vi.fn();
+		const exitCodes: number[] = [];
 
-		void runRpcModeWithCapabilities(session, createRpcModeOptions(input, output, exit));
+		void runRpcModeWithCapabilities(
+			session,
+			createRpcModeOptions(input, output, (code) => exitCodes.push(code)),
+		);
 		await vi.waitFor(() => expect(initialization).toBeDefined());
 		input.write('{"id":"ui-prompt","type":"prompt","message":"confirm"}\n');
 		await vi.waitFor(() =>
 			expect(readOutputFrames(chunks).some((frame) => isFrameType(frame, "extension_ui_request"))).toBe(true),
 		);
 		input.end();
-		await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0));
+		await vi.waitFor(() => expect(exitCodes).toEqual([0]));
 
 		expect(confirmation).toBe(false);
 		expect(
@@ -408,121 +429,147 @@ describe("RPC command dispatcher", () => {
 	});
 
 	test("settles an active prompt during an Extension-requested shutdown", async () => {
-		const session = createSessionCapabilities();
+		const { session, log } = createSessionCapabilities();
 		let initialization: RpcSessionInitialization | undefined;
 		let finishPrompt: (() => void) | undefined;
-		session.initialize = vi.fn(async (input) => {
+		let promptCount = 0;
+		let abortCount = 0;
+		session.initialize = async (input) => {
 			initialization = input;
-		});
-		required(session.turn).prompt = vi.fn(
-			() =>
-				new Promise<void>((resolve) => {
-					finishPrompt = resolve;
-				}),
-		);
-		required(session.turn).abort = vi.fn(async () => required(finishPrompt)());
+		};
+		required(session.turn).prompt = () => {
+			promptCount += 1;
+			return new Promise<void>((resolve) => {
+				finishPrompt = resolve;
+			});
+		};
+		required(session.turn).abort = async () => {
+			abortCount += 1;
+			required(finishPrompt)();
+		};
 		const input = new PassThrough();
 		const output = new PassThrough();
-		const exit = vi.fn();
+		const exitCodes: number[] = [];
 
-		void runRpcModeWithCapabilities(session, createRpcModeOptions(input, output, exit));
+		void runRpcModeWithCapabilities(
+			session,
+			createRpcModeOptions(input, output, (code) => exitCodes.push(code)),
+		);
 		await vi.waitFor(() => expect(initialization).toBeDefined());
 		input.write('{"id":"shutdown-prompt","type":"prompt","message":"hold"}\n');
-		await vi.waitFor(() => expect(required(session.turn).prompt).toHaveBeenCalledOnce());
+		await vi.waitFor(() => expect(promptCount).toBe(1));
 		required(initialization).onShutdownRequested();
-		await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0));
+		await vi.waitFor(() => expect(exitCodes).toEqual([0]));
 
-		expect(session.shutdown).toHaveBeenCalledOnce();
-		expect(required(session.turn).abort).toHaveBeenCalledOnce();
-		expect(session.dispose).toHaveBeenCalledOnce();
+		expect(log.shutdownCount).toBe(1);
+		expect(abortCount).toBe(1);
+		expect(log.disposeCount).toBe(1);
 	});
 
 	test("runs an Extension-requested shutdown exactly once across concurrent commands", async () => {
-		const session = createSessionCapabilities();
+		const { session, log } = createSessionCapabilities();
 		let initialization: RpcSessionInitialization | undefined;
 		let finishShutdown: (() => void) | undefined;
+		let shutdownCount = 0;
 		const shutdownGate = new Promise<void>((resolve) => {
 			finishShutdown = resolve;
 		});
-		session.initialize = vi.fn(async (input) => {
+		session.initialize = async (input) => {
 			initialization = input;
-		});
-		session.shutdown = vi.fn(() => shutdownGate);
+		};
+		session.shutdown = () => {
+			shutdownCount += 1;
+			return shutdownGate;
+		};
 		const input = new PassThrough();
 		const output = new PassThrough();
-		const exit = vi.fn();
+		const exitCodes: number[] = [];
 
-		void runRpcModeWithCapabilities(session, createRpcModeOptions(input, output, exit));
+		void runRpcModeWithCapabilities(
+			session,
+			createRpcModeOptions(input, output, (code) => exitCodes.push(code)),
+		);
 		await vi.waitFor(() => expect(initialization).toBeDefined());
 		required(initialization).onShutdownRequested();
 		input.write('{"id":"shutdown-state-a","type":"get_state"}\n');
 		input.write('{"id":"shutdown-state-b","type":"get_state"}\n');
-		await vi.waitFor(() => expect(session.shutdown).toHaveBeenCalled());
+		await vi.waitFor(() => expect(shutdownCount).toBeGreaterThan(0));
 		await Promise.resolve();
 		required(finishShutdown)();
-		await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0));
+		await vi.waitFor(() => expect(exitCodes).toEqual([0]));
 
-		expect(session.shutdown).toHaveBeenCalledOnce();
-		expect(session.dispose).toHaveBeenCalledOnce();
+		expect(shutdownCount).toBe(1);
+		expect(log.disposeCount).toBe(1);
 	});
 
 	test("honors an asynchronous Extension shutdown request without another command", async () => {
-		const session = createSessionCapabilities();
+		const { session, log } = createSessionCapabilities();
 		let initialization: RpcSessionInitialization | undefined;
-		session.initialize = vi.fn(async (input) => {
+		session.initialize = async (input) => {
 			initialization = input;
-		});
+		};
 		const input = new PassThrough();
 		const output = new PassThrough();
-		const exit = vi.fn();
+		const exitCodes: number[] = [];
 
-		void runRpcModeWithCapabilities(session, createRpcModeOptions(input, output, exit));
+		void runRpcModeWithCapabilities(
+			session,
+			createRpcModeOptions(input, output, (code) => exitCodes.push(code)),
+		);
 		await vi.waitFor(() => expect(initialization).toBeDefined());
 		await Promise.resolve();
 		required(initialization).onShutdownRequested();
-		await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0));
+		await vi.waitFor(() => expect(exitCodes).toEqual([0]));
 
-		expect(session.shutdown).toHaveBeenCalledOnce();
-		expect(session.dispose).toHaveBeenCalledOnce();
+		expect(log.shutdownCount).toBe(1);
+		expect(log.disposeCount).toBe(1);
 	});
 
 	test("does not re-enter an Extension callback while accepting its shutdown request", async () => {
-		const session = createSessionCapabilities();
+		const { session, log } = createSessionCapabilities();
 		const lifecycle: string[] = [];
 		let initialization: RpcSessionInitialization | undefined;
-		session.initialize = vi.fn(async (input) => {
+		let shutdownCount = 0;
+		session.initialize = async (input) => {
 			initialization = input;
-		});
-		session.shutdown = vi.fn(async () => {
+		};
+		session.shutdown = async () => {
+			shutdownCount += 1;
 			lifecycle.push("session-shutdown");
-		});
+		};
 		const input = new PassThrough();
 		const output = new PassThrough();
-		const exit = vi.fn();
+		const exitCodes: number[] = [];
 
-		void runRpcModeWithCapabilities(session, createRpcModeOptions(input, output, exit));
+		void runRpcModeWithCapabilities(
+			session,
+			createRpcModeOptions(input, output, (code) => exitCodes.push(code)),
+		);
 		await vi.waitFor(() => expect(initialization).toBeDefined());
 		lifecycle.push("handler-before");
 		required(initialization).onShutdownRequested();
 		lifecycle.push("handler-after");
-		expect(session.shutdown).not.toHaveBeenCalled();
-		await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0));
+		expect(shutdownCount).toBe(0);
+		await vi.waitFor(() => expect(exitCodes).toEqual([0]));
 
 		expect(lifecycle).toEqual(["handler-before", "handler-after", "session-shutdown"]);
-		expect(session.shutdown).toHaveBeenCalledOnce();
-		expect(session.dispose).toHaveBeenCalledOnce();
+		expect(shutdownCount).toBe(1);
+		expect(log.disposeCount).toBe(1);
 	});
 
 	test("disposes capabilities when RPC initialization fails", async () => {
-		const session = createSessionCapabilities();
-		session.initialize = vi.fn(async () => {
+		const { session, log } = createSessionCapabilities();
+		session.initialize = async () => {
 			throw new Error("initialization failed");
-		});
+		};
 
 		await expect(
-			runRpcModeWithCapabilities(session, createRpcModeOptions(new PassThrough(), new PassThrough(), vi.fn())),
+			runRpcModeWithCapabilities(
+				session,
+				createRpcModeOptions(new PassThrough(), new PassThrough(), () => {}),
+			),
 		).rejects.toThrow("initialization failed");
-		expect(session.dispose).toHaveBeenCalledOnce();
+		expect(log.disposeCount).toBe(1);
 	});
 });
 
@@ -588,62 +635,95 @@ class TestRpcFrameTransport implements RpcFrameTransport {
 	}
 }
 
-function createSessionCapabilities(): RpcSessionCapabilities {
-	return {
+interface SessionCapabilityLog {
+	readonly sessionNames: string[];
+	readonly newSessionParents: Array<string | undefined>;
+	readonly compactCalls: Array<{ customInstructions: string | undefined; signal: AbortSignal | undefined }>;
+	readonly flushMemorySignals: Array<AbortSignal | undefined>;
+	readonly bashCalls: Array<{ command: string; signal: AbortSignal | undefined }>;
+	shutdownCount: number;
+	disposeCount: number;
+}
+
+function createSessionCapabilities(): { session: RpcSessionCapabilities; log: SessionCapabilityLog } {
+	const log: SessionCapabilityLog = {
+		sessionNames: [],
+		newSessionParents: [],
+		compactCalls: [],
+		flushMemorySignals: [],
+		bashCalls: [],
+		shutdownCount: 0,
+		disposeCount: 0,
+	};
+	const session: RpcSessionCapabilities = {
 		profile: RPC_FULL_SESSION_PROFILE,
 		turn: {
-			prompt: vi.fn(async () => {}),
-			steer: vi.fn(async () => {}),
-			followUp: vi.fn(async () => {}),
-			abort: vi.fn(async () => {}),
+			prompt: async () => {},
+			steer: async () => {},
+			followUp: async () => {},
+			abort: async () => {},
 		},
 		state: {
-			readState: vi.fn(async () => createRpcState()),
-			readMessages: vi.fn(() => []),
+			readState: async () => createRpcState(),
+			readMessages: () => [],
 		},
 		model: {
-			selectModel: vi.fn(async () => undefined),
-			cycleModel: vi.fn(async () => undefined),
-			readAvailableModels: vi.fn(async () => []),
-			setThinkingLevel: vi.fn(),
-			cycleThinkingLevel: vi.fn(() => undefined),
+			selectModel: async () => undefined,
+			cycleModel: async () => undefined,
+			readAvailableModels: async () => [],
+			setThinkingLevel: () => {},
+			cycleThinkingLevel: () => undefined,
 		},
 		queue: {
-			setSteeringMode: vi.fn(),
-			setFollowUpMode: vi.fn(),
+			setSteeringMode: () => {},
+			setFollowUpMode: () => {},
 		},
 		context: {
-			compact: vi.fn(async () => ({
-				summary: "summary",
-				firstKeptEntryId: "kept",
-				tokensBefore: 42,
-			})),
-			setAutoCompactionEnabled: vi.fn(),
+			compact: async (customInstructions, signal) => {
+				log.compactCalls.push({ customInstructions, signal });
+				return {
+					summary: "summary",
+					firstKeptEntryId: "kept",
+					tokensBefore: 42,
+				};
+			},
+			setAutoCompactionEnabled: () => {},
 		},
 		memory: {
-			flushMemory: vi.fn(async () => 3),
+			flushMemory: async (signal) => {
+				log.flushMemorySignals.push(signal);
+				return 3;
+			},
 		},
 		retry: {
-			setAutoRetryEnabled: vi.fn(),
-			abortRetry: vi.fn(),
+			setAutoRetryEnabled: () => {},
+			abortRetry: () => {},
 		},
 		bash: {
-			execute: vi.fn(async () => ({
-				output: "ok",
-				exitCode: 0,
-				cancelled: false,
-				truncated: false,
-			})),
-			abort: vi.fn(),
+			execute: async (command, signal) => {
+				log.bashCalls.push({ command, signal });
+				return {
+					output: "ok",
+					exitCode: 0,
+					cancelled: false,
+					truncated: false,
+				};
+			},
+			abort: () => {},
 		},
 		session: {
-			newSession: vi.fn(async () => true),
-			switchSession: vi.fn(async () => true),
-			fork: vi.fn(async () => ({ text: "fork text", cancelled: false })),
-			readForkMessages: vi.fn(() => [{ entryId: "entry-1", text: "prompt" }]),
-			readLastAssistantText: vi.fn(() => undefined),
-			setName: vi.fn(),
-			readStats: vi.fn(() => ({
+			newSession: async (parentSession) => {
+				log.newSessionParents.push(parentSession);
+				return true;
+			},
+			switchSession: async () => true,
+			fork: async () => ({ text: "fork text", cancelled: false }),
+			readForkMessages: () => [{ entryId: "entry-1", text: "prompt" }],
+			readLastAssistantText: () => undefined,
+			setName: (name) => {
+				log.sessionNames.push(name);
+			},
+			readStats: () => ({
 				sessionFile: "session.jsonl",
 				sessionId: "session-1",
 				userMessages: 1,
@@ -659,17 +739,22 @@ function createSessionCapabilities(): RpcSessionCapabilities {
 					total: 2,
 				},
 				cost: 0,
-			})),
-			exportHtml: vi.fn(async () => "out.html"),
+			}),
+			exportHtml: async () => "out.html",
 		},
 		commands: {
-			readCommands: vi.fn(() => [{ name: "skill:test", source: "skill" }] satisfies RpcSlashCommand[]),
+			readCommands: () => [{ name: "skill:test", source: "skill" }] satisfies RpcSlashCommand[],
 		},
-		initialize: vi.fn(async () => {}),
-		subscribe: vi.fn(() => () => {}),
-		shutdown: vi.fn(async () => {}),
-		dispose: vi.fn(async () => {}),
+		initialize: async () => {},
+		subscribe: () => () => {},
+		shutdown: async () => {
+			log.shutdownCount += 1;
+		},
+		dispose: async () => {
+			log.disposeCount += 1;
+		},
 	};
+	return { session, log };
 }
 
 function createRpcState(): RpcSessionState {

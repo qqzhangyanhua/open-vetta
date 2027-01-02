@@ -55,12 +55,12 @@ describe("remote desktop host negotiation", () => {
 		);
 
 		await host.start(fakeStream(), { waitForPeerReady: true });
-		expect(peer.createOffer).not.toHaveBeenCalled();
+		expect(peer.offerCalls).toEqual([]);
 		expect(sent).toEqual([]);
 
 		await host.acceptSignal({ type: "peer_ready", protocolVersion: 1 });
 
-		expect(peer.createOffer).toHaveBeenCalledOnce();
+		expect(peer.offerCalls).toHaveLength(1);
 		expect(sent).toEqual([
 			{
 				type: "offer",
@@ -71,26 +71,31 @@ describe("remote desktop host negotiation", () => {
 		]);
 
 		await host.acceptSignal({ type: "peer_ready", protocolVersion: 1 });
-		expect(peer.createOffer).toHaveBeenLastCalledWith({ iceRestart: true });
+		expect(peer.offerCalls.at(-1)).toEqual({ iceRestart: true });
 	});
 
 	it("starts over when a new viewer comes online after the host already offered", async () => {
 		const peer = fakePeerConnection();
-		const replaced = vi.fn();
+		let replacedCount = 0;
 		const host = new RemoteDesktopHost(
 			{ sessionId: "pairing_0123456789abcdefghijklmnop", createPeerConnection: () => peer.connection },
 			() => undefined,
 			() => undefined,
 		);
-		await host.start(undefined, { waitForPeerReady: true, onViewerReplaced: replaced });
+		await host.start(undefined, {
+			waitForPeerReady: true,
+			onViewerReplaced: () => {
+				replacedCount += 1;
+			},
+		});
 		await host.acceptSignal({ type: "peer_ready", protocolVersion: 1 });
-		expect(peer.createOffer).toHaveBeenCalledOnce();
-		expect(replaced).not.toHaveBeenCalled();
+		expect(peer.offerCalls).toHaveLength(1);
+		expect(replacedCount).toBe(0);
 
 		// The first viewer never answered, and another one arrives.
 		await host.acceptSignal({ type: "peer_ready", protocolVersion: 1 });
-		expect(replaced).toHaveBeenCalledOnce();
-		expect(peer.createOffer).toHaveBeenCalledOnce();
+		expect(replacedCount).toBe(1);
+		expect(peer.offerCalls).toHaveLength(1);
 	});
 
 	it("closes the control channel before replacing a disconnected viewer", async () => {
@@ -154,7 +159,7 @@ describe("remote desktop host negotiation", () => {
 
 	it("keeps a connected viewer that rejoins signaling, and starts over only if the connection then drops", async () => {
 		const peer = fakePeerConnection();
-		const replaced = vi.fn();
+		let replacedCount = 0;
 		const states: string[] = [];
 		const host = new RemoteDesktopHost(
 			{ sessionId: "pairing_0123456789abcdefghijklmnop", createPeerConnection: () => peer.connection },
@@ -163,7 +168,9 @@ describe("remote desktop host negotiation", () => {
 		);
 		await host.start(undefined, {
 			waitForPeerReady: true,
-			onViewerReplaced: replaced,
+			onViewerReplaced: () => {
+				replacedCount += 1;
+			},
 			onConnectionStateChange: (state) => states.push(state),
 		});
 		await host.acceptSignal({ type: "peer_ready", protocolVersion: 1 });
@@ -171,12 +178,12 @@ describe("remote desktop host negotiation", () => {
 
 		// The relay restarted and the phone's signaling came back; the direct link stayed up.
 		await host.acceptSignal({ type: "peer_ready", protocolVersion: 1 });
-		expect(replaced).not.toHaveBeenCalled();
-		expect(peer.createOffer).toHaveBeenCalledOnce();
+		expect(replacedCount).toBe(0);
+		expect(peer.offerCalls).toHaveLength(1);
 
 		// It was a new viewer after all: the old one's connection goes away.
 		peer.setConnectionState("failed");
-		expect(replaced).toHaveBeenCalledOnce();
+		expect(replacedCount).toBe(1);
 		expect(states).toEqual(["connected", "failed"]);
 	});
 
@@ -184,13 +191,18 @@ describe("remote desktop host negotiation", () => {
 		vi.useFakeTimers();
 		try {
 			const peer = fakePeerConnection();
-			const replaced = vi.fn();
+			let replacedCount = 0;
 			const host = new RemoteDesktopHost(
 				{ sessionId: "pairing_0123456789abcdefghijklmnop", createPeerConnection: () => peer.connection },
 				() => undefined,
 				() => undefined,
 			);
-			await host.start(undefined, { waitForPeerReady: true, onViewerReplaced: replaced });
+			await host.start(undefined, {
+				waitForPeerReady: true,
+				onViewerReplaced: () => {
+					replacedCount += 1;
+				},
+			});
 			await host.acceptSignal({ type: "peer_ready", protocolVersion: 1 });
 			peer.setConnectionState("connected");
 			await host.acceptSignal({ type: "peer_ready", protocolVersion: 1 });
@@ -200,14 +212,14 @@ describe("remote desktop host negotiation", () => {
 			await vi.advanceTimersByTimeAsync(3_000);
 			peer.setConnectionState("connected");
 			await vi.advanceTimersByTimeAsync(10_000);
-			expect(replaced).not.toHaveBeenCalled();
+			expect(replacedCount).toBe(0);
 
 			// Gone for good this time.
 			peer.setConnectionState("disconnected");
 			await vi.advanceTimersByTimeAsync(4_900);
-			expect(replaced).not.toHaveBeenCalled();
+			expect(replacedCount).toBe(0);
 			await vi.advanceTimersByTimeAsync(200);
-			expect(replaced).toHaveBeenCalledOnce();
+			expect(replacedCount).toBe(1);
 		} finally {
 			vi.useRealTimers();
 		}
@@ -239,49 +251,62 @@ describe("remote desktop host negotiation", () => {
 			].join("\r\n"),
 		});
 
-		expect(peer.setRemoteDescription).toHaveBeenCalledWith({
-			type: "answer",
-			sdp: [
-				"v=0",
-				"a=rtpmap:108 H264/90000",
-				"a=fmtp:108 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f;x-google-start-bitrate=4000",
-				"a=rtpmap:127 H264/90000",
-				"a=fmtp:127 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=640c1f;x-google-start-bitrate=4000",
-				"a=rtpmap:109 rtx/90000",
-				"a=fmtp:109 apt=108",
-				"",
-			].join("\r\n"),
-		});
+		expect(peer.remoteDescriptions).toEqual([
+			{
+				type: "answer",
+				sdp: [
+					"v=0",
+					"a=rtpmap:108 H264/90000",
+					"a=fmtp:108 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f;x-google-start-bitrate=4000",
+					"a=rtpmap:127 H264/90000",
+					"a=fmtp:127 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=640c1f;x-google-start-bitrate=4000",
+					"a=rtpmap:109 rtx/90000",
+					"a=fmtp:109 apt=108",
+					"",
+				].join("\r\n"),
+			},
+		]);
 	});
 
 	it("opens a reliable control channel and forwards only text payloads", async () => {
 		const peer = fakePeerConnection();
 		const messages: string[] = [];
-		const opened = vi.fn();
-		const closed = vi.fn();
+		let openedCount = 0;
+		let closedCount = 0;
 		const host = new RemoteDesktopHost(
 			{ sessionId: "pairing_0123456789abcdefghijklmnop", createPeerConnection: () => peer.connection },
 			() => undefined,
 			() => undefined,
-			{ onOpen: opened, onMessage: (message) => messages.push(message), onClose: closed },
+			{
+				onOpen: () => {
+					openedCount += 1;
+				},
+				onMessage: (message) => messages.push(message),
+				onClose: () => {
+					closedCount += 1;
+				},
+			},
 		);
 
 		await host.start(fakeStream(), { waitForPeerReady: true });
-		expect(peer.createDataChannel).toHaveBeenNthCalledWith(1, "vetta-input-v1", { ordered: true });
-		expect(peer.createDataChannel).toHaveBeenNthCalledWith(2, "vetta-control-v2", { ordered: true });
-		expect(peer.createDataChannel).toHaveBeenNthCalledWith(3, "vetta-view-v1", { ordered: true });
+		expect(peer.dataChannelSpecs).toEqual([
+			{ label: "vetta-input-v1", init: { ordered: true } },
+			{ label: "vetta-control-v2", init: { ordered: true } },
+			{ label: "vetta-view-v1", init: { ordered: true } },
+		]);
 		const control = peer.channels[1];
 		control.onopen?.(new Event("open"));
-		expect(opened).toHaveBeenCalledOnce();
+		expect(openedCount).toBe(1);
 		control.onmessage?.({ data: '{"type":"hello"}' } as MessageEvent);
 		expect(messages).toEqual(['{"type":"hello"}']);
 
 		Object.defineProperty(control, "readyState", { value: "open", configurable: true });
 		host.sendControl("sealed");
-		expect(control.send).toHaveBeenCalledWith("sealed");
+		expect(control.sent).toEqual(["sealed"]);
 
 		control.onmessage?.({ data: new ArrayBuffer(1) } as MessageEvent);
-		expect(control.close).toHaveBeenCalledOnce();
+		expect(control.closeCount).toBe(1);
+		expect(closedCount).toBe(0);
 	});
 });
 
@@ -294,10 +319,7 @@ describe("remote desktop host screen on demand", () => {
 			() => undefined,
 		);
 		await host.start();
-		await host.replaceScreen({
-			...fakeTrack(),
-			getSettings: () => ({ width: 2560, height: 1600 }),
-		} as unknown as MediaStreamTrack);
+		await host.replaceScreen(fakeVideoTrack(2560, 1600));
 		let finish: (stats: RTCStatsReport) => void = () => undefined;
 		peer.setStats(
 			new Promise<RTCStatsReport>((resolve) => {
@@ -306,10 +328,7 @@ describe("remote desktop host screen on demand", () => {
 		);
 		const reading = host.sampleScreen();
 		await host.replaceScreen(null);
-		await host.replaceScreen({
-			...fakeTrack(),
-			getSettings: () => ({ width: 2560, height: 1600 }),
-		} as unknown as MediaStreamTrack);
+		await host.replaceScreen(fakeVideoTrack(2560, 1600));
 		finish(
 			new Map([
 				[
@@ -322,6 +341,7 @@ describe("remote desktop host screen on demand", () => {
 		expect(peer.sender.parameters).toMatchObject({ encodings: [{ scaleResolutionDownBy: 1 }] });
 		host.close();
 	});
+
 	it("keeps control through viewing, zoom, overload, recovery and re-subscription", async () => {
 		const peer = fakePeerConnection();
 		const host = new RemoteDesktopHost(
@@ -331,11 +351,7 @@ describe("remote desktop host screen on demand", () => {
 			{ onMessage: () => undefined },
 		);
 		await host.start();
-		const track = {
-			...fakeTrack(),
-			kind: "video",
-			getSettings: () => ({ width: 2560, height: 1600 }),
-		} as unknown as MediaStreamTrack;
+		const track = fakeVideoTrack(2560, 1600);
 		await host.replaceScreen(track);
 		Object.defineProperty(peer.channels[1], "readyState", { value: "open" });
 		host.sendControl("viewing");
@@ -377,31 +393,27 @@ describe("remote desktop host screen on demand", () => {
 		expect(peer.sender.parameters).toMatchObject({ encodings: [{ scaleResolutionDownBy: 2560 / 1910 }] });
 		host.sendControl("recovered");
 		await host.replaceScreen(null);
-		expect(track.stop).toHaveBeenCalledOnce();
-		await host.replaceScreen({ ...fakeTrack(), kind: "video" } as unknown as MediaStreamTrack);
+		expect(track.stopCount).toBe(1);
+		await host.replaceScreen(fakeVideoTrack());
 		host.sendControl("reopened");
-		expect(peer.channels[1].send).toHaveBeenLastCalledWith("reopened");
-		expect(peer.createOffer).toHaveBeenCalledOnce();
+		expect(peer.channels[1].sent.at(-1)).toBe("reopened");
+		expect(peer.offerCalls).toHaveLength(1);
 		host.close();
 	});
 
 	it("serializes zoom writes, coalesces duplicate sizes and retries rejected parameters", async () => {
 		const peer = fakePeerConnection();
-		const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn() };
+		const { logger, warnEntries } = createTestLogger();
 		const host = new RemoteDesktopHost(
 			{ sessionId: "pairing_0123456789abcdefghijklmnop", createPeerConnection: () => peer.connection, logger },
 			() => undefined,
 			() => undefined,
 		);
 		await host.start();
-		await host.replaceScreen({
-			...fakeTrack(),
-			kind: "video",
-			getSettings: () => ({ width: 2560, height: 1600 }),
-		} as unknown as MediaStreamTrack);
+		await host.replaceScreen(fakeVideoTrack(2560, 1600));
 		let finish: () => void = () => undefined;
-		peer.sender.setParameters.mockImplementationOnce(
-			(next: Record<string, unknown>) =>
+		peer.sender.setNextSetParameters(
+			(next) =>
 				new Promise<void>((resolve) => {
 					finish = () => {
 						peer.sender.parameters = next;
@@ -412,24 +424,24 @@ describe("remote desktop host screen on demand", () => {
 		const view = peer.channels[1];
 		view.onmessage?.({ data: '{"width":640,"height":400}' } as MessageEvent);
 		await Promise.resolve();
-		const pendingCalls = peer.sender.setParameters.mock.calls.length;
+		const pendingCalls = peer.sender.setParametersCount;
 		view.onmessage?.({ data: '{"width":4320,"height":2700}' } as MessageEvent);
 		view.onmessage?.({ data: '{"width":4320,"height":2700}' } as MessageEvent);
 		await Promise.resolve();
-		expect(peer.sender.setParameters.mock.calls).toHaveLength(pendingCalls);
+		expect(peer.sender.setParametersCount).toBe(pendingCalls);
 		finish();
 		await vi.waitFor(() =>
 			expect(peer.sender.parameters).toMatchObject({ encodings: [{ scaleResolutionDownBy: 1 }] }),
 		);
-		expect(peer.sender.setParameters.mock.calls).toHaveLength(pendingCalls + 1);
-		peer.sender.setParameters.mockRejectedValueOnce(
-			new DOMException("stale transaction", "InvalidModificationError"),
-		);
+		expect(peer.sender.setParametersCount).toBe(pendingCalls + 1);
+		peer.sender.setNextSetParameters(async () => {
+			throw new DOMException("stale transaction", "InvalidModificationError");
+		});
 		await host.noteEncoder("OpenH264");
-		expect(logger.warn).toHaveBeenCalledWith(
+		expect(warnEntries).toContainEqual([
 			"remote desktop video parameters rejected",
 			expect.objectContaining({ error: "InvalidModificationError" }),
-		);
+		]);
 		await host.noteEncoder("OpenH264");
 		expect(peer.sender.parameters).toMatchObject({ encodings: [{ scaleResolutionDownBy: 2560 / 1910 }] });
 		host.close();
@@ -444,8 +456,8 @@ describe("remote desktop host screen on demand", () => {
 		);
 		await host.start();
 		let finish: () => void = () => undefined;
-		peer.sender.replaceTrack.mockImplementationOnce(
-			(track: MediaStreamTrack) =>
+		peer.sender.setNextReplaceTrack(
+			(track) =>
 				new Promise<void>((resolve) => {
 					finish = () => {
 						peer.sender.track = track;
@@ -459,8 +471,8 @@ describe("remote desktop host screen on demand", () => {
 		host.close();
 		finish();
 		await replacing;
-		expect(track.stop).toHaveBeenCalledOnce();
-		expect(peer.sender.setParameters).not.toHaveBeenCalled();
+		expect(track.stopCount).toBe(1);
+		expect(peer.sender.setParametersCount).toBe(0);
 		expect(await host.sampleScreen()).toBeUndefined();
 	});
 
@@ -474,9 +486,9 @@ describe("remote desktop host screen on demand", () => {
 
 		await host.start(undefined, { waitForPeerReady: true });
 		await host.acceptSignal({ type: "peer_ready", protocolVersion: 1 });
-		expect(peer.addTransceiver).toHaveBeenCalledWith("video", { direction: "sendonly" });
-		expect(peer.setCodecPreferences).not.toHaveBeenCalled(); // no codec list outside a browser
-		expect(peer.connection.addTrack).not.toHaveBeenCalled();
+		expect(peer.transceiverCalls).toEqual([{ kind: "video", init: { direction: "sendonly" } }]);
+		expect(peer.codecPreferenceCalls).toEqual([]); // no codec list outside a browser
+		expect(peer.addedTracks).toEqual([]);
 		expect(peer.sender.track).toBeNull();
 
 		const first = fakeTrack();
@@ -490,38 +502,37 @@ describe("remote desktop host screen on demand", () => {
 
 		const second = fakeTrack();
 		await host.replaceScreen(second);
-		expect(first.stop).toHaveBeenCalledOnce();
+		expect(first.stopCount).toBe(1);
 		expect(peer.sender.track).toBe(second);
 
 		await host.replaceScreen(null);
-		expect(second.stop).toHaveBeenCalledOnce();
+		expect(second.stopCount).toBe(1);
 		expect(peer.sender.track).toBeNull();
-		expect(peer.createOffer).toHaveBeenCalledOnce();
+		expect(peer.offerCalls).toHaveLength(1);
 	});
 
 	it("sends the screen smaller while Chromium encodes it in software, and full size once hardware is back", async () => {
 		const peer = fakePeerConnection();
-		const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn() };
+		const { logger, infoEntries } = createTestLogger();
 		const host = new RemoteDesktopHost(
 			{ sessionId: "pairing_0123456789abcdefghijklmnop", createPeerConnection: () => peer.connection, logger },
 			() => undefined,
 			() => undefined,
 		);
 		await host.start();
-		const track = { ...fakeTrack(), kind: "video", getSettings: () => ({ width: 2560, height: 1600 }) };
-		await host.replaceScreen(track as unknown as MediaStreamTrack);
+		await host.replaceScreen(fakeVideoTrack(2560, 1600));
 		expect(peer.sender.parameters).toMatchObject({ encodings: [{ scaleResolutionDownBy: 1 }] });
 
 		await host.noteEncoder("OpenH264");
 		expect(peer.sender.parameters).toMatchObject({ encodings: [{ scaleResolutionDownBy: 2560 / 1910 }] });
-		expect(logger.info).toHaveBeenCalledWith(
+		expect(infoEntries).toContainEqual([
 			"remote desktop encoder changed",
 			expect.objectContaining({ software: true }),
-		);
+		]);
 
-		const calls = peer.sender.setParameters.mock.calls.length;
+		const calls = peer.sender.setParametersCount;
 		await host.noteEncoder("OpenH264");
-		expect(peer.sender.setParameters.mock.calls.length).toBe(calls);
+		expect(peer.sender.setParametersCount).toBe(calls);
 
 		await host.noteEncoder("MediaFoundationVideoEncodeAccelerator");
 		expect(peer.sender.parameters).toMatchObject({ encodings: [{ scaleResolutionDownBy: 1 }] });
@@ -529,15 +540,14 @@ describe("remote desktop host screen on demand", () => {
 
 	it("sends the screen no larger than the phone says it shows it", async () => {
 		const peer = fakePeerConnection();
-		const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn() };
+		const { logger, warnEntries } = createTestLogger();
 		const host = new RemoteDesktopHost(
 			{ sessionId: "pairing_0123456789abcdefghijklmnop", createPeerConnection: () => peer.connection, logger },
 			() => undefined,
 			() => undefined,
 		);
 		await host.start();
-		const track = { ...fakeTrack(), kind: "video", getSettings: () => ({ width: 2560, height: 1600 }) };
-		await host.replaceScreen(track as unknown as MediaStreamTrack);
+		await host.replaceScreen(fakeVideoTrack(2560, 1600));
 		const view = peer.channels[1];
 
 		view.onmessage?.({ data: '{"width":1440,"height":900}' } as MessageEvent);
@@ -551,10 +561,10 @@ describe("remote desktop host screen on demand", () => {
 			expect(peer.sender.parameters).toMatchObject({ encodings: [{ scaleResolutionDownBy: 1 }] }),
 		);
 
-		const calls = peer.sender.setParameters.mock.calls.length;
+		const calls = peer.sender.setParametersCount;
 		view.onmessage?.({ data: '{"width":-1}' } as MessageEvent);
-		expect(logger.warn).toHaveBeenCalledWith("remote desktop invalid view rejected", expect.anything());
-		expect(peer.sender.setParameters.mock.calls.length).toBe(calls);
+		expect(warnEntries).toContainEqual(["remote desktop invalid view rejected", expect.anything()]);
+		expect(peer.sender.setParametersCount).toBe(calls);
 	});
 
 	it("refuses to swap the screen of a session started with a fixed stream", async () => {
@@ -579,90 +589,194 @@ describe("remote desktop host screen on demand", () => {
 		host.close();
 		const late = fakeTrack();
 		await host.replaceScreen(late);
-		expect(late.stop).toHaveBeenCalledOnce();
+		expect(late.stopCount).toBe(1);
 	});
 });
 
-function fakeTrack(): MediaStreamTrack & { readonly stop: ReturnType<typeof vi.fn> } {
-	return { stop: vi.fn() } as unknown as MediaStreamTrack & { readonly stop: ReturnType<typeof vi.fn> };
+interface FakeTrack extends MediaStreamTrack {
+	readonly stopCount: number;
+}
+
+interface FakeDataChannel extends RTCDataChannel {
+	readonly sent: unknown[];
+	readonly closeCount: number;
+}
+
+function createTestLogger() {
+	const infoEntries: Array<[string, Record<string, unknown> | undefined]> = [];
+	const warnEntries: Array<[string, Record<string, unknown> | undefined]> = [];
+	return {
+		infoEntries,
+		warnEntries,
+		logger: {
+			debug: () => {},
+			info: (message: string, meta?: Record<string, unknown>) => {
+				infoEntries.push([message, meta]);
+			},
+			warn: (message: string, meta?: Record<string, unknown>) => {
+				warnEntries.push([message, meta]);
+			},
+		},
+	};
+}
+
+function fakeTrack(): FakeTrack {
+	let stopCount = 0;
+	return {
+		stop() {
+			stopCount += 1;
+		},
+		get stopCount() {
+			return stopCount;
+		},
+	} as unknown as FakeTrack;
+}
+
+function fakeVideoTrack(width?: number, height?: number): FakeTrack {
+	let stopCount = 0;
+	return {
+		kind: "video",
+		stop() {
+			stopCount += 1;
+		},
+		get stopCount() {
+			return stopCount;
+		},
+		...(width !== undefined && height !== undefined ? { getSettings: () => ({ width, height }) } : {}),
+	} as unknown as FakeTrack;
 }
 
 function fakePeerConnection(): {
 	readonly connection: RTCPeerConnection;
-	readonly createOffer: ReturnType<typeof vi.fn>;
-	readonly createDataChannel: ReturnType<typeof vi.fn>;
-	readonly channels: RTCDataChannel[];
-	readonly addTransceiver: ReturnType<typeof vi.fn>;
-	readonly setCodecPreferences: ReturnType<typeof vi.fn>;
-	readonly setRemoteDescription: ReturnType<typeof vi.fn>;
+	readonly offerCalls: Array<RTCOfferOptions | undefined>;
+	readonly dataChannelSpecs: Array<{ label: string; init: RTCDataChannelInit | undefined }>;
+	readonly channels: FakeDataChannel[];
+	readonly transceiverCalls: Array<{ kind: string; init: RTCRtpTransceiverInit | undefined }>;
+	readonly codecPreferenceCalls: unknown[][];
+	readonly addedTracks: MediaStreamTrack[];
+	readonly remoteDescriptions: RTCSessionDescriptionInit[];
 	readonly sender: {
 		track: MediaStreamTrack | null;
 		parameters: Record<string, unknown>;
-		readonly setParameters: ReturnType<typeof vi.fn>;
-		readonly replaceTrack: ReturnType<typeof vi.fn>;
+		readonly setParametersCount: number;
+		setNextSetParameters(handler: (next: Record<string, unknown>) => Promise<void>): void;
+		setNextReplaceTrack(handler: (track: MediaStreamTrack | null) => Promise<void>): void;
 	};
 	readonly setConnectionState: (state: RTCPeerConnectionState) => void;
 	readonly setStats: (stats: RTCStatsReport | Promise<RTCStatsReport>) => void;
 } {
-	const createOffer = vi.fn(async () => ({ type: "offer" as const, sdp: "v=0\r\n" }));
-	const channels: RTCDataChannel[] = [];
-	const createDataChannel = vi.fn(() => {
-		const channel = {
-			close: vi.fn(),
-			onclose: null,
-			onerror: null,
-			onmessage: null,
-			onopen: null,
-			readyState: "connecting",
-			send: vi.fn(),
-		} as unknown as RTCDataChannel;
-		channels.push(channel);
-		return channel;
-	});
+	const offerCalls: Array<RTCOfferOptions | undefined> = [];
+	const dataChannelSpecs: Array<{ label: string; init: RTCDataChannelInit | undefined }> = [];
+	const channels: FakeDataChannel[] = [];
+	const transceiverCalls: Array<{ kind: string; init: RTCRtpTransceiverInit | undefined }> = [];
+	const codecPreferenceCalls: unknown[][] = [];
+	const addedTracks: MediaStreamTrack[] = [];
+	const remoteDescriptions: RTCSessionDescriptionInit[] = [];
+	let setParametersCount = 0;
+	let nextSetParameters: ((next: Record<string, unknown>) => Promise<void>) | undefined;
+	let nextReplaceTrack: ((track: MediaStreamTrack | null) => Promise<void>) | undefined;
+
 	const sender = {
 		track: null as MediaStreamTrack | null,
 		parameters: { encodings: [{}] } as Record<string, unknown>,
-		getParameters: vi.fn(() => structuredClone(sender.parameters)),
-		setParameters: vi.fn(async (next: Record<string, unknown>) => {
+		get setParametersCount() {
+			return setParametersCount;
+		},
+		setNextSetParameters(handler: (next: Record<string, unknown>) => Promise<void>) {
+			nextSetParameters = handler;
+		},
+		setNextReplaceTrack(handler: (track: MediaStreamTrack | null) => Promise<void>) {
+			nextReplaceTrack = handler;
+		},
+		getParameters() {
+			return structuredClone(sender.parameters);
+		},
+		async setParameters(next: Record<string, unknown>) {
+			setParametersCount += 1;
+			if (nextSetParameters) {
+				const handler = nextSetParameters;
+				nextSetParameters = undefined;
+				return handler(next);
+			}
 			sender.parameters = next;
-		}),
-		replaceTrack: vi.fn(async (track: MediaStreamTrack | null) => {
+		},
+		async replaceTrack(track: MediaStreamTrack | null) {
+			if (nextReplaceTrack) {
+				const handler = nextReplaceTrack;
+				nextReplaceTrack = undefined;
+				return handler(track);
+			}
 			sender.track = track;
-		}),
+		},
 	};
-	const setCodecPreferences = vi.fn();
-	const setRemoteDescription = vi.fn(async () => undefined);
-	const addTransceiver = vi.fn(() => ({ sender, setCodecPreferences }));
 	let stats: RTCStatsReport | Promise<RTCStatsReport> = new Map() as unknown as RTCStatsReport;
 	const connection = {
-		addTransceiver,
-		addIceCandidate: vi.fn(async () => undefined),
-		addTrack: vi.fn((track: MediaStreamTrack) => {
+		addTransceiver(kind: string, init?: RTCRtpTransceiverInit) {
+			transceiverCalls.push({ kind, init });
+			return {
+				sender,
+				setCodecPreferences(codecs: unknown[]) {
+					codecPreferenceCalls.push(codecs);
+				},
+			};
+		},
+		addIceCandidate: async () => undefined,
+		addTrack(track: MediaStreamTrack) {
+			addedTracks.push(track);
 			sender.track = track;
 			return sender;
-		}),
-		getStats: vi.fn(async () => stats),
-		close: vi.fn(),
+		},
+		getStats: async () => stats,
+		close: () => undefined,
 		connectionState: "new",
-		createDataChannel,
-		createOffer,
-		getSenders: vi.fn(() => []),
+		createDataChannel(label: string, init?: RTCDataChannelInit) {
+			dataChannelSpecs.push({ label, init });
+			const sent: unknown[] = [];
+			let closeCount = 0;
+			const channel = {
+				sent,
+				get closeCount() {
+					return closeCount;
+				},
+				close() {
+					closeCount += 1;
+				},
+				onclose: null,
+				onerror: null,
+				onmessage: null,
+				onopen: null,
+				readyState: "connecting",
+				send(data: unknown) {
+					sent.push(data);
+				},
+			} as unknown as FakeDataChannel;
+			channels.push(channel);
+			return channel;
+		},
+		async createOffer(options?: RTCOfferOptions) {
+			offerCalls.push(options);
+			return { type: "offer" as const, sdp: "v=0\r\n" };
+		},
+		getSenders: () => [],
 		onconnectionstatechange: null,
 		onicecandidate: null,
 		remoteDescription: null,
-		setLocalDescription: vi.fn(async () => undefined),
-		setRemoteDescription,
+		setLocalDescription: async () => undefined,
+		async setRemoteDescription(description: RTCSessionDescriptionInit) {
+			remoteDescriptions.push(description);
+		},
 		signalingState: "stable",
 	} as unknown as RTCPeerConnection;
 	return {
 		connection,
-		createOffer,
-		createDataChannel,
+		offerCalls,
+		dataChannelSpecs,
 		channels,
-		addTransceiver,
+		transceiverCalls,
+		codecPreferenceCalls,
+		addedTracks,
+		remoteDescriptions,
 		sender,
-		setCodecPreferences,
-		setRemoteDescription,
 		setConnectionState(state) {
 			(connection as { connectionState: RTCPeerConnectionState }).connectionState = state;
 			connection.onconnectionstatechange?.(new Event("connectionstatechange"));
@@ -674,7 +788,7 @@ function fakePeerConnection(): {
 }
 
 function fakeStream(): MediaStream {
-	const track = { kind: "video", stop: vi.fn() } as unknown as MediaStreamTrack;
+	const track = fakeVideoTrack();
 	return {
 		getTracks: () => [track],
 		getVideoTracks: () => [track],
