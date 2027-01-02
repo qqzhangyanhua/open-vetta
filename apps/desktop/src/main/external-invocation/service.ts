@@ -1,221 +1,40 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { mkdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { EXTERNAL_INVOCATION_CUSTOM_TYPE } from "@vetta/runtime-core/conversation";
-import type { WorkingCopy, WorkingCopyPort } from "@vetta/runtime-node/working-copy";
+import type { WorkingCopy } from "@vetta/runtime-node/working-copy";
 import { isSshProjectUri } from "@vetta/ssh-transport/project-uri";
 import { externalWorkingCopyUnavailableMessage } from "../../shared/external-working-copy.js";
-import {
-	createProgramStatusOscScanner,
-	PROGRAM_STATUS_QUERY_REPLY,
-	type ProgramStatusFacet,
-	ProgramStatusRecordSet,
-	programStatusFacetFromRecord,
-	programStatusFacetsEqual,
-	selectEffectiveProgramStatusRecord,
-} from "../../shared/program-status/index.js";
+import { createInvocationEntryRecorder } from "./entry-recorder.js";
 import { findExternalAgentAdapter } from "./grok-adapter.js";
-import { type ExternalInvocationOrigin, rebuildExternalInvocationOrigins } from "./origins.js";
-import {
-	EXTERNAL_INVOCATION_OUTPUT_LIMIT_BYTES,
-	ExternalInvocationOutputCapture,
-	type ExtractPlainExternalOutputOptions,
-	extractPlainExternalOutput,
-} from "./output-capture.js";
-import { type ExternalInvocationSessionAgent, latestExternalAgentBySession } from "./session-agents.js";
+import { rebuildExternalInvocationOrigins } from "./origins.js";
+import { extractPlainExternalOutput } from "./output-capture.js";
+import { createExternalInvocationOutputStore } from "./output-store.js";
+import { createProgramStatusTracker } from "./program-status-tracker.js";
+import { latestExternalAgentBySession } from "./session-agents.js";
+import type {
+	ExternalInvocationEntry,
+	ExternalInvocationEntryData,
+	ExternalInvocationEvent,
+	ExternalInvocationLaunchEnvironment,
+	ExternalInvocationProcess,
+	ExternalInvocationService,
+	ExternalInvocationServiceDeps,
+} from "./types.js";
 import { externalWorkingCopyId } from "./working-copy.js";
 
-export interface ExternalInvocationProcess {
-	onData(listener: (chunk: string) => void): () => void;
-	onExit(listener: (event: { exitCode: number | null }) => void): () => void;
-	write(data: string): void;
-	resize(cols: number, rows: number): void;
-	kill(): void;
-}
-
-export interface ExternalInvocationProcesses {
-	start(options: {
-		file: string;
-		args: readonly string[];
-		cwd: string;
-		cols?: number;
-		rows?: number;
-		env?: Readonly<Record<string, string>>;
-		unsetEnvKeys?: readonly string[];
-	}): Promise<ExternalInvocationProcess>;
-}
-
-export interface ExternalInvocationLaunchEnvironment {
-	readonly env?: Readonly<Record<string, string>>;
-	readonly unsetEnvKeys?: readonly string[];
-	/** 本次调用对应的外部会话根目录（如托管账号目录），供退出后定位与 `--resume` 使用。 */
-	readonly sessionsRoot?: string | null;
-}
-
-export interface ExternalInvocationEntry {
-	readonly sessionId: string;
-	readonly entryId: string;
-	readonly customType: typeof EXTERNAL_INVOCATION_CUSTOM_TYPE;
-	readonly timestamp: string;
-	readonly data: ExternalInvocationEntryData;
-}
-
-export interface ExternalInvocationEntryData {
-	readonly invocationId: string;
-	readonly agentId: string;
-	readonly agentLabel?: string;
-	readonly prompt: string;
-	readonly cwd: string;
-	readonly status: "queued" | "running" | "completed" | "failed" | "interrupted";
-	readonly exitCode: number | null;
-	readonly failureReason: string | null;
-	readonly interruptReason: "user" | "app-exit" | "cancelled" | null;
-	readonly discardedBytes: number;
-	readonly outputPath: string;
-	readonly startedAt: string;
-	readonly endedAt: string | null;
-	readonly externalSessionId: string | null;
-	readonly ordinal: number;
-	readonly delegation?: ExternalInvocationDelegation;
-	/** 在自己的工作副本里运行（ADR-0200），`cwd` 是副本里的目录。 */
-	readonly workingCopyId?: string;
-}
-
-/** penguin 用工具交出去的调用（ADR-0199）。用户自己「发给」的调用没有这一项。 */
-export interface ExternalInvocationDelegation {
-	readonly toolCallId: string;
-}
-
-export interface ExternalInvocationEntryStore {
-	append(entry: ExternalInvocationEntry): Promise<void> | void;
-	list(): readonly ExternalInvocationEntry[];
-	forget(sessionId: string): void;
-}
-
-export interface ExternalInvocationProgramStatusSnapshot {
-	readonly sessionId: string;
-	readonly invocationId: string;
-	readonly agentId: string;
-	readonly facet: ProgramStatusFacet;
-}
-
-export type ExternalInvocationEvent =
-	| {
-			readonly type: "running";
-			readonly sessionId: string;
-			readonly invocationId: string;
-			readonly agentId: string;
-			readonly prompt: string;
-			readonly ordinal: number;
-			readonly externalSessionId: string | null;
-			readonly startedAt: string;
-			readonly delegation?: ExternalInvocationDelegation;
-			readonly workingCopyId?: string;
-	  }
-	| {
-			readonly type: "queued";
-			readonly sessionId: string;
-			readonly invocationId: string;
-			readonly agentId: string;
-			readonly prompt: string;
-			readonly ordinal: number;
-			readonly externalSessionId: string | null;
-			readonly delegation?: ExternalInvocationDelegation;
-			readonly workingCopyId?: string;
-	  }
-	| {
-			readonly type: "completed";
-			readonly sessionId: string;
-			readonly invocationId: string;
-			readonly exitCode: 0;
-			readonly discardedBytes: number;
-			readonly externalSessionId: string | null;
-			readonly ordinal: number;
-			readonly delegation?: ExternalInvocationDelegation;
-			readonly workingCopyId?: string;
-	  }
-	| {
-			readonly type: "failed";
-			readonly sessionId: string;
-			readonly invocationId: string;
-			readonly exitCode: number | null;
-			readonly reason: string;
-			readonly discardedBytes: number;
-			readonly delegation?: ExternalInvocationDelegation;
-			readonly workingCopyId?: string;
-	  }
-	| {
-			readonly type: "interrupted";
-			readonly sessionId: string;
-			readonly invocationId: string;
-			readonly reason: "user" | "app-exit" | "cancelled";
-			readonly message: string;
-			readonly agentId?: string;
-			readonly prompt?: string;
-			readonly delegation?: ExternalInvocationDelegation;
-			readonly workingCopyId?: string;
-	  }
-	| {
-			readonly type: "output";
-			readonly sessionId: string;
-			readonly invocationId: string;
-			readonly chunk: string;
-	  }
-	| {
-			readonly type: "truncated";
-			readonly sessionId: string;
-			readonly invocationId: string;
-			readonly discardedBytes: number;
-	  }
-	| {
-			readonly type: "program-status";
-			readonly sessionId: string;
-			readonly invocationId: string;
-			readonly agentId: string;
-			readonly facet: ProgramStatusFacet | null;
-	  };
-
-export interface ExternalInvocationService {
-	start(request: {
-		sessionId: string;
-		cwd: string;
-		prompt: string;
-		agentId: string;
-		referencedPaths?: readonly string[];
-		externalSessionId?: string | null;
-		newSession?: boolean;
-		historyResume?: { readonly externalSessionId: string; readonly cwd: string; readonly title?: string };
-		/** 委派总是开新终端：不复用、不排队、不续接，用户自己的调用也不会接到它上面。 */
-		delegation?: ExternalInvocationDelegation;
-		/** 给会话目录开一份工作副本，在副本里运行（ADR-0200）。同样总是开新终端。 */
-		isolated?: boolean;
-		cols?: number;
-		rows?: number;
-	}): Promise<{ invocationId: string; workingCopy?: { readonly id: string; readonly cwd: string } }>;
-	subscribe(
-		sessionId: string,
-		listener: (event: ExternalInvocationEvent) => void,
-		options?: { readonly replayOutput?: boolean },
-	): () => void;
-	subscribeRunning(listener: (sessionIds: readonly string[]) => void): () => void;
-	subscribeProgramStatuses(
-		listener: (statuses: readonly ExternalInvocationProgramStatusSnapshot[]) => void,
-	): () => void;
-	writeInput(invocationId: string, data: string): void;
-	resize(invocationId: string, cols: number, rows: number): void;
-	stop(invocationId: string): void;
-	deleteSession(sessionId: string): Promise<void>;
-	origins(): readonly ExternalInvocationOrigin[];
-	sessionAgents(): readonly ExternalInvocationSessionAgent[];
-	shutdown(): void;
-	recover(): Promise<void>;
-	readOutput(sessionId: string, invocationId: string): { head: string; tail: string; discardedBytes: number } | null;
-	readPlainOutput(sessionId: string, invocationId: string, options?: ExtractPlainExternalOutputOptions): string | null;
-	recordedDirectoryExists(cwd: string): boolean;
-	isAgentRunning(agentId: string): boolean;
-	/** 这个会话里一次调用记下的数据；没有这次调用时为 null。 */
-	describe(sessionId: string, invocationId: string): ExternalInvocationEntryData | null;
-}
+export type {
+	ExternalInvocationDelegation,
+	ExternalInvocationEntry,
+	ExternalInvocationEntryData,
+	ExternalInvocationEntryStore,
+	ExternalInvocationEvent,
+	ExternalInvocationLaunchEnvironment,
+	ExternalInvocationProcess,
+	ExternalInvocationProcesses,
+	ExternalInvocationProgramStatusSnapshot,
+	ExternalInvocationService,
+	ExternalInvocationServiceDeps,
+} from "./types.js";
 
 const INTERRUPT_MESSAGE = {
 	user: "已中断（你停止了它）",
@@ -223,122 +42,8 @@ const INTERRUPT_MESSAGE = {
 	cancelled: "已中断（已取消）",
 } as const;
 
-const DEFAULT_OUTPUT_FLUSH_DEBOUNCE_MS = 250;
-
-interface ActiveCaptureState {
-	readonly sessionId: string;
-	readonly invocationId: string;
-	readonly outputPath: string;
-	readonly capture: ExternalInvocationOutputCapture;
-	dirty: boolean;
-	deleted: boolean;
-	timer: ReturnType<typeof setTimeout> | undefined;
-	writing: Promise<void> | undefined;
-}
-
-export function createExternalInvocationService(deps: {
-	processes: ExternalInvocationProcesses;
-	entries: ExternalInvocationEntryStore;
-	artifactDirectory(sessionId: string): string;
-	clock: { now(): number };
-	ids: { next(): string };
-	outputLimitBytes?: number;
-	outputFlushDebounceMs?: number;
-	sessionsDirectory?(agentId: string): string | null;
-	/** 带副本的调用在这里开副本（ADR-0200）；没有就不支持。 */
-	workingCopies?: Pick<WorkingCopyPort, "open">;
-	resolveLaunchEnvironment?(input: {
-		readonly agentId: string;
-		readonly cwd: string;
-	}): Promise<ExternalInvocationLaunchEnvironment | null> | ExternalInvocationLaunchEnvironment | null;
-	onStarted?(notice: {
-		readonly sessionId: string;
-		readonly invocationId: string;
-		readonly agentId: string;
-		readonly agentLabel: string;
-		readonly prompt: string;
-		readonly cwd: string;
-		readonly startedAt: string;
-		readonly historyResumeTitle?: string;
-		readonly delegation?: ExternalInvocationDelegation;
-	}): void;
-	onInput?(notice: {
-		readonly sessionId: string;
-		readonly invocationId: string;
-		readonly agentId: string;
-		readonly cwd: string;
-		readonly startedAt: string;
-		readonly data: string;
-		readonly delegation?: ExternalInvocationDelegation;
-	}): void;
-	onOutput?(notice: {
-		readonly sessionId: string;
-		readonly invocationId: string;
-		readonly agentId: string;
-		readonly agentLabel: string;
-		readonly cwd: string;
-		readonly chunk: string;
-	}): void;
-	onExited?(notice: {
-		readonly sessionId: string;
-		readonly invocationId: string;
-		readonly agentId: string;
-		readonly cwd: string;
-		readonly startedAt: string;
-		readonly externalSessionId: string | null;
-		readonly delegation?: ExternalInvocationDelegation;
-	}): void;
-	onProgramStatus?(notice: {
-		readonly sessionId: string;
-		readonly invocationId: string;
-		readonly agentId: string;
-		readonly agentLabel: string;
-		readonly cwd: string;
-		readonly previous: ProgramStatusFacet | null;
-		readonly current: ProgramStatusFacet | null;
-	}): void;
-	onSessionDeleted?(sessionId: string): void;
-	/** 账本写不进去时，调用照常推进，只把原因交出去记日志。 */
-	onEntryWriteFailed?(error: unknown): void;
-}): ExternalInvocationService {
+export function createExternalInvocationService(deps: ExternalInvocationServiceDeps): ExternalInvocationService {
 	const listeners = new Map<string, Set<(event: ExternalInvocationEvent) => void>>();
-	const MAX_SAVED_OUTPUT_ENTRIES = 8;
-	const MAX_SAVED_OUTPUT_BYTES = 16 * 1024 * 1024;
-	const savedOutput = new Map<
-		string,
-		{ sessionId: string; invocationId: string; head: string; tail: string; discardedBytes: number; bytes: number }
-	>();
-	let savedOutputBytes = 0;
-
-	function deleteSavedOutput(invocationId: string): void {
-		const existing = savedOutput.get(invocationId);
-		if (!existing) return;
-		savedOutput.delete(invocationId);
-		savedOutputBytes = Math.max(0, savedOutputBytes - existing.bytes);
-	}
-
-	function recordSavedOutput(entry: {
-		sessionId: string;
-		invocationId: string;
-		head: string;
-		tail: string;
-		discardedBytes: number;
-	}): void {
-		deleteSavedOutput(entry.invocationId);
-		const bytes = entry.head.length + entry.tail.length;
-		savedOutput.set(entry.invocationId, { ...entry, bytes });
-		savedOutputBytes += bytes;
-		while (
-			savedOutput.size > MAX_SAVED_OUTPUT_ENTRIES ||
-			(savedOutput.size > 1 && savedOutputBytes > MAX_SAVED_OUTPUT_BYTES)
-		) {
-			const oldest = savedOutput.keys().next().value as string | undefined;
-			if (!oldest) break;
-			deleteSavedOutput(oldest);
-		}
-	}
-	const activeCaptures = new Map<string, ActiveCaptureState>();
-	const flushDebounceMs = deps.outputFlushDebounceMs ?? DEFAULT_OUTPUT_FLUSH_DEBOUNCE_MS;
 	const processes = new Map<string, ExternalInvocationProcess>();
 	const open = new Map<string, { sessionId: string; data: ExternalInvocationEntryData }>();
 	const settled = new Set<string>();
@@ -346,15 +51,22 @@ export function createExternalInvocationService(deps: {
 	const preparing = new Map<string, string>();
 	let closed = false;
 	const statusEvents = new Map<string, ExternalInvocationEvent>();
-	const programStatuses = new Map<string, ExternalInvocationProgramStatusSnapshot>();
 	const runningListeners = new Set<(sessionIds: readonly string[]) => void>();
-	const programStatusListeners = new Set<(statuses: readonly ExternalInvocationProgramStatusSnapshot[]) => void>();
 	const queues = new Map<string, string[]>();
 	const lockOf = new Map<string, string>();
 	const referencedPathsOf = new Map<string, readonly string[]>();
 	const initialSizeOf = new Map<string, { readonly cols?: number; readonly rows?: number }>();
 	const sessionsRootOf = new Map<string, string | null>();
-	const entryChains = new Map<string, Promise<void>>();
+
+	const outputStore = createExternalInvocationOutputStore({
+		artifactDirectory: deps.artifactDirectory,
+		outputLimitBytes: deps.outputLimitBytes,
+		outputFlushDebounceMs: deps.outputFlushDebounceMs,
+	});
+	const recorder = createInvocationEntryRecorder({
+		entries: deps.entries,
+		onEntryWriteFailed: deps.onEntryWriteFailed,
+	});
 
 	function runningSessionIds(): readonly string[] {
 		const ids = new Set<string>();
@@ -368,15 +80,6 @@ export function createExternalInvocationService(deps: {
 	function notifyRunning(): void {
 		const ids = runningSessionIds();
 		for (const listener of runningListeners) listener(ids);
-	}
-
-	function listProgramStatuses(): readonly ExternalInvocationProgramStatusSnapshot[] {
-		return [...programStatuses.values()];
-	}
-
-	function notifyProgramStatuses(): void {
-		const snapshot = listProgramStatuses();
-		for (const listener of programStatusListeners) listener(snapshot);
 	}
 
 	function emit(event: ExternalInvocationEvent): void {
@@ -394,6 +97,12 @@ export function createExternalInvocationService(deps: {
 		for (const listener of listeners.get(event.sessionId) ?? []) listener(delivered);
 	}
 
+	const programStatus = createProgramStatusTracker({
+		clock: deps.clock,
+		emit,
+		onProgramStatus: deps.onProgramStatus,
+	});
+
 	/** 用户自己「发给」的那条线：同一会话、同一代理，不是 penguin 委派的，也不在工作副本里。复用、排队、续接都只看这条线。 */
 	function inUserLane(owner: string, data: ExternalInvocationEntryData, sessionId: string, agentId: string): boolean {
 		return owner === sessionId && data.agentId === agentId && !data.delegation && !data.workingCopyId;
@@ -406,81 +115,8 @@ export function createExternalInvocationService(deps: {
 		return opened.copy;
 	}
 
-	function setProgramStatus(
-		invocationId: string,
-		meta: {
-			readonly sessionId: string;
-			readonly agentId: string;
-			readonly agentLabel: string;
-			readonly cwd: string;
-		},
-		nextFacet: ProgramStatusFacet | null,
-		options?: { readonly broadcast?: boolean; readonly notifyCallback?: boolean },
-	): boolean {
-		const previous = programStatuses.get(invocationId)?.facet ?? null;
-		if (programStatusFacetsEqual(previous, nextFacet)) return false;
-		if (nextFacet === null) {
-			programStatuses.delete(invocationId);
-		} else {
-			programStatuses.set(invocationId, {
-				sessionId: meta.sessionId,
-				invocationId,
-				agentId: meta.agentId,
-				facet: nextFacet,
-			});
-		}
-		emit({
-			type: "program-status",
-			sessionId: meta.sessionId,
-			invocationId,
-			agentId: meta.agentId,
-			facet: nextFacet,
-		});
-		if (options?.broadcast !== false) notifyProgramStatuses();
-		if (options?.notifyCallback !== false) {
-			deps.onProgramStatus?.({
-				sessionId: meta.sessionId,
-				invocationId,
-				agentId: meta.agentId,
-				agentLabel: meta.agentLabel,
-				cwd: meta.cwd,
-				previous,
-				current: nextFacet,
-			});
-		}
-		return true;
-	}
-
 	function timestamp(): string {
 		return new Date(deps.clock.now()).toISOString();
-	}
-
-	async function append(entry: ExternalInvocationEntry): Promise<void> {
-		await deps.entries.append(entry);
-	}
-
-	/** 同一 invocation 的账本写入按因果顺序串行化，同时不让异步 metadata 持久化阻塞 PTY 进程启动。 */
-	function appendForInvocation(invocationId: string, entry: ExternalInvocationEntry): Promise<void> {
-		const previous = entryChains.get(invocationId);
-		const run = async (): Promise<void> => {
-			await append(entry);
-		};
-		const next = previous ? previous.then(run, run) : run();
-		entryChains.set(invocationId, next);
-		const forget = (): void => {
-			if (entryChains.get(invocationId) === next) entryChains.delete(invocationId);
-		};
-		// 不用 finally：它会把拒绝再传给一个没人接的 Promise。
-		void next.then(forget, forget);
-		return next;
-	}
-
-	async function recordForInvocation(invocationId: string, entry: ExternalInvocationEntry): Promise<void> {
-		try {
-			await appendForInvocation(invocationId, entry);
-		} catch (error) {
-			deps.onEntryWriteFailed?.(error);
-		}
 	}
 
 	/** 拉起进程要等账号环境和 PTY，等的时候调用可能已被停掉、随会话删掉，或应用正在退出。 */
@@ -603,75 +239,6 @@ export function createExternalInvocationService(deps: {
 		pump(current);
 	}
 
-	function flushActiveCaptureAsync(active: ActiveCaptureState): Promise<void> {
-		if (active.timer !== undefined) {
-			clearTimeout(active.timer);
-			active.timer = undefined;
-		}
-		if (active.deleted || !active.dirty) return active.writing ?? Promise.resolve();
-		const run = async (): Promise<void> => {
-			while (active.dirty && !active.deleted) {
-				active.dirty = false;
-				const snapshot = active.capture.snapshot();
-				const stats = active.capture.stats();
-				try {
-					await writeFile(active.outputPath, snapshot.body);
-					if (active.deleted) return;
-					await writeFile(
-						`${active.outputPath}.meta.json`,
-						JSON.stringify({ discardedBytes: stats.discardedBytes, headBytes: stats.headBytes }),
-					);
-				} catch {
-					return;
-				}
-			}
-		};
-		const next = (active.writing ?? Promise.resolve()).then(run, run);
-		active.writing = next;
-		void next.finally(() => {
-			if (active.writing === next) active.writing = undefined;
-		});
-		return next;
-	}
-
-	function scheduleActiveCaptureFlush(active: ActiveCaptureState): void {
-		if (active.deleted || active.timer !== undefined) return;
-		if (flushDebounceMs <= 0) {
-			void flushActiveCaptureAsync(active);
-			return;
-		}
-		active.timer = setTimeout(() => {
-			active.timer = undefined;
-			void flushActiveCaptureAsync(active);
-		}, flushDebounceMs);
-		active.timer.unref?.();
-	}
-
-	function flushActiveCaptureSync(active: ActiveCaptureState): void {
-		if (active.timer !== undefined) {
-			clearTimeout(active.timer);
-			active.timer = undefined;
-		}
-		const parts = active.capture.parts();
-		recordSavedOutput({
-			sessionId: active.sessionId,
-			invocationId: active.invocationId,
-			...parts,
-		});
-		if (active.deleted || !active.dirty) return;
-		active.dirty = false;
-		try {
-			const snapshot = active.capture.snapshot();
-			writeFileSync(active.outputPath, snapshot.body);
-			writeFileSync(
-				`${active.outputPath}.meta.json`,
-				JSON.stringify({ discardedBytes: parts.discardedBytes, headBytes: parts.headBytes }),
-			);
-		} catch {
-			// Directory may already have been deleted during teardown.
-		}
-	}
-
 	async function launch(invocationId: string): Promise<void> {
 		const current = open.get(invocationId);
 		if (!current || launchCancelled(invocationId)) return;
@@ -681,7 +248,7 @@ export function createExternalInvocationService(deps: {
 		if (data.status === "queued") {
 			data = { ...data, status: "running" };
 			open.set(invocationId, { sessionId: current.sessionId, data });
-			void recordForInvocation(invocationId, {
+			void recorder.recordForInvocation(invocationId, {
 				sessionId: current.sessionId,
 				entryId: deps.ids.next(),
 				customType: EXTERNAL_INVOCATION_CUSTOM_TYPE,
@@ -748,7 +315,7 @@ export function createExternalInvocationService(deps: {
 				endedAt,
 			};
 			open.set(invocationId, { sessionId: current.sessionId, data: failed });
-			await recordForInvocation(invocationId, {
+			await recorder.recordForInvocation(invocationId, {
 				sessionId: current.sessionId,
 				entryId: deps.ids.next(),
 				customType: EXTERNAL_INVOCATION_CUSTOM_TYPE,
@@ -772,56 +339,23 @@ export function createExternalInvocationService(deps: {
 		}
 		processes.set(invocationId, process);
 		notifyRunning();
-		const capture = new ExternalInvocationOutputCapture(
-			deps.outputLimitBytes ?? EXTERNAL_INVOCATION_OUTPUT_LIMIT_BYTES,
-		);
-		const activeCapture: ActiveCaptureState = {
+		const activeOutput = outputStore.beginCapture({
 			sessionId: current.sessionId,
 			invocationId,
 			outputPath: data.outputPath,
-			capture,
-			dirty: false,
-			deleted: false,
-			timer: undefined,
-			writing: undefined,
-		};
-		activeCaptures.set(invocationId, activeCapture);
-		const scanProgramStatus = createProgramStatusOscScanner();
-		const programStatusRecords = new ProgramStatusRecordSet();
+		});
 		const statusMeta = {
 			sessionId: current.sessionId,
 			agentId: data.agentId,
 			agentLabel: data.agentLabel ?? adapter.label,
 			cwd: data.cwd,
 		};
+		const scanStatusChunk = programStatus.createChunkScanner(invocationId, statusMeta, (reply) =>
+			process.write(reply),
+		);
 		process.onData((chunk) => {
-			let recordsChanged = false;
-			for (const streamEvent of scanProgramStatus(chunk)) {
-				if (streamEvent.type === "query") {
-					// 在渲染端 xterm 收到 DA1 哨兵之前立刻通过 PTY 应答 OSC 7501 探针。
-					try {
-						process.write(PROGRAM_STATUS_QUERY_REPLY);
-					} catch {
-						// 进程正在退出时忽略写回失败。
-					}
-					continue;
-				}
-				if (streamEvent.type === "report") {
-					recordsChanged = programStatusRecords.apply(streamEvent.report) || recordsChanged;
-				} else if (streamEvent.type === "prompt-start") {
-					recordsChanged = programStatusRecords.endProgram() || recordsChanged;
-				} else if (streamEvent.type === "full-reset") {
-					recordsChanged = programStatusRecords.reset() || recordsChanged;
-				}
-			}
-			if (recordsChanged) {
-				const effective = selectEffectiveProgramStatusRecord(programStatusRecords);
-				const nextFacet = effective ? programStatusFacetFromRecord(effective, deps.clock.now()) : null;
-				setProgramStatus(invocationId, statusMeta, nextFacet);
-			}
-			capture.push(chunk);
-			activeCapture.dirty = true;
-			scheduleActiveCaptureFlush(activeCapture);
+			scanStatusChunk(chunk);
+			activeOutput.push(chunk);
 			deps.onOutput?.({
 				sessionId: current.sessionId,
 				invocationId,
@@ -836,13 +370,9 @@ export function createExternalInvocationService(deps: {
 			if (settled.has(invocationId)) return;
 			settled.add(invocationId);
 			processes.delete(invocationId);
-			setProgramStatus(invocationId, statusMeta, null);
+			programStatus.clear(invocationId, statusMeta);
 			notifyRunning();
-			const snapshot = capture.snapshot();
-			// 若进程退出前仍有未落盘的尾部输出，在终态落盘一次（热路径 onData 全程走异步防抖）。
-			if (!activeCapture.dirty && !existsSync(activeCapture.outputPath)) activeCapture.dirty = true;
-			flushActiveCaptureSync(activeCapture);
-			if (activeCaptures.get(invocationId) === activeCapture) activeCaptures.delete(invocationId);
+			const { discardedBytes } = activeOutput.finishOnExit();
 			const endedAt = timestamp();
 			const failed = event.exitCode !== 0;
 			const externalSessionId = locatedExternalSessionId(data);
@@ -853,7 +383,7 @@ export function createExternalInvocationService(deps: {
 				exitCode: event.exitCode,
 				failureReason: failed ? `exit ${event.exitCode ?? "null"}` : null,
 				interruptReason: null,
-				discardedBytes: snapshot.discardedBytes,
+				discardedBytes,
 				endedAt,
 			};
 			open.set(invocationId, { sessionId: current.sessionId, data: finished });
@@ -865,7 +395,7 @@ export function createExternalInvocationService(deps: {
 						invocationId,
 						exitCode: event.exitCode,
 						reason: `exit ${event.exitCode ?? "null"}`,
-						discardedBytes: snapshot.discardedBytes,
+						discardedBytes,
 					});
 				} else {
 					emit({
@@ -873,7 +403,7 @@ export function createExternalInvocationService(deps: {
 						sessionId: current.sessionId,
 						invocationId,
 						exitCode: 0,
-						discardedBytes: snapshot.discardedBytes,
+						discardedBytes,
 						externalSessionId,
 						ordinal: data.ordinal,
 					});
@@ -889,44 +419,16 @@ export function createExternalInvocationService(deps: {
 					...(data.delegation ? { delegation: data.delegation } : {}),
 				});
 			};
-			void recordForInvocation(invocationId, {
-				sessionId: current.sessionId,
-				entryId: deps.ids.next(),
-				customType: EXTERNAL_INVOCATION_CUSTOM_TYPE,
-				timestamp: endedAt,
-				data: finished,
-			}).then(publishExit);
+			void recorder
+				.recordForInvocation(invocationId, {
+					sessionId: current.sessionId,
+					entryId: deps.ids.next(),
+					customType: EXTERNAL_INVOCATION_CUSTOM_TYPE,
+					timestamp: endedAt,
+					data: finished,
+				})
+				.then(publishExit);
 		});
-	}
-
-	function readSavedOutput(
-		sessionId: string,
-		invocationId: string,
-	): { head: string; tail: string; discardedBytes: number } | null {
-		const active = activeCaptures.get(invocationId);
-		if (active && active.sessionId === sessionId) {
-			const parts = active.capture.parts();
-			return { head: parts.head, tail: parts.tail, discardedBytes: parts.discardedBytes };
-		}
-		const saved = savedOutput.get(invocationId);
-		if (saved && saved.sessionId === sessionId) {
-			return { head: saved.head, tail: saved.tail, discardedBytes: saved.discardedBytes };
-		}
-		const file = join(deps.artifactDirectory(sessionId), `${invocationId}.pty`);
-		if (!existsSync(file)) return null;
-		const body = readFileSync(file);
-		const metaPath = `${file}.meta.json`;
-		const meta = existsSync(metaPath)
-			? (JSON.parse(readFileSync(metaPath, "utf8")) as { discardedBytes?: number; headBytes?: number })
-			: {};
-		const discardedBytes = meta.discardedBytes ?? 0;
-		const headBytes = meta.headBytes ?? body.length;
-		if (discardedBytes <= 0) return { head: body.toString("utf8"), tail: "", discardedBytes: 0 };
-		return {
-			head: body.subarray(0, headBytes).toString("utf8"),
-			tail: body.subarray(headBytes).toString("utf8"),
-			discardedBytes,
-		};
 	}
 
 	return {
@@ -937,55 +439,9 @@ export function createExternalInvocationService(deps: {
 			for (const status of statusEvents.values()) {
 				if (status.sessionId === sessionId) listener(status);
 			}
-			for (const snapshot of programStatuses.values()) {
-				if (snapshot.sessionId === sessionId) {
-					listener({
-						type: "program-status",
-						sessionId,
-						invocationId: snapshot.invocationId,
-						agentId: snapshot.agentId,
-						facet: snapshot.facet,
-					});
-				}
-			}
+			programStatus.replaySession(sessionId, listener);
 			if (options?.replayOutput !== false) {
-				const replayed = new Set<string>();
-				for (const active of activeCaptures.values()) {
-					if (active.sessionId !== sessionId) continue;
-					replayed.add(active.invocationId);
-					const parts = active.capture.parts();
-					if (parts.head.length > 0) {
-						listener({ type: "output", sessionId, invocationId: active.invocationId, chunk: parts.head });
-					}
-					if (parts.discardedBytes > 0) {
-						listener({
-							type: "truncated",
-							sessionId,
-							invocationId: active.invocationId,
-							discardedBytes: parts.discardedBytes,
-						});
-					}
-					if (parts.tail.length > 0) {
-						listener({ type: "output", sessionId, invocationId: active.invocationId, chunk: parts.tail });
-					}
-				}
-				for (const saved of savedOutput.values()) {
-					if (saved.sessionId !== sessionId || replayed.has(saved.invocationId)) continue;
-					if (saved.head.length > 0) {
-						listener({ type: "output", sessionId, invocationId: saved.invocationId, chunk: saved.head });
-					}
-					if (saved.discardedBytes > 0) {
-						listener({
-							type: "truncated",
-							sessionId,
-							invocationId: saved.invocationId,
-							discardedBytes: saved.discardedBytes,
-						});
-					}
-					if (saved.tail.length > 0) {
-						listener({ type: "output", sessionId, invocationId: saved.invocationId, chunk: saved.tail });
-					}
-				}
+				outputStore.replaySession(sessionId, listener);
 			}
 			return () => set.delete(listener);
 		},
@@ -995,9 +451,7 @@ export function createExternalInvocationService(deps: {
 			return () => runningListeners.delete(listener);
 		},
 		subscribeProgramStatuses(listener) {
-			programStatusListeners.add(listener);
-			listener(listProgramStatuses());
-			return () => programStatusListeners.delete(listener);
+			return programStatus.subscribe(listener);
 		},
 		writeInput(invocationId, data) {
 			const proc = processes.get(invocationId);
@@ -1026,11 +480,12 @@ export function createExternalInvocationService(deps: {
 			const proc = processes.get(invocationId);
 			if (current.data.status === "queued") {
 				settled.add(invocationId);
-				for (const [lock, waiting] of queues)
+				for (const [lock, waiting] of queues) {
 					queues.set(
 						lock,
 						waiting.filter((id) => id !== invocationId),
 					);
+				}
 				const endedAt = timestamp();
 				const message = INTERRUPT_MESSAGE.cancelled;
 				const cancelled: ExternalInvocationEntryData = {
@@ -1042,7 +497,7 @@ export function createExternalInvocationService(deps: {
 					endedAt,
 				};
 				open.set(invocationId, { sessionId: current.sessionId, data: cancelled });
-				void recordForInvocation(invocationId, {
+				void recorder.recordForInvocation(invocationId, {
 					sessionId: current.sessionId,
 					entryId: deps.ids.next(),
 					customType: EXTERNAL_INVOCATION_CUSTOM_TYPE,
@@ -1064,21 +519,13 @@ export function createExternalInvocationService(deps: {
 			// 进程还没拉起来时没有东西可杀，由 launch 在拿到进程后自己收掉。
 			proc?.kill();
 			processes.delete(invocationId);
-			setProgramStatus(
-				invocationId,
-				{
-					sessionId: current.sessionId,
-					agentId: current.data.agentId,
-					agentLabel: current.data.agentLabel ?? current.data.agentId,
-					cwd: current.data.cwd,
-				},
-				null,
-			);
-			const active = activeCaptures.get(invocationId);
-			if (active) {
-				flushActiveCaptureSync(active);
-				activeCaptures.delete(invocationId);
-			}
+			programStatus.clear(invocationId, {
+				sessionId: current.sessionId,
+				agentId: current.data.agentId,
+				agentLabel: current.data.agentLabel ?? current.data.agentId,
+				cwd: current.data.cwd,
+			});
+			outputStore.flushAndClose(invocationId);
 			notifyRunning();
 			const endedAt = timestamp();
 			const message = INTERRUPT_MESSAGE.user;
@@ -1093,7 +540,7 @@ export function createExternalInvocationService(deps: {
 				endedAt,
 			};
 			open.set(invocationId, { sessionId: current.sessionId, data: interrupted });
-			void recordForInvocation(invocationId, {
+			void recorder.recordForInvocation(invocationId, {
 				sessionId: current.sessionId,
 				entryId: deps.ids.next(),
 				customType: EXTERNAL_INVOCATION_CUSTOM_TYPE,
@@ -1134,26 +581,17 @@ export function createExternalInvocationService(deps: {
 			let programStatusChanged = false;
 			for (const id of doomed) {
 				settled.add(id);
-				const active = activeCaptures.get(id);
-				if (active) {
-					active.deleted = true;
-					active.dirty = false;
-					if (active.timer !== undefined) {
-						clearTimeout(active.timer);
-						active.timer = undefined;
-					}
-					if (active.writing) inFlightWrites.push(active.writing);
-					activeCaptures.delete(id);
-				}
+				const writing = outputStore.discardForSessionDeletion(id);
+				if (writing) inFlightWrites.push(writing);
 				const proc = processes.get(id);
 				if (proc) {
 					proc.kill();
 					processes.delete(id);
 				}
 				const live = open.get(id);
-				if (live && programStatuses.has(id)) {
+				if (live && programStatus.has(id)) {
 					programStatusChanged =
-						setProgramStatus(
+						programStatus.clear(
 							id,
 							{
 								sessionId: live.sessionId,
@@ -1161,7 +599,6 @@ export function createExternalInvocationService(deps: {
 								agentLabel: live.data.agentLabel ?? live.data.agentId,
 								cwd: live.data.cwd,
 							},
-							null,
 							{ broadcast: false },
 						) || programStatusChanged;
 				}
@@ -1169,8 +606,8 @@ export function createExternalInvocationService(deps: {
 				lockOf.delete(id);
 				referencedPathsOf.delete(id);
 				initialSizeOf.delete(id);
-				entryChains.delete(id);
-				deleteSavedOutput(id);
+				recorder.forgetInvocation(id);
+				outputStore.deleteSaved(id);
 				statusEvents.delete(id);
 			}
 			if (inFlightWrites.length > 0) await Promise.allSettled(inFlightWrites);
@@ -1182,7 +619,7 @@ export function createExternalInvocationService(deps: {
 			deps.entries.forget(sessionId);
 			deps.onSessionDeleted?.(sessionId);
 			rmSync(deps.artifactDirectory(sessionId), { recursive: true, force: true });
-			if (programStatusChanged) notifyProgramStatuses();
+			if (programStatusChanged) programStatus.notify();
 			notifyRunning();
 			for (const lock of locks) pump(lock);
 		},
@@ -1199,13 +636,8 @@ export function createExternalInvocationService(deps: {
 				proc.kill();
 			}
 			processes.clear();
-			const hadStatuses = programStatuses.size > 0;
-			programStatuses.clear();
-			for (const active of activeCaptures.values()) {
-				flushActiveCaptureSync(active);
-			}
-			activeCaptures.clear();
-			if (hadStatuses) notifyProgramStatuses();
+			programStatus.clearAll();
+			outputStore.flushAllSync();
 			notifyRunning();
 		},
 		async recover() {
@@ -1215,7 +647,7 @@ export function createExternalInvocationService(deps: {
 				if (entry.data.status !== "running" && entry.data.status !== "queued") continue;
 				const endedAt = timestamp();
 				const externalSessionId = locatedExternalSessionId(entry.data);
-				await append({
+				await recorder.append({
 					sessionId: entry.sessionId,
 					entryId: deps.ids.next(),
 					customType: EXTERNAL_INVOCATION_CUSTOM_TYPE,
@@ -1232,10 +664,10 @@ export function createExternalInvocationService(deps: {
 			}
 		},
 		readOutput(sessionId, invocationId) {
-			return readSavedOutput(sessionId, invocationId);
+			return outputStore.read(sessionId, invocationId);
 		},
 		readPlainOutput(sessionId, invocationId, options) {
-			const parts = readSavedOutput(sessionId, invocationId);
+			const parts = outputStore.read(sessionId, invocationId);
 			return parts ? extractPlainExternalOutput(parts, options) : null;
 		},
 		recordedDirectoryExists(cwd) {
@@ -1361,7 +793,7 @@ export function createExternalInvocationService(deps: {
 				data,
 			};
 			if (shouldQueue) {
-				await appendForInvocation(invocationId, initialEntry);
+				await recorder.appendForInvocation(invocationId, initialEntry);
 				enqueue(lock, invocationId);
 				emit({
 					type: "queued",
@@ -1377,7 +809,7 @@ export function createExternalInvocationService(deps: {
 			lockOf.set(invocationId, lock);
 			// 立即发起账本写入（本地 jsonl 同步落盘）与 PTY 启动并发：
 			// 不等待 runtime metadata 异步持久化，消除外部 CLI 启动前的串行延迟。
-			void recordForInvocation(invocationId, initialEntry);
+			void recorder.recordForInvocation(invocationId, initialEntry);
 
 			await launch(invocationId);
 			return {
