@@ -5,33 +5,55 @@ import type { ScheduledTask, TaskExecutionRecord } from "../../shared/automation
 const CONVERSATION_CWD = "C:/home/.vetta/conversation";
 const PROJECT_CWD = "C:/workspace/project";
 
+type PrecheckResult =
+	| { kind: "passed" }
+	| { kind: "skip"; exitCode: number; output: string }
+	| { kind: "timeout"; timeoutSeconds: number; output: string }
+	| { kind: "launch-failed"; error: string; output: string };
+
 const mocks = vi.hoisted(() => ({
-	createSession: vi.fn(),
-	openSession: vi.fn(),
-	emitTaskEvent: vi.fn(),
+	createdSessions: [] as Array<{ input: unknown; kind: unknown; source: unknown }>,
+	openedSessions: [] as Array<{ sessionPath: string; mode: unknown; source: unknown }>,
 	existing: new Set<string>(),
-	notify: vi.fn(
-		async (_task: ScheduledTask, _record: TaskExecutionRecord, _reply: string) => undefined as string | undefined,
-	),
-	notified: [] as TaskExecutionRecord[],
+	notified: [] as Array<{ task: ScheduledTask; record: TaskExecutionRecord; reply: string }>,
 	events: [] as unknown[],
-	runPrecheck: vi.fn(),
 	precheckCalls: [] as Array<{ precheck: unknown; cwd: string }>,
+	runPrecheckImpl: async (_precheck: unknown, _cwd: string): Promise<PrecheckResult> => ({ kind: "passed" }),
 	attention: [] as Array<[string, string]>,
 	projects: [] as Array<{ path: string }>,
 	records: [] as TaskExecutionRecord[],
-	updateTask: vi.fn(),
-	updateTaskLastRun: vi.fn(async (_taskId: string, _status: string) => {}),
+	updateTaskImpl: async (_id: string, update: (current: ScheduledTask) => ScheduledTask): Promise<ScheduledTask> =>
+		update({
+			id: "task-1",
+			name: "Daily report",
+			prompt: "Summarize today",
+			schedule: { kind: "daily", hour: 9, minute: 0 },
+			runTarget: { mode: "new-session", projectCwd: "C:/workspace/project" },
+			enabled: true,
+			createdAt: 1,
+			updatedAt: 1,
+			lastRunAt: null,
+			lastRunStatus: null,
+		}),
 	lastRunUpdates: [] as Array<[string, string]>,
 }));
 
 vi.mock("node:fs", () => ({ existsSync: (path: string) => mocks.existing.has(path) }));
 vi.mock("../app-monitor/app-monitor-service.js", () => ({
-	recordAutomationRunStarted: vi.fn(),
-	stopMonitoringRuntimeSession: vi.fn(),
+	recordAutomationRunStarted: () => {},
+	stopMonitoringRuntimeSession: () => {},
 }));
 vi.mock("../conversations/desktop-conversation-service.js", () => ({
-	getDesktopConversationService: () => ({ createSession: mocks.createSession, openSession: mocks.openSession }),
+	getDesktopConversationService: () => ({
+		createSession: async (input: unknown, kind: unknown, source: unknown) => {
+			mocks.createdSessions.push({ input, kind, source });
+			return session();
+		},
+		openSession: async (sessionPath: string, mode: unknown, source: unknown) => {
+			mocks.openedSessions.push({ sessionPath, mode, source });
+			return session("C:/sessions/bound.jsonl");
+		},
+	}),
 }));
 vi.mock("../conversations/session-paths.js", () => ({
 	isConversationCwd: (cwd: string) => cwd === CONVERSATION_CWD,
@@ -40,8 +62,12 @@ vi.mock("../i18n/index.js", () => ({ mainT: (key: string) => key }));
 vi.mock("../ipc/fs.js", () => ({
 	readDesktopConfig: async () => ({ projects: mocks.projects, archivedProjects: [], defaultExecutionMode: "sandbox" }),
 }));
-vi.mock("../ipc/scheduler.js", () => ({ emitTaskEvent: mocks.emitTaskEvent }));
-vi.mock("../logger.js", () => ({ getAppLogger: () => ({ warn: vi.fn(), info: vi.fn(), error: vi.fn() }) }));
+vi.mock("../ipc/scheduler.js", () => ({
+	emitTaskEvent: (event: unknown) => {
+		mocks.events.push(event);
+	},
+}));
+vi.mock("../logger.js", () => ({ getAppLogger: () => ({ warn: () => {}, info: () => {}, error: () => {} }) }));
 vi.mock("../models/model-settings-host.js", () => ({
 	getDesktopModelSettingsService: () => ({ list: async () => ({ defaultModel: "default/model" }) }),
 }));
@@ -49,12 +75,24 @@ vi.mock("../notifications/index.js", () => ({
 	recordSessionAttention: (sessionPath: string, kind: string) => mocks.attention.push([sessionPath, kind]),
 }));
 vi.mock("../projects/project-path.js", () => ({ sameProjectPath: (a: string, b: string) => a === b }));
-vi.mock("./automation-notifier.js", () => ({ notifyAutomationFinished: mocks.notify }));
-vi.mock("./precheck-runner.js", () => ({ runAutomationPrecheck: mocks.runPrecheck }));
+vi.mock("./automation-notifier.js", () => ({
+	notifyAutomationFinished: async (taskItem: ScheduledTask, record: TaskExecutionRecord, reply: string) => {
+		mocks.notified.push({ task: taskItem, record, reply });
+		return undefined;
+	},
+}));
+vi.mock("./precheck-runner.js", () => ({
+	runAutomationPrecheck: async (precheck: unknown, cwd: string) => {
+		mocks.precheckCalls.push({ precheck, cwd });
+		return mocks.runPrecheckImpl(precheck, cwd);
+	},
+}));
 vi.mock("./task-storage.js", () => ({
 	generateId: () => `record-${mocks.records.length + 1}`,
-	updateTask: mocks.updateTask,
-	updateTaskLastRun: mocks.updateTaskLastRun,
+	updateTask: (id: string, update: (current: ScheduledTask) => ScheduledTask) => mocks.updateTaskImpl(id, update),
+	updateTaskLastRun: async (taskId: string, status: string) => {
+		mocks.lastRunUpdates.push([taskId, status]);
+	},
 	writeRecord: async (record: TaskExecutionRecord) => {
 		mocks.records.push(record);
 	},
@@ -64,50 +102,78 @@ import { executeTask, isTaskRunning, shutdownSchedulerTaskExecutor } from "./tas
 
 interface FakeRuntimeOptions {
 	readonly outcome?: RuntimeTurnPromptOutcome;
-	readonly prompt?: () => Promise<RuntimeTurnPromptOutcome>;
+	readonly prompt?: (controls: { onAbort: (handler: () => void) => void }) => Promise<RuntimeTurnPromptOutcome>;
 	readonly executionMode?: "sandbox" | "full-access";
 	readonly permissionMode?: "default" | "plan";
 }
 
 function fakeRuntime(options: FakeRuntimeOptions = {}) {
 	const calls: string[] = [];
+	const prompts: Array<{ sessionId: string; request: unknown }> = [];
+	const renames: Array<{ sessionId: string; title: string }> = [];
+	const aborts: string[] = [];
 	const disposed: string[] = [];
 	let executionMode = options.executionMode ?? "full-access";
 	let permissionMode = options.permissionMode;
+	let abortHandler: (() => void) | undefined;
+	let notifyPromptStarted: (() => void) | undefined;
+	const promptStarted = new Promise<void>((resolve) => {
+		notifyPromptStarted = resolve;
+	});
+
 	const runtime = {
-		prompt: vi.fn(async () => {
+		prompt: async (sessionId: string, request: unknown) => {
+			prompts.push({ sessionId, request });
 			calls.push(`prompt:${executionMode}:${permissionMode ?? "none"}`);
-			return options.prompt ? await options.prompt() : (options.outcome ?? { status: "completed", turnId: "t1" });
-		}),
-		abort: vi.fn(async () => {}),
-		renameSessionById: vi.fn(async () => {}),
-		getState: vi.fn(() => ({ isStreaming: false, executionMode })),
+			notifyPromptStarted?.();
+			return options.prompt
+				? await options.prompt({
+						onAbort: (handler) => {
+							abortHandler = handler;
+						},
+					})
+				: (options.outcome ?? { status: "completed", turnId: "t1" });
+		},
+		abort: async (sessionId: string) => {
+			aborts.push(sessionId);
+			abortHandler?.();
+		},
+		renameSessionById: async (sessionId: string, title: string) => {
+			renames.push({ sessionId, title });
+		},
+		getState: () => ({ isStreaming: false, executionMode }),
 		disposeSession: async (sessionId: string) => {
 			disposed.push(sessionId);
 		},
-		setExecutionMode: vi.fn(async (_id: string, mode: "sandbox" | "full-access") => {
+		setExecutionMode: async (_id: string, mode: "sandbox" | "full-access") => {
 			executionMode = mode;
-		}),
-		invokeSessionExtensionSync: vi.fn(
-			(_id: string, token: { endpoint?: string }, input?: { permissionMode: "default" | "plan" }) => {
-				if (permissionMode === undefined) throw new Error("plan mode unavailable");
-				if (input) permissionMode = input.permissionMode;
-				void token;
-				return { permissionMode };
-			},
-		),
-		getMessages: vi.fn(() => [
+		},
+		invokeSessionExtensionSync: (
+			_id: string,
+			token: { endpoint?: string },
+			input?: { permissionMode: "default" | "plan" },
+		) => {
+			if (permissionMode === undefined) throw new Error("plan mode unavailable");
+			if (input) permissionMode = input.permissionMode;
+			void token;
+			return { permissionMode };
+		},
+		getMessages: () => [
 			{ role: "user", content: "run" },
 			{ role: "assistant", content: [{ type: "text", text: "all done" }] },
-		]),
-		subscribe: vi.fn(() => () => {}),
-		getSessionPath: vi.fn(() => undefined),
+		],
+		subscribe: () => () => {},
+		getSessionPath: () => undefined,
 		disposed,
 	};
 	return {
 		runtime: runtime as unknown as RuntimeHost & typeof runtime & { disposed: string[] },
 		calls,
+		prompts,
+		renames,
+		aborts,
 		disposed,
+		promptStarted,
 		state: () => ({ executionMode, permissionMode }),
 	};
 }
@@ -134,7 +200,8 @@ function session(sessionPath = "C:/sessions/new.jsonl") {
 
 describe("automation task executor", () => {
 	beforeEach(() => {
-		vi.clearAllMocks();
+		mocks.createdSessions.length = 0;
+		mocks.openedSessions.length = 0;
 		mocks.records.length = 0;
 		mocks.notified.length = 0;
 		mocks.events.length = 0;
@@ -143,42 +210,32 @@ describe("automation task executor", () => {
 		mocks.attention.length = 0;
 		mocks.existing.clear();
 		mocks.projects = [{ path: PROJECT_CWD }];
-		mocks.emitTaskEvent.mockImplementation((event: unknown) => {
-			mocks.events.push(event);
-		});
-		mocks.notify.mockImplementation(async (_task: ScheduledTask, record: TaskExecutionRecord) => {
-			mocks.notified.push(record);
-			return undefined;
-		});
-		mocks.updateTaskLastRun.mockImplementation(async (taskId: string, status: string) => {
-			mocks.lastRunUpdates.push([taskId, status]);
-		});
-		mocks.runPrecheck.mockImplementation(async (precheck: unknown, cwd: string) => {
-			mocks.precheckCalls.push({ precheck, cwd });
-			return { kind: "passed" };
-		});
-		mocks.createSession.mockResolvedValue(session());
-		mocks.openSession.mockResolvedValue(session("C:/sessions/bound.jsonl"));
-		mocks.updateTask.mockImplementation(async (_id: string, update: (current: ScheduledTask) => ScheduledTask) =>
-			update(task()),
-		);
+		mocks.runPrecheckImpl = async () => ({ kind: "passed" });
+		mocks.updateTaskImpl = async (_id, update) => update(task());
 	});
 
 	it("runs a new-session automation in the chosen project as an unattended work turn", async () => {
-		const { runtime } = fakeRuntime();
+		const { runtime, prompts } = fakeRuntime();
 		await executeTask(task(), runtime, { trigger: "schedule" });
 
-		expect(mocks.createSession).toHaveBeenCalledWith(
-			{ cwd: PROJECT_CWD, executionMode: "full-access", agentMode: "work", scenario: "automation" },
-			"other",
-			"automation",
-		);
-		expect(runtime.prompt).toHaveBeenCalledWith("session-1", {
-			text: "Summarize today",
-			modelKey: "default/model",
-			metadata: { unattended: true, automationTaskId: "task-1" },
-		});
-		expect(mocks.emitTaskEvent).toHaveBeenCalledWith(
+		expect(mocks.createdSessions).toEqual([
+			{
+				input: { cwd: PROJECT_CWD, executionMode: "full-access", agentMode: "work", scenario: "automation" },
+				kind: "other",
+				source: "automation",
+			},
+		]);
+		expect(prompts).toEqual([
+			{
+				sessionId: "session-1",
+				request: {
+					text: "Summarize today",
+					modelKey: "default/model",
+					metadata: { unattended: true, automationTaskId: "task-1" },
+				},
+			},
+		]);
+		expect(mocks.events).toContainEqual(
 			expect.objectContaining({ type: "task.started", listCwd: PROJECT_CWD, mode: "new-session" }),
 		);
 		expect(mocks.records.at(-1)).toMatchObject({
@@ -187,11 +244,12 @@ describe("automation task executor", () => {
 			responsePreview: "all done",
 			mode: "new-session",
 		});
-		expect(mocks.notify).toHaveBeenCalledWith(
-			expect.anything(),
-			expect.objectContaining({ status: "success" }),
-			"all done",
-		);
+		expect(mocks.notified).toEqual([
+			expect.objectContaining({
+				record: expect.objectContaining({ status: "success" }),
+				reply: "all done",
+			}),
+		]);
 		expect(mocks.lastRunUpdates).toEqual([["task-1", "success"]]);
 		expect(mocks.attention).toEqual([]);
 		expect(isTaskRunning("task-1")).toBe(false);
@@ -224,48 +282,52 @@ describe("automation task executor", () => {
 	});
 
 	it("passes the explicit model and reasoning", async () => {
-		const { runtime } = fakeRuntime();
+		const { runtime, prompts } = fakeRuntime();
 		await executeTask(
 			task({ prompt: "check the diff", model: { key: "anthropic/opus", reasoning: "high" } }),
 			runtime,
 			{ trigger: "manual" },
 		);
 
-		expect(runtime.prompt).toHaveBeenCalledWith(
-			"session-1",
-			expect.objectContaining({
-				text: "check the diff",
-				modelKey: "anthropic/opus",
-				reasoning: "high",
-			}),
-		);
+		expect(prompts).toEqual([
+			{
+				sessionId: "session-1",
+				request: expect.objectContaining({
+					text: "check the diff",
+					modelKey: "anthropic/opus",
+					reasoning: "high",
+				}),
+			},
+		]);
 	});
 
 	it("lifts an inline skill token into promptRef so user-selected skills actually run", async () => {
-		const { runtime } = fakeRuntime();
+		const { runtime, prompts } = fakeRuntime();
 		await executeTask(task({ prompt: "@skill:improve-codebase-architecture scan the module" }), runtime, {
 			trigger: "manual",
 		});
 
-		expect(runtime.prompt).toHaveBeenCalledWith(
-			"session-1",
-			expect.objectContaining({
-				text: "scan the module",
-				promptRef: { kind: "skill", name: "improve-codebase-architecture" },
-			}),
-		);
+		expect(prompts).toEqual([
+			{
+				sessionId: "session-1",
+				request: expect.objectContaining({
+					text: "scan the module",
+					promptRef: { kind: "skill", name: "improve-codebase-architecture" },
+				}),
+			},
+		]);
 	});
 
 	it("skips a scheduled trigger while the previous run is still going", async () => {
 		let finish: (outcome: RuntimeTurnPromptOutcome) => void = () => {};
-		const { runtime } = fakeRuntime({
+		const { runtime, prompts, promptStarted } = fakeRuntime({
 			prompt: () =>
 				new Promise<RuntimeTurnPromptOutcome>((resolve) => {
 					finish = resolve;
 				}),
 		});
 		const first = executeTask(task(), runtime, { trigger: "schedule" });
-		await vi.waitFor(() => expect(runtime.prompt).toHaveBeenCalledOnce());
+		await promptStarted;
 
 		await executeTask(task(), runtime, { trigger: "schedule" });
 		await expect(executeTask(task(), runtime, { trigger: "manual" })).rejects.toThrow("already running");
@@ -275,7 +337,7 @@ describe("automation task executor", () => {
 		expect(mocks.records.filter((record) => record.status === "skipped")).toEqual([
 			expect.objectContaining({ reason: "previous-running", completedAt: expect.any(Number) }),
 		]);
-		expect(runtime.prompt).toHaveBeenCalledOnce();
+		expect(prompts).toHaveLength(1);
 	});
 
 	it("passes precheck and then runs the task normally", async () => {
@@ -293,10 +355,7 @@ describe("automation task executor", () => {
 
 	it("skips without creating or opening a session when the precheck exits non-zero", async () => {
 		mocks.existing.add("C:/sessions/bound.jsonl");
-		mocks.runPrecheck.mockImplementation(async (precheck: unknown, cwd: string) => {
-			mocks.precheckCalls.push({ precheck, cwd });
-			return { kind: "skip", exitCode: 1, output: "no open issues" };
-		});
+		mocks.runPrecheckImpl = async () => ({ kind: "skip", exitCode: 1, output: "no open issues" });
 		const { runtime } = fakeRuntime();
 		const changed: ScheduledTask[] = [];
 		await executeTask(
@@ -328,15 +387,15 @@ describe("automation task executor", () => {
 	});
 
 	it("disables a scheduled once task after its precheck skips", async () => {
-		mocks.runPrecheck.mockResolvedValue({ kind: "skip", exitCode: 1, output: "" });
+		mocks.runPrecheckImpl = async () => ({ kind: "skip", exitCode: 1, output: "" });
 		let current = task({
 			schedule: { kind: "once", at: Date.now() + 60_000 },
 			precheck: { command: "check" },
 		});
-		mocks.updateTask.mockImplementation(async (_id: string, update: (task: ScheduledTask) => ScheduledTask) => {
+		mocks.updateTaskImpl = async (_id, update) => {
 			current = update(current);
 			return current;
-		});
+		};
 		const { runtime } = fakeRuntime();
 		const changed: ScheduledTask[] = [];
 		await executeTask(current, runtime, {
@@ -363,10 +422,7 @@ describe("automation task executor", () => {
 			undefined,
 		],
 	])("records a failed precheck as failed without starting the task (%#)", async (result, error, output) => {
-		mocks.runPrecheck.mockImplementation(async (precheck: unknown, cwd: string) => {
-			mocks.precheckCalls.push({ precheck, cwd });
-			return result;
-		});
+		mocks.runPrecheckImpl = async () => result;
 		const { runtime } = fakeRuntime();
 		await executeTask(task({ precheck: { command: "check" } }), runtime, { trigger: "schedule" });
 
@@ -386,13 +442,11 @@ describe("automation task executor", () => {
 		const started = new Promise<void>((resolve) => {
 			startPrecheck = resolve;
 		});
-		mocks.runPrecheck.mockImplementation(
-			() =>
-				new Promise((resolve) => {
-					finishPrecheck = resolve;
-					startPrecheck();
-				}),
-		);
+		mocks.runPrecheckImpl = () =>
+			new Promise((resolve) => {
+				finishPrecheck = resolve;
+				startPrecheck();
+			});
 		const { runtime } = fakeRuntime();
 		const first = executeTask(task({ precheck: { command: "check" } }), runtime, { trigger: "schedule" });
 		await started;
@@ -414,82 +468,85 @@ describe("automation task executor", () => {
 
 	it("suspends instead of silently replacing a deleted bound session", async () => {
 		const { runtime } = fakeRuntime();
-		const onTaskChanged = vi.fn();
+		const changed: ScheduledTask[] = [];
 		await executeTask(
 			task({ runTarget: { mode: "same-session", projectCwd: PROJECT_CWD, sessionPath: "C:/sessions/gone.jsonl" } }),
 			runtime,
-			{ trigger: "schedule", onTaskChanged },
+			{ trigger: "schedule", onTaskChanged: (updated) => changed.push(updated) },
 		);
 
-		expect(mocks.createSession).not.toHaveBeenCalled();
-		expect(mocks.openSession).not.toHaveBeenCalled();
-		expect(onTaskChanged).toHaveBeenCalledWith(
-			expect.objectContaining({ enabled: false, suspendedReason: "session-deleted" }),
-		);
+		expect(mocks.createdSessions).toEqual([]);
+		expect(mocks.openedSessions).toEqual([]);
+		expect(changed).toEqual([expect.objectContaining({ enabled: false, suspendedReason: "session-deleted" })]);
 		expect(mocks.records.at(-1)).toMatchObject({ status: "failed", error: "automation:suspended.session-deleted" });
 	});
 
 	it("suspends when the target project left the sidebar", async () => {
 		mocks.projects = [];
-		const { runtime } = fakeRuntime();
-		const onTaskChanged = vi.fn();
-		await executeTask(task(), runtime, { trigger: "schedule", onTaskChanged });
+		const { runtime, prompts } = fakeRuntime();
+		const changed: ScheduledTask[] = [];
+		await executeTask(task(), runtime, { trigger: "schedule", onTaskChanged: (updated) => changed.push(updated) });
 
-		expect(onTaskChanged).toHaveBeenCalledWith(expect.objectContaining({ suspendedReason: "project-removed" }));
-		expect(runtime.prompt).not.toHaveBeenCalled();
+		expect(changed).toEqual([expect.objectContaining({ suspendedReason: "project-removed" })]);
+		expect(prompts).toEqual([]);
 	});
 
 	it("creates the same-session conversation once and binds it after it lands on disk", async () => {
 		mocks.existing.add("C:/sessions/new.jsonl");
-		const { runtime } = fakeRuntime();
-		const onTaskChanged = vi.fn();
+		const { runtime, renames } = fakeRuntime();
+		const changed: ScheduledTask[] = [];
 		const sameSessionTask = task({
 			runTarget: { mode: "same-session", projectCwd: CONVERSATION_CWD, sessionPath: null },
 		});
-		mocks.updateTask.mockImplementation(async (_id: string, update: (current: ScheduledTask) => ScheduledTask) =>
-			update(sameSessionTask),
-		);
-		await executeTask(sameSessionTask, runtime, { trigger: "schedule", onTaskChanged });
+		mocks.updateTaskImpl = async (_id, update) => update(sameSessionTask);
+		await executeTask(sameSessionTask, runtime, {
+			trigger: "schedule",
+			onTaskChanged: (updated) => changed.push(updated),
+		});
 
-		expect(mocks.createSession).toHaveBeenCalledWith(
-			{ cwd: CONVERSATION_CWD, executionMode: "full-access", agentMode: "work" },
-			"conversation",
-			"automation",
-		);
-		expect(runtime.renameSessionById).toHaveBeenCalledWith("session-1", "Daily report");
-		expect(onTaskChanged).toHaveBeenCalledWith(
+		expect(mocks.createdSessions).toEqual([
+			{
+				input: { cwd: CONVERSATION_CWD, executionMode: "full-access", agentMode: "work" },
+				kind: "conversation",
+				source: "automation",
+			},
+		]);
+		expect(renames).toEqual([{ sessionId: "session-1", title: "Daily report" }]);
+		expect(changed).toEqual([
 			expect.objectContaining({ runTarget: expect.objectContaining({ sessionPath: "C:/sessions/new.jsonl" }) }),
-		);
+		]);
 	});
 
 	it("runs a bound session turn in full access outside plan mode and restores the session afterwards", async () => {
 		mocks.existing.add("C:/sessions/bound.jsonl");
-		const { runtime, calls, state } = fakeRuntime({ executionMode: "sandbox", permissionMode: "plan" });
+		const { runtime, calls, renames, state } = fakeRuntime({ executionMode: "sandbox", permissionMode: "plan" });
 		await executeTask(
 			task({ runTarget: { mode: "same-session", projectCwd: PROJECT_CWD, sessionPath: "C:/sessions/bound.jsonl" } }),
 			runtime,
 			{ trigger: "schedule" },
 		);
 
-		expect(mocks.openSession).toHaveBeenCalledWith("C:/sessions/bound.jsonl", "sandbox", "automation");
-		expect(runtime.renameSessionById).not.toHaveBeenCalled();
+		expect(mocks.openedSessions).toEqual([
+			{ sessionPath: "C:/sessions/bound.jsonl", mode: "sandbox", source: "automation" },
+		]);
+		expect(renames).toEqual([]);
 		expect(calls).toEqual(["prompt:full-access:default"]);
 		expect(state()).toEqual({ executionMode: "sandbox", permissionMode: "plan" });
 	});
 
 	it("aborts active work and rejects work after shutdown", async () => {
-		const { runtime } = fakeRuntime({
-			prompt: () =>
+		const { runtime, aborts, promptStarted } = fakeRuntime({
+			prompt: ({ onAbort }) =>
 				new Promise<RuntimeTurnPromptOutcome>((resolve) => {
-					runtime.abort.mockImplementation(async () => resolve({ status: "cancelled" }));
+					onAbort(() => resolve({ status: "cancelled" }));
 				}),
 		});
 		const execution = executeTask(task(), runtime, { trigger: "schedule" });
-		await vi.waitFor(() => expect(runtime.prompt).toHaveBeenCalledOnce());
+		await promptStarted;
 
 		await Promise.all([shutdownSchedulerTaskExecutor(), shutdownSchedulerTaskExecutor(), execution]);
 
-		expect(runtime.abort).toHaveBeenCalledOnce();
+		expect(aborts).toEqual(["session-1"]);
 		expect(mocks.records.at(-1)).toMatchObject({ status: "aborted" });
 		await expect(executeTask(task(), runtime, { trigger: "schedule" })).rejects.toThrow(
 			"Scheduler task executor is shutting down",

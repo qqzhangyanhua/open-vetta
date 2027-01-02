@@ -7,7 +7,7 @@ import type {
 import type { RpcSessionInitialization, RpcSessionState } from "@vetta/coding-agent/rpc";
 import type { RuntimeHostSession, SessionEvent } from "@vetta/runtime-core";
 import { resolveSessionIdFromPath } from "@vetta/runtime-node/conversation";
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 import { type CreateImRpcSessionAdapterOptions, createImRpcSessionAdapter } from "../src/rpc/rpc-session-adapter.js";
 import { RpcSessionEventAdapter } from "../src/rpc/rpc-session-event-adapter.js";
 
@@ -33,44 +33,44 @@ describe("IM RPC session adapter", () => {
 			sessionFile: "session-2.conversation.jsonl",
 		});
 		await expect(memoryCapability.flushMemory()).resolves.toBe(4);
-		expect(fixture.flushMemory).toHaveBeenLastCalledWith("session-2");
+		expect(fixture.flushedSessions).toEqual(["session-2"]);
 	});
 
 	test("registers the existing IM attachment tool and releases all owned resources once", async () => {
 		const fixture = createAdapterFixture();
 		await fixture.adapter.initialize(createInitialization());
 
-		expect(fixture.register).toHaveBeenCalledOnce();
-		expect(fixture.register.mock.calls[0]?.[0]).toMatchObject({
-			tool: { name: "im_send_attachment" },
-			scopeUse: ["im-claw"],
-			category: "im",
-		});
+		expect(fixture.registeredTools).toEqual([
+			expect.objectContaining({
+				tool: { name: "im_send_attachment" },
+				scopeUse: ["im-claw"],
+				category: "im",
+			}),
+		]);
 
 		await fixture.adapter.dispose();
 		await fixture.adapter.dispose();
-		expect(fixture.unregister).toHaveBeenCalledOnce();
-		expect(fixture.unregister).toHaveBeenCalledWith("im_send_attachment");
-		expect(fixture.disposeSession).toHaveBeenCalledOnce();
-		expect(fixture.disposeRuntime).toHaveBeenCalledOnce();
+		expect(fixture.unregisteredTools).toEqual(["im_send_attachment"]);
+		expect(fixture.sessionDisposals).toBe(1);
+		expect(fixture.runtimeDisposals).toBe(1);
 	});
 
 	test("keeps RPC admission closed and retries only failed owned resources", async () => {
 		const fixture = createAdapterFixture();
 		await fixture.adapter.initialize(createInitialization());
-		fixture.disposeSession.mockRejectedValueOnce(new Error("session cleanup failed"));
+		fixture.failNextSessionDispose(new Error("session cleanup failed"));
 
 		const first = fixture.adapter.dispose();
 		const concurrent = fixture.adapter.dispose();
 		await expect(first).rejects.toThrow("Failed to dispose IM RPC resources");
 		await expect(concurrent).rejects.toThrow("Failed to dispose IM RPC resources");
-		expect(fixture.unregister).toHaveBeenCalledOnce();
-		expect(fixture.disposeRuntime).toHaveBeenCalledOnce();
+		expect(fixture.unregisteredTools).toEqual(["im_send_attachment"]);
+		expect(fixture.runtimeDisposals).toBe(1);
 
 		await expect(fixture.adapter.dispose()).resolves.toBeUndefined();
-		expect(fixture.disposeSession).toHaveBeenCalledTimes(2);
-		expect(fixture.unregister).toHaveBeenCalledOnce();
-		expect(fixture.disposeRuntime).toHaveBeenCalledOnce();
+		expect(fixture.sessionDisposals).toBe(2);
+		expect(fixture.unregisteredTools).toEqual(["im_send_attachment"]);
+		expect(fixture.runtimeDisposals).toBe(1);
 	});
 
 	test("fails closed when the required host bridge is absent", async () => {
@@ -80,7 +80,7 @@ describe("IM RPC session adapter", () => {
 		await expect(fixture.adapter.initialize({ ...initialization, hostBridge: undefined })).rejects.toThrow(
 			"requires a host bridge",
 		);
-		expect(fixture.register).not.toHaveBeenCalled();
+		expect(fixture.registeredTools).toEqual([]);
 	});
 
 	test("fails closed when the runtime tool activation scenario is not IM", () => {
@@ -95,14 +95,14 @@ describe("IM RPC session adapter", () => {
 		await expect(sessionCapability.switchSession("next.conversation.jsonl")).resolves.toBe(true);
 		await expect(sessionCapability.fork("entry-1")).resolves.toEqual({ text: "fork prompt", cancelled: false });
 
-		expect(fixture.newSession).toHaveBeenCalledWith({ parentSession: "parent.conversation.jsonl" });
-		expect(fixture.switchSession).toHaveBeenCalledWith("next.conversation.jsonl");
-		expect(fixture.fork).toHaveBeenCalledWith("entry-1");
+		expect(fixture.newSessionCalls).toEqual([{ parentSession: "parent.conversation.jsonl" }]);
+		expect(fixture.switchSessionCalls).toEqual(["next.conversation.jsonl"]);
+		expect(fixture.forkCalls).toEqual(["entry-1"]);
 	});
 
 	test("keeps RPC success, state and the next prompt on the committed target", async () => {
 		const fixture = createAdapterFixture();
-		fixture.switchSession.mockImplementationOnce(async () => {
+		fixture.onNextSwitchSession(async () => {
 			fixture.setIdentity("session-2", "session-2.conversation.jsonl");
 			return { cancelled: false };
 		});
@@ -113,10 +113,13 @@ describe("IM RPC session adapter", () => {
 			sessionFile: "session-2.conversation.jsonl",
 		});
 		await expect(required(fixture.adapter.turn).prompt("after cleanup", { source: "rpc" })).resolves.toBeUndefined();
-		expect(fixture.prompt).toHaveBeenLastCalledWith("session-2", {
-			text: "after cleanup",
-			images: undefined,
-			streamingBehavior: undefined,
+		expect(fixture.promptRequests.at(-1)).toEqual({
+			sessionId: "session-2",
+			request: {
+				text: "after cleanup",
+				images: undefined,
+				streamingBehavior: undefined,
+			},
 		});
 	});
 
@@ -125,7 +128,7 @@ describe("IM RPC session adapter", () => {
 		const frames: unknown[] = [];
 		fixture.adapter.subscribe((frame) => frames.push(frame));
 		let finishPrompt: (() => void) | undefined;
-		fixture.prompt.mockImplementationOnce(
+		fixture.onNextPrompt(
 			() =>
 				new Promise((resolve) => {
 					finishPrompt = () => resolve({ kind: "started" });
@@ -144,7 +147,7 @@ describe("IM RPC session adapter", () => {
 
 	test("reports a failed turn result when no terminal event was emitted", async () => {
 		const fixture = createAdapterFixture();
-		fixture.prompt.mockResolvedValueOnce({ status: "failed", error: { message: "turn setup failed" } });
+		fixture.onNextPrompt(async () => ({ status: "failed", error: { message: "turn setup failed" } }));
 
 		await expect(required(fixture.adapter.turn).prompt("hello", { source: "rpc" })).rejects.toThrow(
 			"turn setup failed",
@@ -155,7 +158,7 @@ describe("IM RPC session adapter", () => {
 		const fixture = createAdapterFixture();
 		const frames: unknown[] = [];
 		fixture.adapter.subscribe((frame) => frames.push(frame));
-		fixture.prompt.mockImplementationOnce(async () => {
+		fixture.onNextPrompt(async () => {
 			fixture.emit(sessionEvent({ type: "session.lifecycle", phase: "agent_end" }));
 			return { status: "failed", error: { message: "Provider stream failed" } };
 		});
@@ -168,7 +171,7 @@ describe("IM RPC session adapter", () => {
 		const fixture = createAdapterFixture();
 		const frames: unknown[] = [];
 		fixture.adapter.subscribe((frame) => frames.push(frame));
-		fixture.prompt.mockImplementationOnce(async () => {
+		fixture.onNextPrompt(async () => {
 			fixture.emit(sessionEvent({ type: "session.lifecycle", phase: "agent_end" }));
 			throw new Error("late turn rejection");
 		});
@@ -199,24 +202,30 @@ describe("IM RPC session adapter", () => {
 	});
 
 	test("uses an explicitly supplied Extension command host before entering the model turn", async () => {
-		const tryExecute = vi.fn(async (text: string) => text.startsWith("/extension"));
-		const throwIfExtensionCommand = vi.fn((text: string) => {
-			if (text.startsWith("/extension")) throw new Error("cannot queue extension command");
-		});
+		const executedExtensionCommands: string[] = [];
+		const checkedQueueCommands: string[] = [];
 		const fixture = createAdapterFixture("im-claw", {
-			tryExecute,
-			throwIfExtensionCommand,
+			tryExecute: async (text: string) => {
+				if (!text.startsWith("/extension")) return false;
+				executedExtensionCommands.push(text);
+				return true;
+			},
+			throwIfExtensionCommand: (text: string) => {
+				checkedQueueCommands.push(text);
+				if (text.startsWith("/extension")) throw new Error("cannot queue extension command");
+			},
 			readCommands: () => [{ name: "extension", source: "extension" }],
 		});
 		const turn = required(fixture.adapter.turn);
 
 		await expect(turn.prompt("/extension value", { source: "rpc" })).resolves.toBeUndefined();
-		expect(fixture.prompt).not.toHaveBeenCalled();
+		expect(executedExtensionCommands).toEqual(["/extension value"]);
+		expect(fixture.promptRequests).toEqual([]);
 		await expect(turn.prompt("normal", { source: "rpc" })).resolves.toBeUndefined();
-		expect(fixture.prompt).toHaveBeenCalledOnce();
+		expect(fixture.promptRequests).toHaveLength(1);
 		await expect(turn.steer("/extension queued", undefined)).rejects.toThrow("cannot queue extension command");
 		await expect(turn.followUp("/extension queued", undefined)).rejects.toThrow("cannot queue extension command");
-		expect(throwIfExtensionCommand).toHaveBeenCalledTimes(2);
+		expect(checkedQueueCommands).toEqual(["/extension queued", "/extension queued"]);
 		expect(required(fixture.adapter.commands).readCommands()[0]).toEqual({
 			name: "extension",
 			source: "extension",
@@ -343,17 +352,30 @@ function createAdapterFixture(
 	let sessionId = "session-1";
 	let sessionPath = "session-1.conversation.jsonl";
 	let listener: ((event: SessionEvent) => void) | undefined;
-	const flushMemory = vi.fn(async () => 4);
-	const register = vi.fn<(registration: CodingAgentRuntimeToolRegistration) => void>();
-	const unregister = vi.fn(() => true);
-	const disposeSession = vi.fn(async () => {});
-	const disposeRuntime = vi.fn(async () => {});
-	const prompt = vi.fn<(activeSessionId: string, request: unknown) => Promise<unknown>>(async () => ({
-		kind: "started",
-	}));
-	const newSession = vi.fn(async () => ({ cancelled: false }));
-	const switchSession = vi.fn(async () => ({ cancelled: false }));
-	const fork = vi.fn(async () => ({ text: "fork prompt", cancelled: false }));
+	const flushedSessions: string[] = [];
+	const registeredTools: CodingAgentRuntimeToolRegistration[] = [];
+	const unregisteredTools: string[] = [];
+	const promptRequests: Array<{ sessionId: string; request: unknown }> = [];
+	const newSessionCalls: unknown[] = [];
+	const switchSessionCalls: string[] = [];
+	const forkCalls: string[] = [];
+	let sessionDisposals = 0;
+	let runtimeDisposals = 0;
+	let nextSessionDisposeError: Error | undefined;
+	let nextPromptHandler: ((activeSessionId: string, request: unknown) => Promise<unknown>) | undefined;
+	let nextSwitchSessionHandler: ((targetPath: string) => Promise<{ cancelled: boolean }>) | undefined;
+
+	const disposeSession = async () => {
+		sessionDisposals += 1;
+		if (nextSessionDisposeError) {
+			const err = nextSessionDisposeError;
+			nextSessionDisposeError = undefined;
+			throw err;
+		}
+	};
+	const disposeRuntime = async () => {
+		runtimeDisposals += 1;
+	};
 	const session = {
 		get sessionId() {
 			return sessionId;
@@ -361,8 +383,13 @@ function createAdapterFixture(
 		get sessionPath() {
 			return sessionPath;
 		},
-		prompt: (request: unknown) => prompt(sessionId, request),
-		abort: vi.fn(async () => {}),
+		prompt: async (request: unknown) => {
+			promptRequests.push({ sessionId, request });
+			const override = nextPromptHandler;
+			nextPromptHandler = undefined;
+			return override ? override(sessionId, request) : { kind: "started" };
+		},
+		abort: async () => {},
 		readState: () => ({
 			thinkingLevel: "medium",
 			isStreaming: false,
@@ -381,27 +408,49 @@ function createAdapterFixture(
 			activeLeafId: null,
 		}),
 		readAvailableModels: () => [],
-		subscribe: vi.fn((handler: (event: SessionEvent) => void) => {
+		subscribe: (handler: (event: SessionEvent) => void) => {
 			listener = handler;
 			return () => {
 				listener = undefined;
 			};
-		}),
+		},
 		dispose: disposeSession,
 	} as unknown as RuntimeHostSession;
 	const runtime = {
 		scenario,
-		tools: { registerTool: register, unregisterTool: unregister },
-		flushMemory,
+		tools: {
+			registerTool: (registration: CodingAgentRuntimeToolRegistration) => {
+				registeredTools.push(registration);
+			},
+			unregisterTool: (name: string) => {
+				unregisteredTools.push(name);
+				return true;
+			},
+		},
+		flushMemory: async (targetSessionId: string) => {
+			flushedSessions.push(targetSessionId);
+			return 4;
+		},
 		dispose: disposeRuntime,
 	} as unknown as CodingAgentRuntimeComposition;
 	const sessionHost = {
 		readSession: () => session,
 		startActiveSessionOperation: <T>(operation: (active: RuntimeHostSession) => Promise<T>) => operation(session),
 		subscribe: (handler: (event: SessionEvent) => void) => session.subscribe(handler),
-		newSession,
-		switchSession,
-		fork,
+		newSession: async (options?: { parentSession?: string }) => {
+			newSessionCalls.push(options);
+			return { cancelled: false };
+		},
+		switchSession: async (targetPath: string) => {
+			switchSessionCalls.push(targetPath);
+			const override = nextSwitchSessionHandler;
+			nextSwitchSessionHandler = undefined;
+			return override ? override(targetPath) : { cancelled: false };
+		},
+		fork: async (entryId: string) => {
+			forkCalls.push(entryId);
+			return { text: "fork prompt", cancelled: false };
+		},
 		dispose: disposeSession,
 	};
 	const hostToolRegistration = {
@@ -445,15 +494,28 @@ function createAdapterFixture(
 			extensionCommandHost,
 			createHostToolRegistration: () => hostToolRegistration,
 		}),
-		disposeRuntime,
-		disposeSession,
-		flushMemory,
-		fork,
-		newSession,
-		prompt,
-		register,
-		unregister,
-		switchSession,
+		flushedSessions,
+		registeredTools,
+		unregisteredTools,
+		promptRequests,
+		newSessionCalls,
+		switchSessionCalls,
+		forkCalls,
+		get sessionDisposals() {
+			return sessionDisposals;
+		},
+		get runtimeDisposals() {
+			return runtimeDisposals;
+		},
+		failNextSessionDispose(error: Error) {
+			nextSessionDisposeError = error;
+		},
+		onNextPrompt(handler: (activeSessionId: string, request: unknown) => Promise<unknown>) {
+			nextPromptHandler = handler;
+		},
+		onNextSwitchSession(handler: (targetPath: string) => Promise<{ cancelled: boolean }>) {
+			nextSwitchSessionHandler = handler;
+		},
 		emit(event: SessionEvent) {
 			listener?.(event);
 		},
@@ -467,9 +529,9 @@ function createAdapterFixture(
 function createInitialization(): RpcSessionInitialization {
 	return {
 		uiContext: {} as RpcSessionInitialization["uiContext"],
-		hostBridge: { sendAttachment: vi.fn(async () => ({})) },
-		onShutdownRequested: vi.fn(),
-		onExtensionError: vi.fn(),
+		hostBridge: { sendAttachment: async () => ({}) },
+		onShutdownRequested: () => {},
+		onExtensionError: () => {},
 	};
 }
 

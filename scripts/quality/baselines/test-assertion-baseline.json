@@ -3,9 +3,6 @@
 	"generated": "2026-11-18",
 	"note": "只许降不许升；新增测试文件默认上限 0，需要理由才能加白名单。删除条目表示该文件已清理干净。",
 	"weakAssertionFiles": {
-		"apps/desktop/src/main/scheduler/task-executor.test.ts": 20,
-		"apps/desktop/src/renderer/domains/conversation/components/new-session/useNewSessionSend.test.tsx": 19,
-		"apps/cli-host/test/rpc-session-adapter.test.ts": 17,
 		"packages/coding-agent/test/runtime-core/model-call-and-prompt-runtime.test.ts": 17,
 		"packages/runtime-core/test/kernel/agent-session-async-continuation.test.ts": 17,
 		"apps/desktop/src/renderer/domains/abilities/hooks/useAbilityActions.test.tsx": 16,
