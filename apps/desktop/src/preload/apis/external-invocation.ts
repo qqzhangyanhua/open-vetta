@@ -1,115 +1,62 @@
-import type { IpcRenderer, IpcRendererEvent } from "electron";
-import { EXTERNAL_INVOCATION_TYPED_CHANNELS } from "../../shared/external-invocation-ipc.js";
-import type { ProgramStatusFacet } from "../../shared/program-status/index.js";
+import type { IpcRenderer } from "electron";
+import { EXTERNAL_INVOCATION_CHANNELS } from "../../shared/external-invocation-ipc.js";
 import type { DesktopApi } from "../api.js";
-import type { DesktopExternalInvocationProgramStatus } from "../api-types/external-invocation.js";
-import { invokeIpc } from "./helper.js";
+import type { DesktopExternalInvocationEvent } from "../api-types/external-invocation.js";
+import { invokeIpc, onIpc } from "./helper.js";
 
-const CHANNELS = {
-	listAgents: "external-invocation:list-agents",
-	start: "external-invocation:start",
-	event: "external-invocation:event",
-	writeInput: "external-invocation:write-input",
-	resize: "external-invocation:resize",
-	stop: "external-invocation:stop",
-	readOutput: "external-invocation:read-output",
-	recordedDirectory: "external-invocation:recorded-directory",
-	origins: "external-invocation:origins",
-	sessionAgents: "external-invocation:session-agents",
-	attach: "external-invocation:attach",
-	detach: "external-invocation:detach",
-	watchRunning: "external-invocation:watch-running",
-	running: "external-invocation:running",
-	watchProgramStatuses: "external-invocation:watch-program-statuses",
-	programStatuses: "external-invocation:program-statuses",
-} as const;
-
-export interface ExternalInvocationEvent {
-	readonly type:
-		| "running"
-		| "queued"
-		| "completed"
-		| "failed"
-		| "interrupted"
-		| "output"
-		| "truncated"
-		| "program-status";
-	readonly chunk?: string;
-	readonly sessionId: string;
-	readonly invocationId: string;
-	readonly agentId?: string;
-	readonly prompt?: string;
-	readonly exitCode?: number | null;
-	readonly reason?: string;
-	readonly discardedBytes?: number;
-	readonly ordinal?: number;
-	readonly externalSessionId?: string | null;
-	readonly startedAt?: string;
-	readonly facet?: ProgramStatusFacet | null;
-	/** penguin 用工具交出去的调用（ADR-0199）。 */
-	readonly delegation?: { readonly toolCallId: string };
-	/** 在独立工作副本里运行的调用（ADR-0200）。 */
-	readonly workingCopyId?: string;
-}
+export type ExternalInvocationEvent = DesktopExternalInvocationEvent;
 
 export function createExternalInvocationApi(ipc: IpcRenderer): Pick<DesktopApi, "externalInvocations"> {
 	return {
 		externalInvocations: {
-			listAgents: () => ipc.invoke(CHANNELS.listAgents),
-			start: (request) => ipc.invoke(CHANNELS.start, request),
+			listAgents: () => invokeIpc(ipc, EXTERNAL_INVOCATION_CHANNELS.LIST_AGENTS),
+			start: (request) => invokeIpc(ipc, EXTERNAL_INVOCATION_CHANNELS.START, request),
 			subscribe: (sessionId, listener) => {
-				const handler = (_event: IpcRendererEvent, update: ExternalInvocationEvent): void => {
+				const stop = onIpc(ipc, EXTERNAL_INVOCATION_CHANNELS.EVENT, (update) => {
 					if (update.sessionId === sessionId) listener(update);
-				};
-				ipc.on(CHANNELS.event, handler);
+				});
 				let attached = false;
 				let disposed = false;
-				void ipc.invoke(CHANNELS.attach, sessionId).then(() => {
+				void invokeIpc(ipc, EXTERNAL_INVOCATION_CHANNELS.ATTACH, sessionId).then(() => {
 					attached = true;
-					if (disposed) void ipc.invoke(CHANNELS.detach, sessionId);
+					if (disposed) void invokeIpc(ipc, EXTERNAL_INVOCATION_CHANNELS.DETACH, sessionId);
 				});
 				return () => {
 					disposed = true;
-					ipc.removeListener(CHANNELS.event, handler);
-					if (attached) void ipc.invoke(CHANNELS.detach, sessionId);
+					stop();
+					if (attached) void invokeIpc(ipc, EXTERNAL_INVOCATION_CHANNELS.DETACH, sessionId);
 				};
 			},
 			subscribeRunning: (listener) => {
-				const handler = (_event: IpcRendererEvent, sessionIds: readonly string[]): void => {
-					listener(sessionIds);
-				};
-				ipc.on(CHANNELS.running, handler);
-				void ipc.invoke(CHANNELS.watchRunning);
-				return () => ipc.removeListener(CHANNELS.running, handler);
+				const stop = onIpc(ipc, EXTERNAL_INVOCATION_CHANNELS.RUNNING, listener);
+				void invokeIpc(ipc, EXTERNAL_INVOCATION_CHANNELS.WATCH_RUNNING);
+				return stop;
 			},
 			subscribeProgramStatuses: (listener) => {
-				const handler = (
-					_event: IpcRendererEvent,
-					statuses: readonly DesktopExternalInvocationProgramStatus[],
-				): void => {
-					listener(statuses);
-				};
-				ipc.on(CHANNELS.programStatuses, handler);
-				void ipc.invoke(CHANNELS.watchProgramStatuses);
-				return () => ipc.removeListener(CHANNELS.programStatuses, handler);
+				const stop = onIpc(ipc, EXTERNAL_INVOCATION_CHANNELS.PROGRAM_STATUSES, listener);
+				void invokeIpc(ipc, EXTERNAL_INVOCATION_CHANNELS.WATCH_PROGRAM_STATUSES);
+				return stop;
 			},
-			writeInput: (invocationId, data) => ipc.invoke(CHANNELS.writeInput, invocationId, data),
-			resize: (invocationId, cols, rows) => ipc.invoke(CHANNELS.resize, invocationId, cols, rows),
-			stop: (invocationId) => ipc.invoke(CHANNELS.stop, invocationId),
-			readOutput: (sessionId, invocationId) => ipc.invoke(CHANNELS.readOutput, sessionId, invocationId),
-			recordedDirectoryExists: (cwd) => ipc.invoke(CHANNELS.recordedDirectory, cwd),
-			origins: () => ipc.invoke(CHANNELS.origins),
-			sessionAgents: () => ipc.invoke(CHANNELS.sessionAgents),
+			writeInput: (invocationId, data) =>
+				invokeIpc(ipc, EXTERNAL_INVOCATION_CHANNELS.WRITE_INPUT, invocationId, data),
+			resize: (invocationId, cols, rows) =>
+				invokeIpc(ipc, EXTERNAL_INVOCATION_CHANNELS.RESIZE, invocationId, cols, rows),
+			stop: (invocationId) => invokeIpc(ipc, EXTERNAL_INVOCATION_CHANNELS.STOP, invocationId),
+			readOutput: (sessionId, invocationId) =>
+				invokeIpc(ipc, EXTERNAL_INVOCATION_CHANNELS.READ_OUTPUT, sessionId, invocationId),
+			recordedDirectoryExists: (cwd) => invokeIpc(ipc, EXTERNAL_INVOCATION_CHANNELS.RECORDED_DIRECTORY, cwd),
+			origins: () => invokeIpc(ipc, EXTERNAL_INVOCATION_CHANNELS.ORIGINS),
+			sessionAgents: () => invokeIpc(ipc, EXTERNAL_INVOCATION_CHANNELS.SESSION_AGENTS),
 			reviewWorkingCopy: (invocationId) =>
-				invokeIpc(ipc, EXTERNAL_INVOCATION_TYPED_CHANNELS.REVIEW_WORKING_COPY, invocationId),
+				invokeIpc(ipc, EXTERNAL_INVOCATION_CHANNELS.REVIEW_WORKING_COPY, invocationId),
 			landWorkingCopy: (invocationId) =>
-				invokeIpc(ipc, EXTERNAL_INVOCATION_TYPED_CHANNELS.LAND_WORKING_COPY, invocationId),
+				invokeIpc(ipc, EXTERNAL_INVOCATION_CHANNELS.LAND_WORKING_COPY, invocationId),
 			discardWorkingCopy: (invocationId) =>
-				invokeIpc(ipc, EXTERNAL_INVOCATION_TYPED_CHANNELS.DISCARD_WORKING_COPY, invocationId),
+				invokeIpc(ipc, EXTERNAL_INVOCATION_CHANNELS.DISCARD_WORKING_COPY, invocationId),
 			restoreWorkingCopy: (invocationId) =>
-				invokeIpc(ipc, EXTERNAL_INVOCATION_TYPED_CHANNELS.RESTORE_WORKING_COPY, invocationId),
+				invokeIpc(ipc, EXTERNAL_INVOCATION_CHANNELS.RESTORE_WORKING_COPY, invocationId),
 			transcript: (sessionId, invocationId) =>
-				invokeIpc(ipc, EXTERNAL_INVOCATION_TYPED_CHANNELS.TRANSCRIPT, sessionId, invocationId),
+				invokeIpc(ipc, EXTERNAL_INVOCATION_CHANNELS.TRANSCRIPT, sessionId, invocationId),
 		},
 	};
 }

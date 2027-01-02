@@ -3,16 +3,13 @@ import { APP_SHELL_CHANNELS } from "../../shared/app-shell-ipc.js";
 import { CLIPBOARD_CHANNELS } from "../../shared/clipboard-ipc.js";
 import { DEBUG_CHANNELS } from "../../shared/debug-ipc.js";
 import { DIAGNOSTICS_CHANNELS } from "../../shared/diagnostics-ipc.js";
+import { DIALOG_CHANNELS } from "../../shared/dialog-ipc.js";
 import { HOST_BROWSER_OPEN_CHANNEL, type HostBrowserOpenPayload } from "../../shared/host-browser-ipc.js";
-import {
-	PERSIST_IMAGE_FILES_CHANNEL,
-	PERSIST_PASTED_TEXT_CHANNEL,
-	STAGE_LOCAL_ATTACHMENTS_CHANNEL,
-} from "../../shared/image-cache.js";
 import { MEDIA_CHANNELS } from "../../shared/media-ipc.js";
 import { PERMISSIONS_CHANNELS } from "../../shared/permissions-ipc.js";
 import { PROJECTS_CHANNELS } from "../../shared/projects-ipc.js";
 import { SETTINGS_CHANNELS } from "../../shared/settings-ipc.js";
+import { SKILLS_CHANNELS } from "../../shared/skills-ipc.js";
 import { UPDATER_CHANNELS } from "../../shared/updater-ipc.js";
 import type { DesktopApi } from "../api.js";
 import {
@@ -48,17 +45,17 @@ export function createSystemApi(
 > {
 	return {
 		dialog: {
-			selectFolder: () => ipc.invoke("vetta:dialog:select-folder"),
-			selectFolders: () => ipc.invoke("vetta:dialog:select-folders"),
-			selectImages: () => ipc.invoke("vetta:dialog:select-images"),
-			selectFiles: (defaultPath) => ipc.invoke("vetta:dialog:select-files", defaultPath),
-			selectFile: (options) => ipc.invoke("vetta:dialog:select-file", options),
-			openFileContents: (options) => ipc.invoke("vetta:dialog:open-file-contents", options),
-			saveHtml: (defaultFileName, content) => ipc.invoke("vetta:dialog:save-html", defaultFileName, content),
+			selectFolder: () => invokeIpc(ipc, DIALOG_CHANNELS.SELECT_FOLDER),
+			selectFolders: () => invokeIpc(ipc, DIALOG_CHANNELS.SELECT_FOLDERS),
+			selectImages: () => invokeIpc(ipc, DIALOG_CHANNELS.SELECT_IMAGES),
+			selectFiles: (defaultPath) => invokeIpc(ipc, DIALOG_CHANNELS.SELECT_FILES, defaultPath),
+			selectFile: (options) => invokeIpc(ipc, DIALOG_CHANNELS.SELECT_FILE, options),
+			openFileContents: (options) => invokeIpc(ipc, DIALOG_CHANNELS.OPEN_FILE_CONTENTS, options),
+			saveHtml: (defaultFileName, content) => invokeIpc(ipc, DIALOG_CHANNELS.SAVE_HTML, defaultFileName, content),
 			saveData: (defaultFileName, content, encoding, options) =>
-				ipc.invoke("vetta:dialog:save-data", defaultFileName, content, encoding, options),
-			saveCopy: (sourcePath, options) => ipc.invoke("vetta:dialog:save-copy", sourcePath, options),
-			persistImages: (sessionId, images) => ipc.invoke("vetta:dialog:persist-images", sessionId, images),
+				invokeIpc(ipc, DIALOG_CHANNELS.SAVE_DATA, defaultFileName, content, encoding, options),
+			saveCopy: (sourcePath, options) => invokeIpc(ipc, DIALOG_CHANNELS.SAVE_COPY, sourcePath, options),
+			persistImages: (sessionId, images) => invokeIpc(ipc, DIALOG_CHANNELS.PERSIST_IMAGES, sessionId, images),
 			persistImageFiles: async (sessionId, files) => {
 				const images = await Promise.all(
 					files.map(async (file) => {
@@ -72,11 +69,12 @@ export function createSystemApi(
 						};
 					}),
 				);
-				return ipc.invoke(PERSIST_IMAGE_FILES_CHANNEL, sessionId, images);
+				return invokeIpc(ipc, DIALOG_CHANNELS.PERSIST_IMAGE_FILES, sessionId, images);
 			},
-			persistPastedText: (sessionId, id, text) => ipc.invoke(PERSIST_PASTED_TEXT_CHANNEL, sessionId, id, text),
+			persistPastedText: (sessionId, id, text) =>
+				invokeIpc(ipc, DIALOG_CHANNELS.PERSIST_PASTED_TEXT, sessionId, id, text),
 			stageLocalAttachments: (sessionId, paths) =>
-				ipc.invoke(STAGE_LOCAL_ATTACHMENTS_CHANNEL, sessionId, [...paths]),
+				invokeIpc(ipc, DIALOG_CHANNELS.STAGE_LOCAL_ATTACHMENTS, sessionId, [...paths]),
 		},
 		theme: {
 			set: (mode) => invokeIpc(ipc, APP_SHELL_CHANNELS.THEME_SET, mode),
@@ -124,20 +122,22 @@ export function createSystemApi(
 			pathForFile: (file) => webUtils.getPathForFile(file),
 		},
 		skills: {
-			list: (cwd) => ipc.invoke("vetta:skills:list", cwd),
-			installFromMarketSlug: (type, slug) => ipc.invoke("vetta:skills:install-from-market-slug", type, slug),
-			importCustom: (archiveBuffer) => ipc.invoke("vetta:skills:import-custom", archiveBuffer),
-			uninstall: (name, type) => ipc.invoke("vetta:skills:uninstall", name, type),
-			toggle: (name) => ipc.invoke("vetta:skills:toggle", name),
-			getMarketManifest: () => ipc.invoke("vetta:skills:get-market-manifest"),
-			getSkillMdPath: (name, type) => ipc.invoke("vetta:skills:get-skill-md-path", name, type),
-			readSwarm: (name) => ipc.invoke("vetta:skills:swarm:read", name),
-			previewSwarmWrite: (request) => ipc.invoke("vetta:skills:swarm:preview", request),
-			createSwarm: (input) => ipc.invoke("vetta:skills:swarm:create", input),
-			updateSwarm: (input) => ipc.invoke("vetta:skills:swarm:update", input),
-			convertSwarmToRegular: (name) => ipc.invoke("vetta:skills:swarm:convert-to-regular", name),
-			convertRegularToSwarm: (name) => ipc.invoke("vetta:skills:swarm:convert-from-regular", name),
-			onChanged: (handler) => onIpcVoidEvent(ipc, "vetta:skills:changed", handler),
+			list: (cwd) => invokeIpc(ipc, SKILLS_CHANNELS.LIST, cwd),
+			installFromMarketSlug: (type, slug) => invokeIpc(ipc, SKILLS_CHANNELS.INSTALL_FROM_MARKET_SLUG, type, slug),
+			importCustom: (archiveBuffer) => invokeIpc(ipc, SKILLS_CHANNELS.IMPORT_CUSTOM, archiveBuffer),
+			uninstall: (name, type) => invokeIpc(ipc, SKILLS_CHANNELS.UNINSTALL, name, type),
+			toggle: async (name) => {
+				await invokeIpc(ipc, SKILLS_CHANNELS.TOGGLE, name);
+			},
+			getMarketManifest: () => invokeIpc(ipc, SKILLS_CHANNELS.GET_MARKET_MANIFEST),
+			getSkillMdPath: (name, type) => invokeIpc(ipc, SKILLS_CHANNELS.GET_SKILL_MD_PATH, name, type),
+			readSwarm: (name) => invokeIpc(ipc, SKILLS_CHANNELS.SWARM_READ, name),
+			previewSwarmWrite: (request) => invokeIpc(ipc, SKILLS_CHANNELS.SWARM_PREVIEW, request),
+			createSwarm: (input) => invokeIpc(ipc, SKILLS_CHANNELS.SWARM_CREATE, input),
+			updateSwarm: (input) => invokeIpc(ipc, SKILLS_CHANNELS.SWARM_UPDATE, input),
+			convertSwarmToRegular: (name) => invokeIpc(ipc, SKILLS_CHANNELS.SWARM_CONVERT_TO_REGULAR, name),
+			convertRegularToSwarm: (name) => invokeIpc(ipc, SKILLS_CHANNELS.SWARM_CONVERT_FROM_REGULAR, name),
+			onChanged: (handler) => onIpc(ipc, SKILLS_CHANNELS.CHANGED, handler),
 		},
 		config: {
 			get: () => ipc.invoke("vetta:config:get"),

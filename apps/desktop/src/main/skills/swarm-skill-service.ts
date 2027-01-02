@@ -4,6 +4,8 @@ import { join } from "node:path";
 import type { SwarmSkillDocument } from "@vetta-org/capability-sdk";
 import { BrowserWindow } from "electron";
 import type { SwarmSkillWritePreview, SwarmSkillWriteRequest } from "../../preload/api-types/skills.js";
+import { sendIpc } from "../../shared/ipc-contract.js";
+import { SKILLS_CHANNELS } from "../../shared/skills-ipc.js";
 import { recordAbilityInstall } from "../abilities/ability-ledger.js";
 import { builtinSkillText, getBuiltinSkillsDir, readBuiltinSkillsManifest } from "../builtin-skills.js";
 import {
@@ -24,7 +26,7 @@ import {
 	type SwarmSkillPatch,
 } from "./swarm-skill-document.js";
 
-export const SKILLS_CHANGED_CHANNEL = "vetta:skills:changed";
+export const SKILLS_CHANGED_CHANNEL = SKILLS_CHANNELS.CHANGED;
 
 export type SwarmSkillErrorCode =
 	| "SWARM_SKILL_EXISTS"
@@ -91,7 +93,7 @@ function toDocument(parsed: ParsedSkillFile & { content: string }, builtin: bool
 
 function notifySkillsChanged(): void {
 	for (const window of BrowserWindow.getAllWindows()) {
-		if (!window.isDestroyed()) window.webContents.send(SKILLS_CHANGED_CHANNEL);
+		if (!window.isDestroyed()) sendIpc(window.webContents, SKILLS_CHANNELS.CHANGED);
 	}
 }
 
