@@ -82,7 +82,8 @@ describe("Coding Agent model call and prompt runtime", () => {
 	});
 
 	it("holds the Desktop Plugin handler lease for the complete Turn composer binding", async () => {
-		const release = vi.fn();
+		let releaseCount = 0;
+		const leaseBindings: Array<{ config: unknown; context: unknown }> = [];
 		const config = {
 			toolContributions: [
 				{
@@ -95,11 +96,19 @@ describe("Coding Agent model call and prompt runtime", () => {
 				},
 			],
 		};
-		const bindForTurn = vi.fn(() => ({ release }));
 		const composer = new CodingAgentModelCallFrameComposer({
 			resolveSystemPromptOptions: async () => ({ cwd: "C:/workspace", scenario: "cli" }),
 			readAgentPlugins: () => config,
-			pluginHandlerLeaseProvider: { bindForTurn },
+			pluginHandlerLeaseProvider: {
+				bindForTurn: (boundConfig, context) => {
+					leaseBindings.push({ config: boundConfig, context });
+					return {
+						release: () => {
+							releaseCount += 1;
+						},
+					};
+				},
+			},
 		});
 
 		const bound = await composer.bindForTurn({
@@ -109,32 +118,40 @@ describe("Coding Agent model call and prompt runtime", () => {
 			signal: new AbortController().signal,
 		});
 
-		expect(bindForTurn).toHaveBeenCalledWith(config, {
-			sessionId: "session-1",
-			turnId: "turn-1",
-			signal: expect.any(AbortSignal),
-		});
+		expect(leaseBindings).toEqual([
+			{
+				config,
+				context: {
+					sessionId: "session-1",
+					turnId: "turn-1",
+					signal: expect.any(AbortSignal),
+				},
+			},
+		]);
 		await bound.releaseTurnBinding?.();
-		expect(release).toHaveBeenCalledOnce();
+		expect(releaseCount).toBe(1);
 	});
 
 	it("holds dynamic Tool projector bindings for the complete Turn", async () => {
-		const releaseTurnBinding = vi.fn();
-		const bindForTurn = vi.fn(
-			(): RuntimeToolProjector => ({
-				id: "dynamic-projector",
-				order: 100,
-				project: () => ({ patch: { description: "captured" } }),
-				releaseTurnBinding,
-			}),
-		);
+		let bindCount = 0;
+		let releaseCount = 0;
 		const composer = new CodingAgentModelCallFrameComposer({
 			resolveSystemPromptOptions: async () => ({ cwd: "C:/workspace", scenario: "cli" }),
 			toolProjectionPipeline: new RuntimeToolProjectionPipeline([
 				{
 					id: "dynamic-projector",
 					order: 100,
-					bindForTurn,
+					bindForTurn: (): RuntimeToolProjector => {
+						bindCount += 1;
+						return {
+							id: "dynamic-projector",
+							order: 100,
+							project: () => ({ patch: { description: "captured" } }),
+							releaseTurnBinding: () => {
+								releaseCount += 1;
+							},
+						};
+					},
 					project: () => ({ patch: { description: "live" } }),
 				},
 			]),
@@ -149,12 +166,12 @@ describe("Coding Agent model call and prompt runtime", () => {
 		await bound.releaseTurnBinding?.();
 		await bound.releaseTurnBinding?.();
 
-		expect(bindForTurn).toHaveBeenCalledOnce();
-		expect(releaseTurnBinding).toHaveBeenCalledOnce();
+		expect(bindCount).toBe(1);
+		expect(releaseCount).toBe(1);
 	});
 
 	it("releases a bound Tool projector when later Turn initialization fails", async () => {
-		const releaseTurnBinding = vi.fn();
+		let releaseCount = 0;
 		const composer = new CodingAgentModelCallFrameComposer({
 			resolveSystemPromptOptions: async () => ({ cwd: "C:/workspace", scenario: "cli" }),
 			bindSystemPromptOptions: () => {
@@ -168,7 +185,9 @@ describe("Coding Agent model call and prompt runtime", () => {
 						id: "dynamic-projector",
 						order: 100,
 						project: () => undefined,
-						releaseTurnBinding,
+						releaseTurnBinding: () => {
+							releaseCount += 1;
+						},
 					}),
 					project: () => undefined,
 				},
@@ -183,7 +202,7 @@ describe("Coding Agent model call and prompt runtime", () => {
 				signal: new AbortController().signal,
 			}),
 		).rejects.toThrow("prompt binding failed");
-		expect(releaseTurnBinding).toHaveBeenCalledOnce();
+		expect(releaseCount).toBe(1);
 	});
 
 	it("keeps a deferred MCP tool loaded between model calls in the same Turn out of the tool list but runnable", async () => {
@@ -256,17 +275,27 @@ describe("Coding Agent model call and prompt runtime", () => {
 	});
 
 	it("adapts the live model runtime to catalog, credentials and auth refresh ports", async () => {
-		const refresh = vi.fn();
-		const getApiKey = vi.fn(async () => "test-key");
-		const setServerToken = vi.fn();
-		const loadRemoteModels = vi.fn(async () => undefined);
+		let refreshCount = 0;
+		const apiKeyModels: Model<Api>[] = [];
+		const serverTokens: Array<string | undefined> = [];
+		let remoteModelLoads = 0;
 		const source: CodingAgentRuntimeModelSource = {
-			refresh,
+			refresh: () => {
+				refreshCount += 1;
+			},
 			getAvailable: () => [MODEL],
 			find: (provider, modelId) => (provider === MODEL.provider && modelId === MODEL.id ? MODEL : undefined),
-			getApiKey,
-			setServerToken,
-			loadRemoteModels,
+			getApiKey: async (model) => {
+				apiKeyModels.push(model);
+				return "test-key";
+			},
+			setServerToken: (token) => {
+				serverTokens.push(token);
+			},
+			loadRemoteModels: async () => {
+				remoteModelLoads += 1;
+				return undefined;
+			},
 		};
 		const adapter = new CodingAgentRuntimeModelAdapter(source);
 
@@ -276,10 +305,10 @@ describe("Coding Agent model call and prompt runtime", () => {
 		expect(await adapter.resolve(MODEL)).toBe("test-key");
 		await adapter.refreshAuth("server-token");
 
-		expect(refresh).toHaveBeenCalledOnce();
-		expect(getApiKey).toHaveBeenCalledWith(MODEL);
-		expect(setServerToken).toHaveBeenCalledWith("server-token");
-		expect(loadRemoteModels).toHaveBeenCalledOnce();
+		expect(refreshCount).toBe(1);
+		expect(apiKeyModels).toEqual([MODEL]);
+		expect(serverTokens).toEqual(["server-token"]);
+		expect(remoteModelLoads).toBe(1);
 	});
 
 	it("maps basic prompt fields without adding synthetic context", async () => {
@@ -372,13 +401,24 @@ describe("Coding Agent model call and prompt runtime", () => {
 	});
 
 	it("delegates Turn binding and release to a replaceable product Prompt Runtime", async () => {
-		const releaseTurnBinding = vi.fn();
-		const prepare = vi.fn(async () => ({ action: "handled" as const }));
-		const bindForTurn = vi.fn(() => ({ prepare, releaseTurnBinding }));
+		let bindCount = 0;
+		let releaseCount = 0;
+		const preparedCalls: Array<{ request: unknown; context: unknown }> = [];
 		const adapter = new CodingAgentPromptRequestAdapter({
 			runtime: {
-				prepare: vi.fn(async () => ({ action: "handled" as const })),
-				bindForTurn,
+				prepare: async () => ({ action: "handled" as const }),
+				bindForTurn: () => {
+					bindCount += 1;
+					return {
+						prepare: async (req, ctx) => {
+							preparedCalls.push({ request: req, context: ctx });
+							return { action: "handled" as const };
+						},
+						releaseTurnBinding: () => {
+							releaseCount += 1;
+						},
+					};
+				},
 			},
 		});
 		const signal = new AbortController().signal;
@@ -400,12 +440,14 @@ describe("Coding Agent model call and prompt runtime", () => {
 		).resolves.toEqual({ action: "handled" });
 		await bound.releaseTurnBinding?.();
 
-		expect(bindForTurn).toHaveBeenCalledOnce();
-		expect(prepare).toHaveBeenCalledWith(
-			expect.objectContaining({ text: "delegated" }),
-			expect.objectContaining({ sessionId: "session-1", turnId: "turn-1" }),
-		);
-		expect(releaseTurnBinding).toHaveBeenCalledOnce();
+		expect(bindCount).toBe(1);
+		expect(preparedCalls).toEqual([
+			{
+				request: expect.objectContaining({ text: "delegated" }),
+				context: expect.objectContaining({ sessionId: "session-1", turnId: "turn-1" }),
+			},
+		]);
+		expect(releaseCount).toBe(1);
 	});
 
 	it("translates legacy prompt contributions into ordered generic context records", async () => {
@@ -689,14 +731,20 @@ describe("Coding Agent model call and prompt runtime", () => {
 	});
 
 	it("reports final prompt diagnostics after feature contributions", async () => {
-		const diagnostics = vi.fn();
+		const receivedDiagnostics: Array<{
+			promptBudgetTokens?: number;
+			overBudget?: boolean;
+			blocks?: readonly unknown[];
+		}> = [];
 		const composer = new CodingAgentModelCallFrameComposer({
 			resolveSystemPromptOptions: () => ({
 				customPrompt: "Base prompt",
 				cwd: "C:\\workspace",
 				promptBudgetTokens: 1,
 			}),
-			onPromptDiagnostics: diagnostics,
+			onPromptDiagnostics: (report) => {
+				receivedDiagnostics.push(report);
+			},
 		});
 
 		await composer.compose({
@@ -710,11 +758,13 @@ describe("Coding Agent model call and prompt runtime", () => {
 			},
 		});
 
-		expect(diagnostics).toHaveBeenCalledOnce();
-		expect(diagnostics).toHaveBeenCalledWith(expect.objectContaining({ promptBudgetTokens: 1, overBudget: true }));
-		expect(diagnostics.mock.calls[0]?.[0].blocks).toEqual(
-			expect.arrayContaining([expect.objectContaining({ id: "feature.extra" })]),
-		);
+		expect(receivedDiagnostics).toEqual([
+			expect.objectContaining({
+				promptBudgetTokens: 1,
+				overBudget: true,
+				blocks: expect.arrayContaining([expect.objectContaining({ id: "feature.extra" })]),
+			}),
+		]);
 	});
 
 	it("emits tools by generic modelOrder metadata while preserving unordered contribution order", async () => {
@@ -785,14 +835,17 @@ describe("Coding Agent model call and prompt runtime", () => {
 		let firstPersonalization = "First persona v1";
 		let firstMode: string | undefined = "work";
 		let firstMemory = "First memory v1";
-		const firstRefresh = vi.fn(async () => false);
-		const firstContextRefresh = vi.fn(async () => false);
-		const firstReloadPersonalization = vi.fn();
+		let firstRefreshCount = 0;
+		let firstContextRefreshCount = 0;
+		let firstReloadPersonalizationCount = 0;
 		const first = new CodingAgentPromptRuntime({
 			cwd: "C:\\first",
 			scenario: "cli",
 			resourceLoader: {
-				refreshContextResourcesIfChanged: firstContextRefresh,
+				refreshContextResourcesIfChanged: async () => {
+					firstContextRefreshCount += 1;
+					return false;
+				},
 				getSystemPrompt: () => firstBasePrompt,
 				getAppendSystemPrompt: () => ["First append"],
 				getAgentsFiles: () => ({
@@ -800,10 +853,15 @@ describe("Coding Agent model call and prompt runtime", () => {
 				}),
 				getSkills: () => ({ skills: [], diagnostics: [] }),
 				setRuntimeSkillPaths: async () => {},
-				refreshSkillsIfChanged: firstRefresh,
+				refreshSkillsIfChanged: async () => {
+					firstRefreshCount += 1;
+					return false;
+				},
 			},
 			settingsManager: {
-				reloadPersonalizationSettings: firstReloadPersonalization,
+				reloadPersonalizationSettings: () => {
+					firstReloadPersonalizationCount += 1;
+				},
 				getPersonalization: () => ({ personaId: "default", customPrompt: firstPersonalization }),
 			},
 			readAgentMode: () => firstMode,
@@ -859,27 +917,27 @@ describe("Coding Agent model call and prompt runtime", () => {
 			contextFiles: [{ content: "First repository instruction" }],
 			memory: expect.stringContaining("First memory v1"),
 			personalization: expect.stringContaining("First persona v1"),
+			modePrompt: "prompt for work",
 		});
-		expect(firstCall.modePrompt).toBeTruthy();
 		expect(secondCall).toMatchObject({
 			customPrompt: "First session prompt v1",
 			memory: expect.stringContaining("First memory v1"),
 			personalization: expect.stringContaining("First persona v1"),
+			modePrompt: "prompt for work",
 		});
-		expect(secondCall.modePrompt).toBeTruthy();
 		expect(nextTurnCall).toMatchObject({
 			customPrompt: "First session prompt v2",
 			memory: expect.stringContaining("First memory v2"),
 			personalization: expect.stringContaining("First persona v2"),
+			modePrompt: "",
 		});
-		expect(nextTurnCall.modePrompt).toBe("");
 		expect(isolatedCall).toMatchObject({
 			customPrompt: "Second session prompt",
 			personalization: expect.stringContaining("Second persona"),
 		});
-		expect(firstRefresh).toHaveBeenCalledTimes(2);
-		expect(firstContextRefresh).toHaveBeenCalledTimes(2);
-		expect(firstReloadPersonalization).toHaveBeenCalledTimes(2);
+		expect(firstRefreshCount).toBe(2);
+		expect(firstContextRefreshCount).toBe(2);
+		expect(firstReloadPersonalizationCount).toBe(2);
 	});
 });
 

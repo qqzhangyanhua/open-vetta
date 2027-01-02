@@ -1,5 +1,5 @@
 import type { UserMessage } from "@vetta/ai";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
 	createAgentSession,
 	type SessionContextRecord,
@@ -17,39 +17,38 @@ describe("AgentSession asynchronous continuation", () => {
 		const context = [contextRecord("background result")];
 		await session.requestContinuation(context);
 
-		expect(fixture.continueTurn).toHaveBeenCalledOnce();
-		expect(fixture.continueTurn).toHaveBeenCalledWith(
-			expect.anything(),
-			expect.any(AbortSignal),
-			expect.anything(),
-			context,
-		);
-		expect(fixture.runTurn).not.toHaveBeenCalled();
+		expect(fixture.continueCalls).toEqual([
+			{
+				signal: expect.any(AbortSignal),
+				context,
+			},
+		]);
+		expect(fixture.runCalls).toEqual([]);
 	});
 
 	it("waits for an active turn and coalesces notifications into one continuation", async () => {
 		const fixture = createFixture({ blockRun: true });
 		const session = await createAgentSession({ id: "session-running", pipeline: fixture.pipeline });
 		const activeTurn = session.send({ message: userMessage("working") });
-		await vi.waitFor(() => expect(fixture.runTurn).toHaveBeenCalledOnce());
+		await fixture.firstRunStarted;
 
 		const first = session.requestContinuation([contextRecord("first")]);
 		const second = session.requestContinuation([contextRecord("second")]);
-		expect(fixture.continueTurn).not.toHaveBeenCalled();
+		expect(fixture.continueCalls).toEqual([]);
 
 		fixture.completeRun();
 		await activeTurn;
 		await Promise.all([first, second]);
 
-		expect(fixture.continueTurn).toHaveBeenCalledOnce();
-		expect(fixture.continueTurn.mock.calls[0]?.[3]).toEqual([contextRecord("first"), contextRecord("second")]);
+		expect(fixture.continueCalls).toHaveLength(1);
+		expect(fixture.continueCalls[0]?.context).toEqual([contextRecord("first"), contextRecord("second")]);
 	});
 
 	it("discards a pending continuation when the active turn is cancelled", async () => {
 		const fixture = createFixture({ blockRun: true });
 		const session = await createAgentSession({ id: "session-cancelled", pipeline: fixture.pipeline });
 		const activeTurn = session.send({ message: userMessage("working") });
-		await vi.waitFor(() => expect(fixture.runTurn).toHaveBeenCalledOnce());
+		await fixture.firstRunStarted;
 
 		const continuation = session.requestContinuation([contextRecord("completed task")]);
 		const rejected = expect(continuation).rejects.toMatchObject({ code: "turn_interrupted" });
@@ -61,10 +60,10 @@ describe("AgentSession asynchronous continuation", () => {
 		await activeTurn;
 		await stopping;
 		await Promise.all([rejected, lateRejected]);
-		expect(fixture.continueTurn).not.toHaveBeenCalled();
+		expect(fixture.continueCalls).toEqual([]);
 
 		await session.send({ message: userMessage("follow up") });
-		expect(fixture.runTurn).toHaveBeenCalledTimes(2);
+		expect(fixture.runCalls).toHaveLength(2);
 	});
 
 	it("rejects notifications after the session is closed", async () => {
@@ -83,7 +82,7 @@ describe("AgentSession asynchronous continuation", () => {
 
 		await session.send({ message: userMessage("prompt") });
 
-		expect(fixture.runTurn.mock.calls[0]?.[1]).toEqual({
+		expect(fixture.runCalls[0]?.input).toEqual({
 			message: userMessage("prompt"),
 			trailingContext: context,
 		});
@@ -96,56 +95,71 @@ describe("AgentSession asynchronous continuation", () => {
 
 		await session.recordContext(context);
 
-		expect(fixture.recordContext).toHaveBeenCalledWith(expect.anything(), context);
-		expect(fixture.runTurn).not.toHaveBeenCalled();
-		expect(fixture.continueTurn).not.toHaveBeenCalled();
+		expect(fixture.recordedContexts).toEqual([context]);
+		expect(fixture.runCalls).toEqual([]);
+		expect(fixture.continueCalls).toEqual([]);
 	});
 
 	it("admits a requested prompt after a bounded cancellation fully releases the active turn", async () => {
 		const first = deferredTurn();
 		const second = deferredTurn();
-		const runRequest = vi
-			.fn<TurnPipeline["runRequest"]>()
-			.mockImplementationOnce(() => first.promise)
-			.mockImplementationOnce(() => second.promise);
+		const firstStarted = deferredSignal();
+		const secondStarted = deferredSignal();
+		const requestCalls: Array<{ request: unknown; signal: AbortSignal }> = [];
+		const runRequest: NonNullable<TurnPipeline["runRequest"]> = (_identity, request, signal) => {
+			requestCalls.push({ request, signal });
+			if (requestCalls.length === 1) {
+				firstStarted.resolve();
+				return first.promise;
+			}
+			secondStarted.resolve();
+			return second.promise;
+		};
 		const fixture = createFixture();
 		const session = await createAgentSession({
 			id: "session-waiting-admission",
 			pipeline: { ...fixture.pipeline, runRequest } as unknown as TurnPipeline,
 		});
 		const active = session.sendRequest(inputRequest("first"));
-		await vi.waitFor(() => expect(runRequest).toHaveBeenCalledOnce());
+		await firstStarted.promise;
 
 		await session.cancel("bounded stop", { waitMs: 0 });
 		expect(session.state).toBe("cancelling");
 		const admitted = session.sendRequestWhenAvailable(inputRequest("second"));
-		expect(runRequest).toHaveBeenCalledOnce();
+		expect(requestCalls).toHaveLength(1);
 
 		first.resolve(abortedTurn("turn-first"));
 		await active;
-		await vi.waitFor(() => expect(runRequest).toHaveBeenCalledTimes(2));
+		await secondStarted.promise;
+		expect(requestCalls).toHaveLength(2);
 		second.resolve(completedTurn("turn-second"));
 		await expect(admitted).resolves.toMatchObject({ status: "completed", turnId: "turn-second" });
 	});
 
 	it("cancels a prompt that is still waiting without aborting the active turn", async () => {
 		const first = deferredTurn();
-		const runRequest = vi.fn<TurnPipeline["runRequest"]>(() => first.promise);
+		const firstStarted = deferredSignal();
+		const requestCalls: Array<{ request: unknown; signal: AbortSignal }> = [];
+		const runRequest: NonNullable<TurnPipeline["runRequest"]> = (_identity, request, signal) => {
+			requestCalls.push({ request, signal });
+			firstStarted.resolve();
+			return first.promise;
+		};
 		const fixture = createFixture();
 		const session = await createAgentSession({
 			id: "session-cancel-waiter",
 			pipeline: { ...fixture.pipeline, runRequest } as unknown as TurnPipeline,
 		});
 		const active = session.sendRequest(inputRequest("first"));
-		await vi.waitFor(() => expect(runRequest).toHaveBeenCalledOnce());
+		await firstStarted.promise;
 		const controller = new AbortController();
 		const waiting = session.sendRequestWhenAvailable(inputRequest("second"), undefined, controller.signal);
 
 		controller.abort("cancel only the waiting prompt");
 		await expect(waiting).rejects.toBe("cancel only the waiting prompt");
 
-		expect(runRequest).toHaveBeenCalledOnce();
-		expect(runRequest.mock.calls[0]?.[2].aborted).toBe(false);
+		expect(requestCalls).toHaveLength(1);
+		expect(requestCalls[0]?.signal.aborted).toBe(false);
 		first.resolve(completedTurn("turn-first"));
 		await active;
 	});
@@ -158,23 +172,42 @@ function createFixture(options: { readonly blockRun?: boolean } = {}) {
 				completeRun = (result = completedTurn("turn-run")) => resolve(result);
 			})
 		: Promise.resolve(completedTurn("turn-run"));
-	const runTurn = vi.fn<TurnPipeline["run"]>(() => runResult);
-	const continueTurn = vi.fn(
-		async (
-			_identity: unknown,
-			_signal: AbortSignal,
-			_inputQueue: unknown,
-			_context: readonly SessionContextRecord[] = [],
-		) => completedTurn("turn-continuation"),
-	);
-	const recordContext = vi.fn(async () => {});
+	const firstRunStarted = deferredSignal();
+	const runCalls: Array<{ input: unknown }> = [];
+	const continueCalls: Array<{ signal: AbortSignal; context: readonly SessionContextRecord[] }> = [];
+	const recordedContexts: Array<readonly SessionContextRecord[]> = [];
+
+	const runTurn: TurnPipeline["run"] = (_identity, input) => {
+		runCalls.push({ input });
+		firstRunStarted.resolve();
+		return runResult;
+	};
+	const continueTurn = async (
+		_identity: unknown,
+		signal: AbortSignal,
+		_inputQueue: unknown,
+		context: readonly SessionContextRecord[] = [],
+	) => {
+		continueCalls.push({ signal, context });
+		return completedTurn("turn-continuation");
+	};
+	const recordContext = async (_identity: unknown, context: readonly SessionContextRecord[]) => {
+		recordedContexts.push(context);
+	};
 	const pipeline = {
-		createSession: vi.fn(async (): Promise<StoredConversation> => conversation()),
+		createSession: async (): Promise<StoredConversation> => conversation(),
 		run: runTurn,
 		continue: continueTurn,
 		recordContext,
 	} as unknown as TurnPipeline;
-	return { pipeline, runTurn, continueTurn, recordContext, completeRun };
+	return {
+		pipeline,
+		runCalls,
+		continueCalls,
+		recordedContexts,
+		firstRunStarted: firstRunStarted.promise,
+		completeRun,
+	};
 }
 
 function userMessage(text: string): UserMessage {
@@ -196,6 +229,14 @@ function inputRequest(text: string): SessionInputRequest {
 function deferredTurn() {
 	let resolve!: (result: TurnResult) => void;
 	const promise = new Promise<TurnResult>((done) => {
+		resolve = done;
+	});
+	return { promise, resolve };
+}
+
+function deferredSignal() {
+	let resolve!: () => void;
+	const promise = new Promise<void>((done) => {
 		resolve = done;
 	});
 	return { promise, resolve };

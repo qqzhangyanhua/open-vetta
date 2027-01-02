@@ -1,14 +1,18 @@
 // @vitest-environment jsdom
 
+import type { InstalledPlugin, McpServerConfigData, OpenMarketplaceMcpRuntimeProgress } from "@preload/api";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { InstalledPlugin, McpServerConfigData, OpenMarketplaceMcpRuntimeProgress } from "@preload/api";
 import type { McpSettingsModel } from "../../settings/components/useMcpSettingsModel";
 import type { McpAbility, PluginAbility } from "../types";
 
 vi.mock("@shared/i18n", () => ({ i18n: { t: (key: string) => key } }));
-const showToast = vi.hoisted(() => vi.fn());
-vi.mock("@shared/store/toast-atoms", () => ({ showToast }));
+const toasts = vi.hoisted(() => [] as unknown[]);
+vi.mock("@shared/store/toast-atoms", () => ({
+	showToast: (payload: unknown) => {
+		toasts.push(payload);
+	},
+}));
 
 const { useAbilityActions } = await import("./useAbilityActions");
 
@@ -47,13 +51,21 @@ function githubMcpAbility(): McpAbility {
 	} as unknown as McpAbility;
 }
 
-function mcpModel(overrides?: Partial<McpSettingsModel>): McpSettingsModel {
-	return {
-		onAddBuiltinServer: vi.fn(async () => "installed" as const),
-		onAddRemoteServer: vi.fn(async () => undefined),
-		onDeleteServer: vi.fn(async () => undefined),
+function createMcpModel(overrides?: Partial<McpSettingsModel>) {
+	const addedBuiltins: Array<{ preset: unknown; meta: unknown }> = [];
+	const deletedServers: string[] = [];
+	const model = {
+		onAddBuiltinServer: async (preset: unknown, meta: unknown) => {
+			addedBuiltins.push({ preset, meta });
+			return "installed" as const;
+		},
+		onAddRemoteServer: async () => undefined,
+		onDeleteServer: async (serverName: string) => {
+			deletedServers.push(serverName);
+		},
 		...overrides,
 	} as McpSettingsModel;
+	return { model, addedBuiltins, deletedServers };
 }
 
 function githubPluginAbility(installed: boolean): PluginAbility {
@@ -90,29 +102,44 @@ function deferred(): { promise: Promise<void>; resolve: () => void; reject: (err
 
 describe("useAbilityActions managed MCP wiring", () => {
 	let progressHandler: ((progress: OpenMarketplaceMcpRuntimeProgress) => void) | undefined;
+	let preparedMcpCalls: Array<{ slug: string; sourceId?: string }>;
+	let removedMcpCalls: Array<{ slug: string; sourceId?: string }>;
+	let reloadedPlugins: string[];
 
 	beforeEach(() => {
-		showToast.mockClear();
+		toasts.length = 0;
+		progressHandler = undefined;
+		preparedMcpCalls = [];
+		removedMcpCalls = [];
+		reloadedPlugins = [];
 		Object.defineProperty(window, "vetta", {
 			configurable: true,
 			value: {
 				abilities: {
-					onMcpRuntimeProgress: vi.fn((handler: (progress: OpenMarketplaceMcpRuntimeProgress) => void) => {
+					onMcpRuntimeProgress: (handler: (progress: OpenMarketplaceMcpRuntimeProgress) => void) => {
 						progressHandler = handler;
 						return () => {
 							progressHandler = undefined;
 						};
-					}),
-					prepareOpenMcpAbility: vi.fn(async () => ({
-						command: "C:/Users/test/.vetta/abilities/mcp/demo/runtime/versions/1.0.0/demo.exe",
-						args: ["--stdio"],
-					})),
-					removeOpenMcpRuntime: vi.fn(async () => undefined),
-					installOpenAbility: vi.fn(async () => undefined),
+					},
+					prepareOpenMcpAbility: async (slug: string, sourceId?: string) => {
+						preparedMcpCalls.push({ slug, sourceId });
+						return {
+							command: "C:/Users/test/.vetta/abilities/mcp/demo/runtime/versions/1.0.0/demo.exe",
+							args: ["--stdio"],
+						};
+					},
+					removeOpenMcpRuntime: async (slug: string, sourceId?: string) => {
+						removedMcpCalls.push({ slug, sourceId });
+					},
+					installOpenAbility: async () => undefined,
 				},
 				plugins: {
-					applySetup: vi.fn(async () => ({ id: "demo-plugin" }) as InstalledPlugin),
-					reload: vi.fn(async () => ({ id: "demo-plugin" }) as InstalledPlugin),
+					applySetup: async () => ({ id: "demo-plugin" }) as InstalledPlugin,
+					reload: async (id: string) => {
+						reloadedPlugins.push(id);
+						return { id: "demo-plugin" } as InstalledPlugin;
+					},
 				},
 			},
 		});
@@ -120,14 +147,12 @@ describe("useAbilityActions managed MCP wiring", () => {
 
 	it("surfaces runtime download progress while preparation is in flight", async () => {
 		let resolvePrepare!: (config: { command: string; args: string[] }) => void;
-		window.vetta.abilities.prepareOpenMcpAbility = vi.fn(
-			() =>
-				new Promise<McpServerConfigData>((resolve) => {
-					resolvePrepare = resolve;
-				}),
-		);
+		window.vetta.abilities.prepareOpenMcpAbility = () =>
+			new Promise<McpServerConfigData>((resolve) => {
+				resolvePrepare = resolve;
+			});
 		const item = githubMcpAbility();
-		const { result } = renderHook(() => useAbilityActions({ mcp: mcpModel(), refresh: vi.fn() }));
+		const { result } = renderHook(() => useAbilityActions({ mcp: createMcpModel().model, refresh: () => {} }));
 
 		act(() => result.current.install(item));
 		await waitFor(() => expect(progressHandler).toBeDefined());
@@ -150,49 +175,69 @@ describe("useAbilityActions managed MCP wiring", () => {
 	});
 
 	it("prepares a GitHub MCP runtime before handing its resolved config to the setup flow", async () => {
-		const mcp = mcpModel();
-		const refresh = vi.fn();
+		const { model: mcp, addedBuiltins } = createMcpModel();
+		let refreshCount = 0;
 		const item = githubMcpAbility();
-		const { result } = renderHook(() => useAbilityActions({ mcp, refresh }));
+		const { result } = renderHook(() =>
+			useAbilityActions({
+				mcp,
+				refresh: () => {
+					refreshCount += 1;
+				},
+			}),
+		);
 
 		act(() => result.current.install(item));
 
-		await waitFor(() => expect(mcp.onAddBuiltinServer).toHaveBeenCalledOnce());
-		expect(window.vetta.abilities.prepareOpenMcpAbility).toHaveBeenCalledWith("demo-mcp", "official");
-		expect(mcp.onAddBuiltinServer).toHaveBeenCalledWith(
-			expect.objectContaining({
-				config: {
-					command: "C:/Users/test/.vetta/abilities/mcp/demo/runtime/versions/1.0.0/demo.exe",
-					args: ["--stdio"],
-				},
-			}),
-			expect.objectContaining({ abilityVersion: "1.0.0", runtimeName: "demo-mcp" }),
-		);
-		expect(refresh).toHaveBeenCalled();
+		await waitFor(() => expect(addedBuiltins).toHaveLength(1));
+		expect(preparedMcpCalls).toEqual([{ slug: "demo-mcp", sourceId: "official" }]);
+		expect(addedBuiltins).toEqual([
+			{
+				preset: expect.objectContaining({
+					config: {
+						command: "C:/Users/test/.vetta/abilities/mcp/demo/runtime/versions/1.0.0/demo.exe",
+						args: ["--stdio"],
+					},
+				}),
+				meta: expect.objectContaining({ abilityVersion: "1.0.0", runtimeName: "demo-mcp" }),
+			},
+		]);
+		expect(refreshCount).toBeGreaterThanOrEqual(1);
 	});
 
 	it("removes the server config before cleaning managed runtime files", async () => {
-		const onDeleteServer = vi.fn(async () => undefined);
-		const mcp = mcpModel({ onDeleteServer });
+		const order: string[] = [];
+		const { model: mcp } = createMcpModel({
+			onDeleteServer: async (serverName) => {
+				order.push(`delete:${serverName}`);
+			},
+		});
+		window.vetta.abilities.removeOpenMcpRuntime = async (slug: string, sourceId?: string) => {
+			removedMcpCalls.push({ slug, sourceId });
+			order.push(`removeRuntime:${slug}:${sourceId ?? ""}`);
+		};
 		const item = githubMcpAbility();
-		const { result } = renderHook(() => useAbilityActions({ mcp, refresh: vi.fn() }));
+		const { result } = renderHook(() => useAbilityActions({ mcp, refresh: () => {} }));
 
 		act(() => result.current.uninstall(item));
 
-		await waitFor(() => expect(window.vetta.abilities.removeOpenMcpRuntime).toHaveBeenCalledOnce());
-		expect(onDeleteServer).toHaveBeenCalledWith("demo-mcp");
-		expect(onDeleteServer.mock.invocationCallOrder[0]).toBeLessThan(
-			vi.mocked(window.vetta.abilities.removeOpenMcpRuntime).mock.invocationCallOrder[0]!,
-		);
-		expect(window.vetta.abilities.removeOpenMcpRuntime).toHaveBeenCalledWith("demo-mcp", "official");
+		await waitFor(() => expect(removedMcpCalls).toHaveLength(1));
+		expect(order).toEqual(["delete:demo-mcp", "removeRuntime:demo-mcp:official"]);
 	});
 
 	it("updates an installed plugin without requesting a redundant reload", async () => {
 		const install = deferred();
-		window.vetta.abilities.installOpenAbility = vi.fn(() => install.promise);
-		const refresh = vi.fn();
+		window.vetta.abilities.installOpenAbility = () => install.promise;
+		let refreshCount = 0;
 		const item = githubPluginAbility(true);
-		const { result } = renderHook(() => useAbilityActions({ mcp: mcpModel(), refresh }));
+		const { result } = renderHook(() =>
+			useAbilityActions({
+				mcp: createMcpModel().model,
+				refresh: () => {
+					refreshCount += 1;
+				},
+			}),
+		);
 
 		act(() => result.current.install(item));
 		expect(result.current.operationById.get(item.id)).toBe("updating");
@@ -200,26 +245,28 @@ describe("useAbilityActions managed MCP wiring", () => {
 
 		await act(async () => install.resolve());
 		await waitFor(() => expect(result.current.operationById.has(item.id)).toBe(false));
-		expect(window.vetta.plugins.reload).not.toHaveBeenCalled();
-		expect(refresh).toHaveBeenCalledOnce();
-		expect(showToast).toHaveBeenCalledWith({
-			variant: "success",
-			message: "abilities:message.updatedAndReloaded",
-		});
+		expect(reloadedPlugins).toEqual([]);
+		expect(refreshCount).toBe(1);
+		expect(toasts).toEqual([
+			{
+				variant: "success",
+				message: "abilities:message.updatedAndReloaded",
+			},
+		]);
 		expect(result.current.permissionPromptSlug).toBeNull();
 	});
 
 	it("keeps first-time plugin setup separate and does not reload a fresh install", async () => {
 		const item = githubPluginAbility(false);
-		window.vetta.plugins.listAll = vi.fn(async () => [{ id: "demo-plugin", enabled: false } as InstalledPlugin]);
-		const { result } = renderHook(() => useAbilityActions({ mcp: mcpModel(), refresh: vi.fn() }));
+		window.vetta.plugins.listAll = async () => [{ id: "demo-plugin", enabled: false } as InstalledPlugin];
+		const { result } = renderHook(() => useAbilityActions({ mcp: createMcpModel().model, refresh: () => {} }));
 
 		act(() => result.current.install(item));
 
 		await waitFor(() => expect(result.current.permissionPromptSlug).toBe("demo-plugin"));
 		expect(result.current.pendingPluginSetup?.plugin?.id).toBe("demo-plugin");
-		expect(window.vetta.plugins.reload).not.toHaveBeenCalled();
-		expect(showToast).not.toHaveBeenCalled();
+		expect(reloadedPlugins).toEqual([]);
+		expect(toasts).toEqual([]);
 	});
 
 	it("pauses an update when the new manifest changes permissions", async () => {
@@ -230,7 +277,7 @@ describe("useAbilityActions managed MCP wiring", () => {
 			commands: ["old.command"],
 			grantedCommands: ["old.command"],
 		} as PluginAbility;
-		window.vetta.plugins.listAll = vi.fn(async () => [
+		window.vetta.plugins.listAll = async () => [
 			{
 				id: "demo-plugin",
 				permissions: ["storage.read", "network.fetch"],
@@ -240,8 +287,8 @@ describe("useAbilityActions managed MCP wiring", () => {
 				pendingVersion: "2.0.0",
 				enabled: true,
 			} as unknown as InstalledPlugin,
-		]);
-		const { result } = renderHook(() => useAbilityActions({ mcp: mcpModel(), refresh: vi.fn() }));
+		];
+		const { result } = renderHook(() => useAbilityActions({ mcp: createMcpModel().model, refresh: () => {} }));
 
 		act(() => result.current.install(item));
 
@@ -251,31 +298,38 @@ describe("useAbilityActions managed MCP wiring", () => {
 			removed: [],
 			retained: ["storage.read"],
 		});
-		expect(window.vetta.plugins.reload).not.toHaveBeenCalled();
+		expect(reloadedPlugins).toEqual([]);
 	});
 
 	it("reports a manual reload failure without claiming the plugin was reloaded", async () => {
-		window.vetta.plugins.reload = vi.fn(async () => {
+		window.vetta.plugins.reload = async () => {
 			throw new Error("reload failed");
-		});
-		const refresh = vi.fn();
+		};
+		let refreshCount = 0;
 		const item = githubPluginAbility(true);
-		const { result } = renderHook(() => useAbilityActions({ mcp: mcpModel(), refresh }));
+		const { result } = renderHook(() =>
+			useAbilityActions({
+				mcp: createMcpModel().model,
+				refresh: () => {
+					refreshCount += 1;
+				},
+			}),
+		);
 
 		act(() => result.current.reloadPlugin(item));
 
 		await waitFor(() => expect(result.current.error).toBe("reload failed"));
 		expect(result.current.operationById.has(item.id)).toBe(false);
-		expect(refresh).toHaveBeenCalledOnce();
-		expect(showToast).not.toHaveBeenCalled();
+		expect(refreshCount).toBe(1);
+		expect(toasts).toEqual([]);
 	});
 
 	it("accepts a manual reload bridge abort when the requested plugin version is already active", async () => {
 		const item = githubPluginAbility(true);
-		window.vetta.plugins.reload = vi.fn(async () => {
+		window.vetta.plugins.reload = async () => {
 			throw new Error("Error invoking remote method 'vetta:plugins:reload': AbortError: This operation was aborted");
-		});
-		window.vetta.plugins.listAll = vi.fn(async () => [
+		};
+		window.vetta.plugins.listAll = async () => [
 			{
 				id: "demo-plugin",
 				version: "2.0.0",
@@ -286,17 +340,18 @@ describe("useAbilityActions managed MCP wiring", () => {
 				declaredCommands: [],
 				grantedCommandNames: [],
 			} as unknown as InstalledPlugin,
-		]);
-		const refresh = vi.fn();
-		const { result } = renderHook(() => useAbilityActions({ mcp: mcpModel(), refresh }));
+		];
+		const { result } = renderHook(() => useAbilityActions({ mcp: createMcpModel().model, refresh: () => {} }));
 
 		act(() => result.current.reloadPlugin(item));
 
 		await waitFor(() => expect(result.current.operationById.has(item.id)).toBe(false));
 		expect(result.current.error).toBeNull();
-		expect(showToast).toHaveBeenCalledWith({
-			variant: "success",
-			message: "abilities:message.reloaded",
-		});
+		expect(toasts).toEqual([
+			{
+				variant: "success",
+				message: "abilities:message.reloaded",
+			},
+		]);
 	});
 });
