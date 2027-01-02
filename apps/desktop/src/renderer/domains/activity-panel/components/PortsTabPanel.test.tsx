@@ -27,6 +27,19 @@ let localAdvertisedListeners: (() => void)[] = [];
 let stubbornLocalPids = new Set<number>();
 let terminatedLocalRequests: Array<{ pid: number; force?: boolean }> = [];
 let openedExternalUrls: string[] = [];
+let listListeningPortsCalls = 0;
+let listPortForwardsCalls = 0;
+let openPortForwardCalls: Array<{
+	hostId: string;
+	remotePort: number;
+	localPort?: number;
+	label?: string;
+	source?: string;
+}> = [];
+let closePortForwardCalls: Array<{ hostId: string; remotePort: number }> = [];
+let terminateRemoteCalls: Array<{ hostId: string; pid: number; force?: boolean }> = [];
+let nextOpenPortForwardError: Error | undefined;
+let nextTerminateRemoteAction: (() => Promise<{ exited: boolean }>) | undefined;
 
 function notify(): void {
 	for (const listener of listeners) listener();
@@ -37,9 +50,27 @@ function notifyLocalAdvertised(): void {
 }
 
 const ssh = {
-	listListeningPorts: vi.fn(async () => scan),
-	listPortForwards: vi.fn(async () => ledger),
-	openPortForward: vi.fn(async (request: { hostId: string; remotePort: number; localPort?: number; label?: string }) => {
+	listListeningPorts: async () => {
+		listListeningPortsCalls += 1;
+		return scan;
+	},
+	listPortForwards: async () => {
+		listPortForwardsCalls += 1;
+		return ledger;
+	},
+	openPortForward: async (request: {
+		hostId: string;
+		remotePort: number;
+		localPort?: number;
+		label?: string;
+		source?: string;
+	}) => {
+		openPortForwardCalls.push(request);
+		if (nextOpenPortForwardError) {
+			const error = nextOpenPortForwardError;
+			nextOpenPortForwardError = undefined;
+			throw error;
+		}
 		const forward: PortForward = {
 			hostId: request.hostId,
 			remotePort: request.remotePort,
@@ -52,20 +83,27 @@ const ssh = {
 		ledger = [...ledger.filter((entry) => entry.remotePort !== forward.remotePort), forward];
 		notify();
 		return forward;
-	}),
-	closePortForward: vi.fn(async ({ remotePort }: { remotePort: number }) => {
-		ledger = ledger.filter((entry) => entry.remotePort !== remotePort);
+	},
+	closePortForward: async (request: { hostId: string; remotePort: number }) => {
+		closePortForwardCalls.push(request);
+		ledger = ledger.filter((entry) => entry.remotePort !== request.remotePort);
 		notify();
-	}),
-	terminateRemoteProcess: vi.fn(async (_input: { hostId: string; pid: number; force?: boolean }) => {
+	},
+	terminateRemoteProcess: async (input: { hostId: string; pid: number; force?: boolean }) => {
+		terminateRemoteCalls.push(input);
+		if (nextTerminateRemoteAction) {
+			const action = nextTerminateRemoteAction;
+			nextTerminateRemoteAction = undefined;
+			return action();
+		}
 		return { exited: true };
-	}),
-	onPortForwardsChanged: vi.fn((listener: () => void) => {
+	},
+	onPortForwardsChanged: (listener: () => void) => {
 		listeners.push(listener);
 		return () => {
 			listeners = listeners.filter((entry) => entry !== listener);
 		};
-	}),
+	},
 };
 
 const localPorts = {
@@ -90,9 +128,9 @@ const localPorts = {
 	},
 };
 
-const openExternal = vi.fn(async (url: string) => {
+const openExternal = async (url: string) => {
 	openedExternalUrls.push(url);
-});
+};
 
 vi.stubGlobal("window", Object.assign(globalThis.window, { vetta: { ssh, localPorts, shell: { openExternal } } }));
 
@@ -109,7 +147,6 @@ function renderPanel(store = createStore(), cwd = REMOTE_CWD) {
 }
 
 beforeEach(() => {
-	vi.clearAllMocks();
 	ledger = [];
 	listeners = [];
 	scan = { tool: "ss", ports: [] };
@@ -119,6 +156,13 @@ beforeEach(() => {
 	stubbornLocalPids = new Set();
 	terminatedLocalRequests = [];
 	openedExternalUrls = [];
+	listListeningPortsCalls = 0;
+	listPortForwardsCalls = 0;
+	openPortForwardCalls = [];
+	closePortForwardCalls = [];
+	terminateRemoteCalls = [];
+	nextOpenPortForwardError = undefined;
+	nextTerminateRemoteAction = undefined;
 });
 afterEach(cleanup);
 
@@ -134,13 +178,15 @@ describe("端口面板", () => {
 
 		await user.click(screen.getByRole("button", { name: "activityPanel.ports.forward" }));
 
-		expect(ssh.openPortForward).toHaveBeenCalledWith({
-			hostId: "host-1",
-			remotePort: 3000,
-			localPort: undefined,
-			label: "next-server",
-			source: "detected",
-		});
+		expect(openPortForwardCalls).toEqual([
+			{
+				hostId: "host-1",
+				remotePort: 3000,
+				localPort: undefined,
+				label: "next-server",
+				source: "detected",
+			},
+		]);
 		// 转发成功后它从候选移到「已转发」，本机地址就地可见。
 		expect(await screen.findByText("localhost:3000")).toBeTruthy();
 		expect(screen.queryByRole("button", { name: "activityPanel.ports.forward" })).toBeNull();
@@ -198,13 +244,15 @@ describe("端口面板", () => {
 
 		await user.click(screen.getByRole("button", { name: "activityPanel.ports.forward" }));
 
-		expect(ssh.openPortForward).toHaveBeenCalledWith({
-			hostId: "host-1",
-			remotePort: 5173,
-			localPort: undefined,
-			label: undefined,
-			source: "detected",
-		});
+		expect(openPortForwardCalls).toEqual([
+			{
+				hostId: "host-1",
+				remotePort: 5173,
+				localPort: undefined,
+				label: undefined,
+				source: "detected",
+			},
+		]);
 		// 映射之后还是同一行，只是多了本机地址——不会在别处重复出现一次。
 		expect(await screen.findByText("localhost:5173")).toBeTruthy();
 		expect(screen.getAllByText("5173")).toHaveLength(1);
@@ -220,25 +268,27 @@ describe("端口面板", () => {
 		await user.click(screen.getByRole("button", { name: "activityPanel.ports.add" }));
 
 		expect(screen.getByText("activityPanel.ports.invalidPort")).toBeTruthy();
-		expect(ssh.openPortForward).not.toHaveBeenCalled();
+		expect(openPortForwardCalls).toEqual([]);
 
 		await user.clear(input);
 		await user.type(input, "5173");
 		await user.click(screen.getByRole("button", { name: "activityPanel.ports.add" }));
 
-		expect(ssh.openPortForward).toHaveBeenCalledWith({
-			hostId: "host-1",
-			remotePort: 5173,
-			localPort: undefined,
-			label: undefined,
-			source: "manual",
-		});
+		expect(openPortForwardCalls).toEqual([
+			{
+				hostId: "host-1",
+				remotePort: 5173,
+				localPort: undefined,
+				label: undefined,
+				source: "manual",
+			},
+		]);
 		expect(await screen.findByText("localhost:5173")).toBeTruthy();
 	});
 
 	it("远端 sshd 关掉了转发时原因就地可见，输入不被清掉之外的东西不受影响", async () => {
-		ssh.openPortForward.mockRejectedValueOnce(
-			new Error("The SSH server may have TCP forwarding disabled (AllowTcpForwarding)."),
+		nextOpenPortForwardError = new Error(
+			"The SSH server may have TCP forwarding disabled (AllowTcpForwarding).",
 		);
 		const user = userEvent.setup();
 		renderPanel();
@@ -267,7 +317,7 @@ describe("端口面板", () => {
 		expect(await screen.findByText("localhost:3000")).toBeTruthy();
 		await user.click(screen.getByRole("button", { name: "activityPanel.ports.stop" }));
 
-		expect(ssh.closePortForward).toHaveBeenCalledWith({ hostId: "host-1", remotePort: 3000 });
+		expect(closePortForwardCalls).toEqual([{ hostId: "host-1", remotePort: 3000 }]);
 		await waitFor(() => expect(screen.queryByText("localhost:3000")).toBeNull());
 		expect(screen.getByRole("button", { name: "activityPanel.ports.forward" })).toBeTruthy();
 	});
@@ -290,13 +340,15 @@ describe("端口面板", () => {
 		expect(await screen.findByText(/Connection closed by remote host/)).toBeTruthy();
 		await user.click(screen.getByRole("button", { name: "activityPanel.ports.retry" }));
 
-		expect(ssh.openPortForward).toHaveBeenCalledWith({
-			hostId: "host-1",
-			remotePort: 3000,
-			localPort: undefined,
-			label: undefined,
-			source: "manual",
-		});
+		expect(openPortForwardCalls).toEqual([
+			{
+				hostId: "host-1",
+				remotePort: 3000,
+				localPort: undefined,
+				label: undefined,
+				source: "manual",
+			},
+		]);
 	});
 
 	it("远端没有扫描工具时说明情况并留下手动入口，不谎称「没有端口在听」", async () => {
@@ -317,13 +369,15 @@ describe("端口面板", () => {
 		await user.type(screen.getByPlaceholderText("activityPanel.ports.localPortPlaceholder"), "5174");
 		await user.click(screen.getByRole("button", { name: "activityPanel.ports.add" }));
 
-		expect(ssh.openPortForward).toHaveBeenCalledWith({
-			hostId: "host-1",
-			remotePort: 5173,
-			localPort: 5174,
-			label: undefined,
-			source: "manual",
-		});
+		expect(openPortForwardCalls).toEqual([
+			{
+				hostId: "host-1",
+				remotePort: 5173,
+				localPort: 5174,
+				label: undefined,
+				source: "manual",
+			},
+		]);
 		expect(await screen.findByText("localhost:5174")).toBeTruthy();
 	});
 
@@ -349,13 +403,15 @@ describe("端口面板", () => {
 		await user.type(input, "5174");
 		await user.click(screen.getByRole("button", { name: "common:actions.save" }));
 
-		expect(ssh.openPortForward).toHaveBeenCalledWith({
-			hostId: "host-1",
-			remotePort: 5173,
-			localPort: 5174,
-			label: "vite",
-			source: "manual",
-		});
+		expect(openPortForwardCalls).toEqual([
+			{
+				hostId: "host-1",
+				remotePort: 5173,
+				localPort: 5174,
+				label: "vite",
+				source: "manual",
+			},
+		]);
 		expect(await screen.findByText("localhost:5174")).toBeTruthy();
 	});
 
@@ -376,7 +432,7 @@ describe("端口面板", () => {
 		await user.click(await screen.findByRole("button", { name: "activityPanel.ports.changeLocalPort" }));
 		await user.click(screen.getByRole("button", { name: "common:actions.cancel" }));
 
-		expect(ssh.openPortForward).not.toHaveBeenCalled();
+		expect(openPortForwardCalls).toEqual([]);
 		expect(screen.getByText("localhost:5173")).toBeTruthy();
 	});
 
@@ -396,14 +452,15 @@ describe("端口面板", () => {
 
 		await user.click(await screen.findByRole("button", { name: "activityPanel.ports.openExternal" }));
 
-		expect(openExternal).toHaveBeenCalledWith("http://localhost:3000");
+		expect(openedExternalUrls).toEqual(["http://localhost:3000"]);
 	});
 
 	it("本机项目下不去问远端端口", async () => {
 		renderPanel(createStore(), "/Users/me/app");
 
-		await waitFor(() => expect(ssh.listListeningPorts).not.toHaveBeenCalled());
-		expect(ssh.listPortForwards).not.toHaveBeenCalled();
+		await waitFor(() => expect(screen.getByText("activityPanel.ports.localEmpty")).toBeTruthy());
+		expect(listListeningPortsCalls).toBe(0);
+		expect(listPortForwardsCalls).toBe(0);
 	});
 
 	it("一行列出端口、进程名与命令行，按启动时间从新到旧排", async () => {
@@ -467,21 +524,21 @@ describe("端口面板", () => {
 		await screen.findByText("localhost:3000");
 		await user.click(screen.getByRole("button", { name: "activityPanel.ports.terminate" }));
 		// 第一下只是问一句，还没发出去。
-		expect(ssh.terminateRemoteProcess).not.toHaveBeenCalled();
+		expect(terminateRemoteCalls).toEqual([]);
 		expect(screen.getByText("activityPanel.ports.terminateConfirm")).toBeTruthy();
 
 		scan = { tool: "ss", ports: [] };
 		await user.click(screen.getByRole("button", { name: "activityPanel.ports.terminate" }));
 
-		expect(ssh.terminateRemoteProcess).toHaveBeenCalledWith({ hostId: "host-1", pid: 1234, force: false });
-		expect(ssh.closePortForward).toHaveBeenCalledWith({ hostId: "host-1", remotePort: 3000 });
+		expect(terminateRemoteCalls).toEqual([{ hostId: "host-1", pid: 1234, force: false }]);
+		expect(closePortForwardCalls).toEqual([{ hostId: "host-1", remotePort: 3000 }]);
 		await waitFor(() => expect(screen.queryByText("3000")).toBeNull());
-		expect(ssh.listListeningPorts).toHaveBeenCalledTimes(2);
+		expect(listListeningPortsCalls).toBe(2);
 	});
 
 	it("SIGTERM 没收掉时如实告知，下一次改发 SIGKILL", async () => {
 		scan = { tool: "ss", ports: [{ port: 3000, address: "127.0.0.1", processName: "node", pid: 1234 }] };
-		ssh.terminateRemoteProcess.mockResolvedValueOnce({ exited: false });
+		nextTerminateRemoteAction = async () => ({ exited: false });
 		const user = userEvent.setup();
 		renderPanel();
 
@@ -494,12 +551,14 @@ describe("端口面板", () => {
 		await user.click(screen.getByRole("button", { name: "activityPanel.ports.forceTerminate" }));
 		await user.click(screen.getByRole("button", { name: "activityPanel.ports.forceTerminate" }));
 
-		expect(ssh.terminateRemoteProcess).toHaveBeenLastCalledWith({ hostId: "host-1", pid: 1234, force: true });
+		expect(terminateRemoteCalls.at(-1)).toEqual({ hostId: "host-1", pid: 1234, force: true });
 	});
 
 	it("没权限终止时把原因摆出来，行保持原样", async () => {
 		scan = { tool: "ss", ports: [{ port: 3000, address: "127.0.0.1", processName: "node", pid: 1234 }] };
-		ssh.terminateRemoteProcess.mockRejectedValueOnce(new Error("Operation not permitted"));
+		nextTerminateRemoteAction = async () => {
+			throw new Error("Operation not permitted");
+		};
 		const user = userEvent.setup();
 		renderPanel();
 

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
 	CatalogRoutedRuntimeHostSessionBackend,
 	RuntimeHost,
@@ -13,7 +13,9 @@ describe("CatalogRoutedRuntimeHostSessionBackend", () => {
 	it("coalesces concurrent creation requests for the same persisted Session path", async () => {
 		const entered = deferred();
 		const proceed = deferred();
-		const createAssembly = vi.fn(async (request: RuntimeSessionCreateRequest) => {
+		let createCount = 0;
+		const createAssembly = async (request: RuntimeSessionCreateRequest) => {
+			createCount += 1;
 			entered.resolve();
 			await proceed.promise;
 			const created = assembly("session-shared");
@@ -21,7 +23,7 @@ describe("CatalogRoutedRuntimeHostSessionBackend", () => {
 				...created,
 				lifecycle: { ...created.lifecycle, sessionPath: request.sessionPath },
 			};
-		});
+		};
 		const sessionBackend: RuntimeHostSessionBackend = { createAssembly };
 		const runtime = new RuntimeHost({ sessionBackend });
 		const config = { sessionPath: "C:/sessions/shared.conversation.jsonl" };
@@ -30,7 +32,7 @@ describe("CatalogRoutedRuntimeHostSessionBackend", () => {
 		await entered.promise;
 		const second = runtime.createSession(config);
 
-		expect(createAssembly).toHaveBeenCalledOnce();
+		expect(createCount).toBe(1);
 		proceed.resolve();
 		expect(await Promise.all([first, second])).toEqual([
 			{ sessionId: "session-shared" },
@@ -232,17 +234,25 @@ describe("CatalogRoutedRuntimeHostSessionBackend", () => {
 	});
 
 	it("exposes a session-scoped view without creating a second lifecycle owner", async () => {
-		const dispose = vi.fn(async () => {});
-		const retry = vi.fn(async () => {});
+		let disposeCount = 0;
+		let retryCount = 0;
 		const sessionBackend: RuntimeHostSessionBackend = {
 			createAssembly: async () => ({
 				...assembly("session-view"),
-				lifecycle: { sessionId: "session-view", sessionPath: "C:/sessions/view.jsonl", dispose },
+				lifecycle: {
+					sessionId: "session-view",
+					sessionPath: "C:/sessions/view.jsonl",
+					dispose: async () => {
+						disposeCount += 1;
+					},
+				},
 				corePorts: {
 					...assembly("session-view").corePorts,
 					turnControl: {
 						...assembly("session-view").corePorts.turnControl,
-						retry,
+						retry: async () => {
+							retryCount += 1;
+						},
 					},
 				},
 			}),
@@ -255,22 +265,28 @@ describe("CatalogRoutedRuntimeHostSessionBackend", () => {
 		expect(session.sessionPath).toBe("C:/sessions/view.jsonl");
 		expect(session.readState().isStreaming).toBe(false);
 		await session.retry();
-		expect(retry).toHaveBeenCalledOnce();
+		expect(retryCount).toBe(1);
 
 		await session.dispose();
-		expect(dispose).toHaveBeenCalledOnce();
+		expect(disposeCount).toBe(1);
 		expect(() => session.readState()).toThrow("Session not found");
 	});
 
 	it("forwards waiting prompt admission with its context and cancellation owner", async () => {
-		const promptWhenAvailable = vi.fn(async () => ({ status: "completed" as const, turnId: "turn-1" }));
+		const waitingCalls: Array<{ request: unknown; signal?: AbortSignal }> = [];
 		const base = assembly("session-waiting-prompt");
 		const sessionBackend: RuntimeHostSessionBackend = {
 			createAssembly: async () => ({
 				...base,
 				corePorts: {
 					...base.corePorts,
-					turnControl: { ...base.corePorts.turnControl, promptWhenAvailable },
+					turnControl: {
+						...base.corePorts.turnControl,
+						promptWhenAvailable: async (req, signal) => {
+							waitingCalls.push({ request: req, signal });
+							return { status: "completed" as const, turnId: "turn-1" };
+						},
+					},
 				},
 			}),
 		};
@@ -288,33 +304,45 @@ describe("CatalogRoutedRuntimeHostSessionBackend", () => {
 		await expect(
 			runtime.promptWhenAvailable(sessionId, { text: "continue", context }, controller.signal),
 		).resolves.toEqual({ status: "completed", turnId: "turn-1" });
-		expect(promptWhenAvailable).toHaveBeenCalledWith(
+		expect(waitingCalls).toEqual([
 			{
-				text: "continue",
-				context,
-				images: undefined,
-				streamingBehavior: undefined,
-				promptRef: undefined,
-				attachments: undefined,
-				modelKey: undefined,
-				reasoning: undefined,
-				metadata: undefined,
+				request: {
+					text: "continue",
+					context,
+					images: undefined,
+					streamingBehavior: undefined,
+					promptRef: undefined,
+					attachments: undefined,
+					modelKey: undefined,
+					reasoning: undefined,
+					metadata: undefined,
+				},
+				signal: controller.signal,
 			},
-			controller.signal,
-		);
+		]);
 		await runtime.close();
 	});
 
 	it("forwards the caller's message id so the durable user message keeps the optimistic identity", async () => {
-		const prompt = vi.fn(async () => ({ status: "queued" as const, pendingCount: 1, queueItemId: "q-1" }));
-		const promptWhenAvailable = vi.fn(async () => ({ status: "completed" as const, turnId: "turn-1" }));
+		const promptCalls: unknown[] = [];
+		const waitingCalls: Array<{ request: unknown; signal?: AbortSignal }> = [];
 		const base = assembly("session-message-id");
 		const sessionBackend: RuntimeHostSessionBackend = {
 			createAssembly: async () => ({
 				...base,
 				corePorts: {
 					...base.corePorts,
-					turnControl: { ...base.corePorts.turnControl, prompt, promptWhenAvailable },
+					turnControl: {
+						...base.corePorts.turnControl,
+						prompt: async (req) => {
+							promptCalls.push(req);
+							return { status: "queued" as const, pendingCount: 1, queueItemId: "q-1" };
+						},
+						promptWhenAvailable: async (req, signal) => {
+							waitingCalls.push({ request: req, signal });
+							return { status: "completed" as const, turnId: "turn-1" };
+						},
+					},
 				},
 			}),
 		};
@@ -324,8 +352,8 @@ describe("CatalogRoutedRuntimeHostSessionBackend", () => {
 		await runtime.prompt(sessionId, { text: "queued", messageId: "user-7", streamingBehavior: "followUp" });
 		await runtime.promptWhenAvailable(sessionId, { text: "waiting", messageId: "user-8" });
 
-		expect(prompt).toHaveBeenCalledWith(expect.objectContaining({ messageId: "user-7" }));
-		expect(promptWhenAvailable).toHaveBeenCalledWith(expect.objectContaining({ messageId: "user-8" }), undefined);
+		expect(promptCalls).toEqual([expect.objectContaining({ messageId: "user-7" })]);
+		expect(waitingCalls).toEqual([{ request: expect.objectContaining({ messageId: "user-8" }), signal: undefined }]);
 		await runtime.close();
 	});
 
@@ -333,7 +361,7 @@ describe("CatalogRoutedRuntimeHostSessionBackend", () => {
 		const defaultBackend = backend("default");
 		const legacyBackend = backend("legacy");
 		const greenfieldBackend = backend("greenfield");
-		const onRoute = vi.fn();
+		const routeDecisions: unknown[] = [];
 		const routed = new CatalogRoutedRuntimeHostSessionBackend({
 			defaultBackend,
 			defaultRouteId: "greenfield",
@@ -345,22 +373,22 @@ describe("CatalogRoutedRuntimeHostSessionBackend", () => {
 					backend: greenfieldBackend,
 				},
 			],
-			onRoute,
+			onRoute: (decision) => routeDecisions.push(decision),
 		});
 
 		await routed.createAssembly(request());
 
-		expect(defaultBackend.createAssembly).toHaveBeenCalledOnce();
-		expect(legacyBackend.createAssembly).not.toHaveBeenCalled();
-		expect(greenfieldBackend.createAssembly).not.toHaveBeenCalled();
-		expect(onRoute).toHaveBeenCalledWith({ routeId: "greenfield", source: "default" });
+		expect(defaultBackend.calls).toHaveLength(1);
+		expect(legacyBackend.calls).toEqual([]);
+		expect(greenfieldBackend.calls).toEqual([]);
+		expect(routeDecisions).toEqual([{ routeId: "greenfield", source: "default" }]);
 	});
 
 	it("routes an existing path to the first catalog that owns its format", async () => {
 		const defaultBackend = backend("default");
 		const legacyBackend = backend("legacy");
 		const greenfieldBackend = backend("greenfield");
-		const onRoute = vi.fn();
+		const routeDecisions: unknown[] = [];
 		const routed = new CatalogRoutedRuntimeHostSessionBackend({
 			defaultBackend,
 			routes: [
@@ -371,40 +399,45 @@ describe("CatalogRoutedRuntimeHostSessionBackend", () => {
 					backend: greenfieldBackend,
 				},
 			],
-			onRoute,
+			onRoute: (decision) => routeDecisions.push(decision),
 		});
 		const input = request("C:/sessions/example.conversation.jsonl");
 
 		await routed.createAssembly(input);
 
-		expect(greenfieldBackend.createAssembly).toHaveBeenCalledWith(input);
-		expect(defaultBackend.createAssembly).not.toHaveBeenCalled();
-		expect(legacyBackend.createAssembly).not.toHaveBeenCalled();
-		expect(onRoute).toHaveBeenCalledWith({ routeId: "greenfield", source: "catalog" });
+		expect(greenfieldBackend.calls).toEqual([input]);
+		expect(defaultBackend.calls).toEqual([]);
+		expect(legacyBackend.calls).toEqual([]);
+		expect(routeDecisions).toEqual([{ routeId: "greenfield", source: "catalog" }]);
 	});
 
 	it("rejects unknown persisted formats instead of falling back", async () => {
 		const defaultBackend = backend("default");
-		const onRoute = vi.fn();
+		const routeDecisions: unknown[] = [];
 		const routed = new CatalogRoutedRuntimeHostSessionBackend({
 			defaultBackend,
 			routes: [{ catalog: catalog(() => false), backend: backend("known") }],
-			onRoute,
+			onRoute: (decision) => routeDecisions.push(decision),
 		});
 
 		await expect(routed.createAssembly(request("C:/sessions/unknown.data"))).rejects.toThrow(
 			"No RuntimeHost session backend owns",
 		);
-		expect(defaultBackend.createAssembly).not.toHaveBeenCalled();
-		expect(onRoute).not.toHaveBeenCalled();
+		expect(defaultBackend.calls).toEqual([]);
+		expect(routeDecisions).toEqual([]);
 	});
 });
 
 function backend(sessionId: string): RuntimeHostSessionBackend & {
-	readonly createAssembly: ReturnType<typeof vi.fn>;
+	readonly calls: RuntimeSessionCreateRequest[];
 } {
+	const calls: RuntimeSessionCreateRequest[] = [];
 	return {
-		createAssembly: vi.fn(async () => assembly(sessionId)),
+		calls,
+		createAssembly: async (req) => {
+			calls.push(req);
+			return assembly(sessionId);
+		},
 	};
 }
 

@@ -1,5 +1,5 @@
 import type { Api, AssistantMessage, Message, Model, UserMessage } from "@vetta/ai";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { ContextCompositionReport } from "../../src/context-composition/index.js";
 import type { PromptRequest, SessionEvent } from "../../src/contracts.js";
 import {
@@ -315,7 +315,7 @@ class RecordingPromptAdapter implements RuntimePromptAdapter {
 function createBackend(
 	turnEngine: TurnEnginePort,
 	promptAdapter: RuntimePromptAdapter = new RecordingPromptAdapter(),
-	dispose = vi.fn(async () => {}),
+	dispose: () => Promise<void> = async () => {},
 	contextRuntime?: ManualContextCompactionRuntime | CombinedContextRuntime,
 	assemblyOverrides: Partial<KernelRuntimeAssembly> = {},
 	registerManualCompactionStrategy = true,
@@ -723,21 +723,23 @@ describe("KernelRuntimeSessionBackend", () => {
 	});
 
 	it("passes the complete RuntimeHost assembly contract when composition supplies every peripheral port", async () => {
-		const setSteeringMode = vi.fn();
+		const steeringModes: string[] = [];
 		const peripherals = {
 			executionController: {
 				isBusy: () => false,
-				reconfigure: vi.fn(),
+				reconfigure: async () => {},
 			},
 			configurationController: {
-				setSteeringMode,
-				setFollowUpMode: vi.fn(),
+				setSteeringMode: (mode: string) => {
+					steeringModes.push(mode);
+				},
+				setFollowUpMode: () => {},
 			},
 		} satisfies Partial<KernelRuntimeAssembly>;
 		const { backend } = createBackend(
 			new CompletingTurnEngine(),
 			new RecordingPromptAdapter(),
-			vi.fn(async () => {}),
+			async () => {},
 			undefined,
 			peripherals,
 		);
@@ -749,7 +751,7 @@ describe("KernelRuntimeSessionBackend", () => {
 		if (!assessment.ready) throw new Error("Expected a complete RuntimeHost session assembly");
 		assessment.assembly.configurationController.setSteeringMode("all");
 		await assessment.assembly.corePorts.turnControl.prompt({ text: "hello" });
-		expect(setSteeringMode).toHaveBeenCalledWith("all");
+		expect(steeringModes).toEqual(["all"]);
 		expect(assessment.assembly.historyReader.readHistory()).toHaveLength(2);
 		expect(assessment.assembly.workspaceView.readWorkingDirectory()).toBe("workspace/session-1");
 	});
@@ -766,10 +768,14 @@ describe("KernelRuntimeSessionBackend", () => {
 				timestamp: 2,
 			},
 		]);
-		const create = vi.fn(async () => {
+		let createCalls = 0;
+		let resumeCalls = 0;
+		const create = async () => {
+			createCalls += 1;
 			throw new Error("Create must not be used while resuming");
-		});
-		const resume = vi.fn(async (options: TestCreateOptions, eventSink: EventSink) => {
+		};
+		const resume = async (options: TestCreateOptions, eventSink: EventSink) => {
+			resumeCalls += 1;
 			const details = runtimeAssemblyDetails(options.id);
 			const pipeline = new TurnPipeline({
 				repository,
@@ -787,7 +793,7 @@ describe("KernelRuntimeSessionBackend", () => {
 				promptAdapter: new RecordingPromptAdapter(),
 				...details,
 			};
-		});
+		};
 		const backend = new KernelRuntimeSessionBackend<TestCreateOptions>({
 			runtimeFactory: { create, resume },
 		});
@@ -797,8 +803,8 @@ describe("KernelRuntimeSessionBackend", () => {
 		session.subscribe((event) => events.push(event));
 		const conversation = await repository.load("session-1");
 
-		expect(create).not.toHaveBeenCalled();
-		expect(resume).toHaveBeenCalledOnce();
+		expect(createCalls).toBe(0);
+		expect(resumeCalls).toBe(1);
 		expect(conversation.events.at(-1)).toMatchObject({
 			type: "turn.failed",
 			error: { code: KERNEL_ERROR_CODES.TURN_INTERRUPTED },
@@ -822,8 +828,7 @@ describe("KernelRuntimeSessionBackend", () => {
 
 	it("commits manual compaction outside a turn and publishes its refreshed usage", async () => {
 		let autoCompactionEnabled = true;
-		const onManualCompactionCommitted =
-			vi.fn<NonNullable<ManualContextCompactionRuntime["onManualCompactionCommitted"]>>();
+		const committedLeafIds: Array<string | null | undefined> = [];
 		const contextRuntime: ManualContextCompactionRuntime = {
 			async compactManual(input) {
 				expect(input.customInstructions).toBe("preserve decisions");
@@ -837,7 +842,9 @@ describe("KernelRuntimeSessionBackend", () => {
 					reason: "manual",
 				};
 			},
-			onManualCompactionCommitted,
+			onManualCompactionCommitted: async (_input, _result, _record, document) => {
+				committedLeafIds.push(document?.activeLeafId);
+			},
 			readAutoCompactionEnabled: () => autoCompactionEnabled,
 			setAutoCompactionEnabled(enabled) {
 				autoCompactionEnabled = enabled;
@@ -846,7 +853,7 @@ describe("KernelRuntimeSessionBackend", () => {
 		const { backend } = createBackend(
 			new CompletingTurnEngine(),
 			new RecordingPromptAdapter(),
-			vi.fn(async () => {}),
+			async () => {},
 			contextRuntime,
 		);
 		const session = await backend.create({ id: "session-1" });
@@ -873,8 +880,7 @@ describe("KernelRuntimeSessionBackend", () => {
 			summary: "manual summary",
 			tokensBefore: 120,
 		});
-		expect(onManualCompactionCommitted).toHaveBeenCalledOnce();
-		expect(onManualCompactionCommitted.mock.calls[0]?.[3]?.activeLeafId).toBe("event-5");
+		expect(committedLeafIds).toEqual(["event-5"]);
 		expect(contextController.readState()).toEqual({ isCompacting: false, autoCompactionEnabled: true });
 		contextController.setAutoCompactionEnabled(false);
 		expect(contextController.readState().autoCompactionEnabled).toBe(false);
@@ -1049,8 +1055,11 @@ describe("KernelRuntimeSessionBackend", () => {
 	});
 
 	it("summarizes caller-projected records through the admitted snapshot without mutating conversation history", async () => {
-		const release = vi.fn();
-		const summarizeContext = vi.fn<ContextSummaryStrategy["summarizeContext"]>(async (input) => {
+		let releaseCount = 0;
+		let summarizeCount = 0;
+		const bindContexts: RuntimeSnapshotAcquireContext[] = [];
+		const summarizeContext: ContextSummaryStrategy["summarizeContext"] = async (input) => {
+			summarizeCount += 1;
 			expect(input.records).toEqual([
 				{ type: "team.public", content: "approved public context", modelVisible: true, timestamp: 5 },
 			]);
@@ -1058,7 +1067,7 @@ describe("KernelRuntimeSessionBackend", () => {
 			expect(input.customInstructions).toBe("preserve owners");
 			expect(input.modelBinding?.model).toBe(TEST_MODEL);
 			return { summary: "projected summary", tokensBefore: 42, details: { source: "test" } };
-		});
+		};
 		const contextRuntime = {
 			compactManual: async () => {
 				throw new Error("not used");
@@ -1066,17 +1075,22 @@ describe("KernelRuntimeSessionBackend", () => {
 			summarizeContext,
 			readAutoCompactionEnabled: () => true,
 			setAutoCompactionEnabled() {},
-			bindForTurn: vi.fn((_context: RuntimeSnapshotAcquireContext) => ({
-				compactManual: contextRuntime.compactManual,
-				summarizeContext,
-				releaseTurnBinding: release,
-			})),
+			bindForTurn: (context: RuntimeSnapshotAcquireContext) => {
+				bindContexts.push(context);
+				return {
+					compactManual: contextRuntime.compactManual,
+					summarizeContext,
+					releaseTurnBinding: () => {
+						releaseCount += 1;
+					},
+				};
+			},
 		};
 		const { backend } = createBackend(new CompletingTurnEngine(), undefined, undefined, contextRuntime);
 		const session = await backend.create({ id: "session-1" });
 		await session.prompt({ text: "existing conversation" });
-		contextRuntime.bindForTurn.mockClear();
-		release.mockClear();
+		bindContexts.length = 0;
+		releaseCount = 0;
 		const controller = session.createCoreAssembly().contextController!;
 		const historyBefore = session.readHistory();
 
@@ -1088,17 +1102,22 @@ describe("KernelRuntimeSessionBackend", () => {
 			}),
 		).resolves.toEqual({ summary: "projected summary", tokensBefore: 42, details: { source: "test" } });
 
-		expect(contextRuntime.bindForTurn).toHaveBeenLastCalledWith(
-			expect.objectContaining({ reason: "context_summary", operationId: "session-1:context-summary" }),
-		);
-		expect(summarizeContext).toHaveBeenCalledOnce();
-		expect(release).toHaveBeenCalledOnce();
+		expect(bindContexts.at(-1)).toMatchObject({
+			reason: "context_summary",
+			operationId: "session-1:context-summary",
+		});
+		expect(summarizeCount).toBe(1);
+		expect(releaseCount).toBe(1);
 		expect(session.readHistory()).toEqual(historyBefore);
 		expect(controller.readState().isCompacting).toBe(false);
 	});
 
 	it("rejects an unregistered dynamic summary owner instead of executing it outside the snapshot", async () => {
-		const summarizeContext = vi.fn(async () => ({ summary: "unbound", tokensBefore: 1 }));
+		let summarizeCount = 0;
+		const summarizeContext = async () => {
+			summarizeCount += 1;
+			return { summary: "unbound", tokensBefore: 1 };
+		};
 		const contextRuntime = {
 			compactManual: async () => {
 				throw new Error("not used");
@@ -1123,7 +1142,7 @@ describe("KernelRuntimeSessionBackend", () => {
 		await expect(
 			controller.summarize({ records: [{ type: "public", content: "safe", modelVisible: true }] }),
 		).rejects.toThrow("not registered");
-		expect(summarizeContext).not.toHaveBeenCalled();
+		expect(summarizeCount).toBe(0);
 		expect(controller.readState().isCompacting).toBe(false);
 	});
 
@@ -1132,7 +1151,7 @@ describe("KernelRuntimeSessionBackend", () => {
 		const started = new Promise<void>((resolve) => {
 			markStarted = resolve;
 		});
-		const release = vi.fn();
+		let releaseCount = 0;
 		const contextRuntime = {
 			compactManual: async () => {
 				throw new Error("not used");
@@ -1147,7 +1166,9 @@ describe("KernelRuntimeSessionBackend", () => {
 			bindForTurn: () => ({
 				compactManual: contextRuntime.compactManual,
 				summarizeContext: contextRuntime.summarizeContext,
-				releaseTurnBinding: release,
+				releaseTurnBinding: () => {
+					releaseCount += 1;
+				},
 			}),
 		};
 		const { backend } = createBackend(new CompletingTurnEngine(), undefined, undefined, contextRuntime);
@@ -1162,14 +1183,16 @@ describe("KernelRuntimeSessionBackend", () => {
 		cancellation.abort("cancel shared summary");
 
 		await expect(summary).rejects.toMatchObject({ name: "AbortError" });
-		expect(release).toHaveBeenCalledOnce();
+		expect(releaseCount).toBe(1);
 		expect(contextController.readState().isCompacting).toBe(false);
 	});
 
 	it("rejects a dynamic manual owner omitted from the snapshot instead of executing it unbound", async () => {
-		const compactManual = vi.fn(async () => {
+		let compactManualCount = 0;
+		const compactManual = async () => {
+			compactManualCount += 1;
 			throw new Error("unbound execution");
-		});
+		};
 		const contextRuntime = {
 			compactManual,
 			readAutoCompactionEnabled: () => true,
@@ -1181,27 +1204,37 @@ describe("KernelRuntimeSessionBackend", () => {
 		await session.prompt({ text: "hello" });
 		const controller = session.createCoreAssembly().contextController!;
 		await expect(controller.compact()).rejects.toThrow("not registered");
-		expect(compactManual).not.toHaveBeenCalled();
+		expect(compactManualCount).toBe(0);
 		expect(controller.readState().isCompacting).toBe(false);
 	});
 
 	it("uses the admitted manual strategy for generation, commit hooks and release", async () => {
-		const release = vi.fn();
-		const afterCommit = vi.fn();
-		const compactManual = vi.fn(async () => {
+		let releaseCount = 0;
+		let afterCommitCount = 0;
+		let unboundCompactCount = 0;
+		const bindContexts: RuntimeSnapshotAcquireContext[] = [];
+		const compactManual = async () => {
+			unboundCompactCount += 1;
 			throw new Error("Unbound manual strategy must not execute");
-		});
-		const bindForTurn = vi.fn(() => ({
-			compactManual: async () => ({
-				summary: "bound summary",
-				summaryMessage: userMessage("bound summary"),
-				firstKeptEntryId: "event-2",
-				tokensBefore: 120,
-				reason: "manual" as const,
-			}),
-			onManualCompactionCommitted: afterCommit,
-			releaseTurnBinding: release,
-		}));
+		};
+		const bindForTurn = (context: RuntimeSnapshotAcquireContext) => {
+			bindContexts.push(context);
+			return {
+				compactManual: async () => ({
+					summary: "bound summary",
+					summaryMessage: userMessage("bound summary"),
+					firstKeptEntryId: "event-2",
+					tokensBefore: 120,
+					reason: "manual" as const,
+				}),
+				onManualCompactionCommitted: async () => {
+					afterCommitCount += 1;
+				},
+				releaseTurnBinding: () => {
+					releaseCount += 1;
+				},
+			};
+		};
 		const contextRuntime = {
 			compactManual,
 			bindForTurn,
@@ -1211,14 +1244,14 @@ describe("KernelRuntimeSessionBackend", () => {
 		const { backend } = createBackend(new CompletingTurnEngine(), undefined, undefined, contextRuntime);
 		const session = await backend.create({ id: "session-1" });
 		await session.prompt({ text: "hello" });
-		bindForTurn.mockClear();
-		release.mockClear();
+		bindContexts.length = 0;
+		releaseCount = 0;
 		const controller = session.createCoreAssembly().contextController!;
 		await expect(controller.compact()).resolves.toMatchObject({ summary: "bound summary" });
-		expect(bindForTurn).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ reason: "manual_compaction" }));
-		expect(compactManual).not.toHaveBeenCalled();
-		expect(afterCommit).toHaveBeenCalledOnce();
-		expect(release).toHaveBeenCalledOnce();
+		expect(bindContexts).toEqual([expect.objectContaining({ reason: "manual_compaction" })]);
+		expect(unboundCompactCount).toBe(0);
+		expect(afterCommitCount).toBe(1);
+		expect(releaseCount).toBe(1);
 		expect(session.readHistory().at(-1)).toMatchObject({ type: "compaction", summary: "bound summary" });
 		expect(controller.readState().isCompacting).toBe(false);
 	});
@@ -1268,7 +1301,7 @@ describe("KernelRuntimeSessionBackend", () => {
 		const { backend } = createBackend(
 			new CompletingTurnEngine(),
 			new RecordingPromptAdapter(),
-			vi.fn(async () => {}),
+			async () => {},
 			contextRuntime,
 		);
 		const session = await backend.create({ id: "session-1" });
@@ -1317,14 +1350,16 @@ describe("KernelRuntimeSessionBackend", () => {
 	});
 
 	it("disposes the kernel session and composition-owned resources once", async () => {
-		const dispose = vi.fn(async () => {});
-		const { backend } = createBackend(new CompletingTurnEngine(), new RecordingPromptAdapter(), dispose);
+		let disposeCount = 0;
+		const { backend } = createBackend(new CompletingTurnEngine(), new RecordingPromptAdapter(), async () => {
+			disposeCount += 1;
+		});
 		const session = await backend.create({ id: "session-1" });
 
 		await session.dispose();
 		await session.dispose();
 
-		expect(dispose).toHaveBeenCalledOnce();
+		expect(disposeCount).toBe(1);
 		await expect(session.prompt({ text: "after dispose" })).rejects.toMatchObject({
 			code: "session_closed",
 		});
@@ -1332,22 +1367,23 @@ describe("KernelRuntimeSessionBackend", () => {
 
 	it("keeps admission closed while retrying only failed session cleanup tasks", async () => {
 		let participantAttempts = 0;
-		const participantDispose = vi.fn(async () => {
-			participantAttempts += 1;
-			if (participantAttempts === 1) throw new Error("participant cleanup failed");
-		});
-		const disposeRuntime = vi.fn(async () => {});
+		let runtimeDisposeCount = 0;
 		const { backend } = createBackend(
 			new CompletingTurnEngine(),
 			new RecordingPromptAdapter(),
-			disposeRuntime,
+			async () => {
+				runtimeDisposeCount += 1;
+			},
 			undefined,
 			{
 				documentParticipants: [
 					{
-						initialize: vi.fn(async () => {}),
-						onDocumentChanged: vi.fn(async () => {}),
-						dispose: participantDispose,
+						initialize: async () => {},
+						onDocumentChanged: async () => {},
+						dispose: async () => {
+							participantAttempts += 1;
+							if (participantAttempts === 1) throw new Error("participant cleanup failed");
+						},
 					},
 				],
 			},
@@ -1358,12 +1394,12 @@ describe("KernelRuntimeSessionBackend", () => {
 		await expect(session.prompt({ text: "after failed dispose" })).rejects.toMatchObject({
 			code: "session_closed",
 		});
-		expect(disposeRuntime).toHaveBeenCalledOnce();
+		expect(runtimeDisposeCount).toBe(1);
 
 		await expect(session.dispose()).resolves.toBeUndefined();
 		await expect(session.dispose()).resolves.toBeUndefined();
-		expect(participantDispose).toHaveBeenCalledTimes(2);
-		expect(disposeRuntime).toHaveBeenCalledOnce();
+		expect(participantAttempts).toBe(2);
+		expect(runtimeDisposeCount).toBe(1);
 	});
 
 	it("hydrates parentSessionPath and parentEntryId from document identity on assemble", async () => {
@@ -1537,7 +1573,7 @@ function snapshot(
 
 function runtimeAssemblyDetails(sessionId: string) {
 	const catalog = {
-		refresh: vi.fn(),
+		refresh: () => {},
 		listAvailable: () => [TEST_MODEL, ALTERNATE_MODEL],
 		find: (provider: string, modelId: string) =>
 			[TEST_MODEL, ALTERNATE_MODEL].find((model) => model.provider === provider && model.id === modelId),

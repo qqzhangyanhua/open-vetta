@@ -3,9 +3,6 @@
 	"generated": "2026-11-18",
 	"note": "只许降不许升；新增测试文件默认上限 0，需要理由才能加白名单。删除条目表示该文件已清理干净。",
 	"weakAssertionFiles": {
-		"apps/desktop/src/renderer/domains/activity-panel/components/PortsTabPanel.test.tsx": 16,
-		"packages/runtime-core/test/runtime-host/kernel-runtime-session-backend.test.ts": 16,
-		"packages/runtime-core/test/runtime-host/session-backend-routing.test.ts": 16,
 		"packages/plugins/presets/vetta-ui-design/test/style-cover.test.tsx": 15,
 		"apps/desktop/src/main/conversations/desktop-conversation-service.test.ts": 14,
 		"packages/plugins/presets/content-creation/test/generation-service.test.ts": 13,
