@@ -435,18 +435,24 @@ describe("DesktopRemoteMirror", () => {
 		mirror.stop();
 	});
 
-	it("keeps skills as text and echoes what the phone typed", async () => {
+	it("promotes the first skill to promptRef while echoing what the phone typed", async () => {
 		const { mirror, request, emitted, prompts } = harness();
 		await mirror.start();
 		await request("session.list");
 		const key = keyForPath(CONVERSATION_PATH);
 		await request("session.open", undefined, key);
 
-		await request("session.prompt", { text: '@skill:"pdf tools" 写周报' }, key);
-		expect(prompts).toEqual([{ sessionId: "rt-chat", text: '@skill:"pdf tools" 写周报' }]);
+		await request("session.prompt", { text: '@skill:"pdf tools" 写周报 @skill:review' }, key);
+		expect(prompts).toEqual([
+			{
+				sessionId: "rt-chat",
+				text: "写周报 @skill:review",
+				promptRef: { kind: "skill", name: "pdf tools" },
+			},
+		]);
 		expect(emitted.find((event) => event.name === "session.message")?.payload).toMatchObject({
 			kind: "user",
-			text: '@skill:"pdf tools" 写周报',
+			text: '@skill:"pdf tools" 写周报 @skill:review',
 		});
 		mirror.stop();
 	});
