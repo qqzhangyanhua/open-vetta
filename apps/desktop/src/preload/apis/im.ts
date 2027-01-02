@@ -1,81 +1,35 @@
 import type { IpcRenderer } from "electron";
+import { IM_CHANNELS } from "../../shared/im-ipc.js";
 import type { DesktopApi } from "../api.js";
-import { onIpcVoidEvent, subscribeById } from "./helper.js";
-
-const IM_CHANNELS = {
-	GET_CONFIG: "vetta:im:get-config",
-	SET_CONFIG: "vetta:im:set-config",
-	GET_STATUS: "vetta:im:get-status",
-	SUBSCRIBE_STATUS: "vetta:im:subscribe-status",
-	UNSUBSCRIBE_STATUS: "vetta:im:unsubscribe-status",
-	STATUS_EVENT: "vetta:im:status-event",
-	LOG_EVENT: "vetta:im:log-event",
-	TEST_CONNECTION: "vetta:im:test-connection",
-	RESTART: "vetta:im:restart",
-	GET_RECENT_LOGS: "vetta:im:get-recent-logs",
-	GET_PATHS: "vetta:im:get-paths",
-	PROBE_AGENT_MODEL: "vetta:im:probe-agent-model",
-	DETECT_LEGACY: "vetta:im:detect-legacy",
-	IMPORT_LEGACY: "vetta:im:import-legacy",
-	WECHAT_START_BIND: "vetta:im:wechat:start-bind",
-	WECHAT_LOGOUT: "vetta:im:wechat:logout",
-	WECHAT_SUBSCRIBE: "vetta:im:wechat:subscribe",
-	WECHAT_UNSUBSCRIBE: "vetta:im:wechat:unsubscribe",
-	WECHAT_BIND_EVENT: "vetta:im:wechat:bind-event",
-	WHATSAPP_START_BIND: "vetta:im:whatsapp:start-bind",
-	WHATSAPP_LOGOUT: "vetta:im:whatsapp:logout",
-	WHATSAPP_SUBSCRIBE: "vetta:im:whatsapp:subscribe",
-	WHATSAPP_UNSUBSCRIBE: "vetta:im:whatsapp:unsubscribe",
-	WHATSAPP_BIND_EVENT: "vetta:im:whatsapp:bind-event",
-	SIGNAL_START_BIND: "vetta:im:signal:start-bind",
-	SIGNAL_LOGOUT: "vetta:im:signal:logout",
-	SIGNAL_SUBSCRIBE: "vetta:im:signal:subscribe",
-	SIGNAL_UNSUBSCRIBE: "vetta:im:signal:unsubscribe",
-	SIGNAL_BIND_EVENT: "vetta:im:signal:bind-event",
-	FEISHU_START_BIND: "vetta:im:feishu:start-bind",
-	FEISHU_SUBSCRIBE: "vetta:im:feishu:subscribe",
-	FEISHU_UNSUBSCRIBE: "vetta:im:feishu:unsubscribe",
-	FEISHU_BIND_EVENT: "vetta:im:feishu:bind-event",
-	CLEAR_CHANNEL: "vetta:im:clear-channel",
-	CLEAR_AUTOMATION_DELIVERY_CHAT: "vetta:im:clear-automation-delivery-chat",
-	ACCESS_START_PAIRING: "vetta:im:access:start-pairing",
-	ACCESS_CANCEL_PAIRING: "vetta:im:access:cancel-pairing",
-	SESSION_CHANGED: "vetta:im:session-changed",
-} as const;
+import { invokeIpc, onIpc, subscribeById } from "./helper.js";
 
 export function createImApi(ipc: IpcRenderer): Pick<DesktopApi, "im"> {
 	return {
 		im: {
-			getConfig: () => ipc.invoke(IM_CHANNELS.GET_CONFIG),
-			setConfig: (payload) => ipc.invoke(IM_CHANNELS.SET_CONFIG, payload),
-			getStatus: () => ipc.invoke(IM_CHANNELS.GET_STATUS),
+			getConfig: () => invokeIpc(ipc, IM_CHANNELS.GET_CONFIG),
+			setConfig: (payload) => invokeIpc(ipc, IM_CHANNELS.SET_CONFIG, payload),
+			getStatus: () => invokeIpc(ipc, IM_CHANNELS.GET_STATUS),
 			subscribeStatus: async (statusHandler, logHandler) => {
 				let subscriptionId: string | undefined;
 				type StatusSnap = Parameters<typeof statusHandler>[0];
 				type LogSnap = Parameters<typeof logHandler>[0];
 				const pendingStatus: Array<{ id: string; snap: StatusSnap }> = [];
 				const pendingLog: Array<{ id: string; snap: LogSnap }> = [];
-				const statusListener = (_event: Electron.IpcRendererEvent, incomingId: string, snapshot: unknown) => {
-					const snap = snapshot as StatusSnap;
+				const stopStatus = onIpc(ipc, IM_CHANNELS.STATUS_EVENT, (incomingId, snap) => {
 					if (subscriptionId === undefined) {
 						pendingStatus.push({ id: incomingId, snap });
 						return;
 					}
 					if (incomingId === subscriptionId) statusHandler(snap);
-				};
-				const logListener = (_event: Electron.IpcRendererEvent, incomingId: string, log: unknown) => {
-					const snap = log as LogSnap;
+				});
+				const stopLog = onIpc(ipc, IM_CHANNELS.LOG_EVENT, (incomingId, snap) => {
 					if (subscriptionId === undefined) {
 						pendingLog.push({ id: incomingId, snap });
 						return;
 					}
 					if (incomingId === subscriptionId) logHandler(snap);
-				};
-				ipc.on(IM_CHANNELS.STATUS_EVENT, statusListener);
-				ipc.on(IM_CHANNELS.LOG_EVENT, logListener);
-				const { subscriptionId: id } = (await ipc.invoke(IM_CHANNELS.SUBSCRIBE_STATUS)) as {
-					subscriptionId: string;
-				};
+				});
+				const { subscriptionId: id } = await invokeIpc(ipc, IM_CHANNELS.SUBSCRIBE_STATUS);
 				subscriptionId = id;
 				for (const { id: incomingId, snap } of pendingStatus) {
 					if (incomingId === id) statusHandler(snap);
@@ -86,26 +40,26 @@ export function createImApi(ipc: IpcRenderer): Pick<DesktopApi, "im"> {
 				pendingStatus.length = 0;
 				pendingLog.length = 0;
 				return () => {
-					ipc.removeListener(IM_CHANNELS.STATUS_EVENT, statusListener);
-					ipc.removeListener(IM_CHANNELS.LOG_EVENT, logListener);
-					void ipc.invoke(IM_CHANNELS.UNSUBSCRIBE_STATUS, id);
+					stopStatus();
+					stopLog();
+					void invokeIpc(ipc, IM_CHANNELS.UNSUBSCRIBE_STATUS, id);
 				};
 			},
-			testConnection: (payload) => ipc.invoke(IM_CHANNELS.TEST_CONNECTION, payload),
-			restart: () => ipc.invoke(IM_CHANNELS.RESTART),
-			getRecentLogs: () => ipc.invoke(IM_CHANNELS.GET_RECENT_LOGS),
-			getPaths: () => ipc.invoke(IM_CHANNELS.GET_PATHS),
-			clearChannel: (transport) => ipc.invoke(IM_CHANNELS.CLEAR_CHANNEL, transport),
-			clearAutomationDeliveryChat: () => ipc.invoke(IM_CHANNELS.CLEAR_AUTOMATION_DELIVERY_CHAT),
-			probeAgentModel: (ref) => ipc.invoke(IM_CHANNELS.PROBE_AGENT_MODEL, ref),
-			detectLegacy: () => ipc.invoke(IM_CHANNELS.DETECT_LEGACY),
-			importLegacy: (detection) => ipc.invoke(IM_CHANNELS.IMPORT_LEGACY, detection),
-			onSessionChanged: (handler) => onIpcVoidEvent(ipc, IM_CHANNELS.SESSION_CHANGED, handler),
-			startAccessPairing: () => ipc.invoke(IM_CHANNELS.ACCESS_START_PAIRING),
-			cancelAccessPairing: () => ipc.invoke(IM_CHANNELS.ACCESS_CANCEL_PAIRING),
+			testConnection: (payload) => invokeIpc(ipc, IM_CHANNELS.TEST_CONNECTION, payload),
+			restart: () => invokeIpc(ipc, IM_CHANNELS.RESTART),
+			getRecentLogs: () => invokeIpc(ipc, IM_CHANNELS.GET_RECENT_LOGS),
+			getPaths: () => invokeIpc(ipc, IM_CHANNELS.GET_PATHS),
+			clearChannel: (transport) => invokeIpc(ipc, IM_CHANNELS.CLEAR_CHANNEL, transport),
+			clearAutomationDeliveryChat: () => invokeIpc(ipc, IM_CHANNELS.CLEAR_AUTOMATION_DELIVERY_CHAT),
+			probeAgentModel: (ref) => invokeIpc(ipc, IM_CHANNELS.PROBE_AGENT_MODEL, ref),
+			detectLegacy: () => invokeIpc(ipc, IM_CHANNELS.DETECT_LEGACY),
+			importLegacy: (detection) => invokeIpc(ipc, IM_CHANNELS.IMPORT_LEGACY, detection),
+			onSessionChanged: (handler) => onIpc(ipc, IM_CHANNELS.SESSION_CHANGED, handler),
+			startAccessPairing: () => invokeIpc(ipc, IM_CHANNELS.ACCESS_START_PAIRING),
+			cancelAccessPairing: () => invokeIpc(ipc, IM_CHANNELS.ACCESS_CANCEL_PAIRING),
 			wechat: {
-				startBind: () => ipc.invoke(IM_CHANNELS.WECHAT_START_BIND),
-				logout: () => ipc.invoke(IM_CHANNELS.WECHAT_LOGOUT),
+				startBind: () => invokeIpc(ipc, IM_CHANNELS.WECHAT_START_BIND),
+				logout: () => invokeIpc(ipc, IM_CHANNELS.WECHAT_LOGOUT),
 				subscribeBind: (handler) =>
 					subscribeById(
 						ipc,
@@ -117,8 +71,8 @@ export function createImApi(ipc: IpcRenderer): Pick<DesktopApi, "im"> {
 					),
 			},
 			whatsapp: {
-				startBind: () => ipc.invoke(IM_CHANNELS.WHATSAPP_START_BIND),
-				logout: () => ipc.invoke(IM_CHANNELS.WHATSAPP_LOGOUT),
+				startBind: () => invokeIpc(ipc, IM_CHANNELS.WHATSAPP_START_BIND),
+				logout: () => invokeIpc(ipc, IM_CHANNELS.WHATSAPP_LOGOUT),
 				subscribeBind: (handler) =>
 					subscribeById(
 						ipc,
@@ -130,7 +84,7 @@ export function createImApi(ipc: IpcRenderer): Pick<DesktopApi, "im"> {
 					),
 			},
 			feishu: {
-				startBind: () => ipc.invoke(IM_CHANNELS.FEISHU_START_BIND),
+				startBind: () => invokeIpc(ipc, IM_CHANNELS.FEISHU_START_BIND),
 				subscribeBind: (handler) =>
 					subscribeById(
 						ipc,
@@ -142,8 +96,8 @@ export function createImApi(ipc: IpcRenderer): Pick<DesktopApi, "im"> {
 					),
 			},
 			signal: {
-				startBind: () => ipc.invoke(IM_CHANNELS.SIGNAL_START_BIND),
-				logout: () => ipc.invoke(IM_CHANNELS.SIGNAL_LOGOUT),
+				startBind: () => invokeIpc(ipc, IM_CHANNELS.SIGNAL_START_BIND),
+				logout: () => invokeIpc(ipc, IM_CHANNELS.SIGNAL_LOGOUT),
 				subscribeBind: (handler) =>
 					subscribeById(
 						ipc,

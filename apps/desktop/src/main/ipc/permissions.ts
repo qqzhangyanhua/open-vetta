@@ -1,9 +1,11 @@
 import { access } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { ipcMain, Notification, shell } from "electron";
+import { Notification, shell } from "electron";
+import { PERMISSIONS_CHANNELS } from "../../shared/permissions-ipc.js";
 import { checkHelperPermissions } from "../appshot/appshot-service.js";
 import { PANE_URLS, type PermissionKind } from "./permission-panes.js";
+import { composeDisposers, handleIpc } from "./typed-ipc.js";
 
 export type PermissionStatus = "granted" | "denied" | "unknown";
 
@@ -13,11 +15,6 @@ interface PermissionsSnapshot {
 	notifications: PermissionStatus;
 	screenRecording: PermissionStatus;
 }
-
-const CHANNELS = {
-	CHECK_ALL: "vetta:permissions:check-all",
-	OPEN_PANE: "vetta:permissions:open-pane",
-} as const;
 
 // 受 TCC 保护的探测目标。优先选机器上一定存在的路径；
 // 任一存在且能读 → 已授权；任一遇到 EACCES/EPERM → 未授权；全部 ENOENT → 未知。
@@ -82,18 +79,14 @@ async function snapshot(): Promise<PermissionsSnapshot> {
 }
 
 export function registerPermissionsIpc(): () => void {
-	ipcMain.handle(CHANNELS.CHECK_ALL, async () => snapshot());
-
-	ipcMain.handle(CHANNELS.OPEN_PANE, async (_event, kind: unknown) => {
-		if (process.platform !== "darwin") return;
-		if (typeof kind !== "string" || !(kind in PANE_URLS)) {
-			throw new Error(`Invalid permission kind: ${String(kind)}`);
-		}
-		await shell.openExternal(PANE_URLS[kind as PermissionKind]);
-	});
-
-	return () => {
-		ipcMain.removeHandler(CHANNELS.CHECK_ALL);
-		ipcMain.removeHandler(CHANNELS.OPEN_PANE);
-	};
+	return composeDisposers(
+		handleIpc(PERMISSIONS_CHANNELS.CHECK_ALL, async () => snapshot()),
+		handleIpc(PERMISSIONS_CHANNELS.OPEN_PANE, async (_event, kind) => {
+			if (process.platform !== "darwin") return;
+			if (typeof kind !== "string" || !(kind in PANE_URLS)) {
+				throw new Error(`Invalid permission kind: ${String(kind)}`);
+			}
+			await shell.openExternal(PANE_URLS[kind as PermissionKind]);
+		}),
+	);
 }

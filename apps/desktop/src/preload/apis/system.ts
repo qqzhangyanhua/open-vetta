@@ -1,12 +1,16 @@
 import type { IpcRenderer, WebUtils } from "electron";
 import { APP_SHELL_CHANNELS } from "../../shared/app-shell-ipc.js";
 import { CLIPBOARD_CHANNELS } from "../../shared/clipboard-ipc.js";
+import { DEBUG_CHANNELS } from "../../shared/debug-ipc.js";
+import { DIAGNOSTICS_CHANNELS } from "../../shared/diagnostics-ipc.js";
 import { HOST_BROWSER_OPEN_CHANNEL, type HostBrowserOpenPayload } from "../../shared/host-browser-ipc.js";
 import {
 	PERSIST_IMAGE_FILES_CHANNEL,
 	PERSIST_PASTED_TEXT_CHANNEL,
 	STAGE_LOCAL_ATTACHMENTS_CHANNEL,
 } from "../../shared/image-cache.js";
+import { MEDIA_CHANNELS } from "../../shared/media-ipc.js";
+import { PERMISSIONS_CHANNELS } from "../../shared/permissions-ipc.js";
 import { PROJECTS_CHANNELS } from "../../shared/projects-ipc.js";
 import { SETTINGS_CHANNELS } from "../../shared/settings-ipc.js";
 import { UPDATER_CHANNELS } from "../../shared/updater-ipc.js";
@@ -199,14 +203,14 @@ export function createSystemApi(
 			clearSetupLogin: (serverName) => ipc.invoke("vetta:mcp:clear-setup-login", serverName),
 		},
 		media: {
-			listProviders: () => ipc.invoke("vetta:media:list-providers"),
+			listProviders: () => invokeIpc(ipc, MEDIA_CHANNELS.LIST_PROVIDERS),
 			customImageProviders: {
-				list: () => ipc.invoke("vetta:media:custom-image-providers:list"),
-				save: (input) => ipc.invoke("vetta:media:custom-image-providers:save", input),
-				remove: (id) => ipc.invoke("vetta:media:custom-image-providers:remove", id),
-				fetchModels: (request) => ipc.invoke("vetta:media:custom-image-providers:fetch-models", request),
+				list: () => invokeIpc(ipc, MEDIA_CHANNELS.CUSTOM_PROVIDERS_LIST),
+				save: (input) => invokeIpc(ipc, MEDIA_CHANNELS.CUSTOM_PROVIDERS_SAVE, input),
+				remove: (id) => invokeIpc(ipc, MEDIA_CHANNELS.CUSTOM_PROVIDERS_REMOVE, id),
+				fetchModels: (request) => invokeIpc(ipc, MEDIA_CHANNELS.CUSTOM_PROVIDERS_FETCH_MODELS, request),
 			},
-			getAudioMetadata: (filePath) => ipc.invoke("vetta:media:audio-metadata", filePath),
+			getAudioMetadata: (filePath) => invokeIpc(ipc, MEDIA_CHANNELS.AUDIO_METADATA, filePath),
 		},
 		runtimes: {
 			getStatus: () => ipc.invoke("vetta:runtimes:get-status"),
@@ -258,18 +262,18 @@ export function createSystemApi(
 			onStateChanged: (handler) => onIpc(ipc, UPDATER_CHANNELS.STATE_CHANGED, handler),
 		},
 		debug: {
-			parseToolCalls: (sessionPath) => ipc.invoke("vetta:debug:parse-tool-calls", sessionPath),
+			parseToolCalls: (sessionPath) => invokeIpc(ipc, DEBUG_CHANNELS.PARSE_TOOL_CALLS, sessionPath),
 			listRequestFiles: (projectName, sessionId) =>
-				ipc.invoke("vetta:debug:list-request-files", projectName, sessionId),
-			clearDebugDir: () => ipc.invoke("vetta:debug:clear-debug-dir"),
+				invokeIpc(ipc, DEBUG_CHANNELS.LIST_REQUEST_FILES, projectName, sessionId),
+			clearDebugDir: () => invokeIpc(ipc, DEBUG_CHANNELS.CLEAR_DEBUG_DIR),
 		},
 		diagnostics: {
-			exportDiagnosticsPackage: (options) => ipc.invoke("vetta:diagnostics:export", options),
-			getLogDir: () => ipc.invoke("vetta:diagnostics:get-log-dir"),
+			exportDiagnosticsPackage: (options) => invokeIpc(ipc, DIAGNOSTICS_CHANNELS.EXPORT, options),
+			getLogDir: () => invokeIpc(ipc, DIAGNOSTICS_CHANNELS.GET_LOG_DIR),
 		},
 		permissions: {
-			checkAll: () => ipc.invoke("vetta:permissions:check-all"),
-			openPane: (kind) => ipc.invoke("vetta:permissions:open-pane", kind),
+			checkAll: () => invokeIpc(ipc, PERMISSIONS_CHANNELS.CHECK_ALL),
+			openPane: (kind) => invokeIpc(ipc, PERMISSIONS_CHANNELS.OPEN_PANE, kind),
 		},
 	};
 }

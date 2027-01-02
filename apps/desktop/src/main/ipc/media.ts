@@ -1,5 +1,4 @@
 import type { MediaProviderDescriptor } from "@vetta-org/capability-sdk";
-import { ipcMain } from "electron";
 import { parseFile } from "music-metadata";
 import type {
 	AudioMetadata,
@@ -9,17 +8,10 @@ import type {
 	CustomImageProviderInput,
 	CustomImageProviderSummary,
 } from "../../preload/api-types/media.js";
+import { MEDIA_CHANNELS } from "../../shared/media-ipc.js";
 import { getDesktopMediaRuntime } from "../capabilities/media-providers.js";
 import { assertPathReadableForPreview } from "./fs.js";
-
-const CHANNELS = {
-	LIST_PROVIDERS: "vetta:media:list-providers",
-	AUDIO_METADATA: "vetta:media:audio-metadata",
-	CUSTOM_PROVIDERS_LIST: "vetta:media:custom-image-providers:list",
-	CUSTOM_PROVIDERS_SAVE: "vetta:media:custom-image-providers:save",
-	CUSTOM_PROVIDERS_REMOVE: "vetta:media:custom-image-providers:remove",
-	CUSTOM_PROVIDERS_FETCH_MODELS: "vetta:media:custom-image-providers:fetch-models",
-} as const;
+import { composeDisposers, handleIpc } from "./typed-ipc.js";
 
 function parseCustomImageModel(value: unknown): CustomImageModel {
 	if (typeof value !== "object" || value === null) throw new Error("Invalid custom image model");
@@ -64,60 +56,53 @@ function parseCustomImageProviderInput(value: unknown): CustomImageProviderInput
  * 渲染进程只拿到一张小封面 DataURL 而非整个音频文件。
  */
 export function registerMediaIpc(): () => void {
-	ipcMain.handle(CHANNELS.LIST_PROVIDERS, (): MediaProviderDescriptor[] => {
-		try {
-			return getDesktopMediaRuntime().providers.listProviders();
-		} catch {
-			return [];
-		}
-	});
-	ipcMain.handle(CHANNELS.CUSTOM_PROVIDERS_LIST, (): CustomImageProviderSummary[] => {
-		try {
-			return getDesktopMediaRuntime().customImageProviders.list();
-		} catch {
-			return [];
-		}
-	});
-	ipcMain.handle(CHANNELS.CUSTOM_PROVIDERS_SAVE, (_event, input: unknown): CustomImageProviderSummary => {
-		return getDesktopMediaRuntime().customImageProviders.save(parseCustomImageProviderInput(input));
-	});
-	ipcMain.handle(CHANNELS.CUSTOM_PROVIDERS_REMOVE, (_event, id: unknown): void => {
-		if (typeof id !== "string" || id.length === 0) throw new Error("Invalid id");
-		getDesktopMediaRuntime().customImageProviders.remove(id);
-	});
-	ipcMain.handle(
-		CHANNELS.CUSTOM_PROVIDERS_FETCH_MODELS,
-		(_event, request: unknown): Promise<CustomImageModelsResult> =>
-			getDesktopMediaRuntime().customImageProviders.fetchModels(parseCustomImageModelsRequest(request)),
+	return composeDisposers(
+		handleIpc(MEDIA_CHANNELS.LIST_PROVIDERS, (): MediaProviderDescriptor[] => {
+			try {
+				return getDesktopMediaRuntime().providers.listProviders();
+			} catch {
+				return [];
+			}
+		}),
+		handleIpc(MEDIA_CHANNELS.CUSTOM_PROVIDERS_LIST, (): CustomImageProviderSummary[] => {
+			try {
+				return getDesktopMediaRuntime().customImageProviders.list();
+			} catch {
+				return [];
+			}
+		}),
+		handleIpc(MEDIA_CHANNELS.CUSTOM_PROVIDERS_SAVE, (_event, input): CustomImageProviderSummary => {
+			return getDesktopMediaRuntime().customImageProviders.save(parseCustomImageProviderInput(input));
+		}),
+		handleIpc(MEDIA_CHANNELS.CUSTOM_PROVIDERS_REMOVE, (_event, id): void => {
+			if (typeof id !== "string" || id.length === 0) throw new Error("Invalid id");
+			getDesktopMediaRuntime().customImageProviders.remove(id);
+		}),
+		handleIpc(
+			MEDIA_CHANNELS.CUSTOM_PROVIDERS_FETCH_MODELS,
+			(_event, request): Promise<CustomImageModelsResult> =>
+				getDesktopMediaRuntime().customImageProviders.fetchModels(parseCustomImageModelsRequest(request)),
+		),
+		handleIpc(MEDIA_CHANNELS.AUDIO_METADATA, async (_event, filePath): Promise<AudioMetadata> => {
+			if (typeof filePath !== "string" || filePath.trim().length === 0) {
+				throw new Error("Invalid filePath");
+			}
+			assertPathReadableForPreview(filePath);
+			try {
+				// duration 留给 <audio> 元素自己上报，跳过可避免部分格式的全文件扫描
+				const metadata = await parseFile(filePath, { duration: false });
+				const picture = metadata.common.picture?.[0];
+				return {
+					title: metadata.common.title ?? undefined,
+					artist: metadata.common.artist ?? undefined,
+					coverDataUrl: picture
+						? `data:${picture.format};base64,${Buffer.from(picture.data).toString("base64")}`
+						: undefined,
+				};
+			} catch {
+				// 解析失败不阻断播放：渲染端降级为纯 CSS 盘面 + 文件名
+				return {};
+			}
+		}),
 	);
-	ipcMain.handle(CHANNELS.AUDIO_METADATA, async (_event, filePath: unknown): Promise<AudioMetadata> => {
-		if (typeof filePath !== "string" || filePath.trim().length === 0) {
-			throw new Error("Invalid filePath");
-		}
-		assertPathReadableForPreview(filePath);
-		try {
-			// duration 留给 <audio> 元素自己上报，跳过可避免部分格式的全文件扫描
-			const metadata = await parseFile(filePath, { duration: false });
-			const picture = metadata.common.picture?.[0];
-			return {
-				title: metadata.common.title ?? undefined,
-				artist: metadata.common.artist ?? undefined,
-				coverDataUrl: picture
-					? `data:${picture.format};base64,${Buffer.from(picture.data).toString("base64")}`
-					: undefined,
-			};
-		} catch {
-			// 解析失败不阻断播放：渲染端降级为纯 CSS 盘面 + 文件名
-			return {};
-		}
-	});
-
-	return () => {
-		ipcMain.removeHandler(CHANNELS.LIST_PROVIDERS);
-		ipcMain.removeHandler(CHANNELS.AUDIO_METADATA);
-		ipcMain.removeHandler(CHANNELS.CUSTOM_PROVIDERS_LIST);
-		ipcMain.removeHandler(CHANNELS.CUSTOM_PROVIDERS_SAVE);
-		ipcMain.removeHandler(CHANNELS.CUSTOM_PROVIDERS_REMOVE);
-		ipcMain.removeHandler(CHANNELS.CUSTOM_PROVIDERS_FETCH_MODELS);
-	};
 }

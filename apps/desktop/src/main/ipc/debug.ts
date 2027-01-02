@@ -1,14 +1,9 @@
 import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { createInterface } from "node:readline";
-import { ipcMain } from "electron";
 import type { ToolCallRecord } from "../../preload/api.js";
+import { DEBUG_CHANNELS } from "../../shared/debug-ipc.js";
 import { clearDebugDir, listRequestFiles } from "../debug-writer.js";
-
-const CHANNELS = {
-	PARSE_TOOL_CALLS: "vetta:debug:parse-tool-calls",
-	LIST_REQUEST_FILES: "vetta:debug:list-request-files",
-	CLEAR_DEBUG_DIR: "vetta:debug:clear-debug-dir",
-} as const;
+import { composeDisposers, handleIpc } from "./typed-ipc.js";
 
 /** Size threshold (10MB) above which we use streaming instead of readFileSync */
 const STREAM_THRESHOLD = 10 * 1024 * 1024;
@@ -113,32 +108,26 @@ function parseToolCallsSync(sessionPath: string): ToolCallRecord[] {
 }
 
 export function registerDebugIpc(): () => void {
-	ipcMain.handle(CHANNELS.PARSE_TOOL_CALLS, async (_event, sessionPath: unknown) => {
-		if (typeof sessionPath !== "string" || !sessionPath) {
-			throw new Error("Invalid sessionPath");
-		}
-		if (!existsSync(sessionPath)) return [];
+	return composeDisposers(
+		handleIpc(DEBUG_CHANNELS.PARSE_TOOL_CALLS, async (_event, sessionPath) => {
+			if (typeof sessionPath !== "string" || !sessionPath) {
+				throw new Error("Invalid sessionPath");
+			}
+			if (!existsSync(sessionPath)) return [];
 
-		const stat = statSync(sessionPath);
-		if (stat.size > STREAM_THRESHOLD) {
-			return parseToolCallsStreaming(sessionPath);
-		}
-		return parseToolCallsSync(sessionPath);
-	});
-
-	ipcMain.handle(CHANNELS.LIST_REQUEST_FILES, async (_event, projectName: unknown, sessionId: unknown) => {
-		if (typeof projectName !== "string" || !projectName) throw new Error("Invalid projectName");
-		if (typeof sessionId !== "string" || !sessionId) throw new Error("Invalid sessionId");
-		return listRequestFiles(projectName, sessionId);
-	});
-
-	ipcMain.handle(CHANNELS.CLEAR_DEBUG_DIR, async () => {
-		await clearDebugDir();
-	});
-
-	return () => {
-		ipcMain.removeHandler(CHANNELS.PARSE_TOOL_CALLS);
-		ipcMain.removeHandler(CHANNELS.LIST_REQUEST_FILES);
-		ipcMain.removeHandler(CHANNELS.CLEAR_DEBUG_DIR);
-	};
+			const stat = statSync(sessionPath);
+			if (stat.size > STREAM_THRESHOLD) {
+				return parseToolCallsStreaming(sessionPath);
+			}
+			return parseToolCallsSync(sessionPath);
+		}),
+		handleIpc(DEBUG_CHANNELS.LIST_REQUEST_FILES, async (_event, projectName, sessionId) => {
+			if (typeof projectName !== "string" || !projectName) throw new Error("Invalid projectName");
+			if (typeof sessionId !== "string" || !sessionId) throw new Error("Invalid sessionId");
+			return listRequestFiles(projectName, sessionId);
+		}),
+		handleIpc(DEBUG_CHANNELS.CLEAR_DEBUG_DIR, async () => {
+			await clearDebugDir();
+		}),
+	);
 }
