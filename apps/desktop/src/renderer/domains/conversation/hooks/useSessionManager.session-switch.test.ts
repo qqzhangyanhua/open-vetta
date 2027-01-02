@@ -9,16 +9,40 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { withSessionAttach } from "./session-attach.fixture";
 
-const mocks = vi.hoisted(() => ({
-	applyLocalRename: vi.fn(),
-	ensureLocalSession: vi.fn(),
-	loadSessions: vi.fn(async (_cwd?: string) => undefined),
-	navigate: vi.fn(async (_target?: unknown) => undefined),
-	perfSessionSwitchBegin: vi.fn(() => "00000000-0000-4000-8000-000000000001"),
-	perfSessionSwitchComplete: vi.fn(),
-	perfSessionSwitchMark: vi.fn(),
-	prompt: vi.fn(),
-}));
+const mocks = vi.hoisted(() => {
+	const state = {
+		navigateTargets: [] as unknown[],
+		navigateHandler: null as ((target?: unknown) => Promise<void>) | null,
+		perfBegins: [] as unknown[][],
+		perfCompletes: [] as unknown[][],
+		perfMarks: [] as unknown[][],
+		promptCalls: [] as unknown[][],
+		promptHandler: null as (() => Promise<void>) | null,
+		applyLocalRename: vi.fn(),
+		ensureLocalSession: vi.fn(),
+		loadSessions: vi.fn(async (_cwd?: string) => undefined),
+		navigate: async (target?: unknown) => {
+			state.navigateTargets.push(target);
+			if (state.navigateHandler) return state.navigateHandler(target);
+			return undefined;
+		},
+		perfSessionSwitchBegin: (...args: unknown[]) => {
+			state.perfBegins.push(args);
+			return "00000000-0000-4000-8000-000000000001";
+		},
+		perfSessionSwitchComplete: (...args: unknown[]) => {
+			state.perfCompletes.push(args);
+		},
+		perfSessionSwitchMark: (...args: unknown[]) => {
+			state.perfMarks.push(args);
+		},
+		prompt: (...args: unknown[]) => {
+			state.promptCalls.push(args);
+			return state.promptHandler ? state.promptHandler() : Promise.resolve();
+		},
+	};
+	return state;
+});
 
 function visibleTexts(messages: readonly ChatConversationItem[]): Array<string | undefined> {
 	return messages.flatMap((message) => (message.kind === "event" ? [] : [message.text]));
@@ -128,11 +152,17 @@ beforeEach(() => {
 	installStorage();
 	vi.resetModules();
 	vi.clearAllMocks();
+	mocks.navigateTargets.length = 0;
+	mocks.navigateHandler = null;
+	mocks.perfBegins.length = 0;
+	mocks.perfCompletes.length = 0;
+	mocks.perfMarks.length = 0;
+	mocks.promptCalls.length = 0;
 	(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 	container = document.createElement("div");
 	document.body.append(container);
 	pendingPrompt = deferred<void>();
-	mocks.prompt.mockImplementation(() => pendingPrompt?.promise ?? Promise.resolve());
+	mocks.promptHandler = () => pendingPrompt?.promise ?? Promise.resolve();
 });
 
 afterEach(async () => {
@@ -172,13 +202,17 @@ it("切回仍在执行的会话时保留尚未进入历史快照的乐观用户�
 	store.set(mentionedFilesAtom, [{ path: "C:/workspace/screenshot.png", name: "screenshot.png", isDirectory: false }]);
 
 	const getFullHistory = vi.fn(async () => []);
+	const createCalls: unknown[][] = [];
 	const sessionApi = {
 		autoTitle: vi.fn(),
-		create: vi.fn(async (config: { sessionPath?: string }) => ({
-			cwd,
-			sessionId: config.sessionPath === firstSessionPath ? "runtime-first" : "runtime-second",
-			sessionPath: config.sessionPath === firstSessionPath ? firstCanonicalPath : secondSessionPath,
-		})),
+		create: async (config: { sessionPath?: string }, ...rest: unknown[]) => {
+			createCalls.push([config, ...rest]);
+			return {
+				cwd,
+				sessionId: config.sessionPath === firstSessionPath ? "runtime-first" : "runtime-second",
+				sessionPath: config.sessionPath === firstSessionPath ? firstCanonicalPath : secondSessionPath,
+			};
+		},
 		getFullHistory,
 		getQueueState: vi.fn(async () => ({ paused: false, entries: [] })),
 		getSessionPath: vi.fn(async (sessionId: string) =>
@@ -224,15 +258,16 @@ it("切回仍在执行的会话时保留尚未进入历史快照的乐观用户�
 		sendPromise = manager?.sendMessage();
 		await Promise.resolve();
 	});
-	expect(mocks.prompt).toHaveBeenCalledTimes(1);
-	expect(mocks.prompt).toHaveBeenCalledWith(
-		"runtime-first",
-		expect.objectContaining({
-			text: inputText,
-			attachments: [{ kind: "file", path: "C:/workspace/screenshot.png" }],
-		}),
-		undefined,
-	);
+	expect(mocks.promptCalls).toEqual([
+		[
+			"runtime-first",
+			expect.objectContaining({
+				text: inputText,
+				attachments: [{ kind: "file", path: "C:/workspace/screenshot.png" }],
+			}),
+			undefined,
+		],
+	]);
 	expect(visibleTexts(store.get(chatMessagesAtom))).toContain(inputText);
 	expect(store.get(chatMessagesAtom).find((message) => message.kind === "user")).toMatchObject({
 		inputSegments,
@@ -247,20 +282,20 @@ it("切回仍在执行的会话时保留尚未进入历史快照的乐观用户�
 	// canonical 历史仍为空，但按 runtimeId 保存的待确认气泡必须跨过会话水合继续显示。
 	expect(visibleTexts(store.get(chatMessagesAtom))).toContain(inputText);
 	expect(store.get(activeSessionAtom)?.sessionPath).toBe(firstCanonicalPath);
-	expect(mocks.perfSessionSwitchBegin).toHaveBeenCalledTimes(2);
-	expect(sessionApi.create).toHaveBeenNthCalledWith(
-		1,
-		expect.objectContaining({ sessionPath: secondSessionPath }),
-		"conversation",
-		{ interactionId: "00000000-0000-4000-8000-000000000001" },
-	);
-	expect(sessionApi.create).toHaveBeenNthCalledWith(
-		2,
-		expect.objectContaining({ sessionPath: firstSessionPath }),
-		"conversation",
-		{ interactionId: "00000000-0000-4000-8000-000000000001" },
-	);
-	expect(mocks.perfSessionSwitchComplete).toHaveBeenCalledWith("completed", "00000000-0000-4000-8000-000000000001");
+	expect(mocks.perfBegins).toHaveLength(2);
+	expect(createCalls).toEqual([
+		[
+			expect.objectContaining({ sessionPath: secondSessionPath }),
+			"conversation",
+			{ interactionId: "00000000-0000-4000-8000-000000000001" },
+		],
+		[
+			expect.objectContaining({ sessionPath: firstSessionPath }),
+			"conversation",
+			{ interactionId: "00000000-0000-4000-8000-000000000001" },
+		],
+	]);
+	expect(mocks.perfCompletes).toContainEqual(["completed", "00000000-0000-4000-8000-000000000001"]);
 
 	pendingPrompt?.resolve(undefined);
 	await sendPromise;
@@ -332,14 +367,21 @@ it("新会话先导航并完成一帧绘制，再创建 runtime，同时保留�
 		frames.push(callback);
 		return frames.length;
 	});
-	const onPromptReady = vi.fn();
+	let promptReadyCount = 0;
+	let createCount = 0;
+	const onPromptReady = () => {
+		promptReadyCount += 1;
+	};
 	const sessionApi = {
 		autoTitle: vi.fn(),
-		create: vi.fn(async () => ({
-			cwd,
-			sessionId: "runtime-new",
-			sessionPath: firstCanonicalPath,
-		})),
+		create: async () => {
+			createCount += 1;
+			return {
+				cwd,
+				sessionId: "runtime-new",
+				sessionPath: firstCanonicalPath,
+			};
+		},
 		getFullHistory: vi.fn(async () => []),
 		getQueueState: vi.fn(async () => ({ paused: false, entries: [] })),
 		getSessionPath: vi.fn(async () => firstCanonicalPath),
@@ -391,8 +433,8 @@ it("新会话先导航并完成一帧绘制，再创建 runtime，同时保留�
 		await Promise.resolve();
 	});
 
-	expect(mocks.navigate).toHaveBeenCalledWith({ to: "/" });
-	expect(sessionApi.create).not.toHaveBeenCalled();
+	expect(mocks.navigateTargets).toContainEqual({ to: "/" });
+	expect(createCount).toBe(0);
 	expect(store.get(pendingSessionCreationAtom)).toEqual({ cwd, interactionId: "interaction-new" });
 	expect(store.get(chatMessagesAtom)).toEqual([stagedUser]);
 
@@ -402,8 +444,8 @@ it("新会话先导航并完成一帧绘制，再创建 runtime，同时保留�
 		await opening;
 	});
 
-	expect(sessionApi.create).toHaveBeenCalledOnce();
-	expect(onPromptReady).toHaveBeenCalledOnce();
+	expect(createCount).toBe(1);
+	expect(promptReadyCount).toBe(1);
 	expect(store.get(pendingSessionCreationAtom)).toBeNull();
 	expect(store.get(activeSessionAtom)?.runtimeId).toBe("runtime-new");
 	expect(store.get(chatMessagesAtom)).toEqual([stagedUser]);
@@ -494,11 +536,14 @@ it("已有会话先提交加载态，快速切换时只有最后一次打开可�
 	const secondCreate = deferred<{ cwd: string; sessionId: string; sessionPath: string }>();
 	const firstViewer = deferred<{ history: ReturnType<typeof userHistory> }>();
 	const secondViewer = deferred<{ history: ReturnType<typeof userHistory> }>();
+	const createCalls: unknown[][] = [];
+	const openViewerPaths: string[] = [];
 	const sessionApi = {
 		autoTitle: vi.fn(),
-		create: vi.fn((config: { sessionPath?: string }) =>
-			config.sessionPath === firstSessionPath ? firstCreate.promise : secondCreate.promise,
-		),
+		create: (config: { sessionPath?: string }, ...rest: unknown[]) => {
+			createCalls.push([config, ...rest]);
+			return config.sessionPath === firstSessionPath ? firstCreate.promise : secondCreate.promise;
+		},
 		getFullHistory: vi.fn(async (sessionId: string) =>
 			sessionId === "runtime-second" ? userHistory("second preview", "second-preview") : [],
 		),
@@ -506,7 +551,10 @@ it("已有会话先提交加载态，快速切换时只有最后一次打开可�
 		getSessionPath: vi.fn(async (sessionId: string) =>
 			sessionId === "runtime-first" ? firstCanonicalPath : secondSessionPath,
 		),
-		openViewer: vi.fn((path: string) => (path === firstSessionPath ? firstViewer.promise : secondViewer.promise)),
+		openViewer: (path: string) => {
+			openViewerPaths.push(path);
+			return path === firstSessionPath ? firstViewer.promise : secondViewer.promise;
+		},
 		getState: vi.fn(async () => ({
 			activeToolNames: [],
 			contextPercent: null,
@@ -557,8 +605,8 @@ it("已有会话先提交加载态，快速切换时只有最后一次打开可�
 	});
 	expect(store.get(activeSessionAtom)).toBeNull();
 	expect(store.get(chatMessagesAtom)).toEqual([]);
-	expect(sessionApi.create).not.toHaveBeenCalled();
-	expect(sessionApi.openViewer).toHaveBeenCalledWith(firstSessionPath);
+	expect(createCalls).toEqual([]);
+	expect(openViewerPaths).toEqual([firstSessionPath]);
 
 	let secondOpening: Promise<void> | undefined;
 	await act(async () => {
@@ -574,9 +622,9 @@ it("已有会话先提交加载态，快速切换时只有最后一次打开可�
 	});
 	expect(store.get(activeSessionAtom)).toBeNull();
 	expect(visibleTexts(store.get(chatMessagesAtom))).toEqual(["second preview"]);
-	expect(mocks.perfSessionSwitchMark).toHaveBeenCalledWith("session-preview-history-committed", "open-second");
-	expect(mocks.perfSessionSwitchMark).not.toHaveBeenCalledWith("session-create-end", "open-second");
-	expect(sessionApi.create).not.toHaveBeenCalled();
+	expect(mocks.perfMarks).toContainEqual(["session-preview-history-committed", "open-second"]);
+	expect(mocks.perfMarks).not.toContainEqual(["session-create-end", "open-second"]);
+	expect(createCalls).toEqual([]);
 	const previewMessages = store.get(chatMessagesAtom);
 
 	await act(async () => {
@@ -584,12 +632,9 @@ it("已有会话先提交加载态，快速切换时只有最后一次打开可�
 		frames.shift()?.(16);
 		await Promise.resolve();
 	});
-	expect(sessionApi.create).toHaveBeenCalledOnce();
-	expect(sessionApi.create).toHaveBeenCalledWith(
-		expect.objectContaining({ sessionPath: secondSessionPath }),
-		"conversation",
-		{ interactionId: "open-second" },
-	);
+	expect(createCalls).toEqual([
+		[expect.objectContaining({ sessionPath: secondSessionPath }), "conversation", { interactionId: "open-second" }],
+	]);
 
 	await act(async () => {
 		secondCreate.resolve({ cwd, sessionId: "runtime-second", sessionPath: secondSessionPath });
@@ -601,7 +646,7 @@ it("已有会话先提交加载态，快速切换时只有最后一次打开可�
 	await act(async () => {
 		await new Promise((resolve) => setTimeout(resolve, 0));
 	});
-	expect(mocks.perfSessionSwitchMark).toHaveBeenCalledWith("session-history-commit-skipped-equivalent", "open-second");
+	expect(mocks.perfMarks).toContainEqual(["session-history-commit-skipped-equivalent", "open-second"]);
 
 	await act(async () => {
 		firstViewer.resolve({ history: userHistory("stale first preview", "first-preview") });
@@ -611,8 +656,8 @@ it("已有会话先提交加载态，快速切换时只有最后一次打开可�
 
 	expect(store.get(activeSessionAtom)?.runtimeId).toBe("runtime-second");
 	expect(store.get(chatMessagesAtom)).toBe(previewMessages);
-	expect(mocks.perfSessionSwitchComplete).toHaveBeenCalledWith("cancelled", "open-first");
-	expect(mocks.perfSessionSwitchComplete).toHaveBeenCalledWith("completed", "open-second");
+	expect(mocks.perfCompletes).toContainEqual(["cancelled", "open-first"]);
+	expect(mocks.perfCompletes).toContainEqual(["completed", "open-second"]);
 });
 
 it("会话恢复期间立即接受发送并在订阅就绪后派发到目标 Runtime", { timeout: 10_000 }, async () => {
@@ -626,6 +671,7 @@ it("会话恢复期间立即接受发送并在订阅就绪后派发到目标 Run
 		frames.push(callback);
 		return frames.length;
 	});
+	const subscribeCalls: unknown[][] = [];
 	const sessionApi = {
 		autoTitle: vi.fn(),
 		create: vi.fn(async () => ({ cwd, sessionId: "runtime-second", sessionPath: secondSessionPath })),
@@ -644,7 +690,10 @@ it("会话恢复期间立即接受发送并在订阅就绪后派发到目标 Run
 		})),
 		openViewer: vi.fn(async () => ({ history: userHistory("history", "history-user") })),
 		prompt: mocks.prompt,
-		subscribe: vi.fn(async () => vi.fn()),
+		subscribe: async (...args: unknown[]) => {
+			subscribeCalls.push(args);
+			return () => {};
+		},
 		updateSettings: vi.fn(async () => undefined),
 	};
 	Object.defineProperty(window, "vetta", {
@@ -683,7 +732,7 @@ it("会话恢复期间立即接受发送并在订阅就绪后派发到目标 Run
 	expect(store.get(pendingSessionOpenAtom)?.interactionId).toBe("open-send");
 	expect(visibleTexts(store.get(chatMessagesAtom))).toEqual(["history", "send while restoring"]);
 	expect(store.get(inputValueAtom)).toBe("");
-	expect(mocks.prompt).not.toHaveBeenCalled();
+	expect(mocks.promptCalls).toEqual([]);
 
 	await act(async () => {
 		frames.shift()?.(0);
@@ -691,12 +740,10 @@ it("会话恢复期间立即接受发送并在订阅就绪后派发到目标 Run
 		await opening;
 		await Promise.resolve();
 	});
-	expect(sessionApi.subscribe).toHaveBeenCalledWith("runtime-second", expect.any(Function));
-	expect(mocks.prompt).toHaveBeenCalledWith(
-		"runtime-second",
-		expect.objectContaining({ text: "send while restoring" }),
-		undefined,
-	);
+	expect(subscribeCalls).toContainEqual(["runtime-second", expect.any(Function)]);
+	expect(mocks.promptCalls).toEqual([
+		["runtime-second", expect.objectContaining({ text: "send while restoring" }), undefined],
+	]);
 	const messagesAfterDispatch = store.get(chatMessagesAtom);
 	expect(visibleTexts(messagesAfterDispatch)).toEqual(["history", "send while restoring", ""]);
 	expect(messagesAfterDispatch.at(-1)).toMatchObject({
@@ -750,7 +797,7 @@ it("已有会话创建失败时退出加载态并保留可诊断错误", { timeo
 		kind: "agent",
 		blocks: [expect.objectContaining({ type: "error", text: failure.message })],
 	});
-	expect(mocks.perfSessionSwitchComplete).toHaveBeenCalledWith("failed", "open-failed");
+	expect(mocks.perfCompletes).toContainEqual(["failed", "open-failed"]);
 });
 
 it(
@@ -784,11 +831,11 @@ it(
 		store.set(removedWorktreeSessionAtom, null);
 		const landing = deferred<undefined>();
 		const targets: unknown[] = [];
-		mocks.navigate.mockImplementation(async (target: unknown) => {
+		mocks.navigateHandler = async (target?: unknown) => {
 			targets.push(target);
 			if ((target as { to?: string }).to === "/new-session/$cwd") await landing.promise;
 			return undefined;
-		});
+		};
 
 		function Probe() {
 			manager = useSessionManager();
@@ -819,7 +866,7 @@ it(
 			worktreeCwd: worktree,
 			projectCwd: cwd,
 		});
-		mocks.navigate.mockImplementation(async () => undefined);
+		mocks.navigateHandler = null;
 	},
 );
 
@@ -885,8 +932,8 @@ it("只读历史预览失败时回退到 Runtime 历史水合", { timeout: 10_00
 		await new Promise((resolve) => setTimeout(resolve, 0));
 	});
 	expect(visibleTexts(store.get(chatMessagesAtom))).toEqual(["runtime fallback"]);
-	expect(mocks.perfSessionSwitchMark).toHaveBeenCalledWith("session-preview-history-failed", "open-fallback");
-	expect(mocks.perfSessionSwitchComplete).toHaveBeenCalledWith("completed", "open-fallback");
+	expect(mocks.perfMarks).toContainEqual(["session-preview-history-failed", "open-fallback"]);
+	expect(mocks.perfCompletes).toContainEqual(["completed", "open-fallback"]);
 });
 
 // 回归：session.prompt 的 IPC 直到整轮 turn 结束才 resolve。首发派发一旦被 await，
@@ -904,25 +951,31 @@ it("新会话首发不等整轮 prompt 跑完就回填会话状态", { timeout: 
 	});
 	// 整轮 turn 尚未结束：onPromptReady 永不 resolve。
 	const runningTurn = deferred<void>();
-	const onPromptReady = vi.fn(async () => {
+	let promptReadyCount = 0;
+	const onPromptReady = async () => {
+		promptReadyCount += 1;
 		await runningTurn.promise;
-	});
+	};
+	const getStateIds: string[] = [];
 	const sessionApi = {
 		autoTitle: vi.fn(),
 		create: vi.fn(async () => ({ cwd, sessionId: "runtime-new", sessionPath: firstCanonicalPath })),
 		getFullHistory: vi.fn(async () => []),
 		getQueueState: vi.fn(async () => ({ paused: false, entries: [] })),
 		getSessionPath: vi.fn(async () => firstCanonicalPath),
-		getState: vi.fn(async () => ({
-			activeToolNames: ["read_file"],
-			contextPercent: null,
-			contextWindow: 128_000,
-			executionMode: "sandbox" as const,
-			isStreaming: true,
-			messageCount: 0,
-			model: null,
-			scenario: "conversation" as const,
-		})),
+		getState: async (sessionId: string) => {
+			getStateIds.push(sessionId);
+			return {
+				activeToolNames: ["read_file"],
+				contextPercent: null,
+				contextWindow: 128_000,
+				executionMode: "sandbox" as const,
+				isStreaming: true,
+				messageCount: 0,
+				model: null,
+				scenario: "conversation" as const,
+			};
+		},
 		prompt: vi.fn(),
 		subscribe: vi.fn(async () => vi.fn()),
 		updateSettings: vi.fn(async () => undefined),
@@ -968,9 +1021,9 @@ it("新会话首发不等整轮 prompt 跑完就回填会话状态", { timeout: 
 		await opening;
 	});
 
-	expect(onPromptReady).toHaveBeenCalledOnce();
+	expect(promptReadyCount).toBe(1);
 	// 首条 Prompt 仍在跑，但会话状态必须已经回填，插件插槽不能因 scenario=null 消失。
-	expect(sessionApi.getState).toHaveBeenCalledWith("runtime-new");
+	expect(getStateIds).toContain("runtime-new");
 	expect(store.get(currentScenarioAtom)).toBe("conversation");
 	expect(store.get(activeToolNamesAtom)).toEqual(new Set(["read_file"]));
 	// pending 过渡也不能挂到整轮结束，否则本轮内的后续发送会一直等下去。
@@ -1379,7 +1432,7 @@ it("在会话 A 与 B 之间往返切换时命中热缓存：零空屏闪动并�
 	expect(store.get(currentScenarioAtom)).toBe("project");
 	expect(store.get(activeToolNamesAtom)).toEqual(new Set(["read_file", "bash"]));
 	expect(openViewerPaths).toEqual([firstCanonicalPath, secondSessionPath]);
-	expect(mocks.perfSessionSwitchMark.mock.calls).toContainEqual(["session-cache-hit", "open-a-warm"]);
+	expect(mocks.perfMarks).toContainEqual(["session-cache-hit", "open-a-warm"]);
 
 	await act(async () => {
 		createReturnFirst.resolve({ cwd, sessionId: "runtime-first", sessionPath: firstCanonicalPath });

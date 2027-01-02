@@ -10,32 +10,36 @@ vi.mock("@vetta-org/plugin-sdk", () => ({
 	useTranslation: () => ({ t: (key: string, vars?: Record<string, unknown>) => `${key}:${JSON.stringify(vars ?? {})}` }),
 }));
 
-const sendPrompt = vi.fn(() => new Promise<void>(() => {}));
-/** 建完会话即广播 conversation-changed，与宿主 openSession 的行为一致。 */
-const createSession = vi.fn((cwd: string) => {
-	emit?.({ type: "conversation-changed", conversation: { cwd, isStreaming: false } });
-	return Promise.resolve({ cwd, isStreaming: false });
-});
+const sentPrompts: string[] = [];
+const createdSessions: string[] = [];
 /** 插件订阅会话事件的那个回调，测试用它推 turn-start / turn-end。 */
 let emit: ((event: unknown) => void) | null = null;
 
 vi.mock("../src/plugin-context", () => ({
 	getPluginCtx: () => ({
 		conversation: {
-			sendPrompt,
-			createSession,
+			sendPrompt: (prompt: string) => {
+				sentPrompts.push(prompt);
+				return new Promise<void>(() => {});
+			},
+			/** 建完会话即广播 conversation-changed，与宿主 openSession 的行为一致。 */
+			createSession: (cwd: string) => {
+				createdSessions.push(cwd);
+				emit?.({ type: "conversation-changed", conversation: { cwd, isStreaming: false } });
+				return Promise.resolve({ cwd, isStreaming: false });
+			},
 			on: (listener: (event: unknown) => void) => {
 				emit = listener;
 				return { dispose: () => {} };
 			},
 		},
 	}),
-	notify: vi.fn(),
+	notify: () => {},
 }));
 
+import type { PluginFsApi } from "@vetta-org/plugin-sdk";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import type { PluginFsApi } from "@vetta-org/plugin-sdk";
 import { useNotesAutoDispatch } from "../src/notes/handoff";
 import { NotesStore } from "../src/notes/notes-store";
 import type { NoteAnchor } from "../src/notes/types";
@@ -82,7 +86,8 @@ function elapse(): void {
 }
 
 beforeEach(async () => {
-	vi.clearAllMocks();
+	sentPrompts.length = 0;
+	createdSessions.length = 0;
 	vi.useFakeTimers();
 	emit = null;
 	host = document.createElement("div");
@@ -106,7 +111,10 @@ it("打开设计稿时磁盘上躺着的存量备注不会凭空派出去", asyn
 		notes: [{ id: "old", anchor, messages: [{ author: "user", text: "上次没做完的", at: 1 }], createdAt: 1 }],
 	};
 	const loaded = new NotesStore(
-		{ readFile: () => Promise.resolve({ content: JSON.stringify(existing) }), writeFile: () => Promise.resolve() } as unknown as PluginFsApi,
+		{
+			readFile: () => Promise.resolve({ content: JSON.stringify(existing) }),
+			writeFile: () => Promise.resolve(),
+		} as unknown as PluginFsApi,
 		"/w/design.vetd.d",
 	);
 	await loaded.load();
@@ -115,14 +123,14 @@ it("打开设计稿时磁盘上躺着的存量备注不会凭空派出去", asyn
 	mount();
 	elapse();
 	// 打开画布不该凭空发起一轮工作 —— 要清存量还有面板上的手动按钮。
-	expect(sendPrompt).not.toHaveBeenCalled();
+	expect(sentPrompts).toEqual([]);
 
 	// 但重开它（追一条新消息）就是用户此刻的动作，照派。
 	act(() => {
 		store.appendMessage("old", "user", "这条还是得改");
 	});
 	elapse();
-	expect(sendPrompt).toHaveBeenCalledTimes(1);
+	expect(sentPrompts).toHaveLength(1);
 });
 
 it("空闲时落一条备注，自己就派出去了", () => {
@@ -131,11 +139,11 @@ it("空闲时落一条备注，自己就派出去了", () => {
 		store.addNote(anchor, "把标题改大一点");
 	});
 	// 防抖窗口内不动手。
-	expect(sendPrompt).not.toHaveBeenCalled();
+	expect(sentPrompts).toEqual([]);
 	elapse();
 
-	expect(sendPrompt).toHaveBeenCalledTimes(1);
-	expect(sendPrompt.mock.calls[0][0]).toContain("pinned notes on the design canvas");
+	expect(sentPrompts).toHaveLength(1);
+	expect(sentPrompts[0]).toContain("pinned notes on the design canvas");
 });
 
 it("派活 prompt 不把 agent 的视野锁死在某一条上", () => {
@@ -147,7 +155,7 @@ it("派活 prompt 不把 agent 的视野锁死在某一条上", () => {
 	});
 	elapse();
 
-	const prompt = sendPrompt.mock.calls[0][0] as string;
+	const prompt = sentPrompts[0];
 	expect(prompt).toContain("no arguments");
 	expect(prompt).not.toContain(store.notes[0].id);
 	// 也要交代「做完一条还要看还剩什么」，不能做完就收工。
@@ -169,7 +177,7 @@ it("防抖期间画布在不停重渲染，派活照样落地", () => {
 		});
 	}
 
-	expect(sendPrompt).toHaveBeenCalledTimes(1);
+	expect(sentPrompts).toHaveLength(1);
 });
 
 it("连着放几条，合并成一次派活", () => {
@@ -187,7 +195,7 @@ it("连着放几条，合并成一次派活", () => {
 	});
 	elapse();
 
-	expect(sendPrompt).toHaveBeenCalledTimes(1);
+	expect(sentPrompts).toHaveLength(1);
 });
 
 it("派活 prompt 不写死数量——用户随时还会再贴", () => {
@@ -200,7 +208,7 @@ it("派活 prompt 不写死数量——用户随时还会再贴", () => {
 	});
 	elapse();
 
-	const prompt = sendPrompt.mock.calls[0][0] as string;
+	const prompt = sentPrompts[0];
 	expect(prompt).not.toMatch(/\d+\s*note/i);
 	expect(prompt).toContain("pendingRemaining");
 });
@@ -212,13 +220,13 @@ it("agent 正在跑时落的备注交给它自检，跑完也不补一条 prompt
 		store.addNote(anchor, "别打断它");
 	});
 	elapse();
-	expect(sendPrompt).not.toHaveBeenCalled();
+	expect(sentPrompts).toEqual([]);
 
 	// 这一轮结束。备注仍是待处理（agent 没 resolve），但不该冒出一条
 	// 「还有 N 条待处理」的继续消息——它收尾自检时本就该自己捞走。
 	streaming(false);
 	elapse();
-	expect(sendPrompt).not.toHaveBeenCalled();
+	expect(sentPrompts).toEqual([]);
 });
 
 it("没有可用会话时留着不动，会话就绪后才派", () => {
@@ -228,13 +236,13 @@ it("没有可用会话时留着不动，会话就绪后才派", () => {
 		store.addNote(anchor, "等会话回来");
 	});
 	elapse();
-	expect(sendPrompt).not.toHaveBeenCalled();
+	expect(sentPrompts).toEqual([]);
 
 	act(() => {
 		emit?.({ type: "conversation-changed", conversation: { cwd: "/other", isStreaming: false } });
 	});
 	elapse();
-	expect(sendPrompt).toHaveBeenCalledTimes(1);
+	expect(sentPrompts).toHaveLength(1);
 });
 
 it("agent 漏了 resolve 也不会一轮轮空转重派", () => {
@@ -243,13 +251,13 @@ it("agent 漏了 resolve 也不会一轮轮空转重派", () => {
 		store.addNote(anchor, "做不了的一条");
 	});
 	elapse();
-	expect(sendPrompt).toHaveBeenCalledTimes(1);
+	expect(sentPrompts).toHaveLength(1);
 
 	// agent 跑完了却没 resolve：备注仍是待处理，但不该被反复推给它。
 	streaming(true);
 	streaming(false);
 	elapse();
-	expect(sendPrompt).toHaveBeenCalledTimes(1);
+	expect(sentPrompts).toHaveLength(1);
 });
 
 it("重开备注是一件新的事，会重新派出去", () => {
@@ -258,13 +266,13 @@ it("重开备注是一件新的事，会重新派出去", () => {
 		store.addNote(anchor, "第一次");
 	});
 	elapse();
-	expect(sendPrompt).toHaveBeenCalledTimes(1);
+	expect(sentPrompts).toHaveLength(1);
 
 	act(() => {
 		store.appendMessage(store.notes[0].id, "user", "再改一下");
 	});
 	elapse();
-	expect(sendPrompt).toHaveBeenCalledTimes(2);
+	expect(sentPrompts).toHaveLength(2);
 });
 
 it("已经亲手交出去的备注（徽标直发）不会被再派一次", () => {
@@ -275,7 +283,7 @@ it("已经亲手交出去的备注（徽标直发）不会被再派一次", () =
 	});
 	elapse();
 
-	expect(sendPrompt).not.toHaveBeenCalled();
+	expect(sentPrompts).toEqual([]);
 });
 
 it("agent 回复过的备注已经是已处理，不再派", () => {
@@ -288,7 +296,7 @@ it("agent 回复过的备注已经是已处理，不再派", () => {
 	});
 	elapse();
 
-	expect(sendPrompt).not.toHaveBeenCalled();
+	expect(sentPrompts).toEqual([]);
 });
 
 it("会话不在这个 workspace 时不派", () => {
@@ -298,7 +306,7 @@ it("会话不在这个 workspace 时不派", () => {
 	});
 	elapse();
 
-	expect(sendPrompt).not.toHaveBeenCalled();
+	expect(sentPrompts).toEqual([]);
 });
 
 /**
@@ -321,8 +329,8 @@ it("宿主还没有会话（新会话页）时，先建会话再派活", async (
 		await Promise.resolve();
 	});
 
-	expect(createSession).toHaveBeenCalledWith("/w");
-	expect(sendPrompt).toHaveBeenCalledTimes(1);
+	expect(createdSessions).toEqual(["/w"]);
+	expect(sentPrompts).toHaveLength(1);
 });
 
 it("画布连 cwd 都没有时不凭空建会话", async () => {
@@ -340,6 +348,6 @@ it("画布连 cwd 都没有时不凭空建会话", async () => {
 		await Promise.resolve();
 	});
 
-	expect(createSession).not.toHaveBeenCalled();
-	expect(sendPrompt).not.toHaveBeenCalled();
+	expect(createdSessions).toEqual([]);
+	expect(sentPrompts).toEqual([]);
 });

@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 
 import { act, cleanup, render, waitFor } from "@testing-library/react";
-import { renderToStaticMarkup } from "react-dom/server";
 import type { ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createContentProject } from "../src/project/types";
 import { GraphWorkspace } from "../src/canvas/GraphWorkspace";
+import { createContentProject } from "../src/project/types";
 
 const reactFlowCapture = vi.hoisted(() => ({
 	props: null as Record<string, unknown> | null,
@@ -16,10 +16,20 @@ const projectMenuCapture = vi.hoisted(() => ({
 const shortcutScopeCapture = vi.hoisted(() => ({
 	options: [] as Record<string, unknown>[],
 }));
-const alignmentGuidesCapture = vi.hoisted(() => ({
-	update: vi.fn(),
-	clear: vi.fn(),
-}));
+const alignmentGuidesCapture = vi.hoisted(() => {
+	const updates: unknown[] = [];
+	const state = {
+		updates,
+		clearCount: 0,
+		update: (guides: unknown) => {
+			updates.push(guides);
+		},
+		clear: () => {
+			state.clearCount += 1;
+		},
+	};
+	return state;
+});
 
 vi.mock("@xyflow/react", () => ({
 	Controls: ({ children }: { children?: unknown }) => <>{children}</>,
@@ -32,10 +42,10 @@ vi.mock("@xyflow/react", () => ({
 		}) => unknown,
 	) => selector({ transform: [0, 0, 1], minZoom: 0.1, maxZoom: 4 }),
 	useReactFlow: () => ({
-		zoomTo: vi.fn(),
-		zoomIn: vi.fn(),
-		zoomOut: vi.fn(),
-		fitView: vi.fn(),
+		zoomTo: () => {},
+		zoomIn: () => {},
+		zoomOut: () => {},
+		fitView: () => {},
 	}),
 	SelectionMode: { Partial: "partial" },
 	ReactFlow: (props: Record<string, unknown>) => {
@@ -85,8 +95,8 @@ describe("GraphWorkspace mouse interactions", () => {
 		reactFlowCapture.props = null;
 		projectMenuCapture.props = null;
 		shortcutScopeCapture.options = [];
-		alignmentGuidesCapture.update.mockClear();
-		alignmentGuidesCapture.clear.mockClear();
+		alignmentGuidesCapture.updates.length = 0;
+		alignmentGuidesCapture.clearCount = 0;
 	});
 	afterEach(() => {
 		cleanup();
@@ -137,20 +147,26 @@ describe("GraphWorkspace mouse interactions", () => {
 		expect(reactFlowCapture.props?.fitView).toBeUndefined();
 		expect(reactFlowCapture.props?.defaultViewport).toEqual({ x: 0, y: 0, zoom: 1.25 });
 
-		const zoomTo = vi.fn().mockResolvedValue(true);
-		const setViewport = vi.fn().mockResolvedValue(true);
+		const zoomToCalls: unknown[][] = [];
+		const setViewportCalls: unknown[] = [];
 		(reactFlowCapture.props?.onInit as (instance: Record<string, unknown>) => void)({
-			setNodes: vi.fn(),
-			setEdges: vi.fn(),
-			zoomTo,
-			setViewport,
-			fitView: vi.fn(),
+			setNodes: () => {},
+			setEdges: () => {},
+			zoomTo: async (...args: unknown[]) => {
+				zoomToCalls.push(args);
+				return true;
+			},
+			setViewport: async (viewport: unknown) => {
+				setViewportCalls.push(viewport);
+				return true;
+			},
+			fitView: async () => true,
 		});
 		// Empty project opens at default zoom without auto-fitting scale.
-		expect(setViewport).toHaveBeenCalledWith({ x: 0, y: 0, zoom: 1.25 });
+		expect(setViewportCalls).toEqual([{ x: 0, y: 0, zoom: 1.25 }]);
 		(projectMenuCapture.props?.onResetZoom as () => void)();
 
-		expect(zoomTo).toHaveBeenCalledWith(1.25, { duration: 180 });
+		expect(zoomToCalls).toEqual([[1.25, { duration: 180 }]]);
 	});
 
 	it("centers existing nodes at default zoom on init without auto-scaling", () => {
@@ -177,15 +193,18 @@ describe("GraphWorkspace mouse interactions", () => {
 			/>,
 		);
 
-		const fitView = vi.fn().mockResolvedValue(true);
+		const fitViewCalls: unknown[] = [];
 		(reactFlowCapture.props?.onInit as (instance: Record<string, unknown>) => void)({
-			setNodes: vi.fn(),
-			setEdges: vi.fn(),
-			setViewport: vi.fn(),
-			fitView,
+			setNodes: () => {},
+			setEdges: () => {},
+			setViewport: async () => true,
+			fitView: async (options: unknown) => {
+				fitViewCalls.push(options);
+				return true;
+			},
 		});
 
-		expect(fitView).toHaveBeenCalledWith({ minZoom: 1, maxZoom: 1, padding: 0.16 });
+		expect(fitViewCalls).toEqual([{ minZoom: 1, maxZoom: 1, padding: 0.16 }]);
 	});
 
 	it("hydrates current asset previews when React Flow initializes after preview resolution", () => {
@@ -234,17 +253,18 @@ describe("GraphWorkspace mouse interactions", () => {
 		);
 
 		const onInit = reactFlowCapture.props?.onInit;
-		const setNodes = vi.fn();
-		const setEdges = vi.fn();
+		const appliedNodes: unknown[] = [];
 		expect(typeof onInit).toBe("function");
-		(onInit as (instance: { setNodes: typeof setNodes; setEdges: typeof setEdges }) => void)({
-			setNodes,
-			setEdges,
-			fitView: vi.fn(),
-			setViewport: vi.fn(),
-		} as never);
+		(onInit as (instance: Record<string, unknown>) => void)({
+			setNodes: (nodes: unknown) => {
+				appliedNodes.push(nodes);
+			},
+			setEdges: () => {},
+			fitView: async () => true,
+			setViewport: async () => true,
+		});
 
-		expect(setNodes).toHaveBeenCalledWith(
+		expect(appliedNodes).toContainEqual(
 			expect.arrayContaining([
 				expect.objectContaining({
 					id: "asset-node",
@@ -266,7 +286,7 @@ describe("GraphWorkspace mouse interactions", () => {
 			{ id: "first", kind: "prompt", position: { x: 0, y: 0 }, status: "idle", data: {} },
 			{ id: "second", kind: "image-generator", position: { x: 400, y: 0 }, status: "running", data: {} },
 		];
-		const onOpenSettings = vi.fn();
+		let openSettingsCount = 0;
 		renderToStaticMarkup(
 			<GraphWorkspace
 				project={project}
@@ -277,32 +297,40 @@ describe("GraphWorkspace mouse interactions", () => {
 				onImportAssets={async () => undefined}
 				onImportReferences={async () => undefined}
 				onSelectedNodeIdsChange={() => undefined}
-				onOpenSettings={onOpenSettings}
+				onOpenSettings={() => {
+					openSettingsCount += 1;
+				}}
 			/>,
 		);
 
 		const flowNodes = [{ id: "first" }, { id: "second" }];
-		const fitView = vi.fn().mockResolvedValue(true);
-		const zoomTo = vi.fn().mockResolvedValue(true);
+		const fitViewCalls: unknown[] = [];
+		const zoomToCalls: unknown[][] = [];
 		(reactFlowCapture.props?.onInit as (instance: Record<string, unknown>) => void)({
-			setNodes: vi.fn(),
-			setEdges: vi.fn(),
+			setNodes: () => {},
+			setEdges: () => {},
 			getNodes: () => flowNodes,
-			fitView,
-			zoomTo,
+			fitView: async (options: unknown) => {
+				fitViewCalls.push(options);
+				return true;
+			},
+			zoomTo: async (...args: unknown[]) => {
+				zoomToCalls.push(args);
+				return true;
+			},
 		});
 
 		(projectMenuCapture.props?.onFitContent as () => void)();
-		expect(fitView).toHaveBeenLastCalledWith({ duration: 240, padding: 0.16 });
+		expect(fitViewCalls.at(-1)).toEqual({ duration: 240, padding: 0.16 });
 
 		(projectMenuCapture.props?.onFocusNodes as (nodeIds: readonly string[]) => void)(["second"]);
-		expect(fitView).toHaveBeenLastCalledWith({ nodes: [flowNodes[1]], duration: 240, padding: 0.28 });
+		expect(fitViewCalls.at(-1)).toEqual({ nodes: [flowNodes[1]], duration: 240, padding: 0.28 });
 
 		(projectMenuCapture.props?.onResetZoom as () => void)();
-		expect(zoomTo).toHaveBeenCalledWith(1, { duration: 180 });
+		expect(zoomToCalls).toEqual([[1, { duration: 180 }]]);
 
 		(projectMenuCapture.props?.onOpenSettings as () => void)();
-		expect(onOpenSettings).toHaveBeenCalledOnce();
+		expect(openSettingsCount).toBe(1);
 	});
 
 	it("registers mod+a and selects every React Flow node while the canvas surface is visible", async () => {
@@ -320,7 +348,7 @@ describe("GraphWorkspace mouse interactions", () => {
 		];
 		const visibleRects = [{ width: 900, height: 600 }] as unknown as DOMRectList;
 		const rects = vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue(visibleRects);
-		const onSelectedNodeIdsChange = vi.fn();
+		const selectionHistory: Array<readonly string[]> = [];
 		render(
 			<GraphWorkspace
 				project={project}
@@ -330,21 +358,23 @@ describe("GraphWorkspace mouse interactions", () => {
 				onRunNode={async () => undefined}
 				onImportAssets={async () => undefined}
 				onImportReferences={async () => undefined}
-				onSelectedNodeIdsChange={onSelectedNodeIdsChange}
+				onSelectedNodeIdsChange={(ids) => {
+					selectionHistory.push(ids);
+				}}
 				onOpenSettings={() => undefined}
 			/>,
 		);
 
 		let flowNodes: Array<{ id: string; selected?: boolean }> = [];
-		const setNodes = vi.fn((next: typeof flowNodes | ((nodes: typeof flowNodes) => typeof flowNodes)) => {
+		const setNodes = (next: typeof flowNodes | ((nodes: typeof flowNodes) => typeof flowNodes)) => {
 			flowNodes = typeof next === "function" ? next(flowNodes) : next;
-		});
+		};
 		act(() => {
 			(reactFlowCapture.props?.onInit as (instance: Record<string, unknown>) => void)({
 				setNodes,
-				setEdges: vi.fn(),
-				fitView: vi.fn(),
-				setViewport: vi.fn(),
+				setEdges: () => {},
+				fitView: async () => true,
+				setViewport: async () => true,
 			});
 		});
 
@@ -362,7 +392,7 @@ describe("GraphWorkspace mouse interactions", () => {
 			{ id: "first", selected: true },
 			{ id: "locked", selected: true },
 		]);
-		await waitFor(() => expect(onSelectedNodeIdsChange).toHaveBeenLastCalledWith(["first", "locked"]));
+		await waitFor(() => expect(selectionHistory.at(-1)).toEqual(["first", "locked"]));
 
 		rects.mockReturnValue([] as unknown as DOMRectList);
 		expect((selectAllScope?.enabled as () => boolean)()).toBe(false);
@@ -370,8 +400,8 @@ describe("GraphWorkspace mouse interactions", () => {
 
 	it("registers scoped undo and redo shortcuts outside editable fields", () => {
 		const project = createContentProject("C:\\project");
-		const onUndo = vi.fn(async () => undefined);
-		const onRedo = vi.fn(async () => undefined);
+		let undoCount = 0;
+		let redoCount = 0;
 		render(
 			<GraphWorkspace
 				project={project}
@@ -379,8 +409,12 @@ describe("GraphWorkspace mouse interactions", () => {
 				models={[]}
 				onDispatch={async () => undefined}
 				history={{ canUndo: true, canRedo: true }}
-				onUndo={onUndo}
-				onRedo={onRedo}
+				onUndo={async () => {
+					undoCount += 1;
+				}}
+				onRedo={async () => {
+					redoCount += 1;
+				}}
 				onRunNode={async () => undefined}
 				onImportAssets={async () => undefined}
 				onImportReferences={async () => undefined}
@@ -399,8 +433,8 @@ describe("GraphWorkspace mouse interactions", () => {
 		]);
 		(bindings[0]?.run as (event: KeyboardEvent) => void)({} as KeyboardEvent);
 		(bindings[1]?.run as (event: KeyboardEvent) => void)({} as KeyboardEvent);
-		expect(onUndo).toHaveBeenCalledOnce();
-		expect(onRedo).toHaveBeenCalledOnce();
+		expect(undoCount).toBe(1);
+		expect(redoCount).toBe(1);
 	});
 
 	it("commits box selection once after the drag instead of rebuilding nodes on every move", async () => {
@@ -409,7 +443,7 @@ describe("GraphWorkspace mouse interactions", () => {
 			{ id: "first", kind: "prompt", position: { x: 0, y: 0 }, status: "idle", data: {} },
 			{ id: "second", kind: "image-generator", position: { x: 400, y: 0 }, status: "idle", data: {} },
 		];
-		const onSelectedNodeIdsChange = vi.fn();
+		const selectionHistory: Array<readonly string[]> = [];
 		render(
 			<GraphWorkspace
 				project={project}
@@ -419,7 +453,9 @@ describe("GraphWorkspace mouse interactions", () => {
 				onRunNode={async () => undefined}
 				onImportAssets={async () => undefined}
 				onImportReferences={async () => undefined}
-				onSelectedNodeIdsChange={onSelectedNodeIdsChange}
+				onSelectedNodeIdsChange={(ids) => {
+					selectionHistory.push(ids);
+				}}
 				onOpenSettings={() => undefined}
 			/>,
 		);
@@ -428,21 +464,25 @@ describe("GraphWorkspace mouse interactions", () => {
 			{ id: "first", selected: false },
 			{ id: "second", selected: false },
 		];
-		const setNodes = vi.fn();
-		const setEdges = vi.fn();
+		let setNodesCount = 0;
+		let setEdgesCount = 0;
 		act(() => {
 			(reactFlowCapture.props?.onInit as (instance: Record<string, unknown>) => void)({
-				setNodes,
-				setEdges,
+				setNodes: () => {
+					setNodesCount += 1;
+				},
+				setEdges: () => {
+					setEdgesCount += 1;
+				},
 				getNodes: () => flowNodes,
-				fitView: vi.fn(),
-				setViewport: vi.fn(),
+				fitView: async () => true,
+				setViewport: async () => true,
 			});
 		});
-		await waitFor(() => expect(onSelectedNodeIdsChange).toHaveBeenCalledWith([]));
-		onSelectedNodeIdsChange.mockClear();
-		setNodes.mockClear();
-		setEdges.mockClear();
+		await waitFor(() => expect(selectionHistory).toContainEqual([]));
+		selectionHistory.length = 0;
+		setNodesCount = 0;
+		setEdgesCount = 0;
 		const defaultNodes = reactFlowCapture.props?.defaultNodes;
 
 		act(() => {
@@ -455,9 +495,9 @@ describe("GraphWorkspace mouse interactions", () => {
 			});
 		});
 
-		expect(onSelectedNodeIdsChange).not.toHaveBeenCalled();
-		expect(setNodes).not.toHaveBeenCalled();
-		expect(setEdges).not.toHaveBeenCalled();
+		expect(selectionHistory).toEqual([]);
+		expect(setNodesCount).toBe(0);
+		expect(setEdgesCount).toBe(0);
 		expect(reactFlowCapture.props?.defaultNodes).toBe(defaultNodes);
 
 		flowNodes = [
@@ -468,10 +508,9 @@ describe("GraphWorkspace mouse interactions", () => {
 			(reactFlowCapture.props?.onSelectionEnd as () => void)();
 		});
 
-		await waitFor(() => expect(onSelectedNodeIdsChange).toHaveBeenCalledTimes(1));
-		expect(onSelectedNodeIdsChange).toHaveBeenLastCalledWith(["first", "second"]);
-		expect(setNodes).not.toHaveBeenCalled();
-		expect(setEdges).toHaveBeenCalledTimes(1);
+		await waitFor(() => expect(selectionHistory).toEqual([["first", "second"]]));
+		expect(setNodesCount).toBe(0);
+		expect(setEdgesCount).toBe(1);
 	});
 
 	it("coalesces alignment-guide work to one calculation per animation frame", () => {
@@ -482,22 +521,25 @@ describe("GraphWorkspace mouse interactions", () => {
 		];
 		const scheduledFrames = new Map<number, FrameRequestCallback>();
 		let nextFrameId = 0;
-		const requestFrame = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+		let requestedFrameCount = 0;
+		let cancelledFrameCount = 0;
+		vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+			requestedFrameCount += 1;
 			const frameId = ++nextFrameId;
 			scheduledFrames.set(frameId, callback);
 			return frameId;
 		});
-		const cancelFrame = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((frameId) => {
+		vi.spyOn(window, "cancelAnimationFrame").mockImplementation((frameId) => {
+			cancelledFrameCount += 1;
 			scheduledFrames.delete(frameId);
 		});
-		const onDispatch = vi.fn(async () => undefined);
 
 		render(
 			<GraphWorkspace
 				project={project}
 				assetPreviewUrls={new Map()}
 				models={[]}
-				onDispatch={onDispatch}
+				onDispatch={async () => undefined}
 				onRunNode={async () => undefined}
 				onImportAssets={async () => undefined}
 				onImportReferences={async () => undefined}
@@ -510,18 +552,21 @@ describe("GraphWorkspace mouse interactions", () => {
 			{ id: "active", position: { x: 102, y: 18 }, width: 100, height: 80, data: { kind: "prompt", nodeData: {} } },
 			{ id: "target", position: { x: 100, y: 100 }, width: 100, height: 80, data: { kind: "prompt", nodeData: {} } },
 		];
-		const getNodes = vi.fn(() => flowNodes);
+		let getNodesCount = 0;
 		act(() => {
 			(reactFlowCapture.props?.onInit as (instance: Record<string, unknown>) => void)({
-				setNodes: vi.fn(),
-				setEdges: vi.fn(),
-				getNodes,
+				setNodes: () => {},
+				setEdges: () => {},
+				getNodes: () => {
+					getNodesCount += 1;
+					return flowNodes;
+				},
 				getZoom: () => 1,
-				fitView: vi.fn(),
-				setViewport: vi.fn(),
+				fitView: async () => true,
+				setViewport: async () => true,
 			});
 		});
-		getNodes.mockClear();
+		getNodesCount = 0;
 
 		act(() => {
 			(reactFlowCapture.props?.onNodeDrag as (event: unknown, node: unknown) => void)({}, flowNodes[0]);
@@ -529,20 +574,21 @@ describe("GraphWorkspace mouse interactions", () => {
 			(reactFlowCapture.props?.onNodeDrag as (event: unknown, node: unknown) => void)({}, flowNodes[0]);
 		});
 
-		expect(requestFrame).toHaveBeenCalledTimes(1);
-		expect(getNodes).not.toHaveBeenCalled();
-		expect(alignmentGuidesCapture.update).not.toHaveBeenCalled();
+		expect(requestedFrameCount).toBe(1);
+		expect(getNodesCount).toBe(0);
+		expect(alignmentGuidesCapture.updates).toEqual([]);
 
 		const frame = scheduledFrames.values().next().value;
 		expect(frame).toBeTypeOf("function");
 		act(() => frame?.(0));
 
-		expect(getNodes).toHaveBeenCalledTimes(1);
-		expect(alignmentGuidesCapture.update).toHaveBeenCalledTimes(1);
-		expect(alignmentGuidesCapture.update).toHaveBeenCalledWith({
-			vertical: { x: 100, top: 18, bottom: 180 },
-			horizontal: { y: 100, left: 100, right: 202 },
-		});
+		expect(getNodesCount).toBe(1);
+		expect(alignmentGuidesCapture.updates).toEqual([
+			{
+				vertical: { x: 100, top: 18, bottom: 180 },
+				horizontal: { y: 100, left: 100, right: 202 },
+			},
+		]);
 
 		act(() => {
 			(reactFlowCapture.props?.onNodeDrag as (event: unknown, node: unknown) => void)({}, flowNodes[0]);
@@ -553,7 +599,7 @@ describe("GraphWorkspace mouse interactions", () => {
 			);
 		});
 
-		expect(cancelFrame).toHaveBeenCalledOnce();
-		expect(alignmentGuidesCapture.clear).toHaveBeenCalledOnce();
+		expect(cancelledFrameCount).toBe(1);
+		expect(alignmentGuidesCapture.clearCount).toBe(1);
 	});
 });
