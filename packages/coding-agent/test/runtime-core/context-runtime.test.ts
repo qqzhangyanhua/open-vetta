@@ -77,19 +77,21 @@ describe("DefaultCodingAgentContextRuntime", () => {
 	it("summarizes only supplied records with the admitted model settings and no compaction hooks", async () => {
 		let settings = compactingSettings();
 		const hooks = createHookRuntime();
-		const generateCompaction = vi.fn(
-			async (
-				preparation: CompactionPreparation,
-				_model: Model<Api>,
-				_apiKey: string,
-				customInstructions: string | undefined,
-			) => ({
+		const preparations: CompactionPreparation[] = [];
+		const generateCompaction = async (
+			preparation: CompactionPreparation,
+			_model: Model<Api>,
+			_apiKey: string,
+			customInstructions: string | undefined,
+		) => {
+			preparations.push(preparation);
+			return {
 				summary: "shared public summary",
 				firstKeptEntryId: preparation.firstKeptEntryId,
 				tokensBefore: preparation.tokensBefore,
 				details: { instructions: customInstructions },
-			}),
-		);
+			};
+		};
 		const runtime = new CodingAgentContextRuntime({
 			hookRuntime: hooks,
 			resolveApiKey: () => "key",
@@ -129,7 +131,7 @@ describe("DefaultCodingAgentContextRuntime", () => {
 			details: { instructions: "preserve author attribution" },
 		});
 
-		const preparation = generateCompaction.mock.calls[0]?.[0];
+		const preparation = preparations[0];
 		expect(preparation).toMatchObject({
 			firstKeptEntryId: "transient-context-summary-boundary",
 			previousSummary: "older public summary",
@@ -144,16 +146,19 @@ describe("DefaultCodingAgentContextRuntime", () => {
 				details: { authorAgentId: "leader" },
 			}),
 		]);
-		expect(hooks.runPreCompact).not.toHaveBeenCalled();
-		expect(hooks.runPostCompact).not.toHaveBeenCalled();
+		expect(hooks.preCompactCalls).toEqual([]);
+		expect(hooks.postCompactCalls).toEqual([]);
 		await bound.releaseTurnBinding?.();
 	});
 
 	it("rejects non-model-visible records before resolving summary credentials", async () => {
-		const resolveApiKey = vi.fn(() => "key");
+		let apiKeyLookups = 0;
 		const runtime = new CodingAgentContextRuntime({
 			hookRuntime: createHookRuntime(),
-			resolveApiKey,
+			resolveApiKey: () => {
+				apiKeyLookups += 1;
+				return "key";
+			},
 		});
 		await expect(
 			runtime.summarizeContext(
@@ -165,7 +170,7 @@ describe("DefaultCodingAgentContextRuntime", () => {
 				new AbortController().signal,
 			),
 		).rejects.toThrow("non-model-visible");
-		expect(resolveApiKey).not.toHaveBeenCalled();
+		expect(apiKeyLookups).toBe(0);
 	});
 
 	it("captures all context contributors synchronously before awaiting pinned materialization", async () => {
@@ -224,16 +229,26 @@ describe("DefaultCodingAgentContextRuntime", () => {
 			const pending = new Promise<CodingAgentPinnedModelContext>((resolve) => {
 				resolvePinned = resolve;
 			});
-			const extensionRelease = vi.fn();
-			const transformRelease = vi.fn();
+			let extensionReleaseCount = 0;
+			let transformReleaseCount = 0;
 			const runtime = new CodingAgentContextRuntime({
 				hookRuntime: createHookRuntime(),
 				resolveApiKey: () => "key",
 				bindPinnedModelContext: () => pending,
 				extensionRuntime: createExtensionRuntime({
-					bindForTurn: async () => createExtensionRuntime({ releaseTurnBinding: extensionRelease }),
+					bindForTurn: async () =>
+						createExtensionRuntime({
+							releaseTurnBinding: () => {
+								extensionReleaseCount += 1;
+							},
+						}),
 				}),
-				bindTransformAgentContext: () => ({ transform: async (messages) => messages, release: transformRelease }),
+				bindTransformAgentContext: () => ({
+					transform: async (messages) => messages,
+					release: () => {
+						transformReleaseCount += 1;
+					},
+				}),
 			});
 			const controller = new AbortController();
 			const binding = runtime.bindForTurn({
@@ -245,22 +260,26 @@ describe("DefaultCodingAgentContextRuntime", () => {
 			if (failure === "cancelled") controller.abort();
 			resolvePinned({ id: failure === "invalid" ? "" : "valid", records: [] });
 			await expect(binding).rejects.toThrow();
-			expect(extensionRelease).toHaveBeenCalledOnce();
-			expect(transformRelease).toHaveBeenCalledOnce();
+			expect(extensionReleaseCount).toBe(1);
+			expect(transformReleaseCount).toBe(1);
 		},
 	);
 
 	it("keeps manual compaction context, settings and extension hooks isolated from later bindings", async () => {
 		let omittedEntry = "event-1";
 		let settings = compactingSettings();
-		const before = vi.fn(async () => undefined);
-		const after = vi.fn(async () => undefined);
-		const release = vi.fn();
-		const generateCompaction = vi.fn(async (preparation: CompactionPreparation) => ({
-			summary: "private summary",
-			firstKeptEntryId: preparation.firstKeptEntryId,
-			tokensBefore: preparation.tokensBefore,
-		}));
+		let beforeCount = 0;
+		let afterCount = 0;
+		let releaseCount = 0;
+		const preparations: CompactionPreparation[] = [];
+		const generateCompaction = async (preparation: CompactionPreparation) => {
+			preparations.push(preparation);
+			return {
+				summary: "private summary",
+				firstKeptEntryId: preparation.firstKeptEntryId,
+				tokensBefore: preparation.tokensBefore,
+			};
+		};
 		const runtime = new CodingAgentContextRuntime({
 			hookRuntime: createHookRuntime(),
 			resolveApiKey: () => "key",
@@ -277,9 +296,16 @@ describe("DefaultCodingAgentContextRuntime", () => {
 				},
 				bindForTurn: () =>
 					createExtensionRuntime({
-						beforeCompaction: before,
-						afterCompaction: after,
-						releaseTurnBinding: release,
+						beforeCompaction: async () => {
+							beforeCount += 1;
+							return undefined;
+						},
+						afterCompaction: async () => {
+							afterCount += 1;
+						},
+						releaseTurnBinding: () => {
+							releaseCount += 1;
+						},
 					}),
 			}),
 		});
@@ -314,17 +340,17 @@ describe("DefaultCodingAgentContextRuntime", () => {
 				document.journalVersion + 1,
 			);
 			await first.onManualCompactionCommitted?.(record, input, signal, committed);
-			expect(generateCompaction).toHaveBeenCalledOnce();
-			expect(JSON.stringify(generateCompaction.mock.calls[0])).not.toContain("PUBLIC_IMPORT");
-			expect(JSON.stringify(generateCompaction.mock.calls[0])).toContain("PRIVATE_REQUEST");
-			expect(before).toHaveBeenCalledOnce();
-			expect(after).toHaveBeenCalledOnce();
+			expect(preparations).toHaveLength(1);
+			expect(JSON.stringify(preparations[0])).not.toContain("PUBLIC_IMPORT");
+			expect(JSON.stringify(preparations[0])).toContain("PRIVATE_REQUEST");
+			expect(beforeCount).toBe(1);
+			expect(afterCount).toBe(1);
 			expect(document.entries).toHaveLength(4);
 		} finally {
 			await first.releaseTurnBinding?.();
 			await second.releaseTurnBinding?.();
 		}
-		expect(release).toHaveBeenCalledTimes(2);
+		expect(releaseCount).toBe(2);
 	});
 
 	it.each(["automatic", "manual"] as const)(
@@ -398,14 +424,17 @@ describe("DefaultCodingAgentContextRuntime", () => {
 
 	it("snapshots nested pinned content for the whole Turn and refreshes it on the next Turn", async () => {
 		const content = [{ type: "text" as const, text: "shared-v1" }];
-		const bind = vi.fn(() => ({
-			id: "shared",
-			records: [{ type: "public", content, timestamp: 1, modelVisible: true }],
-		}));
+		let bindCount = 0;
 		const runtime = new CodingAgentContextRuntime({
 			hookRuntime: createHookRuntime(),
 			resolveApiKey: () => "key",
-			bindPinnedModelContext: bind,
+			bindPinnedModelContext: () => {
+				bindCount += 1;
+				return {
+					id: "shared",
+					records: [{ type: "public", content, timestamp: 1, modelVisible: true }],
+				};
+			},
 		});
 		const admission = {
 			sessionId: "session-1",
@@ -423,7 +452,7 @@ describe("DefaultCodingAgentContextRuntime", () => {
 		};
 		expect((await first.transform(input, admission.signal)).map(messageText)).toEqual(["shared-v1", "current"]);
 		expect((await first.transform(input, admission.signal)).map(messageText)).toEqual(["shared-v1", "current"]);
-		expect(bind).toHaveBeenCalledOnce();
+		expect(bindCount).toBe(1);
 		await first.releaseTurnBinding?.();
 		const second = await runtime.bindForTurn({ ...admission, operationId: "turn-2" });
 		expect((await second.transform(input, admission.signal)).map(messageText)).toEqual(["shared-v2", "current"]);
@@ -438,11 +467,15 @@ describe("DefaultCodingAgentContextRuntime", () => {
 			userMessage("current", 4),
 		];
 		const document = documentFromMessages(history);
-		const generateCompaction = vi.fn(async (preparation: CompactionPreparation) => ({
-			summary: "private summary",
-			firstKeptEntryId: preparation.firstKeptEntryId,
-			tokensBefore: preparation.tokensBefore,
-		}));
+		const preparations: CompactionPreparation[] = [];
+		const generateCompaction = async (preparation: CompactionPreparation) => {
+			preparations.push(preparation);
+			return {
+				summary: "private summary",
+				firstKeptEntryId: preparation.firstKeptEntryId,
+				tokensBefore: preparation.tokensBefore,
+			};
+		};
 		const runtime = new CodingAgentContextRuntime({
 			hookRuntime: createHookRuntime(),
 			resolveApiKey: () => "key",
@@ -474,15 +507,15 @@ describe("DefaultCodingAgentContextRuntime", () => {
 		} else {
 			await bound.compactManual({ sessionId: "session-1", document, modelBinding: { model: MODEL } }, signal);
 		}
-		expect(generateCompaction).toHaveBeenCalledOnce();
-		expect(JSON.stringify(generateCompaction.mock.calls[0])).not.toContain("PUBLIC_IMPORT");
-		expect(JSON.stringify(generateCompaction.mock.calls[0])).toContain("private request");
+		expect(preparations).toHaveLength(1);
+		expect(JSON.stringify(preparations[0])).not.toContain("PUBLIC_IMPORT");
+		expect(JSON.stringify(preparations[0])).toContain("private request");
 		expect(document.entries[0]?.id).toBe("event-1");
 		await bound.releaseTurnBinding?.();
 	});
 
 	it("rejects invalid pinned context before acquiring extension resources", async () => {
-		const bindExtension = vi.fn();
+		let bindExtensionCount = 0;
 		const runtime = new CodingAgentContextRuntime({
 			hookRuntime: createHookRuntime(),
 			resolveApiKey: () => "key",
@@ -490,7 +523,12 @@ describe("DefaultCodingAgentContextRuntime", () => {
 				id: "invalid",
 				records: [{ type: "hidden", content: "secret", timestamp: 1, modelVisible: false }],
 			}),
-			extensionRuntime: createExtensionRuntime({ bindForTurn: bindExtension }),
+			extensionRuntime: createExtensionRuntime({
+				bindForTurn: () => {
+					bindExtensionCount += 1;
+					return createExtensionRuntime({});
+				},
+			}),
 		});
 		await expect(
 			runtime.bindForTurn({
@@ -500,16 +538,21 @@ describe("DefaultCodingAgentContextRuntime", () => {
 				signal: new AbortController().signal,
 			}),
 		).rejects.toThrow("invalid record");
-		expect(bindExtension).not.toHaveBeenCalled();
+		expect(bindExtensionCount).toBe(0);
 	});
 
 	it("releases an acquired extension binding if the following transform binding fails", async () => {
-		const release = vi.fn();
+		let releaseCount = 0;
 		const runtime = new CodingAgentContextRuntime({
 			hookRuntime: createHookRuntime(),
 			resolveApiKey: () => "key",
 			extensionRuntime: createExtensionRuntime({
-				bindForTurn: () => createExtensionRuntime({ releaseTurnBinding: release }),
+				bindForTurn: () =>
+					createExtensionRuntime({
+						releaseTurnBinding: () => {
+							releaseCount += 1;
+						},
+					}),
 			}),
 			bindTransformAgentContext: () => {
 				throw new Error("transform binding failed");
@@ -523,19 +566,27 @@ describe("DefaultCodingAgentContextRuntime", () => {
 				signal: new AbortController().signal,
 			}),
 		).rejects.toThrow("transform binding failed");
-		expect(release).toHaveBeenCalledOnce();
+		expect(releaseCount).toBe(1);
 	});
 
 	it("releases every binding once even when a cleanup throws synchronously", async () => {
-		const releaseTransform = vi.fn();
-		const releaseExtension = vi.fn(() => {
-			throw new Error("cleanup failed");
-		});
+		let releaseTransformCount = 0;
+		let releaseExtensionCount = 0;
 		const runtime = new CodingAgentContextRuntime({
 			hookRuntime: createHookRuntime(),
 			resolveApiKey: () => "key",
-			extensionRuntime: createExtensionRuntime({ releaseTurnBinding: releaseExtension }),
-			bindTransformAgentContext: () => ({ transform: async (messages) => messages, release: releaseTransform }),
+			extensionRuntime: createExtensionRuntime({
+				releaseTurnBinding: () => {
+					releaseExtensionCount += 1;
+					throw new Error("cleanup failed");
+				},
+			}),
+			bindTransformAgentContext: () => ({
+				transform: async (messages) => messages,
+				release: () => {
+					releaseTransformCount += 1;
+				},
+			}),
 		});
 		const bound = await runtime.bindForTurn({
 			sessionId: "session-1",
@@ -545,8 +596,8 @@ describe("DefaultCodingAgentContextRuntime", () => {
 		});
 		await expect(bound.releaseTurnBinding?.()).rejects.toThrow("Failed to release");
 		await bound.releaseTurnBinding?.();
-		expect(releaseTransform).toHaveBeenCalledOnce();
-		expect(releaseExtension).toHaveBeenCalledOnce();
+		expect(releaseTransformCount).toBe(1);
+		expect(releaseExtensionCount).toBe(1);
 	});
 
 	it("freezes time-based projection decisions for every model call in a Turn", async () => {
@@ -584,16 +635,12 @@ describe("DefaultCodingAgentContextRuntime", () => {
 
 	it("keeps admitted compaction settings for every model call in the Turn", async () => {
 		let enabled = true;
-		const generateCompaction = vi.fn(async (preparation: CompactionPreparation) => ({
-			summary: "summary",
-			firstKeptEntryId: preparation.firstKeptEntryId,
-			tokensBefore: preparation.tokensBefore,
-		}));
+		const summaries = summaryModel(async (preparation) => summaryOf(preparation));
 		const runtime = new CodingAgentContextRuntime({
 			hookRuntime: createHookRuntime(),
 			resolveApiKey: () => "key",
 			resolveSettings: () => ({ ...compactingSettings(), enabled }),
-			generateCompaction,
+			generateCompaction: summaries.generateCompaction,
 		});
 		const bound = await runtime.bindForTurn({
 			sessionId: "session-1",
@@ -617,7 +664,7 @@ describe("DefaultCodingAgentContextRuntime", () => {
 
 		expect(admitted.compaction).toBeDefined();
 		expect(nextTurn.compaction).toBeUndefined();
-		expect(generateCompaction).toHaveBeenCalledOnce();
+		expect(summaries.requests).toHaveLength(1);
 		await bound.releaseTurnBinding?.();
 	});
 
@@ -628,7 +675,7 @@ describe("DefaultCodingAgentContextRuntime", () => {
 			userMessage("current input", 3),
 		] satisfies Message[];
 		const observations: RuntimeSessionObservationEvent[] = [];
-		const generateCompaction = vi.fn(async (): Promise<CompactionResult> => {
+		const summaries = summaryModel(async (): Promise<CompactionResult> => {
 			throw new Error("must not run");
 		});
 		const hooks = createHookRuntime();
@@ -636,7 +683,7 @@ describe("DefaultCodingAgentContextRuntime", () => {
 			hookRuntime: hooks,
 			resolveApiKey: () => "key",
 			resolveSettings: () => ({ ...compactingSettings(), keepRecentTokens: 50_000 }),
-			generateCompaction,
+			generateCompaction: summaries.generateCompaction,
 		});
 		const input: ContextPreparationInput = {
 			...preparationInput(documentFromMessages(history), history, history, observations),
@@ -648,8 +695,8 @@ describe("DefaultCodingAgentContextRuntime", () => {
 
 		expect(prepared.compaction).toBeUndefined();
 		expect(prepared.messages.map(messageText)).toEqual(history.map(messageText));
-		expect(generateCompaction).not.toHaveBeenCalled();
-		expect(hooks.runPreCompact).not.toHaveBeenCalled();
+		expect(summaries.requests).toEqual([]);
+		expect(hooks.preCompactCalls).toEqual([]);
 		expect(observations).toEqual([]);
 	});
 
@@ -1053,7 +1100,7 @@ describe("DefaultCodingAgentContextRuntime", () => {
 		const currentInput = userMessage("current input", 4);
 		const observations: RuntimeSessionObservationEvent[] = [];
 		const hooks = createHookRuntime();
-		const generateCompaction = vi.fn(
+		const summaries = summaryModel(
 			async (preparation: CompactionPreparation): Promise<CompactionResult> => ({
 				summary: "summary",
 				firstKeptEntryId: preparation.firstKeptEntryId,
@@ -1065,7 +1112,7 @@ describe("DefaultCodingAgentContextRuntime", () => {
 			hookRuntime: hooks,
 			resolveApiKey: () => "key",
 			resolveSettings: compactingSettings,
-			generateCompaction,
+			generateCompaction: summaries.generateCompaction,
 			now: () => 42,
 		});
 		const input: ContextPreparationInput = {
@@ -1080,7 +1127,7 @@ describe("DefaultCodingAgentContextRuntime", () => {
 
 		const prepared = await runtime.prepare(input, new AbortController().signal);
 
-		expect(generateCompaction).toHaveBeenCalledOnce();
+		expect(summaries.requests).toHaveLength(1);
 		expect(prepared.compaction).toEqual({
 			summary: "summary",
 			summaryMessage: {
@@ -1102,8 +1149,8 @@ describe("DefaultCodingAgentContextRuntime", () => {
 			`${COMPACTION_SUMMARY_PREFIX}summary${COMPACTION_SUMMARY_SUFFIX}`,
 			"current input",
 		]);
-		expect(hooks.runPreCompact).toHaveBeenCalledWith("auto", expect.any(AbortSignal));
-		expect(hooks.runPostCompact).not.toHaveBeenCalled();
+		expect(hooks.preCompactCalls).toEqual([["auto", expect.any(AbortSignal)]]);
+		expect(hooks.postCompactCalls).toEqual([]);
 		expect(observations).toMatchObject([
 			{
 				type: "compaction.start",
@@ -1121,8 +1168,8 @@ describe("DefaultCodingAgentContextRuntime", () => {
 		);
 
 		expect(commitResult).toEqual({ continueExecution: true });
-		expect(hooks.runPostCompact).toHaveBeenCalledWith("auto", expect.any(AbortSignal));
-		expect(hooks.markSessionStart).toHaveBeenCalledWith("compact");
+		expect(hooks.postCompactCalls).toEqual([["auto", expect.any(AbortSignal)]]);
+		expect(hooks.sessionStartSources).toEqual(["compact"]);
 		expect(observations).toMatchObject([{ type: "compaction.start", reason: "threshold", source: "agent" }]);
 	});
 
@@ -1269,7 +1316,7 @@ describe("DefaultCodingAgentContextRuntime", () => {
 			userMessage("kept request", 3),
 			overflow,
 		] satisfies Message[];
-		const generateCompaction = vi.fn(
+		const summaries = summaryModel(
 			async (preparation: CompactionPreparation): Promise<CompactionResult> => ({
 				summary: "overflow summary",
 				firstKeptEntryId: preparation.firstKeptEntryId,
@@ -1280,7 +1327,7 @@ describe("DefaultCodingAgentContextRuntime", () => {
 			hookRuntime: createHookRuntime(),
 			resolveApiKey: () => "key",
 			resolveSettings: compactingSettings,
-			generateCompaction,
+			generateCompaction: summaries.generateCompaction,
 			now: () => 42,
 		});
 		const observations: RuntimeSessionObservationEvent[] = [];
@@ -1305,7 +1352,7 @@ describe("DefaultCodingAgentContextRuntime", () => {
 			new AbortController().signal,
 		);
 
-		expect(generateCompaction).toHaveBeenCalledOnce();
+		expect(summaries.requests).toHaveLength(1);
 		expect(prepared.compaction?.reason).toBe("overflow");
 		expect(prepared.messages.map(messageText)).not.toContain("prompt is too long");
 		expect(repeated.compaction).toBeUndefined();
@@ -1324,7 +1371,7 @@ describe("DefaultCodingAgentContextRuntime", () => {
 			userImageMessage("image-data", 3),
 			rejected,
 		] satisfies Message[];
-		const generateCompaction = vi.fn(
+		const summaries = summaryModel(
 			async (preparation: CompactionPreparation): Promise<CompactionResult> => ({
 				summary: "image overflow summary",
 				firstKeptEntryId: preparation.firstKeptEntryId,
@@ -1335,7 +1382,7 @@ describe("DefaultCodingAgentContextRuntime", () => {
 			hookRuntime: createHookRuntime(),
 			resolveApiKey: () => "key",
 			resolveSettings: compactingSettings,
-			generateCompaction,
+			generateCompaction: summaries.generateCompaction,
 		});
 		const observations: RuntimeSessionObservationEvent[] = [];
 
@@ -1371,7 +1418,7 @@ describe("DefaultCodingAgentContextRuntime", () => {
 		expect(messageText(imageRetry.messages.at(-1))).toContain("image omitted after the model rejected");
 		expect(messageText(messages[2])).toBe("");
 		expect(compacted.compaction?.reason).toBe("overflow");
-		expect(generateCompaction).toHaveBeenCalledOnce();
+		expect(summaries.requests).toHaveLength(1);
 	});
 
 	it("treats a successful response whose input usage exceeds the context window as overflow", async () => {
@@ -1417,8 +1464,9 @@ describe("DefaultCodingAgentContextRuntime", () => {
 		] satisfies Message[];
 		const document = documentFromMessages(history);
 		const hooks = createHookRuntime();
+		const afterCompactionCalls: unknown[] = [];
 		const extensionRuntime: CodingAgentCompactionExtensionRuntime = {
-			beforeCompaction: vi.fn(async (input) => {
+			beforeCompaction: async (input) => {
 				expect(input.customInstructions).toBe("preserve decisions");
 				return {
 					compaction: {
@@ -1428,17 +1476,19 @@ describe("DefaultCodingAgentContextRuntime", () => {
 						details: { source: "extension" },
 					},
 				};
-			}),
-			afterCompaction: vi.fn(async () => {}),
+			},
+			afterCompaction: async (payload) => {
+				afterCompactionCalls.push(payload);
+			},
 		};
-		const generateCompaction = vi.fn(async (): Promise<CompactionResult> => {
+		const summaries = summaryModel(async (): Promise<CompactionResult> => {
 			throw new Error("summarizer must not run");
 		});
 		const runtime = new CodingAgentContextRuntime({
 			hookRuntime: hooks,
 			resolveApiKey: () => "key",
 			resolveSettings: compactingSettings,
-			generateCompaction,
+			generateCompaction: summaries.generateCompaction,
 			extensionRuntime,
 			now: () => 42,
 		});
@@ -1477,18 +1527,20 @@ describe("DefaultCodingAgentContextRuntime", () => {
 			fromHook: true,
 			reason: "manual",
 		});
-		expect(generateCompaction).not.toHaveBeenCalled();
-		expect(hooks.runPreCompact).toHaveBeenCalledWith("manual", expect.any(AbortSignal));
-		expect(extensionRuntime.afterCompaction).toHaveBeenCalledWith({
-			compactionEntry: expect.objectContaining({
-				type: "compaction",
-				summary: "extension summary",
-				firstKeptEntryId: "event-3",
-			}),
-			fromExtension: true,
-		});
-		expect(hooks.runPostCompact).toHaveBeenCalledWith("manual", expect.any(AbortSignal));
-		expect(hooks.markSessionStart).toHaveBeenCalledWith("compact");
+		expect(summaries.requests).toEqual([]);
+		expect(hooks.preCompactCalls).toEqual([["manual", expect.any(AbortSignal)]]);
+		expect(afterCompactionCalls).toEqual([
+			{
+				compactionEntry: expect.objectContaining({
+					type: "compaction",
+					summary: "extension summary",
+					firstKeptEntryId: "event-3",
+				}),
+				fromExtension: true,
+			},
+		]);
+		expect(hooks.postCompactCalls).toEqual([["manual", expect.any(AbortSignal)]]);
+		expect(hooks.sessionStartSources).toEqual(["compact"]);
 		expect(runtime.readAutoCompactionEnabled()).toBe(true);
 		runtime.setAutoCompactionEnabled(false);
 		expect(runtime.readAutoCompactionEnabled()).toBe(false);
@@ -1500,11 +1552,18 @@ describe("DefaultCodingAgentContextRuntime", () => {
 			assistantMessage("old response", 90, 2),
 			userMessage("kept request", 3),
 		] satisfies Message[];
+		let beforeCount = 0;
+		let afterCount = 0;
 		const extensionRuntime: CodingAgentCompactionExtensionRuntime = {
-			beforeCompaction: vi.fn(async () => ({ cancel: true })),
-			afterCompaction: vi.fn(async () => {}),
+			beforeCompaction: async () => {
+				beforeCount += 1;
+				return { cancel: true };
+			},
+			afterCompaction: async () => {
+				afterCount += 1;
+			},
 		};
-		const generateCompaction = vi.fn(async (): Promise<CompactionResult> => {
+		const summaries = summaryModel(async (): Promise<CompactionResult> => {
 			throw new Error("summarizer must not run");
 		});
 		const hooks = createHookRuntime();
@@ -1512,7 +1571,7 @@ describe("DefaultCodingAgentContextRuntime", () => {
 			hookRuntime: hooks,
 			resolveApiKey: () => "key",
 			resolveSettings: compactingSettings,
-			generateCompaction,
+			generateCompaction: summaries.generateCompaction,
 			extensionRuntime,
 		});
 
@@ -1527,11 +1586,11 @@ describe("DefaultCodingAgentContextRuntime", () => {
 			),
 		).rejects.toThrow("Compaction cancelled");
 
-		expect(extensionRuntime.beforeCompaction).toHaveBeenCalledOnce();
-		expect(extensionRuntime.afterCompaction).not.toHaveBeenCalled();
-		expect(generateCompaction).not.toHaveBeenCalled();
-		expect(hooks.runPostCompact).not.toHaveBeenCalled();
-		expect(hooks.markSessionStart).not.toHaveBeenCalled();
+		expect(beforeCount).toBe(1);
+		expect(afterCount).toBe(0);
+		expect(summaries.requests).toEqual([]);
+		expect(hooks.postCompactCalls).toEqual([]);
+		expect(hooks.sessionStartSources).toEqual([]);
 	});
 
 	it("uses the shared AI authentication contract for manual compaction credential failures", async () => {
@@ -1592,11 +1651,14 @@ describe("DefaultCodingAgentContextRuntime", () => {
 			display: true,
 			timestamp: 10,
 		};
-		const transformAgentContext = vi.fn(async (messages) => structuredClone(messages));
+		const transformInputs: Array<readonly unknown[]> = [];
 		const runtime = new CodingAgentContextRuntime({
 			hookRuntime: createHookRuntime(),
 			resolveApiKey: () => "key",
-			transformAgentContext,
+			transformAgentContext: async (messages) => {
+				transformInputs.push(messages);
+				return structuredClone(messages);
+			},
 		});
 		const input = {
 			sessionId: "session-1",
@@ -1620,8 +1682,8 @@ describe("DefaultCodingAgentContextRuntime", () => {
 
 		const transformed = await runtime.transform(input, new AbortController().signal);
 
-		expect(transformAgentContext).toHaveBeenCalledOnce();
-		expect(transformAgentContext.mock.calls[0][0]).toMatchObject([
+		expect(transformInputs).toHaveLength(1);
+		expect(transformInputs[0]).toMatchObject([
 			{ role: "custom", customType: "visible-context", content: "visible" },
 			{ role: "custom", customType: "hidden-context", content: "hidden" },
 		]);
@@ -1726,11 +1788,31 @@ function documentFromMessages(messages: readonly Message[]): ConversationDocumen
 }
 
 function createHookRuntime(preCompactOutcome: HookDispatchOutcome = emptyHookOutcome()) {
+	const preCompactCalls: Array<Parameters<CodingAgentContextRuntimeOptions["hookRuntime"]["runPreCompact"]>> = [];
+	const postCompactCalls: Array<Parameters<CodingAgentContextRuntimeOptions["hookRuntime"]["runPostCompact"]>> = [];
+	const sessionStartSources: Array<
+		Parameters<CodingAgentContextRuntimeOptions["hookRuntime"]["markSessionStart"]>[0]
+	> = [];
 	return {
-		runPreCompact: vi.fn(async () => preCompactOutcome),
-		runPostCompact: vi.fn(async () => emptyHookOutcome()),
-		markSessionStart: vi.fn(),
-	} satisfies CodingAgentContextRuntimeOptions["hookRuntime"];
+		preCompactCalls,
+		postCompactCalls,
+		sessionStartSources,
+		runPreCompact: async (...args: Parameters<CodingAgentContextRuntimeOptions["hookRuntime"]["runPreCompact"]>) => {
+			preCompactCalls.push(args);
+			return preCompactOutcome;
+		},
+		runPostCompact: async (
+			...args: Parameters<CodingAgentContextRuntimeOptions["hookRuntime"]["runPostCompact"]>
+		) => {
+			postCompactCalls.push(args);
+			return emptyHookOutcome();
+		},
+		markSessionStart: (
+			source: Parameters<CodingAgentContextRuntimeOptions["hookRuntime"]["markSessionStart"]>[0],
+		) => {
+			sessionStartSources.push(source);
+		},
+	};
 }
 
 function createExtensionRuntime(

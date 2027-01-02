@@ -177,23 +177,23 @@ describe("AgentSession 队列生命周期（ADR-0060）", () => {
 	it("空闲时入队压缩会立即执行，且连续点击只执行一次", async () => {
 		const fixture = createFixture();
 		let finishOperation = () => {};
-		const runOperation = vi.fn(
-			() =>
-				new Promise<void>((resolve) => {
-					finishOperation = resolve;
-				}),
-		);
+		let operationCount = 0;
 		const session = await createAgentSession({
 			id: "s",
 			pipeline: fixture.pipeline,
-			onQueueOperation: runOperation,
+			onQueueOperation: () => {
+				operationCount += 1;
+				return new Promise<void>((resolve) => {
+					finishOperation = resolve;
+				});
+			},
 		});
 
 		const first = session.queueOperation({ type: "context.compact" });
 		const duplicate = session.queueOperation({ type: "context.compact" });
 
 		expect(duplicate.id).toBe(first.id);
-		expect(runOperation).toHaveBeenCalledOnce();
+		expect(operationCount).toBe(1);
 		expect(session.listQueue().entries).toEqual([]);
 		finishOperation();
 		await vi.waitFor(() => expect(session.state).toBe("idle"));
@@ -218,10 +218,10 @@ describe("AgentSession 队列生命周期（ADR-0060）", () => {
 		);
 
 		expect(queued).toMatchObject({ status: "queued", behavior: "followUp" });
-		expect(fixture.runTurn).not.toHaveBeenCalled();
+		expect(fixture.runs).toEqual([]);
 		finishOperation();
-		await vi.waitFor(() => expect(fixture.runTurn).toHaveBeenCalledOnce());
-		expect(fixture.runTurn.mock.calls[0]?.[1]?.message.content).toBe("after compaction");
+		await vi.waitFor(() => expect(fixture.runs).toHaveLength(1));
+		expect(fixture.runs[0]?.content).toBe("after compaction");
 	});
 
 	it("压缩执行期间不能用立即发送绕过屏障", async () => {
@@ -240,19 +240,21 @@ describe("AgentSession 队列生命周期（ADR-0060）", () => {
 		if (queued.status !== "queued" || !queued.id) throw new Error("expected queued message");
 
 		expect(await session.sendQueuedNow(queued.id)).toEqual({ status: "missing" });
-		expect(fixture.runTurn).not.toHaveBeenCalled();
+		expect(fixture.runs).toEqual([]);
 
 		finishOperation();
-		await vi.waitFor(() => expect(fixture.runTurn).toHaveBeenCalledOnce());
+		await vi.waitFor(() => expect(fixture.runs).toHaveLength(1));
 	});
 
 	it("恢复会话时若压缩位于队首，会从持久化队列继续执行", async () => {
 		const fixture = createFixture();
-		const runOperation = vi.fn(async () => {});
+		let operationCount = 0;
 		const session = await createAgentSession({
 			id: "s",
 			pipeline: fixture.pipeline,
-			onQueueOperation: runOperation,
+			onQueueOperation: async () => {
+				operationCount += 1;
+			},
 		});
 
 		session.restoreQueue({
@@ -266,17 +268,19 @@ describe("AgentSession 队列生命周期（ADR-0060）", () => {
 			],
 		});
 
-		await vi.waitFor(() => expect(runOperation).toHaveBeenCalledOnce());
+		await vi.waitFor(() => expect(operationCount).toBe(1));
 		expect(session.listQueue().entries).toEqual([]);
 	});
 
 	it("暂停队列恢复时若压缩位于队首，会先执行压缩再继续后续消息", async () => {
 		const fixture = createFixture();
-		const runOperation = vi.fn(async () => {});
+		let operationCount = 0;
 		const session = await createAgentSession({
 			id: "s",
 			pipeline: fixture.pipeline,
-			onQueueOperation: runOperation,
+			onQueueOperation: async () => {
+				operationCount += 1;
+			},
 		});
 		session.restoreQueue({
 			paused: true,
@@ -286,49 +290,53 @@ describe("AgentSession 队列生命周期（ADR-0060）", () => {
 			],
 		});
 
-		expect(runOperation).not.toHaveBeenCalled();
+		expect(operationCount).toBe(0);
 		await session.resumeQueue();
 
-		await vi.waitFor(() => expect(runOperation).toHaveBeenCalledOnce());
-		await vi.waitFor(() => expect(fixture.runTurn).toHaveBeenCalledOnce());
-		expect(fixture.runTurn.mock.calls[0]?.[1]?.message.content).toBe("after");
+		await vi.waitFor(() => expect(operationCount).toBe(1));
+		await vi.waitFor(() => expect(fixture.runs).toHaveLength(1));
+		expect(fixture.runs[0]?.content).toBe("after");
 	});
 
 	it("回复中入队压缩不取消当前 Turn，并在完成后压缩再处理后续消息", async () => {
 		const fixture = createFixture({ blockRun: true });
-		const runOperation = vi.fn(async () => {});
+		let operationCount = 0;
 		const session = await createAgentSession({
 			id: "s",
 			pipeline: fixture.pipeline,
-			onQueueOperation: runOperation,
+			onQueueOperation: async () => {
+				operationCount += 1;
+			},
 		});
 		const active = session.send({ message: userMessage("first") });
-		await vi.waitFor(() => expect(fixture.runTurn).toHaveBeenCalledOnce());
-		const activeSignal = fixture.runTurn.mock.calls[0]?.[2];
+		await vi.waitFor(() => expect(fixture.runs).toHaveLength(1));
+		const activeSignal = fixture.runs[0]?.signal;
 
 		session.queueOperation({ type: "context.compact" });
 		await session.send({ message: userMessage("after compaction") }, { streamingBehavior: "followUp" });
 		expect(activeSignal?.aborted).toBe(false);
-		expect(runOperation).not.toHaveBeenCalled();
+		expect(operationCount).toBe(0);
 
 		fixture.completeRun();
 		await active;
-		await vi.waitFor(() => expect(fixture.runTurn).toHaveBeenCalledTimes(2));
+		await vi.waitFor(() => expect(fixture.runs).toHaveLength(2));
 		expect(activeSignal?.aborted).toBe(false);
-		expect(runOperation).toHaveBeenCalledOnce();
-		expect(fixture.runTurn.mock.calls[1]?.[1]?.message.content).toBe("after compaction");
+		expect(operationCount).toBe(1);
+		expect(fixture.runs[1]?.content).toBe("after compaction");
 	});
 
 	it("压缩屏障后的 steering 输入降为 follow-up，不能越过压缩", async () => {
 		const fixture = createFixture({ blockRun: true });
-		const runOperation = vi.fn(async () => {});
+		let operationCount = 0;
 		const session = await createAgentSession({
 			id: "s",
 			pipeline: fixture.pipeline,
-			onQueueOperation: runOperation,
+			onQueueOperation: async () => {
+				operationCount += 1;
+			},
 		});
 		const active = session.send({ message: userMessage("first") });
-		await vi.waitFor(() => expect(fixture.runTurn).toHaveBeenCalledOnce());
+		await vi.waitFor(() => expect(fixture.runs).toHaveLength(1));
 		session.queueOperation({ type: "context.compact" });
 
 		const queued = await session.send(
@@ -339,21 +347,23 @@ describe("AgentSession 队列生命周期（ADR-0060）", () => {
 		expect(queued).toMatchObject({ status: "queued", behavior: "followUp" });
 		fixture.completeRun();
 		await active;
-		await vi.waitFor(() => expect(fixture.runTurn).toHaveBeenCalledTimes(2));
-		expect(runOperation).toHaveBeenCalledOnce();
-		expect(fixture.runTurn.mock.calls[1]?.[1]?.message.content).toBe("steer after compaction");
+		await vi.waitFor(() => expect(fixture.runs).toHaveLength(2));
+		expect(operationCount).toBe(1);
+		expect(fixture.runs[1]?.content).toBe("steer after compaction");
 	});
 
 	it("直接 steer API 在压缩屏障后也降为 follow-up", async () => {
 		const fixture = createFixture({ blockRun: true });
-		const runOperation = vi.fn(async () => {});
+		let operationCount = 0;
 		const session = await createAgentSession({
 			id: "s",
 			pipeline: fixture.pipeline,
-			onQueueOperation: runOperation,
+			onQueueOperation: async () => {
+				operationCount += 1;
+			},
 		});
 		const active = session.send({ message: userMessage("first") });
-		await vi.waitFor(() => expect(fixture.runTurn).toHaveBeenCalledOnce());
+		await vi.waitFor(() => expect(fixture.runs).toHaveLength(1));
 		session.queueOperation({ type: "context.compact" });
 
 		const queued = session.steer({ message: userMessage("direct steer after compaction") });
@@ -361,40 +371,42 @@ describe("AgentSession 队列生命周期（ADR-0060）", () => {
 		expect(queued).toMatchObject({ status: "queued", behavior: "followUp" });
 		fixture.completeRun();
 		await active;
-		await vi.waitFor(() => expect(fixture.runTurn).toHaveBeenCalledTimes(2));
-		expect(runOperation).toHaveBeenCalledOnce();
-		expect(fixture.runTurn.mock.calls[1]?.[1]?.message.content).toBe("direct steer after compaction");
+		await vi.waitFor(() => expect(fixture.runs).toHaveLength(2));
+		expect(operationCount).toBe(1);
+		expect(fixture.runs[1]?.content).toBe("direct steer after compaction");
 	});
 
 	it("压缩失败会报告错误并继续处理后续排队消息", async () => {
 		const fixture = createFixture({ blockRun: true });
 		const failure = new Error("too little context");
-		const reportError = vi.fn();
+		const reportedErrors: Array<[unknown, unknown]> = [];
 		const session = await createAgentSession({
 			id: "s",
 			pipeline: fixture.pipeline,
 			onQueueOperation: async () => {
 				throw failure;
 			},
-			onQueueOperationError: reportError,
+			onQueueOperationError: (operation, error) => {
+				reportedErrors.push([operation, error]);
+			},
 		});
 		const active = session.send({ message: userMessage("first") });
-		await vi.waitFor(() => expect(fixture.runTurn).toHaveBeenCalledOnce());
+		await vi.waitFor(() => expect(fixture.runs).toHaveLength(1));
 		session.queueOperation({ type: "context.compact" });
 		await session.send({ message: userMessage("still send") }, { streamingBehavior: "followUp" });
 
 		fixture.completeRun();
 		await active;
-		await vi.waitFor(() => expect(fixture.runTurn).toHaveBeenCalledTimes(2));
-		expect(reportError).toHaveBeenCalledWith({ type: "context.compact" }, failure);
-		expect(fixture.runTurn.mock.calls[1]?.[1]?.message.content).toBe("still send");
+		await vi.waitFor(() => expect(fixture.runs).toHaveLength(2));
+		expect(reportedErrors).toEqual([[{ type: "context.compact" }, failure]]);
+		expect(fixture.runs[1]?.content).toBe("still send");
 	});
 
 	it("running 期间带 streamingBehavior 的 send 返回带条目 id 的 queued 回执", async () => {
 		const fixture = createFixture({ blockRun: true });
 		const session = await createAgentSession({ id: "s", pipeline: fixture.pipeline });
 		const active = session.send({ message: userMessage("first") });
-		await vi.waitFor(() => expect(fixture.runTurn).toHaveBeenCalledOnce());
+		await vi.waitFor(() => expect(fixture.runs).toHaveLength(1));
 
 		const result = await session.send({ message: userMessage("queued") }, { streamingBehavior: "followUp" });
 		expect(result).toMatchObject({ status: "queued", behavior: "followUp", pendingCount: 1 });
@@ -408,7 +420,7 @@ describe("AgentSession 队列生命周期（ADR-0060）", () => {
 		const fixture = createFixture({ blockRun: true });
 		const session = await createAgentSession({ id: "s", pipeline: fixture.pipeline });
 		const active = session.send({ message: userMessage("first") });
-		await vi.waitFor(() => expect(fixture.runTurn).toHaveBeenCalledOnce());
+		await vi.waitFor(() => expect(fixture.runs).toHaveLength(1));
 
 		const queued = await session.queueRequestIfRunning({ payload: { text: "steer" }, displayText: "steer" }, "steer");
 		expect(queued).toMatchObject({ status: "queued", behavior: "steer", pendingCount: 1 });
@@ -424,7 +436,7 @@ describe("AgentSession 队列生命周期（ADR-0060）", () => {
 		const fixture = createFixture({ blockRun: true });
 		const session = await createAgentSession({ id: "s", pipeline: fixture.pipeline });
 		const active = session.send({ message: userMessage("first") });
-		await vi.waitFor(() => expect(fixture.runTurn).toHaveBeenCalledOnce());
+		await vi.waitFor(() => expect(fixture.runs).toHaveLength(1));
 		await session.send({ message: userMessage("queued") }, { streamingBehavior: "followUp" });
 
 		fixture.completeRun(cancelledTurn("turn-run"));
@@ -439,7 +451,7 @@ describe("AgentSession 队列生命周期（ADR-0060）", () => {
 		const fixture = createFixture({ blockRun: true });
 		const session = await createAgentSession({ id: "s", pipeline: fixture.pipeline });
 		const active = session.send({ message: userMessage("first") });
-		await vi.waitFor(() => expect(fixture.runTurn).toHaveBeenCalledOnce());
+		await vi.waitFor(() => expect(fixture.runs).toHaveLength(1));
 		await session.send({ message: userMessage("queued-head") }, { streamingBehavior: "followUp" });
 		fixture.completeRun(cancelledTurn("turn-run"));
 		await active;
@@ -448,9 +460,8 @@ describe("AgentSession 队列生命周期（ADR-0060）", () => {
 		const result = await session.resumeQueue();
 
 		expect(result?.status).toBe("completed");
-		expect(fixture.runTurn).toHaveBeenCalledTimes(2);
-		const input = fixture.runTurn.mock.calls[1]?.[1];
-		expect(input?.message.content).toBe("queued-head");
+		expect(fixture.runs).toHaveLength(2);
+		expect(fixture.runs[1]?.content).toBe("queued-head");
 		const snapshot = session.listQueue();
 		expect(snapshot.paused).toBe(false);
 		expect(snapshot.entries).toHaveLength(0);
@@ -458,8 +469,9 @@ describe("AgentSession 队列生命周期（ADR-0060）", () => {
 
 	it("sendQueuedNow 在 running 时打断当前 turn，并立刻以该条目开新 turn；其余条目保持可消费", async () => {
 		const runs: Array<{ input: unknown; signal: AbortSignal }> = [];
-		const runTurn = vi.fn(
-			(_identity: unknown, input: { message?: { content?: unknown } } | undefined, signal: AbortSignal) => {
+		const pipeline = {
+			createSession: async (): Promise<StoredConversation> => conversation(),
+			run: (_identity: unknown, input: { message?: { content?: unknown } } | undefined, signal: AbortSignal) => {
 				runs.push({ input, signal });
 				if (runs.length === 1) {
 					return new Promise<TurnResult>((resolve) => {
@@ -468,17 +480,13 @@ describe("AgentSession 队列生命周期（ADR-0060）", () => {
 				}
 				return Promise.resolve(completedTurn("turn-2"));
 			},
-		);
-		const pipeline = {
-			createSession: vi.fn(async (): Promise<StoredConversation> => conversation()),
-			run: runTurn,
-			continue: vi.fn(async () => completedTurn("turn-continuation")),
-			recordContext: vi.fn(async () => {}),
+			continue: async () => completedTurn("turn-continuation"),
+			recordContext: async () => {},
 		} as unknown as TurnPipeline;
 		const session = await createAgentSession({ id: "s", pipeline });
 
 		const active = session.send({ message: userMessage("first") });
-		await vi.waitFor(() => expect(runTurn).toHaveBeenCalledOnce());
+		await vi.waitFor(() => expect(runs).toHaveLength(1));
 		const queuedA = await session.send({ message: userMessage("jump the queue") }, { streamingBehavior: "followUp" });
 		await session.send({ message: userMessage("stay queued") }, { streamingBehavior: "followUp" });
 		if (queuedA.status !== "queued" || !queuedA.id) throw new Error("expected queued receipt with id");
@@ -490,7 +498,7 @@ describe("AgentSession 队列生命周期（ADR-0060）", () => {
 		if (result.status === "started") {
 			await expect(result.turn).resolves.toMatchObject({ status: "completed" });
 		}
-		expect(runTurn).toHaveBeenCalledTimes(2);
+		expect(runs).toHaveLength(2);
 		const secondInput = runs[1]?.input as { message?: { content?: unknown } };
 		expect(secondInput.message?.content).toBe("jump the queue");
 		const snapshot = session.listQueue();
@@ -535,14 +543,14 @@ describe("AgentSession 队列生命周期（ADR-0060）", () => {
 		session.queueOperation({ type: "context.compact" });
 		queue("after compaction");
 		await vi.waitFor(() => expect(supervised).toHaveLength(4));
-		expect(fixture.runTurn.mock.calls.at(-1)?.[1]?.message.content).toBe("after compaction");
+		expect(fixture.runs.at(-1)?.content).toBe("after compaction");
 	});
 
 	it("自然完成的 turn 不触发暂停，队列保持可消费", async () => {
 		const fixture = createFixture({ blockRun: true });
 		const session = await createAgentSession({ id: "s", pipeline: fixture.pipeline });
 		const active = session.send({ message: userMessage("first") });
-		await vi.waitFor(() => expect(fixture.runTurn).toHaveBeenCalledOnce());
+		await vi.waitFor(() => expect(fixture.runs).toHaveLength(1));
 		await session.send({ message: userMessage("queued") }, { streamingBehavior: "followUp" });
 
 		fixture.completeRun();
@@ -552,6 +560,11 @@ describe("AgentSession 队列生命周期（ADR-0060）", () => {
 	});
 });
 
+interface RecordedRun {
+	readonly content: unknown;
+	readonly signal: AbortSignal;
+}
+
 function createFixture(options: { readonly blockRun?: boolean } = {}) {
 	let completeRun = (_result: TurnResult = completedTurn("turn-run")) => {};
 	const runResult = options.blockRun
@@ -560,20 +573,22 @@ function createFixture(options: { readonly blockRun?: boolean } = {}) {
 			})
 		: Promise.resolve(completedTurn("turn-run"));
 	let firstRun = true;
-	const runTurn = vi.fn<TurnPipeline["run"]>(() => {
+	const runs: RecordedRun[] = [];
+	const runTurn: TurnPipeline["run"] = (_identity, input, signal) => {
+		runs.push({ content: input?.message?.content, signal });
 		if (firstRun) {
 			firstRun = false;
 			return runResult;
 		}
 		return Promise.resolve(completedTurn("turn-followup"));
-	});
+	};
 	const pipeline = {
-		createSession: vi.fn(async (): Promise<StoredConversation> => conversation()),
+		createSession: async (): Promise<StoredConversation> => conversation(),
 		run: runTurn,
-		continue: vi.fn(async () => completedTurn("turn-continuation")),
-		recordContext: vi.fn(async () => {}),
+		continue: async () => completedTurn("turn-continuation"),
+		recordContext: async () => {},
 	} as unknown as TurnPipeline;
-	return { pipeline, runTurn, completeRun };
+	return { pipeline, runs, completeRun };
 }
 
 function userMessage(text: string): UserMessage {

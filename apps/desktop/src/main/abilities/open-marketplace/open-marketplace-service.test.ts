@@ -6,9 +6,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GitHubMarketplaceOrigin, OpenMarketplaceDetail } from "../../../preload/api-types/abilities";
 import { OpenMarketplaceService } from "./open-marketplace-service";
 
-const { marketplaceLog } = vi.hoisted(() => ({
-	marketplaceLog: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
-}));
+const { marketplaceLog, errorLogs } = vi.hoisted(() => {
+	const errorLogs: unknown[][] = [];
+	return {
+		errorLogs,
+		marketplaceLog: {
+			error: (...args: unknown[]) => {
+				errorLogs.push(args);
+			},
+			warn: () => {},
+			info: () => {},
+		},
+	};
+});
 
 vi.mock("../../logger", () => ({ getAppLogger: () => marketplaceLog }));
 
@@ -302,7 +312,7 @@ function githubManifestResponse(buffer: Buffer): Response {
 }
 
 beforeEach(() => {
-	marketplaceLog.error.mockClear();
+	errorLogs.length = 0;
 	process.env.VETTA_OPEN_MARKETPLACE_REPOSITORY = "https://github.com/example/vetta-abilities";
 	process.env.VETTA_OPEN_MARKETPLACE_REF = "main";
 	delete process.env.VETTA_OPEN_MARKETPLACE_ARCHIVE_URL;
@@ -362,23 +372,27 @@ describe("OpenMarketplaceService", () => {
 	it("uses a GitHub token for the REST archive request and lets Electron follow the signed redirect", async () => {
 		const rootDir = await temporaryRoot();
 		const zip = archive();
-		const fetchArchive = vi.fn(async (_url: string, init?: RequestInit) => {
-			expect(init?.headers).toMatchObject({ Authorization: "Bearer secret-token" });
-			expect(init?.redirect).toBe("follow");
-			return response(zip);
-		});
+		const archiveRequests: Array<{ url: string; init?: RequestInit }> = [];
 		const service = new OpenMarketplaceService({
 			appVersion: APP_VERSION,
 			rootDir,
 			getAccessToken: () => "secret-token",
-			fetchArchive,
+			fetchArchive: async (url: string, init?: RequestInit) => {
+				archiveRequests.push({ url, init });
+				return response(zip);
+			},
 		});
 		const snapshot = await service.refresh();
 		expect(snapshot.error).toBeUndefined();
-		expect(fetchArchive).toHaveBeenCalledWith(
-			"https://api.github.com/repos/example/vetta-abilities/zipball/main",
-			expect.anything(),
-		);
+		expect(archiveRequests).toEqual([
+			{
+				url: "https://api.github.com/repos/example/vetta-abilities/zipball/main",
+				init: expect.objectContaining({
+					headers: expect.objectContaining({ Authorization: "Bearer secret-token" }),
+					redirect: "follow",
+				}),
+			},
+		]);
 	});
 
 	it("uses the GitHub Contents API and decodes its base64 manifest payload", async () => {
@@ -390,25 +404,30 @@ describe("OpenMarketplaceService", () => {
 			fetchArchive: async () => response(zip),
 		});
 		await initial.refresh();
-		const fetchManifest = vi.fn(async (_url: string, init?: RequestInit) => {
-			expect(init?.headers).toMatchObject({ Authorization: "Bearer secret-token" });
-			return githubManifestResponse(zip);
-		});
+		const manifestRequests: Array<{ url: string; init?: RequestInit }> = [];
 		const service = new OpenMarketplaceService({
 			appVersion: APP_VERSION,
 			rootDir,
 			getAccessToken: () => "secret-token",
-			fetchManifest,
+			fetchManifest: async (url: string, init?: RequestInit) => {
+				manifestRequests.push({ url, init });
+				return githubManifestResponse(zip);
+			},
 		});
 
 		const snapshot = await service.list();
 
 		expect(snapshot.marketplaceVersion).toBe("2026.07.1");
-		await vi.waitFor(() => expect(fetchManifest).toHaveBeenCalledOnce());
-		expect(fetchManifest).toHaveBeenCalledWith(
-			"https://api.github.com/repos/example/vetta-abilities/contents/.vetta/marketplace.json?ref=main",
-			expect.objectContaining({ redirect: "follow" }),
-		);
+		await vi.waitFor(() => expect(manifestRequests).toHaveLength(1));
+		expect(manifestRequests).toEqual([
+			{
+				url: "https://api.github.com/repos/example/vetta-abilities/contents/.vetta/marketplace.json?ref=main",
+				init: expect.objectContaining({
+					headers: expect.objectContaining({ Authorization: "Bearer secret-token" }),
+					redirect: "follow",
+				}),
+			},
+		]);
 	});
 
 	it.each([
@@ -514,41 +533,45 @@ describe("OpenMarketplaceService", () => {
 
 	it("aborts a stalled archive download and retries once", async () => {
 		const body = archive();
-		const fetchArchive = vi
-			.fn<(url: string, init?: RequestInit) => Promise<Response>>()
-			.mockImplementationOnce(async (_url, init) =>
-				streamingResponse(body, {
-					chunkCount: 12,
-					chunkIntervalMs: 10,
-					stallAfterChunk: 2,
-					signal: init?.signal ?? undefined,
-				}),
-			)
-			.mockImplementation(async () => response(body));
+		let fetchCount = 0;
 		const service = new OpenMarketplaceService({
 			appVersion: APP_VERSION,
 			rootDir: await temporaryRoot(),
 			archiveDownload: { stallTimeoutMs: 150, retryDelayMs: 1 },
-			fetchArchive,
+			fetchArchive: async (_url, init) => {
+				fetchCount += 1;
+				if (fetchCount === 1) {
+					return streamingResponse(body, {
+						chunkCount: 12,
+						chunkIntervalMs: 10,
+						stallAfterChunk: 2,
+						signal: init?.signal ?? undefined,
+					});
+				}
+				return response(body);
+			},
 		});
 
 		const snapshot = await service.refresh();
 
 		expect(snapshot).toMatchObject({ marketplaceVersion: "2026.07.1", stale: false });
-		expect(fetchArchive).toHaveBeenCalledTimes(2);
+		expect(fetchCount).toBe(2);
 	});
 
 	it("does not retry an archive download that failed with an HTTP status", async () => {
-		const fetchArchive = vi.fn(async () => new Response("", { status: 404 }));
+		let fetchCount = 0;
 		const service = new OpenMarketplaceService({
 			appVersion: APP_VERSION,
 			rootDir: await temporaryRoot(),
 			archiveDownload: { retryDelayMs: 1 },
-			fetchArchive,
+			fetchArchive: async () => {
+				fetchCount += 1;
+				return new Response("", { status: 404 });
+			},
 		});
 
 		expect(await service.refresh()).toMatchObject({ error: "not-found", abilities: [] });
-		expect(fetchArchive).toHaveBeenCalledOnce();
+		expect(fetchCount).toBe(1);
 	});
 
 	it("shares concurrent refreshes and permits a subsequent retry", async () => {
@@ -557,31 +580,38 @@ describe("OpenMarketplaceService", () => {
 		const pending = new Promise<Response>((resolve) => {
 			release = resolve;
 		});
-		const fetchArchive = vi
-			.fn()
-			.mockReturnValueOnce(pending)
-			.mockImplementation(async () => response(archive()));
-		const service = new OpenMarketplaceService({ appVersion: APP_VERSION, rootDir, fetchArchive });
+		let fetchCount = 0;
+		const service = new OpenMarketplaceService({
+			appVersion: APP_VERSION,
+			rootDir,
+			fetchArchive: async () => {
+				fetchCount += 1;
+				return fetchCount === 1 ? pending : response(archive());
+			},
+		});
 		const first = service.refresh();
 		const second = service.refresh();
 		release(response(archive()));
 		const snapshots = await Promise.all([first, second]);
 		expect(snapshots.every((snapshot) => !snapshot.error)).toBe(true);
-		expect(fetchArchive).toHaveBeenCalledTimes(1);
+		expect(fetchCount).toBe(1);
 		await service.refresh();
-		expect(fetchArchive).toHaveBeenCalledTimes(2);
+		expect(fetchCount).toBe(2);
 	});
 	it("prepares an MCP from the active validated snapshot", async () => {
 		const rootDir = await temporaryRoot();
-		const prepareMcpAbility = vi.fn(async (_snapshotRoot: string, _ability: unknown, _sourceId: string) => ({
-			type: "http" as const,
-			url: "https://mcp.example.com",
-		}));
+		const prepared: Array<{ snapshotRoot: string; ability: unknown; sourceId: string }> = [];
 		const service = new OpenMarketplaceService({
 			appVersion: APP_VERSION,
 			rootDir,
 			fetchArchive: async () => response(pluginBundleArchive()),
-			prepareMcpAbility,
+			prepareMcpAbility: async (snapshotRoot: string, ability: unknown, sourceId: string) => {
+				prepared.push({ snapshotRoot, ability, sourceId });
+				return {
+					type: "http" as const,
+					url: "https://mcp.example.com",
+				};
+			},
 		});
 		await service.refresh();
 
@@ -589,10 +619,10 @@ describe("OpenMarketplaceService", () => {
 			type: "http",
 			url: "https://mcp.example.com",
 		});
-		expect(prepareMcpAbility).toHaveBeenCalledOnce();
-		expect(prepareMcpAbility.mock.calls[0]?.[0]).toContain(join("snapshots", "2026.07.3"));
-		expect(prepareMcpAbility.mock.calls[0]?.[1]).toMatchObject({ type: "mcp", slug: "context7" });
-		expect(prepareMcpAbility.mock.calls[0]?.[2]).toBe("vetta-official");
+		expect(prepared).toHaveLength(1);
+		expect(prepared[0]?.snapshotRoot).toContain(join("snapshots", "2026.07.3"));
+		expect(prepared[0]?.ability).toMatchObject({ type: "mcp", slug: "context7" });
+		expect(prepared[0]?.sourceId).toBe("vetta-official");
 	});
 
 	it("validates and activates a GitHub repository snapshot", async () => {
@@ -763,14 +793,14 @@ describe("OpenMarketplaceService", () => {
 
 	it("validates and lists MCP, plugin and bundle entries", async () => {
 		const rootDir = await temporaryRoot();
-		const installAbility = vi.fn(
-			async (_snapshotRoot: string, _ability: object, _origin: GitHubMarketplaceOrigin) => undefined,
-		);
+		const installed: Array<{ snapshotRoot: string; ability: object; origin: GitHubMarketplaceOrigin }> = [];
 		const service = new OpenMarketplaceService({
 			appVersion: APP_VERSION,
 			rootDir,
 			fetchArchive: async () => response(pluginBundleArchive()),
-			installAbility,
+			installAbility: async (snapshotRoot, ability, origin) => {
+				installed.push({ snapshotRoot, ability, origin });
+			},
 		});
 
 		const snapshot = await service.refresh();
@@ -808,8 +838,8 @@ describe("OpenMarketplaceService", () => {
 		]);
 
 		await service.install("plugin", "demo-plugin");
-		expect(installAbility).toHaveBeenCalledOnce();
-		expect(installAbility.mock.calls[0]?.[1]).toMatchObject({ type: "plugin", slug: "demo-plugin" });
+		expect(installed).toHaveLength(1);
+		expect(installed[0]?.ability).toMatchObject({ type: "plugin", slug: "demo-plugin" });
 	}, 10_000);
 
 	it("rejects a plugin package whose manifest identity does not match", async () => {
@@ -824,7 +854,7 @@ describe("OpenMarketplaceService", () => {
 			marketplaceVersion: null,
 			error: "sync-failed",
 		});
-		expect(marketplaceLog.error).toHaveBeenCalledWith(
+		expect(errorLogs).toContainEqual([
 			"marketplace sync failed",
 			expect.objectContaining({
 				sourceId: "vetta-official",
@@ -835,7 +865,7 @@ describe("OpenMarketplaceService", () => {
 				usedCachedSnapshot: false,
 			}),
 			expect.objectContaining({ message: expect.stringContaining("does not match ability slug") }),
-		);
+		]);
 	});
 
 	it("keeps the last usable snapshot when content changes without a marketplace version bump", async () => {
@@ -854,13 +884,13 @@ describe("OpenMarketplaceService", () => {
 		expect(fallback.error).toBe("sync-failed");
 		expect(fallback.stale).toBe(true);
 		expect(fallback.abilities[0]?.description).toBe("First");
-		expect(marketplaceLog.error).toHaveBeenCalledWith(
+		expect(errorLogs).toContainEqual([
 			"marketplace sync failed",
 			expect.objectContaining({ operation: "refresh", usedCachedSnapshot: true }),
 			expect.objectContaining({
 				message: "Marketplace content changed without a marketplaceVersion update",
 			}),
-		);
+		]);
 	});
 
 	it("activates a catalog when the desktop app meets minAppVersion", async () => {
@@ -914,13 +944,13 @@ describe("OpenMarketplaceService", () => {
 			error: "app-outdated",
 			requiredAppVersion: "0.6.0",
 		});
-		expect(marketplaceLog.error).toHaveBeenCalledWith(
+		expect(errorLogs).toContainEqual([
 			"marketplace sync failed",
 			expect.objectContaining({ operation: "refresh", errorCode: "app-outdated" }),
 			expect.objectContaining({
 				message: "Marketplace 2026.07.1 requires desktop app 0.6.0 or newer",
 			}),
-		);
+		]);
 	});
 
 	it("does not activate a catalog when SKILL.md version disagrees with the catalog", async () => {
@@ -944,25 +974,33 @@ describe("OpenMarketplaceService", () => {
 			fetchArchive: async () => response(archive()),
 		});
 		await initial.refresh();
-		const fetchArchive = vi.fn(async () => response(archive()));
-		const fetchManifest = vi.fn(async () => manifestResponse(archive()));
+		let archiveFetchCount = 0;
+		const manifestRequests: Array<{ url: string; init?: RequestInit }> = [];
 		const service = new OpenMarketplaceService({
 			appVersion: APP_VERSION,
 			rootDir,
-			fetchArchive,
-			fetchManifest,
+			fetchArchive: async () => {
+				archiveFetchCount += 1;
+				return response(archive());
+			},
+			fetchManifest: async (url, init) => {
+				manifestRequests.push({ url, init });
+				return manifestResponse(archive());
+			},
 		});
 
 		const snapshot = await service.list();
 
 		expect(snapshot.marketplaceVersion).toBe("2026.07.1");
 		expect(snapshot.error).toBeUndefined();
-		await vi.waitFor(() => expect(fetchManifest).toHaveBeenCalledOnce());
-		expect(fetchManifest).toHaveBeenCalledWith(
-			"https://github.com/example/vetta-abilities/raw/refs/heads/main/.vetta/marketplace.json",
-			expect.objectContaining({ redirect: "follow" }),
-		);
-		expect(fetchArchive).not.toHaveBeenCalled();
+		await vi.waitFor(() => expect(manifestRequests).toHaveLength(1));
+		expect(manifestRequests).toEqual([
+			{
+				url: "https://github.com/example/vetta-abilities/raw/refs/heads/main/.vetta/marketplace.json",
+				init: expect.objectContaining({ redirect: "follow" }),
+			},
+		]);
+		expect(archiveFetchCount).toBe(0);
 	});
 
 	it("updates the cache in the background and exposes it on the next list", async () => {
@@ -974,25 +1012,30 @@ describe("OpenMarketplaceService", () => {
 		});
 		await initial.refresh();
 		const updatedArchive = archive({ marketplaceVersion: "2026.07.2", description: "Updated" });
-		const fetchArchive = vi.fn(async () => response(updatedArchive));
-		const onBackgroundUpdate = vi.fn();
+		let archiveFetchCount = 0;
+		const backgroundUpdates: unknown[] = [];
 		const service = new OpenMarketplaceService({
 			appVersion: APP_VERSION,
 			rootDir,
-			fetchArchive,
+			fetchArchive: async () => {
+				archiveFetchCount += 1;
+				return response(updatedArchive);
+			},
 			fetchManifest: async () => manifestResponse(updatedArchive),
-			onBackgroundUpdate,
+			onBackgroundUpdate: (snapshot) => {
+				backgroundUpdates.push(snapshot);
+			},
 		});
 
 		const current = await service.list();
 
 		expect(current).toMatchObject({ marketplaceVersion: "2026.07.1" });
 		await vi.waitFor(() =>
-			expect(onBackgroundUpdate).toHaveBeenCalledWith(expect.objectContaining({ marketplaceVersion: "2026.07.2" })),
+			expect(backgroundUpdates).toContainEqual(expect.objectContaining({ marketplaceVersion: "2026.07.2" })),
 		);
 		const state: unknown = JSON.parse(await readFile(join(rootDir, "state.json"), "utf-8"));
 		expect(state).toMatchObject({ marketplaceVersion: "2026.07.2" });
-		expect(fetchArchive).toHaveBeenCalledOnce();
+		expect(archiveFetchCount).toBe(1);
 		const next = await service.list();
 		expect(next).toMatchObject({ marketplaceVersion: "2026.07.2" });
 		expect(next.abilities[0]?.description).toBe("Updated");
@@ -1006,22 +1049,23 @@ describe("OpenMarketplaceService", () => {
 			fetchArchive: async () => response(archive()),
 		});
 		await initial.refresh();
-		const fetchManifest = vi.fn(async () => {
-			throw new Error("offline");
-		});
+		let manifestFetchCount = 0;
 		const service = new OpenMarketplaceService({
 			appVersion: APP_VERSION,
 			rootDir,
-			fetchManifest,
+			fetchManifest: async () => {
+				manifestFetchCount += 1;
+				throw new Error("offline");
+			},
 		});
 
 		const snapshot = await service.list();
 
 		expect(snapshot).toMatchObject({ marketplaceVersion: "2026.07.1", stale: false });
 		expect(snapshot.error).toBeUndefined();
-		await vi.waitFor(() => expect(fetchManifest).toHaveBeenCalledOnce());
+		await vi.waitFor(() => expect(manifestFetchCount).toBe(1));
 		await vi.waitFor(() =>
-			expect(marketplaceLog.error).toHaveBeenCalledWith(
+			expect(errorLogs).toContainEqual([
 				"marketplace sync failed",
 				expect.objectContaining({
 					operation: "background-update",
@@ -1029,19 +1073,26 @@ describe("OpenMarketplaceService", () => {
 					usedCachedSnapshot: true,
 				}),
 				expect.objectContaining({ message: "offline" }),
-			),
+			]),
 		);
 	});
 
 	it("can read cached data without triggering a download", async () => {
 		const rootDir = await temporaryRoot();
-		const fetchArchive = vi.fn(async () => response(archive()));
-		const service = new OpenMarketplaceService({ appVersion: APP_VERSION, rootDir, fetchArchive });
+		let archiveFetchCount = 0;
+		const service = new OpenMarketplaceService({
+			appVersion: APP_VERSION,
+			rootDir,
+			fetchArchive: async () => {
+				archiveFetchCount += 1;
+				return response(archive());
+			},
+		});
 
 		const empty = await service.listCached();
 
 		expect(empty).toMatchObject({ sourceId: "vetta-official", abilities: [], stale: true });
-		expect(fetchArchive).not.toHaveBeenCalled();
+		expect(archiveFetchCount).toBe(0);
 	});
 
 	it("installs the current version even when the cached catalog is behind", async () => {
@@ -1053,15 +1104,15 @@ describe("OpenMarketplaceService", () => {
 		});
 		await initial.refresh();
 		const updatedArchive = archive({ marketplaceVersion: "2026.07.2", description: "Updated" });
-		const installAbility = vi.fn(
-			async (_snapshotRoot: string, _ability: object, _origin: GitHubMarketplaceOrigin) => undefined,
-		);
+		const installed: Array<{ snapshotRoot: string; ability: object; origin: GitHubMarketplaceOrigin }> = [];
 		const service = new OpenMarketplaceService({
 			appVersion: APP_VERSION,
 			rootDir,
 			fetchArchive: async () => response(updatedArchive),
 			fetchManifest: async () => manifestResponse(updatedArchive),
-			installAbility,
+			installAbility: async (snapshotRoot, ability, origin) => {
+				installed.push({ snapshotRoot, ability, origin });
+			},
 		});
 
 		// The catalog on screen is deliberately stale-while-revalidate, so an install
@@ -1070,9 +1121,9 @@ describe("OpenMarketplaceService", () => {
 		expect(await service.list()).toMatchObject({ marketplaceVersion: "2026.07.1" });
 		await service.install("skill", "demo-skill");
 
-		expect(installAbility).toHaveBeenCalledOnce();
-		expect(installAbility.mock.calls[0]?.[1]).toMatchObject({ description: "Updated" });
-		expect(installAbility.mock.calls[0]?.[2]).toMatchObject({ marketplaceVersion: "2026.07.2" });
+		expect(installed).toHaveLength(1);
+		expect(installed[0]?.ability).toMatchObject({ description: "Updated" });
+		expect(installed[0]?.origin).toMatchObject({ marketplaceVersion: "2026.07.2" });
 	});
 
 	it("still installs from the cached snapshot when the source cannot be reached", async () => {
@@ -1083,9 +1134,7 @@ describe("OpenMarketplaceService", () => {
 			fetchArchive: async () => response(archive()),
 		});
 		await initial.refresh();
-		const installAbility = vi.fn(
-			async (_snapshotRoot: string, _ability: object, _origin: GitHubMarketplaceOrigin) => undefined,
-		);
+		const installed: Array<{ snapshotRoot: string; ability: object; origin: GitHubMarketplaceOrigin }> = [];
 		const service = new OpenMarketplaceService({
 			appVersion: APP_VERSION,
 			rootDir,
@@ -1095,40 +1144,42 @@ describe("OpenMarketplaceService", () => {
 			fetchManifest: async () => {
 				throw new Error("offline");
 			},
-			installAbility,
+			installAbility: async (snapshotRoot, ability, origin) => {
+				installed.push({ snapshotRoot, ability, origin });
+			},
 		});
 
 		await service.install("skill", "demo-skill");
 
 		// Installing offline from what is already on disk beats refusing to install.
-		expect(installAbility).toHaveBeenCalledOnce();
-		expect(installAbility.mock.calls[0]?.[2]).toMatchObject({ marketplaceVersion: "2026.07.1" });
-		expect(marketplaceLog.error).toHaveBeenCalledWith(
+		expect(installed).toHaveLength(1);
+		expect(installed[0]?.origin).toMatchObject({ marketplaceVersion: "2026.07.1" });
+		expect(errorLogs).toContainEqual([
 			"marketplace sync failed",
 			expect.objectContaining({ operation: "install-update-check", usedCachedSnapshot: true }),
 			expect.objectContaining({ message: "offline" }),
-		);
+		]);
 	});
 
 	it("installs only from the active validated snapshot", async () => {
 		const rootDir = await temporaryRoot();
-		const installAbility = vi.fn(
-			async (_snapshotRoot: string, _ability: object, _origin: GitHubMarketplaceOrigin) => undefined,
-		);
+		const installed: Array<{ snapshotRoot: string; ability: object; origin: GitHubMarketplaceOrigin }> = [];
 		const service = new OpenMarketplaceService({
 			appVersion: APP_VERSION,
 			rootDir,
 			fetchArchive: async () => response(archive()),
-			installAbility,
+			installAbility: async (snapshotRoot, ability, origin) => {
+				installed.push({ snapshotRoot, ability, origin });
+			},
 		});
 		await service.refresh();
 
 		await service.install("skill", "demo-skill");
 
-		expect(installAbility).toHaveBeenCalledOnce();
-		expect(installAbility.mock.calls[0]?.[0]).toBe(join(rootDir, "snapshots", "2026.07.1"));
-		expect(installAbility.mock.calls[0]?.[1]).toMatchObject({ slug: "demo-skill", configVersion: 2 });
-		expect(installAbility.mock.calls[0]?.[2]).toMatchObject({
+		expect(installed).toHaveLength(1);
+		expect(installed[0]?.snapshotRoot).toBe(join(rootDir, "snapshots", "2026.07.1"));
+		expect(installed[0]?.ability).toMatchObject({ slug: "demo-skill", configVersion: 2 });
+		expect(installed[0]?.origin).toMatchObject({
 			kind: "github-marketplace",
 			marketplaceVersion: "2026.07.1",
 			ref: "main",
