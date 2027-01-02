@@ -1,34 +1,9 @@
 import type { InstalledPlugin } from "@preload/api";
-import { readSidebarState, subscribeSidebarState } from "@shared/app-shell/sidebar-state";
 import { resolvePluginContributionIcon } from "@shared/lib/plugin-icon";
-import type { ActivityTabKey } from "@shared/lib/project-profile";
-import {
-	activeInputActionIdsAtom,
-	activeSessionAtom,
-	activityPanelOpenAtom,
-	activityPanelTabByProjectAtom,
-	activityPanelWidthTabAtom,
-	attachedPluginTabsAtom,
-	type FilePreviewItem,
-	filePreviewAtom,
-	mountedActivityWorkspacesAtom,
-	persistCurrentInputActionState,
-	pluginInputActionsAtom,
-	pluginWorkspaceViewHeadersAtom,
-	promptAttachmentAtom,
-	resolveActivityWorkspaceKey,
-	setActivityPanelWidthAtom,
-	setActivityPanelWidthTabAtom,
-	setActivityTabDefaultWidthAtom,
-	workspaceViewHeaderKey,
-} from "@shared/store/atoms";
-import { isSshProjectUri } from "@vetta/ssh-transport/project-uri";
+import { activeInputActionIdsAtom } from "@shared/store/atoms";
 import type {
 	Disposable,
 	PluginAbilityDetailSlotContribution,
-	PluginActivityPanelWidthOptions,
-	PluginActivityTabContribution,
-	PluginActivityTabTargetOptions,
 	PluginBottomPanelContribution,
 	PluginCardRendererContribution,
 	PluginComposerActionContribution,
@@ -37,38 +12,20 @@ import type {
 	PluginGlobalSlotContribution,
 	PluginHeaderActionContribution,
 	PluginHeaderActionSurface,
-	PluginImageRef,
 	PluginInputActionContribution,
-	PluginNavBadge,
 	PluginNewSessionContextContribution,
-	PluginOpenActivityTabOptions,
-	PluginPreviewFileRef,
-	PluginPromptAttachment,
-	PluginShortcutScopeContribution,
 	PluginToolCallSlotContribution,
 	PluginTurnCardContribution,
-	PluginWorkspaceViewContribution,
-	PluginWorkspaceViewHeader,
 } from "@vetta-org/plugin-sdk";
 import { getDefaultStore } from "jotai";
-import QRCode from "qrcode";
 import type { ComponentType } from "react";
-
-/** 顶栏动作能声明的页面；其余页面即使声明了也不会渲染。 */
-const HEADER_ACTION_SURFACES = new Set<PluginHeaderActionSurface>(["conversation", "new-session"]);
-
-import { explicitTabVisibility, withPluginTabVisibility } from "./attached-tabs";
-import { assertActivityTabSessionId, classifyActivityTabRequest } from "./plugin-activity-tab-focus";
 import type { PluginAgentApiRegistration } from "./plugin-agent-context";
-import { activateInputActionIds } from "./plugin-input-action-state";
 import type {
 	PluginLocalContributions,
 	ResolvedPluginBottomPanelContribution,
 	ResolvedPluginComposerActionContribution,
 	ResolvedPluginNewSessionContextContribution,
-	ResolvedPluginWorkspaceViewContribution,
 } from "./plugin-local-contributions";
-import { resolveNavIcon } from "./plugin-nav-icon";
 import { createPluginNotify } from "./plugin-notify";
 import {
 	createPluginPermissionApi,
@@ -76,14 +33,12 @@ import {
 	noopDisposable,
 	warnSkippedPluginContribution,
 } from "./plugin-permissions";
-import { pluginRendererCapabilityHost } from "./plugin-renderer-capability-host";
-import { logPluginRuntimeError, logPluginRuntimeWarn } from "./plugin-runtime-log";
-import {
-	assertPluginShortcutScopeKind,
-	normalizePluginShortcutBindings,
-	registerPluginShortcutScopeOnHost,
-} from "./plugin-shortcut-scope";
-import { isValidWorkspaceViewId, normalizePluginNavBadge, WORKSPACE_VIEW_ID_PATTERN } from "./workspace-view-registry";
+import { createPluginActivityTabApi } from "./plugin-ui-activity-tabs";
+import { createPluginPreviewAndShellApi } from "./plugin-ui-preview-and-shell";
+import { createPluginWorkspaceViewApi } from "./plugin-ui-workspace-views";
+
+/** 顶栏动作能声明的页面；其余页面即使声明了也不会渲染。 */
+const HEADER_ACTION_SURFACES = new Set<PluginHeaderActionSurface>(["conversation", "new-session"]);
 
 export interface CreatePluginUiApiOptions {
 	plugin: InstalledPlugin;
@@ -97,196 +52,6 @@ export interface CreatePluginUiApiOptions {
 	 * 宿主据此区分「重放」与「用户或工具此刻要打开」。缺省视为已激活完毕。
 	 */
 	isActivating?: () => boolean;
-}
-
-/**
- * 面板状态的持久化键是工作空间 id，不是 cwd（ADR-0105 决策 5 / ADR-0111）。插件按会话
- * cwd 寻址，因此写入前翻成挂载中的工作空间键；普通对话两者同值，记录格式不变。
- *
- * 未显式给 cwd 时先看当前挂载的工作空间——Team 不写全局活动会话，只靠 activeSession
- * 回退会把记录写到上一个普通会话上。
- */
-function resolveActivityTabScopeKey(requestedCwd?: string): string | null {
-	const store = getDefaultStore();
-	const mounted = store.get(mountedActivityWorkspacesAtom);
-	if (requestedCwd !== undefined) return resolveActivityWorkspaceKey(mounted, requestedCwd);
-	const foreground = mounted[0];
-	if (foreground) return foreground.id;
-	return store.get(activeSessionAtom)?.cwd ?? null;
-}
-
-/** 写入一次显式上/下栏记录；scopeKey 必须已由 resolveActivityTabScopeKey 解析过。 */
-function writePluginTabVisibility(scopeKey: string, pluginId: string, tabId: string, visible: boolean): void {
-	const store = getDefaultStore();
-	const key = `${pluginId}:${tabId}`;
-	const previous = store.get(attachedPluginTabsAtom);
-	const recordsBefore = previous.get(scopeKey) ?? [];
-	const next = withPluginTabVisibility(previous, scopeKey, key, visible);
-	if (next) store.set(attachedPluginTabsAtom, next);
-	console.debug(
-		`[activity-tab-debug] set-visible ${JSON.stringify({
-			pluginId,
-			tabId,
-			key,
-			visible,
-			scopeKey,
-			changed: next !== null,
-			recordsBefore,
-			recordsAfter: next?.get(scopeKey) ?? recordsBefore,
-		})}`,
-	);
-}
-
-function setPluginActivityTabVisible(
-	pluginId: string,
-	tabId: string,
-	visible: boolean,
-	requestedCwd?: string,
-): boolean {
-	const scopeKey = resolveActivityTabScopeKey(requestedCwd);
-	if (!scopeKey) {
-		console.debug(
-			`[activity-tab-debug] set-visible skipped ${JSON.stringify({ pluginId, tabId, visible, scopeKey: null })}`,
-		);
-		return false;
-	}
-	writePluginTabVisibility(scopeKey, pluginId, tabId, visible);
-	return true;
-}
-
-/**
- * `openActivityTab` 的 width 是这张卡的**默认宽度**，不是一次性改面板宽度：面板宽度按选中的
- * 标签卡决定，用户在这张卡上拖过就以用户为准（见 activity-atoms）。所以 activate 里的重放、
- * 面板已开着时的重复调用都不会冲掉用户的宽度，不必再区分调用时机。
- */
-function registerOpenWidth(pluginId: string, tabId: string, width: number | "max" | undefined): void {
-	if (width == null) return;
-	getDefaultStore().set(setActivityTabDefaultWidthAtom, { tab: `plugin:${pluginId}:${tabId}`, width });
-}
-
-/** 这个工作空间是不是此刻在前台显示的那个：只有它的选中卡决定面板宽度。 */
-function isForegroundActivityScope(scopeKey: string): boolean {
-	const mounted = getDefaultStore().get(mountedActivityWorkspacesAtom);
-	return mounted.length === 0 || mounted[0]?.id === scopeKey;
-}
-
-/**
- * Attach + activate a plugin's own activity tab and open the panel, driven
- * directly off the jotai store so it works regardless of whether the activity
- * panel component is currently mounted/expanded. Keyed by the workspace that owns
- * the addressed conversation (see resolveActivityTabScopeKey). Commands originating
- * outside the foreground route pass their session cwd explicitly.
- */
-function openPluginActivityTab(
-	pluginId: string,
-	pluginVersion: string,
-	capabilitySessionId: string,
-	tabId: string,
-	options: PluginOpenActivityTabOptions | undefined,
-	activating: boolean,
-): void {
-	const store = getDefaultStore();
-	if (classifyActivityTabRequest(options?.sessionId) === "background") {
-		attachBackgroundActivityTab(pluginId, tabId, options);
-		return;
-	}
-	const scopeKey = resolveActivityTabScopeKey(options?.cwd);
-	if (!scopeKey) {
-		logPluginRuntimeWarn("activity tab open skipped", {
-			pluginId,
-			pluginVersion,
-			capabilitySessionId,
-			stage: "open-activity-tab",
-			tabId,
-			reason: "no-activity-workspace",
-		});
-		return;
-	}
-	const key = `${pluginId}:${tabId}`;
-	const recordsBefore = store.get(attachedPluginTabsAtom).get(scopeKey) ?? [];
-	const alreadyAttached = explicitTabVisibility(recordsBefore, key) === true;
-	writePluginTabVisibility(scopeKey, pluginId, tabId, true);
-	const active = new Map(store.get(activityPanelTabByProjectAtom));
-	const activeBefore = active.get(scopeKey) ?? null;
-	active.set(scopeKey, `plugin:${key}` as ActivityTabKey);
-	store.set(activityPanelTabByProjectAtom, active);
-	registerOpenWidth(pluginId, tabId, options?.width);
-	// 宽度必须和 open 写在同一次同步调用里：面板宽度是瞬间到位、靠 transform 滑出的，
-	// 等面板挂载后再按选中卡重算，就是滑完之后再猛地一拉。
-	if (isForegroundActivityScope(scopeKey)) store.set(setActivityPanelWidthTabAtom, `plugin:${key}`);
-	store.set(activityPanelOpenAtom, true);
-	console.debug(
-		`[activity-tab-debug] open ${JSON.stringify({
-			pluginId,
-			tabId,
-			key,
-			scopeKey,
-			width: options?.width ?? null,
-			requestedCwd: options?.cwd ?? null,
-			alreadyAttached,
-			activating,
-			recordsBefore,
-			recordsAfter: store.get(attachedPluginTabsAtom).get(scopeKey) ?? [],
-			activeBefore,
-			activeAfter: active.get(scopeKey) ?? null,
-			panelOpen: store.get(activityPanelOpenAtom),
-		})}`,
-	);
-	console.info(
-		`[activity-tab] opened ${JSON.stringify({
-			pluginId,
-			tabId,
-			alreadyAttached,
-			widthRequested: options?.width != null,
-		})}`,
-	);
-}
-
-/**
- * 后台会话请求打开：标签卡照常上到那个会话的标签栏，但不打开面板、不切标签卡、不改宽度；
- * 用户之后切过去也不自动展开（见 plugin-activity-tab-focus）。
- */
-function attachBackgroundActivityTab(
-	pluginId: string,
-	tabId: string,
-	options: PluginOpenActivityTabOptions | undefined,
-): void {
-	const scopeKey = resolveActivityTabScopeKey(options?.cwd);
-	if (scopeKey) writePluginTabVisibility(scopeKey, pluginId, tabId, true);
-	registerOpenWidth(pluginId, tabId, options?.width);
-	console.info(`[activity-tab] attached in background ${JSON.stringify({ pluginId, tabId })}`);
-}
-
-/**
- * 把插件递来的 `PluginPreviewFileRef` 归一化成全局预览 atom 认的 `FilePreviewItem`。
- * 预览器按 **name 的扩展名**分发渲染器（不是 mime），所以 name 是必须补齐的那一项：
- * 缺省时从本地路径的 basename 取，取不到才退到 mime 推导。
- */
-function toFilePreviewItem(ref: PluginPreviewFileRef): FilePreviewItem {
-	if (ref == null || typeof ref !== "object") {
-		throw new Error("previewFile() requires a file reference object");
-	}
-	const path = typeof ref.path === "string" ? ref.path.trim() : "";
-	const url = typeof ref.url === "string" ? ref.url.trim() : "";
-	if (!path && !url) {
-		throw new Error("previewFile() requires either a path or a url");
-	}
-	// 相对路径在渲染进程没有可靠的 base 可解析——与其让预览器弹一个含糊的读取失败，
-	// 不如在边界上直接告诉插件它给错了。远程项目里的文件用 `ssh://<hostId>/<路径>` 标识，
-	// 它同样是一个确定的位置：媒体协议与目录监听都认得它，拒掉只会让远端文件预览不了。
-	if (path && !path.startsWith("/") && !/^[a-zA-Z]:[\\/]/.test(path) && !isSshProjectUri(path)) {
-		throw new Error(`previewFile() requires an absolute path, got: ${path}`);
-	}
-	const declaredName = typeof ref.name === "string" ? ref.name.trim() : "";
-	const basename = path ? (path.split(/[\\/]/).pop() ?? "") : "";
-	const name = declaredName || basename || `preview.${(ref.mimeType ?? "").split("/")[1] ?? "bin"}`;
-	return {
-		name,
-		...(path ? { path } : {}),
-		...(url ? { url } : {}),
-		...(ref.mimeType ? { mime: ref.mimeType } : {}),
-		...(Number.isFinite(ref.size) ? { size: ref.size } : {}),
-	};
 }
 
 export function createPluginUiApi({
@@ -313,6 +78,7 @@ export function createPluginUiApi({
 		turnCards,
 		workspaceViews,
 	} = contributions;
+
 	const registerGlobalSlot = (contribution: PluginGlobalSlotContribution): Disposable => {
 		if (!hasPluginPermission(plugin, "ui.slot.global")) {
 			warnSkippedPluginContribution(plugin, "ui.slot.global", "global slot");
@@ -331,15 +97,15 @@ export function createPluginUiApi({
 		};
 		slots.push(normalized);
 		onChanged();
-		const disposable = {
+		return {
 			dispose: () => {
 				const index = slots.findIndex((slot) => slot.id === normalized.id);
 				if (index >= 0) slots.splice(index, 1);
 				onChanged();
 			},
 		};
-		return disposable;
 	};
+
 	const registerAbilityDetailSlot = (contribution: PluginAbilityDetailSlotContribution): Disposable => {
 		if (!hasPluginPermission(plugin, "ui.slot.ability-detail")) {
 			warnSkippedPluginContribution(plugin, "ui.slot.ability-detail", "ability detail slot");
@@ -369,6 +135,7 @@ export function createPluginUiApi({
 			},
 		};
 	};
+
 	const registerFilePreview = (contribution: PluginFilePreviewContribution): Disposable => {
 		if (!hasPluginPermission(plugin, "ui.slot.file-preview")) {
 			warnSkippedPluginContribution(plugin, "ui.slot.file-preview", "file preview");
@@ -394,74 +161,7 @@ export function createPluginUiApi({
 			},
 		};
 	};
-	const registerActivityTab = (contribution: PluginActivityTabContribution): Disposable => {
-		if (!hasPluginPermission(plugin, "ui.slot.activity-tab")) {
-			warnSkippedPluginContribution(plugin, "ui.slot.activity-tab", "activity tab");
-			return noopDisposable;
-		}
-		if (typeof contribution.id !== "string" || contribution.id.trim().length === 0) {
-			throw new Error("Activity tab id is required");
-		}
-		if (typeof contribution.label !== "string" || contribution.label.trim().length === 0) {
-			throw new Error("Activity tab label is required");
-		}
-		if (typeof contribution.component !== "function" && typeof contribution.component !== "object") {
-			throw new Error("Activity tab component is invalid");
-		}
-		if (
-			contribution.retention !== undefined &&
-			!(["active-only", "warm", "pinned"] as const).includes(contribution.retention)
-		) {
-			throw new Error("Activity tab retention is invalid");
-		}
-		if (contribution.useMeta !== undefined && typeof contribution.useMeta !== "function") {
-			throw new Error("Activity tab useMeta must be a function");
-		}
-		if (
-			contribution.defaultWidth !== undefined &&
-			contribution.defaultWidth !== "max" &&
-			!(typeof contribution.defaultWidth === "number" && Number.isFinite(contribution.defaultWidth))
-		) {
-			throw new Error('Activity tab defaultWidth must be a finite number or "max"');
-		}
-		if (contribution.defaultWidth !== undefined) {
-			getDefaultStore().set(setActivityTabDefaultWidthAtom, {
-				tab: `plugin:${plugin.id}:${contribution.id}`,
-				width: contribution.defaultWidth,
-			});
-		}
-		const normalized: PluginActivityTabContribution = {
-			id: contribution.id,
-			label: contribution.label,
-			icon: resolvePluginContributionIcon(contribution.icon, plugin.iconUrl, "h-4 w-4"),
-			component: contribution.component,
-			scope_use: contribution.scope_use,
-			initiallyVisible: contribution.initiallyVisible,
-			retention: contribution.retention,
-			keepAliveWhenAvailable: contribution.keepAliveWhenAvailable,
-			useMeta: contribution.useMeta,
-		};
-		activityTabs.push(normalized);
-		console.debug(
-			`[activity-tab-debug] registered ${JSON.stringify({
-				pluginId: plugin.id,
-				tabId: normalized.id,
-				initiallyVisible: normalized.initiallyVisible ?? true,
-				scopeUse: normalized.scope_use ?? [],
-			})}`,
-		);
-		onChanged();
-		return {
-			dispose: () => {
-				const index = activityTabs.indexOf(normalized);
-				if (index >= 0) activityTabs.splice(index, 1);
-				console.debug(
-					`[activity-tab-debug] disposed ${JSON.stringify({ pluginId: plugin.id, tabId: normalized.id })}`,
-				);
-				onChanged();
-			},
-		};
-	};
+
 	const registerBottomPanel = (contribution: PluginBottomPanelContribution): Disposable => {
 		if (!hasPluginPermission(plugin, "ui.slot.bottom-panel")) {
 			warnSkippedPluginContribution(plugin, "ui.slot.bottom-panel", "bottom panel");
@@ -502,6 +202,7 @@ export function createPluginUiApi({
 			},
 		};
 	};
+
 	const registerNewSessionContext = (contribution: PluginNewSessionContextContribution): Disposable => {
 		if (!hasPluginPermission(plugin, "ui.slot.new-session-context")) {
 			warnSkippedPluginContribution(plugin, "ui.slot.new-session-context", "new session context");
@@ -689,6 +390,7 @@ export function createPluginUiApi({
 			},
 		};
 	};
+
 	const registerCardRenderer = (contribution: PluginCardRendererContribution): Disposable => {
 		createPluginPermissionApi(plugin).require("ui.slot.message");
 		if (typeof contribution.type !== "string" || contribution.type.trim().length === 0) {
@@ -717,6 +419,7 @@ export function createPluginUiApi({
 			},
 		};
 	};
+
 	const registerToolCallSlot = (contribution: PluginToolCallSlotContribution): Disposable => {
 		createPluginPermissionApi(plugin).require("ui.slot.tool-call");
 		if (typeof contribution.id !== "string" || contribution.id.trim().length === 0) {
@@ -744,6 +447,7 @@ export function createPluginUiApi({
 			},
 		};
 	};
+
 	const registerTurnCard = (contribution: PluginTurnCardContribution): Disposable => {
 		createPluginPermissionApi(plugin).require("ui.slot.turn-card");
 		if (typeof contribution.id !== "string" || contribution.id.trim().length === 0) {
@@ -767,367 +471,28 @@ export function createPluginUiApi({
 			},
 		};
 	};
-	/**
-	 * 工作区视图与其它插槽不同：它是**整页 surface**，由 `/workspace/$pluginId/$viewId`
-	 * 路由挂载，并在侧边栏占一个可 pin / 可排序的导航位。因此 id 必须能安全进 URL，
-	 * label 必须存在（导航项没有 fallback 文案可用）。
-	 */
-	const registerWorkspaceView = (contribution: PluginWorkspaceViewContribution): Disposable => {
-		if (!hasPluginPermission(plugin, "ui.slot.workspace-view")) {
-			warnSkippedPluginContribution(plugin, "ui.slot.workspace-view", "workspace view");
-			return noopDisposable;
-		}
-		const viewId = typeof contribution.id === "string" ? contribution.id.trim() : "";
-		if (!isValidWorkspaceViewId(viewId)) {
-			throw new Error(
-				`Workspace view id must match ${WORKSPACE_VIEW_ID_PATTERN.source} (got ${JSON.stringify(contribution.id)})`,
-			);
-		}
-		const label = typeof contribution.label === "string" ? contribution.label.trim() : "";
-		if (label.length === 0) {
-			throw new Error("Workspace view label is required");
-		}
-		if (typeof contribution.component !== "function" && typeof contribution.component !== "object") {
-			throw new Error("Workspace view component is invalid");
-		}
-		if (workspaceViews.some((view) => view.id === viewId)) {
-			throw new Error(`Workspace view id already registered: ${viewId}`);
-		}
-		// 角标认不出就当没有：它是导航项上的装饰，不该让整个视图注册失败。
-		const badge = normalizePluginNavBadge(contribution.badge);
-		// 未声明图标时回落到插件自己的品牌图标（与活动 Tab 一致），而不是所有插件
-		// 共用一个通用 widget 图标。缺省按主题前景色 mask 成单色，与内置导航项一致；
-		// `iconTint: false` 保留原图色彩（宿主同时给出 mask class，供不认 iconUrl 的主题回落）。
-		const tint = contribution.iconTint !== false;
-		const resolvedIcon = resolveNavIcon(contribution.icon, tint) ?? resolveNavIcon(plugin.iconUrl, tint);
-		const normalized: ResolvedPluginWorkspaceViewContribution = {
-			id: viewId,
-			label,
-			component: contribution.component,
-			...(resolvedIcon ? { icon: resolvedIcon.className } : {}),
-			...(resolvedIcon?.imageUrl ? { iconUrl: resolvedIcon.imageUrl } : {}),
-			...(typeof contribution.description === "string" && contribution.description.trim()
-				? { description: contribution.description.trim() }
-				: {}),
-			...(badge ? { badge } : {}),
-			navOrder: Number.isFinite(contribution.navOrder) ? Number(contribution.navOrder) : 0,
-			// 只有显式 false 才退出侧边栏：缺省占位保持既有插件的行为不变。
-			sidebar: contribution.sidebar !== false,
-		};
-		workspaceViews.push(normalized);
-		onChanged();
-		return {
-			dispose: () => {
-				const index = workspaceViews.findIndex((view) => view.id === normalized.id);
-				if (index >= 0) workspaceViews.splice(index, 1);
-				resolvedIcon?.release();
-				// 视图没了，它接管的页头也必须跟着撤，否则宿主页头会一直挂着
-				// 一个指向已卸载组件的节点。
-				clearWorkspaceViewHeader(normalized.id);
-				onChanged();
-			},
-		};
-	};
-	const openWorkspaceView = (viewId: string): void => {
-		createPluginPermissionApi(plugin).require("ui.slot.workspace-view");
-		const id = typeof viewId === "string" ? viewId.trim() : "";
-		if (!workspaceViews.some((view) => view.id === id)) {
-			logPluginRuntimeWarn("workspace view open skipped", {
-				pluginId: plugin.id,
-				pluginVersion: plugin.activeVersion,
-				capabilitySessionId,
-				stage: "open-workspace-view",
-				workspaceViewId: id || "(invalid)",
-				reason: "unknown-view",
-			});
-			return;
-		}
-		void pluginRendererCapabilityHost.openWorkspaceView(capabilitySessionId, id).catch((error: unknown) => {
-			logPluginRuntimeError(
-				"workspace view open failed",
-				{
-					pluginId: plugin.id,
-					pluginVersion: plugin.activeVersion,
-					capabilitySessionId,
-					stage: "open-workspace-view",
-					workspaceViewId: id,
-				},
-				error,
-			);
-		});
-	};
-	const setWorkspaceViewBadge = (viewId: string, badge: PluginNavBadge | null): void => {
-		createPluginPermissionApi(plugin).require("ui.slot.workspace-view");
-		const id = typeof viewId === "string" ? viewId.trim() : "";
-		const view = workspaceViews.find((candidate) => candidate.id === id);
-		if (!view) {
-			logPluginRuntimeWarn("workspace view badge update skipped", {
-				pluginId: plugin.id,
-				pluginVersion: plugin.activeVersion,
-				capabilitySessionId,
-				stage: "set-workspace-view-badge",
-				workspaceViewId: id || "(invalid)",
-				reason: "unknown-view",
-			});
-			return;
-		}
-		const next = badge === null ? undefined : normalizePluginNavBadge(badge);
-		// 原地改注册项：重新注册会让整个整页 surface 重挂载，未读数变一下就丢掉
-		// 视图内部状态。onChanged 只重新发布注册表快照。
-		if (next) view.badge = next;
-		else delete view.badge;
-		onChanged();
-	};
-	/** 撤下某个视图的页头接管（视图注销、插件卸载或插件显式传 null 时）。 */
-	const clearWorkspaceViewHeader = (viewId: string): void => {
-		const store = getDefaultStore();
-		const key = workspaceViewHeaderKey(plugin.id, viewId);
-		const current = store.get(pluginWorkspaceViewHeadersAtom);
-		if (!(key in current)) return;
-		const next = { ...current };
-		delete next[key];
-		store.set(pluginWorkspaceViewHeadersAtom, next);
-	};
-	const setWorkspaceViewHeader = (viewId: string, header: PluginWorkspaceViewHeader | null): void => {
-		createPluginPermissionApi(plugin).require("ui.slot.workspace-view");
-		const id = typeof viewId === "string" ? viewId.trim() : "";
-		if (!workspaceViews.some((view) => view.id === id)) {
-			logPluginRuntimeWarn("workspace view header update skipped", {
-				pluginId: plugin.id,
-				pluginVersion: plugin.activeVersion,
-				capabilitySessionId,
-				stage: "set-workspace-view-header",
-				workspaceViewId: id || "(invalid)",
-				reason: "unknown-view",
-			});
-			return;
-		}
-		// 页头是每次状态变化都会重写的高频接口：认不出的入参当「撤下接管」处理，
-		// 而不是抛错——插件视图正在渲染中，一个坏值不该把整页打成错误态。
-		if (header === null || header === undefined || typeof header !== "object") {
-			clearWorkspaceViewHeader(id);
-			return;
-		}
-		const title = typeof header.title === "string" ? header.title.trim() : "";
-		const store = getDefaultStore();
-		store.set(pluginWorkspaceViewHeadersAtom, {
-			...store.get(pluginWorkspaceViewHeadersAtom),
-			[workspaceViewHeaderKey(plugin.id, id)]: {
-				pluginId: plugin.id,
-				viewId: id,
-				...(title ? { title } : {}),
-				...(header.hideTitle === true ? { hideTitle: true } : {}),
-				...(header.immersive === true ? { immersive: true } : {}),
-				...(header.left != null ? { left: header.left } : {}),
-				...(header.right != null ? { right: header.right } : {}),
-			},
-		});
-	};
-	// 插件整体卸载/重载时注册项是被整表清空的（不逐个走 dispose），页头接管必须
-	// 在这里兜底撤下，否则重载后的宿主页头会留着上一份已失效的节点。
-	disposers.push(() => {
-		const store = getDefaultStore();
-		const current = store.get(pluginWorkspaceViewHeadersAtom);
-		const next = Object.fromEntries(Object.entries(current).filter(([, entry]) => entry.pluginId !== plugin.id));
-		if (Object.keys(next).length !== Object.keys(current).length) {
-			store.set(pluginWorkspaceViewHeadersAtom, next);
-		}
+
+	const activityTabApi = createPluginActivityTabApi({
+		plugin,
+		activityTabs,
+		onChanged,
+		capabilitySessionId,
+		isActivating,
 	});
-	const registerShortcutScope = (contribution: PluginShortcutScopeContribution): Disposable => {
-		createPluginPermissionApi(plugin).require("ui.shortcuts.register");
-		if (typeof contribution.id !== "string" || contribution.id.trim().length === 0) {
-			throw new Error("Shortcut scope id is required");
-		}
-		const kind = assertPluginShortcutScopeKind(contribution.kind);
-		const bindingsSource = contribution.bindings;
-		const resolveBindings = () => {
-			const raw = typeof bindingsSource === "function" ? bindingsSource() : bindingsSource;
-			return normalizePluginShortcutBindings(raw);
-		};
-		const dispose = registerPluginShortcutScopeOnHost({
-			scopeId: `${plugin.id}:${contribution.id.trim()}`,
-			kind,
-			exclusive: contribution.exclusive === true,
-			enabled: typeof contribution.enabled === "function" ? contribution.enabled : undefined,
-			getBindings: resolveBindings,
-		}).dispose;
-		disposers.push(dispose);
-		return { dispose };
-	};
-	const validateActivityTabCwd = (cwd: string | undefined): void => {
-		if (cwd === undefined) return;
-		// 远程项目的 cwd 是 `ssh://<hostId>/<路径>`：它同样是一个确定的工作区标识，
-		// 拒掉它会让所有按会话 cwd 定位标签卡的插件在远程会话里直接抛错。
-		const isWorkspaceIdentity =
-			typeof cwd === "string" && (cwd.startsWith("/") || /^[a-zA-Z]:[\\/]/.test(cwd) || isSshProjectUri(cwd));
-		if (!isWorkspaceIdentity) {
-			throw new Error("Activity tab cwd must be an absolute path");
-		}
-	};
-	const openActivityTab = (tabId: string, options?: PluginOpenActivityTabOptions): void => {
-		createPluginPermissionApi(plugin).require("ui.slot.activity-tab");
-		if (typeof tabId !== "string" || tabId.trim().length === 0) {
-			throw new Error("Activity tab id is required");
-		}
-		validateActivityTabCwd(options?.cwd);
-		assertActivityTabSessionId(options?.sessionId);
-		openPluginActivityTab(plugin.id, plugin.activeVersion, capabilitySessionId, tabId, options, isActivating());
-	};
-	const setActivityTabVisible = (tabId: string, visible: boolean, options?: PluginActivityTabTargetOptions): void => {
-		createPluginPermissionApi(plugin).require("ui.slot.activity-tab");
-		if (typeof tabId !== "string" || tabId.trim().length === 0) {
-			throw new Error("Activity tab id is required");
-		}
-		validateActivityTabCwd(options?.cwd);
-		setPluginActivityTabVisible(plugin.id, tabId, visible === true, options?.cwd);
-	};
-	const setActivityPanelWidth = (width: number | "max", options?: PluginActivityPanelWidthOptions): void => {
-		createPluginPermissionApi(plugin).require("ui.slot.activity-tab");
-		if (width !== "max" && !Number.isFinite(width)) {
-			throw new Error('Activity panel width must be a finite number or "max"');
-		}
-		assertActivityTabSessionId(options?.sessionId);
-		// 宽度是全局的，后台会话不能改用户眼前的面板。
-		if (classifyActivityTabRequest(options?.sessionId) === "background") return;
-		const store = getDefaultStore();
-		// 这是标签卡内部切换模式时要的临时宽度（如 git 进出图谱），只对插件自己正在显示的卡
-		// 生效，切走即失效，也不会写进用户给面板定的宽度。
-		const currentTab = store.get(activityPanelWidthTabAtom);
-		if (!currentTab?.startsWith(`plugin:${plugin.id}:`)) return;
-		store.set(setActivityPanelWidthAtom, width);
-	};
-	const setPromptAttachment = (attachment: PluginPromptAttachment | null): void => {
-		createPluginPermissionApi(plugin).require("ui.slot.input-action");
-		const store = getDefaultStore();
-		if (attachment === null) {
-			if (store.get(promptAttachmentAtom)?.ownerPluginId === plugin.id) {
-				store.set(promptAttachmentAtom, null);
-			}
-			return;
-		}
-		if (!attachment.id.trim() || !attachment.label.trim()) {
-			throw new Error("Prompt attachment id and label are required");
-		}
-		// 逐条 label 由输入框直接渲染，先在边界上清掉空串/非字符串；清空后当作没给，
-		// 回落到单条 label，而不是让输入框上出现一处空白。
-		const labels = (attachment.labels ?? [])
-			.filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0)
-			.map((entry) => entry.trim());
-		store.set(promptAttachmentAtom, {
-			...attachment,
-			...(labels.length > 0 ? { labels } : { labels: undefined }),
-			ownerPluginId: plugin.id,
-			// 输入框上的徽标要认得出是谁挂的：插件自报的 iconify class 可有可无，
-			// 原色品牌图标是每个插件都有的那一个。
-			...(plugin.iconUrl ? { ownerPluginIconUrl: plugin.iconUrl } : {}),
-		});
-		// An attachment activates this plugin's input action so its hidden prompt
-		// instructions are contributed to the next turn.
-		const myActionIds = store
-			.get(pluginInputActionsAtom)
-			.filter((action) => action.pluginId === plugin.id)
-			.map((action) => action.actionId);
-		if (myActionIds.length > 0) {
-			store.set(activeInputActionIdsAtom, (prev) => activateInputActionIds(prev, myActionIds));
-			persistCurrentInputActionState(store.get(activeSessionAtom)?.sessionPath);
-		}
-	};
-	const previewImage = (ref: PluginImageRef, group?: PluginImageRef[]): void => {
-		createPluginPermissionApi(plugin).require("ui.slot.message");
-		const toItem = (r: PluginImageRef) => {
-			const ext = (r.mimeType ?? "image/png").split("/")[1] ?? "png";
-			return { name: `${r.id}.${ext}`, url: r.url, kind: "image" as const, mime: r.mimeType };
-		};
-		// 提供图片组（且多于一张）时以图片组形态打开，起始定位到 ref；否则单图
-		const images = (group ?? []).filter((r) => r.url);
-		if (images.length > 1) {
-			const index = Math.max(
-				0,
-				images.findIndex((r) => r.id === ref.id),
-			);
-			getDefaultStore().set(filePreviewAtom, { items: images.map(toItem), index });
-		} else {
-			getDefaultStore().set(filePreviewAtom, toItem(ref));
-		}
-	};
-	const previewFile: PluginContext["ui"]["previewFile"] = (file, group) => {
-		const refs = (group ?? []).length > 1 ? (group as PluginPreviewFileRef[]) : [file];
-		// 权限按「实际递过来的是什么」决定，而不是按 API 名字：带本地路径等于让宿主去读
-		// 磁盘上的文件，和 ctx.fs.readFile 同量级，所以要 fs.read；纯 URL 形态插件本来
-		// 就能自己渲染，只是换宿主开灯箱，沿用 previewImage 的门。
-		const permissions = createPluginPermissionApi(plugin);
-		permissions.require(refs.some((ref) => ref?.path) ? "fs.read" : "ui.slot.message");
-		const items = refs.map(toFilePreviewItem);
-		const target = toFilePreviewItem(file);
-		const store = getDefaultStore();
-		if (items.length > 1) {
-			// 起始定位按「同一个文件源」找，不按对象身份——插件很可能把组里的那一项重新
-			// 构造一遍递进来，认身份会把起始位置悄悄退回第一张。
-			const index = Math.max(
-				0,
-				items.findIndex((item) => (item.path ?? item.url) === (target.path ?? target.url)),
-			);
-			store.set(filePreviewAtom, { items, index });
-		} else {
-			store.set(filePreviewAtom, target);
-		}
-	};
-	const captureRegion: PluginContext["ui"]["captureRegion"] = (rect, defaultFileName) => {
-		createPluginPermissionApi(plugin).require("ui.slot.activity-tab");
-		if (![rect.x, rect.y, rect.width, rect.height].every(Number.isFinite) || rect.width <= 0 || rect.height <= 0) {
-			throw new Error("captureRegion() requires a finite rectangle with positive dimensions");
-		}
-		if (defaultFileName.trim().length === 0) {
-			throw new Error("captureRegion() default file name is required");
-		}
-		return window.vetta.window.captureRegion(rect, defaultFileName);
-	};
-	const copyImage: PluginContext["ui"]["copyImage"] = (dataUrl) => {
-		if (typeof dataUrl !== "string" || !dataUrl.startsWith("data:image/")) {
-			throw new Error("copyImage() requires a data:image/... URL");
-		}
-		return window.vetta.clipboard.writeImage(dataUrl);
-	};
-	const openExternal: PluginContext["ui"]["openExternal"] = async (url) => {
-		createPluginPermissionApi(plugin).require("shell.openExternal");
-		// 主进程还会再挡一次协议，这里先挡是为了给插件一条能读懂的错误——而不是
-		// 让它拿到一个来自 IPC 深处的 "Unsupported external URL protocol"。
-		let parsed: URL;
-		try {
-			parsed = new URL(url);
-		} catch {
-			throw new Error(`openExternal() requires an absolute URL, got: ${String(url)}`);
-		}
-		if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-			throw new Error(`openExternal() only accepts http/https URLs, got: ${parsed.protocol}`);
-		}
-		await window.vetta.shell.openExternal(parsed.toString());
-	};
-	const onSidebarStateChanged: PluginContext["ui"]["onSidebarStateChanged"] = (listener) => {
-		if (typeof listener !== "function") {
-			throw new Error("onSidebarStateChanged() requires a listener function");
-		}
-		let unsubscribe = subscribeSidebarState(listener);
-		// 插件忘了 dispose 时，失活也要把监听摘掉：热重载会反复激活，
-		// 残留的监听器既跑在已卸载的插件上下文里，也会随重载次数线性堆积。
-		const dispose = (): void => {
-			unsubscribe();
-			unsubscribe = () => {};
-		};
-		disposers.push(dispose);
-		return { dispose };
-	};
+	const workspaceViewApi = createPluginWorkspaceViewApi({
+		plugin,
+		workspaceViews,
+		onChanged,
+		disposers,
+		capabilitySessionId,
+	});
+	const previewAndShellApi = createPluginPreviewAndShellApi({ plugin, disposers });
 	const notify = createPluginNotify(plugin, capabilitySessionId);
 
 	return {
 		registerGlobalSlot,
 		registerAbilityDetailSlot,
-		createQrCode: (text) => {
-			if (typeof text !== "string" || text.trim().length === 0) throw new Error("QR code text is required");
-			return QRCode.toDataURL(text, { width: 280, margin: 1, errorCorrectionLevel: "M" });
-		},
 		registerFilePreview,
-		registerActivityTab,
 		registerBottomPanel,
 		registerInputAction,
 		registerNewSessionContext,
@@ -1136,26 +501,9 @@ export function createPluginUiApi({
 		registerCardRenderer,
 		registerToolCallSlot,
 		registerTurnCard,
-		registerWorkspaceView,
-		openWorkspaceView,
-		setWorkspaceViewBadge,
-		setWorkspaceViewHeader,
-		registerShortcutScope,
-		openActivityTab,
-		setActivityTabVisible,
-		setActivityPanelWidth,
-		isSessionInView: (sessionId: string) =>
-			typeof sessionId === "string" &&
-			sessionId.length > 0 &&
-			classifyActivityTabRequest(sessionId) === "foreground",
-		setPromptAttachment,
-		previewImage,
-		previewFile,
-		captureRegion,
-		copyImage,
-		openExternal,
-		getSidebarState: () => readSidebarState(),
-		onSidebarStateChanged,
+		...activityTabApi,
+		...workspaceViewApi,
+		...previewAndShellApi,
 		notify,
 	};
 }
