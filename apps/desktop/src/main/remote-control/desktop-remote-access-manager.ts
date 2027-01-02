@@ -1,15 +1,7 @@
-import type { RemoteRequest, RemoteScreenCursor } from "@vetta/remote-control";
+import type { RemoteRequest } from "@vetta/remote-control";
 import {
-	buildInviteQr,
-	buildPairingUri,
-	decodePublicKey,
-	formatInviteCode,
-	generateInviteCode,
-	generateInvitePassword,
-	inviteBoxId,
-	inviteBoxUrl,
 	normalizeRelayBaseUrl,
-	RemoteConnection,
+	type RemoteConnection,
 	type RemoteDevicePaired,
 	type RemoteDeviceStatus,
 	RemoteEventJournal,
@@ -17,170 +9,44 @@ import {
 	type RemoteHelloDecision,
 	type RemoteIdentityKeyPair,
 	randomToken,
-	sealInvite,
 	sha256Hex,
-	toBase64Url,
 } from "@vetta/remote-control";
 import type { RemoteControlConfig, RemoteControlDeviceRecord } from "../config/desktop-config-store.js";
-import { mainT } from "../i18n/index.js";
 import { getAppLogger } from "../logger.js";
 import { DESKTOP_REMOTE_CAPABILITIES } from "./desktop-capabilities.js";
-import type { DesktopRemoteDesktopHostHandle } from "./desktop-remote-desktop-host.js";
-import type { RemoteChannel, RemoteDeviceLink } from "./desktop-remote-device-hub.js";
+import {
+	type DesktopRemoteAccessManagerOptions,
+	describeRemoteError,
+	type PendingApproval,
+	type RemoteAccessState,
+} from "./desktop-remote-access-types.js";
+import type { RemoteDeviceLink } from "./desktop-remote-device-hub.js";
 import { DesktopRemoteDeviceHub } from "./desktop-remote-device-hub.js";
-import { DesktopRemoteLanServer, type LanAcceptedLink, type LanDeviceCredential } from "./desktop-remote-lan-server.js";
+import type { LanAcceptedLink, LanDeviceCredential } from "./desktop-remote-lan-server.js";
 import type { DesktopRemoteMirror } from "./desktop-remote-mirror.js";
-import { DesktopRemoteRelayLink } from "./desktop-remote-relay-link.js";
+import { RemoteDesktopHostPool } from "./remote-desktop-host-pool.js";
 import { pairingIdOf } from "./remote-device-pairings.js";
-import type { RemoteDeviceStore } from "./remote-device-store.js";
 import { RemoteOperationError, toRemoteError } from "./remote-error-mapping.js";
-import { createRemoteInviteMailbox, type RemoteInviteMailbox } from "./remote-invite-mailbox.js";
+import { RemoteInviteController } from "./remote-invite-controller.js";
+import { createRemoteInviteMailbox } from "./remote-invite-mailbox.js";
 import { listLanEndpoints } from "./remote-lan-endpoints.js";
-import { watchNetworkChanges } from "./remote-network-watch.js";
 import { probeRemoteRelay, type RemoteRelayProbeResult } from "./remote-relay-probe.js";
-import { RemoteScreenShare, type ScreenSharePermissions } from "./remote-screen-share.js";
+import { RemoteScreenShare } from "./remote-screen-share.js";
+import { RemoteTransportCoordinator } from "./remote-transport-coordinator.js";
 
-export interface RemoteAccessDeviceView {
-	readonly id: string;
-	readonly name: string;
-	readonly claimed: boolean;
-	readonly online: boolean;
-	readonly channels: readonly RemoteChannel[];
-	/** May view and operate this desktop's screen. */
-	readonly desktopControl: boolean;
-	readonly createdAt: number;
-	readonly lastSeenAt?: number;
-}
-
-export interface RemoteAccessInviteView {
-	readonly pairingId: string;
-	readonly inviteUri: string;
-	/**
-	 * What the QR code shows (ADR-0138): just the connection code and password once they are
-	 * on the relay, the whole pairing URI when there is no code; undefined while the code is
-	 * still being left on the relay, so the QR code does not change under a phone's camera.
-	 */
-	readonly qrText?: string;
-	readonly expiresAt: number;
-	/** The same invite as a connection code and password, for a phone that is not here (ADR-0136). */
-	readonly code?: RemoteAccessInviteCodeView;
-}
-
-export interface RemoteAccessInviteCodeView {
-	/** "K7Q2-9MXD" */
-	readonly code: string;
-	readonly password: string;
-	/** Being sealed and left on the relay; ready once a phone can fetch it; failed when the relay refused. */
-	readonly status: "preparing" | "ready" | "failed";
-}
-
-interface InviteCode {
-	readonly code: string;
-	readonly password: string;
-	readonly boxUrl: string;
-	readonly token: string;
-	readonly status: RemoteAccessInviteCodeView["status"];
-}
-
-export interface RemoteAccessApprovalView {
-	readonly id: string;
-	readonly deviceName: string;
-	readonly code: string;
-	readonly requestedAt: number;
-}
-
-export interface RemoteAccessState {
-	readonly devices: readonly RemoteAccessDeviceView[];
-	readonly invite?: RemoteAccessInviteView;
-	readonly approvals: readonly RemoteAccessApprovalView[];
-	readonly lanPort?: number;
-	readonly lanEndpoints: readonly string[];
-	readonly cloudEnabled: boolean;
-	readonly relayBaseUrl?: string;
-	/** The relay this build uses when none is set, for "restore default". */
-	readonly defaultRelayBaseUrl?: string;
-	readonly vaultAvailable: boolean;
-	readonly error?: string;
-	/** Another Vetta on this machine holds the same pairings and keeps taking the relay from this one. */
-	readonly relayConflict?: boolean;
-}
-
-export interface RemoteAccessNotifications {
-	pairingRequested(request: { readonly deviceName: string; readonly code: string }): void;
-	/** A phone opened the screen but macOS withholds Screen Recording or Accessibility (ADR-0140). */
-	screenPermissionMissing?(request: {
-		readonly deviceName: string;
-		readonly screen: boolean;
-		readonly input: boolean;
-	}): void;
-}
-
-export interface DesktopRemoteDesktopController {
-	start(options: {
-		readonly relayBaseUrl: string;
-		readonly pairingId: string;
-		readonly desktopSecret: string;
-		/** The phone declared `screen`: capture only while it subscribes (ADR-0140). */
-		readonly screenOnDemand: boolean;
-	}): Promise<DesktopRemoteDesktopHostHandle>;
-}
-
-export interface DesktopRemoteAccessManagerOptions {
-	readonly store: RemoteDeviceStore;
-	readonly createMirror: (
-		emit: DesktopRemoteDeviceHub["broadcast"],
-		deviceStatus: () => RemoteDeviceStatus,
-		emitTo: DesktopRemoteDeviceHub["emit"],
-	) => DesktopRemoteMirror;
-	readonly notifications: RemoteAccessNotifications;
-	readonly remoteDesktop?: DesktopRemoteDesktopController;
-	/** macOS privacy permissions the screen needs; granted everywhere when left out. */
-	readonly screenPermissions?: ScreenSharePermissions;
-	/** Test seam: how often a missing permission is checked again. */
-	readonly screenPermissionPollMs?: number;
-	/** The pointer the desktop shows now, for phones that draw it; left out where it cannot be read. */
-	readonly readCursor?: () => RemoteScreenCursor | undefined;
-	readonly deviceId: string;
-	readonly deviceName: string;
-	readonly osLabel?: string;
-	readonly runningSessionCount: () => number;
-	readonly listLanEndpoints?: (port: number) => string[];
-	readonly inviteTtlMs?: number;
-	/** Test seam: replaces checking a relay address. */
-	readonly probeRelay?: (relayBaseUrl: string) => Promise<RemoteRelayProbeResult>;
-	/** Test seam: replaces the relay's invite mailbox. */
-	readonly inviteMailbox?: RemoteInviteMailbox;
-	readonly now?: () => number;
-	/** Test seam: replaces the LAN server. */
-	readonly createLanServer?: (
-		options: ConstructorParameters<typeof DesktopRemoteLanServer>[0],
-	) => Pick<DesktopRemoteLanServer, "start" | "stop" | "listeningPort">;
-	/** Test seam: replaces relay links. */
-	readonly createRelayLink?: (
-		options: ConstructorParameters<typeof DesktopRemoteRelayLink>[0],
-	) => Pick<DesktopRemoteRelayLink, "start" | "stop" | "reconnectNow">;
-	/**
-	 * Relays this build used by default before. Phones paired then are also waited for
-	 * there until they have learned the current one; empty once that move is long past.
-	 */
-	readonly legacyRelayBaseUrls?: readonly string[];
-	/** Test seam: replaces watching this machine's addresses; returns the unsubscribe. */
-	readonly watchNetwork?: (onChange: () => void) => () => void;
-	readonly hubGraceMs?: number;
-}
-
-interface PendingApproval {
-	readonly id: string;
-	readonly hello: RemoteHello;
-	readonly code: string;
-	readonly requestedAt: number;
-	readonly resolve: (approved: boolean) => void;
-}
+export type {
+	DesktopRemoteAccessManagerOptions,
+	DesktopRemoteDesktopController,
+	RemoteAccessApprovalView,
+	RemoteAccessDeviceView,
+	RemoteAccessInviteCodeView,
+	RemoteAccessInviteView,
+	RemoteAccessNotifications,
+	RemoteAccessState,
+} from "./desktop-remote-access-types.js";
 
 const log = getAppLogger("remote-access");
 const DEFAULT_INVITE_TTL_MS = 10 * 60_000;
-/** How long the settings page keeps saying another Vetta took the relay after the last time it did. */
-const RELAY_CONFLICT_NOTICE_MS = 10 * 60_000;
 const MANUAL_LINK_LINGER_MS = 3_000;
 
 /**
@@ -196,18 +62,9 @@ export class DesktopRemoteAccessManager {
 	private mirror: DesktopRemoteMirror | undefined;
 	private currentConfig: RemoteControlConfig = { cloudEnabled: true, devices: [] };
 	private identityCache: RemoteIdentityKeyPair | undefined;
-	private lanServer: Pick<DesktopRemoteLanServer, "start" | "stop" | "listeningPort"> | undefined;
-	/** Keyed by `relayLinkKey`: a pairing has a link on the current relay, and maybe old ones. */
-	private readonly relayLinks = new Map<string, Pick<DesktopRemoteRelayLink, "start" | "stop" | "reconnectNow">>();
-	private relayConflictTimer: ReturnType<typeof setTimeout> | undefined;
-	private stopNetworkWatch: (() => void) | undefined;
-	private readonly desktopHosts = new Map<string, DesktopRemoteDesktopHostHandle>();
-	private readonly desktopHostStarts = new Set<string>();
-	private readonly desktopHostStops = new Map<string, Promise<void>>();
-	/** Phones that declared `screen` in their hello and so subscribe to it on demand. */
-	private readonly screenOnDemand = new Map<string, boolean>();
-	/** Whether each running host captures on demand, to replace one that does not. */
-	private readonly hostOnDemand = new Map<string, boolean>();
+	private readonly transports: RemoteTransportCoordinator;
+	private readonly desktopHosts: RemoteDesktopHostPool;
+	private readonly invites: RemoteInviteController;
 	private readonly screenShare: RemoteScreenShare;
 	private readonly approvals = new Map<string, PendingApproval>();
 	private pairingMutation: Promise<unknown> = Promise.resolve();
@@ -215,16 +72,6 @@ export class DesktopRemoteAccessManager {
 	private readonly pendingTimers = new Map<string, ReturnType<typeof setTimeout>>();
 	private readonly deviceClaims = new Map<string, Promise<void>>();
 	private readonly lanLinks = new Map<string, Set<() => void>>();
-	private currentInvite:
-		| {
-				readonly pairingId: string;
-				readonly expiresAt: number;
-				timer: ReturnType<typeof setTimeout>;
-				readonly code?: InviteCode;
-		  }
-		| undefined;
-	private readonly inviteMailbox: RemoteInviteMailbox;
-	private currentError: string | undefined;
 	private readonly stateListeners = new Set<(state: RemoteAccessState) => void>();
 	private stateNotice: ReturnType<typeof setTimeout> | undefined;
 	private lastNotified: string | undefined;
@@ -234,18 +81,17 @@ export class DesktopRemoteAccessManager {
 	constructor(private readonly options: DesktopRemoteAccessManagerOptions) {
 		this.now = options.now ?? Date.now;
 		this.inviteTtlMs = options.inviteTtlMs ?? DEFAULT_INVITE_TTL_MS;
-		this.inviteMailbox = options.inviteMailbox ?? createRemoteInviteMailbox();
 		this.hub = new DesktopRemoteDeviceHub(
 			{
 				handleRequest: (pairingId, request, link) => this.handleRequest(pairingId, request, link),
 				toRemoteError,
 				onLinkOnline: (deviceId, link) =>
 					void this.handleLinkOnline(deviceId, link).catch((error: unknown) =>
-						log.warn("remote link online handling failed", { error: describe(error) }),
+						log.warn("remote link online handling failed", { error: describeRemoteError(error) }),
 					),
 				onDeviceOnline: (deviceId) =>
 					void this.handleDeviceOnline(deviceId).catch((error: unknown) =>
-						log.warn("remote device online handling failed", { error: describe(error) }),
+						log.warn("remote device online handling failed", { error: describeRemoteError(error) }),
 					),
 				onDeviceOffline: (deviceId) => {
 					this.screenShare.forget(deviceId);
@@ -258,7 +104,7 @@ export class DesktopRemoteAccessManager {
 		);
 		this.screenShare = new RemoteScreenShare({
 			permissions: options.screenPermissions ?? { screenAllowed: () => true, inputAllowed: () => true },
-			hostFor: (deviceId) => this.desktopHosts.get(deviceId),
+			hostFor: (deviceId) => this.desktopHosts.hostFor(deviceId),
 			emit: (deviceId, status) => void this.hub.emit(deviceId, "screen.status", status).catch(() => undefined),
 			notifyMissing: (deviceId, missing) =>
 				this.options.notifications.screenPermissionMissing?.({
@@ -268,6 +114,53 @@ export class DesktopRemoteAccessManager {
 			pollMs: options.screenPermissionPollMs,
 			readCursor: options.readCursor,
 			emitCursor: (deviceId, cursor) => void this.hub.emit(deviceId, "screen.cursor", cursor).catch(() => undefined),
+		});
+		this.transports = new RemoteTransportCoordinator({
+			store: options.store,
+			deviceId: options.deviceId,
+			deviceName: options.deviceName,
+			identity: () => this.identity(),
+			lookupDevice: (pairingId) => this.credentialFor(pairingId),
+			onDeviceHello: (device, hello) => this.decideDeviceHello(device, hello),
+			onManualHello: (hello, code, connectionId) => this.requestApproval(hello, code, connectionId),
+			onLanAccepted: (kind, link) => this.handleLanAccepted(kind, link),
+			onRelayConnection: (pairingId, connection) => {
+				this.attachConnection(pairingId, { channel: "relay", connection });
+			},
+			journalFor: (pairingId) => this.journalForPairing(pairingId),
+			legacyRelaysFor: (pairingId) => this.legacyRelaysFor(pairingId),
+			onNetworkChanged: () => this.networkChanged(),
+			onLanPortUpdated: async (port) => {
+				this.config = await this.options.store.update((current) => ({ ...current, lanPort: port }));
+			},
+			onStateChanged: () => this.stateChanged(),
+			createLanServer: options.createLanServer,
+			createRelayLink: options.createRelayLink,
+			watchNetwork: options.watchNetwork,
+		});
+		this.desktopHosts = new RemoteDesktopHostPool({
+			controller: options.remoteDesktop,
+			store: options.store,
+			hub: this.hub,
+			screenShare: this.screenShare,
+			deviceId: options.deviceId,
+			deviceName: options.deviceName,
+			identity: () => this.identity(),
+			activeRelayBaseUrl: () => (this.config.cloudEnabled ? this.config.relayBaseUrl : undefined),
+			deviceForPairing: (pairingId) => this.deviceForPairing(pairingId),
+			rememberScreenOnDemand: (deviceId) => this.rememberScreenOnDemand(deviceId),
+		});
+		this.invites = new RemoteInviteController({
+			store: options.store,
+			mailbox: options.inviteMailbox ?? createRemoteInviteMailbox(),
+			deviceName: options.deviceName,
+			now: this.now,
+			inviteTtlMs: this.inviteTtlMs,
+			identity: () => this.identity(),
+			lanPort: () => this.transports.listeningPort,
+			lanEndpoints: (port) => this.lanEndpoints(port),
+			activeRelayBaseUrl: () => (this.config.cloudEnabled ? this.config.relayBaseUrl : undefined),
+			onStateChanged: () => this.stateChanged(),
 		});
 	}
 
@@ -296,7 +189,7 @@ export class DesktopRemoteAccessManager {
 		this.stateNotice.unref?.();
 	}
 
-	// Every change to what the settings page shows passes through these.
+	// Every change to what the settings page shows passes through this accessor.
 	private get config(): RemoteControlConfig {
 		return this.currentConfig;
 	}
@@ -306,34 +199,8 @@ export class DesktopRemoteAccessManager {
 		this.stateChanged();
 	}
 
-	private get invite() {
-		return this.currentInvite;
-	}
-
-	private set invite(value) {
-		const previous = this.currentInvite;
-		this.currentInvite = value;
-		this.stateChanged();
-		// Claimed, discarded or expired: nobody should find this invite on the relay any more.
-		if (previous?.code && previous.pairingId !== value?.pairingId) {
-			const { boxUrl, token } = previous.code;
-			void this.inviteMailbox.withdraw(boxUrl, token).catch((error: unknown) => {
-				log.warn("remote invite code withdraw failed", { error: describe(error) });
-			});
-		}
-	}
-
-	private get lastError(): string | undefined {
-		return this.currentError;
-	}
-
-	private set lastError(value: string | undefined) {
-		this.currentError = value;
-		this.stateChanged();
-	}
-
 	getState(): RemoteAccessState {
-		const port = this.lanServer?.listeningPort;
+		const port = this.transports.listeningPort;
 		return {
 			devices: this.config.devices.map((device) => ({
 				id: device.id,
@@ -345,9 +212,7 @@ export class DesktopRemoteAccessManager {
 				createdAt: device.createdAt,
 				lastSeenAt: device.lastSeenAt,
 			})),
-			invite: this.invite
-				? this.inviteView(this.invite.pairingId, this.invite.expiresAt, this.invite.code)
-				: undefined,
+			invite: this.invites.getView(),
 			approvals: [...this.approvals.values()].map((approval) => ({
 				id: approval.id,
 				deviceName: approval.hello.deviceName,
@@ -360,8 +225,8 @@ export class DesktopRemoteAccessManager {
 			relayBaseUrl: this.config.relayBaseUrl,
 			defaultRelayBaseUrl: this.options.store.defaultRelayBaseUrl(),
 			vaultAvailable: this.options.store.vaultAvailable(),
-			error: this.lastError,
-			...(this.relayConflictTimer ? { relayConflict: true } : {}),
+			error: this.transports.error,
+			...(this.transports.hasRelayConflict ? { relayConflict: true } : {}),
 		};
 	}
 
@@ -370,7 +235,7 @@ export class DesktopRemoteAccessManager {
 	 * dead without knowing it, so reopen them now rather than after the silence timeout.
 	 */
 	reconnectRelays(): void {
-		for (const link of this.relayLinks.values()) link.reconnectNow();
+		this.transports.reconnectRelays();
 	}
 
 	/** Phones also need this desktop's new LAN addresses to find it on the new network. */
@@ -382,16 +247,6 @@ export class DesktopRemoteAccessManager {
 			if (!this.hub.isOnline(pairingId)) continue;
 			void this.hub.emit(pairingId, "device.status", this.deviceStatus(pairingId)).catch(() => undefined);
 		}
-		this.stateChanged();
-	}
-
-	private relayReplaced(): void {
-		if (this.relayConflictTimer) clearTimeout(this.relayConflictTimer);
-		this.relayConflictTimer = setTimeout(() => {
-			this.relayConflictTimer = undefined;
-			this.stateChanged();
-		}, RELAY_CONFLICT_NOTICE_MS);
-		this.relayConflictTimer.unref?.();
 		this.stateChanged();
 	}
 
@@ -411,25 +266,15 @@ export class DesktopRemoteAccessManager {
 			for (const connection of connections) await connection.close().catch(() => undefined);
 		}
 		this.pendingLinks.clear();
-		if (this.invite) clearTimeout(this.invite.timer);
-		this.invite = undefined;
+		this.invites.clear();
 		for (const approval of this.approvals.values()) approval.resolve(false);
 		this.approvals.clear();
 		this.screenShare.stop();
 		await this.hub.dropAll();
 		this.mirror?.stop();
 		this.mirror = undefined;
-		for (const link of this.relayLinks.values()) await link.stop();
-		this.relayLinks.clear();
-		if (this.relayConflictTimer) clearTimeout(this.relayConflictTimer);
-		this.relayConflictTimer = undefined;
-		this.stopNetworkWatch?.();
-		this.stopNetworkWatch = undefined;
-		for (const host of this.desktopHosts.values()) await host.stop().catch(() => undefined);
-		this.desktopHosts.clear();
-		this.desktopHostStarts.clear();
-		await this.lanServer?.stop();
-		this.lanServer = undefined;
+		await this.desktopHosts.stopAll(true);
+		await this.transports.shutdown();
 	}
 
 	// ---- invites & devices ----
@@ -459,63 +304,15 @@ export class DesktopRemoteAccessManager {
 				this.options.store.clearPairingSecrets(pairingId);
 				throw error;
 			}
-			const timer = setTimeout(
-				() =>
-					void this.expireInvite(pairingId).catch((error: unknown) =>
-						log.warn("remote invite expiry failed", { error: describe(error) }),
-					),
-				this.inviteTtlMs,
-			);
-			timer.unref?.();
-			this.invite = { pairingId, expiresAt, timer };
+			this.invites.activate(pairingId, expiresAt, (expiredPairingId) => {
+				void this.expireInvite(expiredPairingId).catch((error: unknown) =>
+					log.warn("remote invite expiry failed", { error: describeRemoteError(error) }),
+				);
+			});
 			await this.reconcile();
-			void this.publishInviteCode(pairingId);
+			void this.invites.publishCode(pairingId);
 			return this.getState();
 		});
-	}
-
-	/**
-	 * Seals the invite under a fresh connection code and password and leaves it on the
-	 * relay, so a phone elsewhere can pair by typing both in. Needs the relay; the QR
-	 * code works either way.
-	 */
-	private async publishInviteCode(pairingId: string): Promise<void> {
-		const relayBaseUrl = this.config.cloudEnabled ? this.config.relayBaseUrl : undefined;
-		const invite = this.invite;
-		if (!relayBaseUrl || invite?.pairingId !== pairingId) return;
-		const view = this.inviteView(pairingId, invite.expiresAt);
-		if (!view) return;
-		const rawCode = generateInviteCode();
-		const code: InviteCode = {
-			code: rawCode,
-			password: generateInvitePassword(),
-			boxUrl: inviteBoxUrl(relayBaseUrl, inviteBoxId(rawCode)),
-			token: randomToken(32),
-			status: "preparing",
-		};
-		const settle = (status: InviteCode["status"]): void => {
-			const current = this.invite;
-			if (current?.pairingId === pairingId) this.invite = { ...current, code: { ...code, status } };
-		};
-		settle("preparing");
-		try {
-			const envelope = await sealInvite(view.inviteUri, code.code, code.password);
-			await this.inviteMailbox.publish(
-				code.boxUrl,
-				code.token,
-				envelope,
-				Math.max(invite.expiresAt - this.now(), 1_000),
-			);
-			if (this.invite?.pairingId !== pairingId) {
-				// Gone while it was being published: take it straight back.
-				await this.inviteMailbox.withdraw(code.boxUrl, code.token).catch(() => undefined);
-				return;
-			}
-			settle("ready");
-		} catch (error) {
-			log.warn("remote invite code publish failed", { error: describe(error) });
-			settle("failed");
-		}
 	}
 
 	cancelInvite(): Promise<RemoteAccessState> {
@@ -526,16 +323,15 @@ export class DesktopRemoteAccessManager {
 	}
 
 	private async discardInvite(): Promise<void> {
-		const invite = this.invite;
-		if (!invite) return;
+		const pairingId = this.invites.pairingId;
+		if (!pairingId) return;
 		this.config = await this.options.store.update((current) => ({
 			...current,
-			pendingPairings: current.pendingPairings?.filter((pending) => pending.pairingId !== invite.pairingId),
-			retiredPairingIds: [...(current.retiredPairingIds ?? []), invite.pairingId],
+			pendingPairings: current.pendingPairings?.filter((pending) => pending.pairingId !== pairingId),
+			retiredPairingIds: [...(current.retiredPairingIds ?? []), pairingId],
 		}));
-		clearTimeout(invite.timer);
-		this.invite = undefined;
-		await this.disposePairing(invite.pairingId);
+		this.invites.clear();
+		await this.disposePairing(pairingId);
 		await this.reconcile();
 	}
 
@@ -562,16 +358,9 @@ export class DesktopRemoteAccessManager {
 		for (const connection of this.pendingLinks.get(pairingId) ?? []) await connection.close().catch(() => undefined);
 		this.pendingLinks.delete(pairingId);
 		this.screenShare.forget(pairingId);
-		this.screenOnDemand.delete(pairingId);
-		this.hostOnDemand.delete(pairingId);
 		await this.hub.drop(pairingId);
-		await this.desktopHosts
-			.get(pairingId)
-			?.stop()
-			.catch(() => undefined);
-		this.desktopHosts.delete(pairingId);
-		this.desktopHostStarts.delete(pairingId);
-		await this.stopRelayLinks(pairingId);
+		await this.desktopHosts.forgetDevice(pairingId);
+		await this.transports.stopRelayLinks(pairingId);
 		this.lanLinks.delete(pairingId);
 		await this.cleanupRetiredPairings();
 	}
@@ -580,7 +369,7 @@ export class DesktopRemoteAccessManager {
 		try {
 			this.config = await this.options.store.cleanupRetiredPairings();
 		} catch (error) {
-			log.warn("retired pairing credential cleanup will retry on restart", { error: describe(error) });
+			log.warn("retired pairing credential cleanup will retry on restart", { error: describeRemoteError(error) });
 		}
 	}
 
@@ -619,17 +408,14 @@ export class DesktopRemoteAccessManager {
 		this.config = await this.options.store.read();
 		this.stateChanged();
 		if (enabled) {
-			if (this.hub.isOnline(pairingId)) void this.startDesktopHost(pairingId);
+			if (this.hub.isOnline(pairingId)) void this.desktopHosts.start(pairingId);
 		} else {
 			this.screenShare.forget(pairingId);
-			await this.desktopHosts
-				.get(pairingId)
-				?.stop()
-				.catch(() => undefined);
-			this.desktopHosts.delete(pairingId);
+			await this.desktopHosts.stopDevice(pairingId);
 		}
-		if (this.hub.isOnline(pairingId))
+		if (this.hub.isOnline(pairingId)) {
 			await this.hub.emit(pairingId, "device.status", this.deviceStatus(pairingId)).catch(() => undefined);
+		}
 		log.info("remote desktop control changed", { pairingId: id.slice(0, 6), enabled });
 		return this.getState();
 	}
@@ -661,14 +447,12 @@ export class DesktopRemoteAccessManager {
 				.catch(() => undefined);
 		}
 		this.config = await this.options.store.update((current) => ({ ...current, relayBaseUrl: stored }));
-		for (const link of this.relayLinks.values()) await link.stop();
-		this.relayLinks.clear();
-		for (const host of this.desktopHosts.values()) await host.stop().catch(() => undefined);
-		this.desktopHosts.clear();
+		await this.transports.stopAllRelayLinks();
+		await this.desktopHosts.stopAll();
 		await this.discardInvite();
 		await this.reconcile();
 		for (const device of this.config.devices) {
-			if (this.hub.isOnline(pairingIdOf(device))) void this.startDesktopHost(pairingIdOf(device));
+			if (this.hub.isOnline(pairingIdOf(device))) void this.desktopHosts.start(pairingIdOf(device));
 		}
 		log.info("remote relay changed", { custom: stored !== undefined });
 		return this.getState();
@@ -702,80 +486,10 @@ export class DesktopRemoteAccessManager {
 		return this.getState();
 	}
 
-	// ---- transports ----
+	// ---- transports & pairing admission ----
 
-	private async reconcile(): Promise<void> {
-		const pairings = this.pairings();
-		const needed = pairings.length > 0;
-		if (!needed) {
-			this.stopNetworkWatch?.();
-			this.stopNetworkWatch = undefined;
-			for (const link of this.relayLinks.values()) await link.stop();
-			this.relayLinks.clear();
-			await this.lanServer?.stop();
-			this.lanServer = undefined;
-			return;
-		}
-		this.stopNetworkWatch ??= (this.options.watchNetwork ?? watchNetworkChanges)(() => this.networkChanged());
-		if (!this.lanServer) {
-			const server = (this.options.createLanServer ?? ((opts) => new DesktopRemoteLanServer(opts)))({
-				identity: this.identity(),
-				deviceId: this.options.deviceId,
-				deviceName: this.options.deviceName,
-				lookupDevice: (pairingId) => this.credentialFor(pairingId),
-				onDeviceHello: (device, hello) => this.decideDeviceHello(device, hello),
-				onManualHello: (hello, code, connectionId) => this.requestApproval(hello, code, connectionId),
-				onAccepted: (kind, link) => this.handleLanAccepted(kind, link),
-				journalFor: (pairingId) => this.journalForPairing(pairingId),
-			});
-			this.lanServer = server;
-			try {
-				const port = await server.start(this.config.lanPort);
-				if (port !== this.config.lanPort) {
-					this.config = await this.options.store.update((current) => ({ ...current, lanPort: port }));
-				}
-				this.lastError = undefined;
-			} catch (error) {
-				this.lanServer = undefined;
-				this.lastError = mainT("remote.lanPortUnavailable", { detail: describe(error) });
-				log.warn("remote LAN server failed to start", { error: describe(error) });
-			}
-		}
-		const wanted = new Map<string, { readonly pairing: LanDeviceCredential; readonly relayBaseUrl: string }>();
-		const current = this.config.cloudEnabled ? this.config.relayBaseUrl : undefined;
-		if (current) {
-			for (const pairing of pairings) {
-				for (const relayBaseUrl of [current, ...this.legacyRelaysFor(pairing.id)])
-					wanted.set(relayLinkKey(pairing.id, relayBaseUrl), { pairing, relayBaseUrl });
-			}
-		}
-		for (const [key, link] of [...this.relayLinks]) {
-			if (wanted.has(key)) continue;
-			await link.stop();
-			this.relayLinks.delete(key);
-		}
-		for (const [key, { pairing, relayBaseUrl }] of wanted) {
-			if (this.relayLinks.has(key)) continue;
-			const desktopSecret = this.options.store.relaySecret(pairing.id);
-			if (!desktopSecret) continue;
-			const link = (this.options.createRelayLink ?? ((opts) => new DesktopRemoteRelayLink(opts)))({
-				relayBaseUrl,
-				pairingId: pairing.id,
-				desktopSecret,
-				mobileSecretHash: pairing.mobileSecretHash,
-				identity: this.identity(),
-				deviceId: this.options.deviceId,
-				deviceName: this.options.deviceName,
-				mobileIdentityKey: pairing.mobileIdentityKey,
-				journal: this.journalForPairing(pairing.id),
-				onConnection: (connection) => {
-					this.attachConnection(pairing.id, { channel: "relay", connection });
-				},
-				onReplaced: () => this.relayReplaced(),
-			});
-			this.relayLinks.set(key, link);
-			link.start();
-		}
+	private reconcile(): Promise<void> {
+		return this.transports.reconcile(this.pairings(), this.config);
 	}
 
 	/**
@@ -786,17 +500,10 @@ export class DesktopRemoteAccessManager {
 	private legacyRelaysFor(pairingId: string): string[] {
 		const current = this.config.relayBaseUrl;
 		const device = this.deviceForPairing(pairingId);
-		if (!device || device.relayAnnounced === current || current !== this.options.store.defaultRelayBaseUrl())
+		if (!device || device.relayAnnounced === current || current !== this.options.store.defaultRelayBaseUrl()) {
 			return [];
-		return (this.options.legacyRelayBaseUrls ?? []).filter((url) => url !== current);
-	}
-
-	private async stopRelayLinks(pairingId: string): Promise<void> {
-		for (const [key, link] of [...this.relayLinks]) {
-			if (!key.startsWith(relayLinkKey(pairingId, ""))) continue;
-			await link.stop();
-			this.relayLinks.delete(key);
 		}
+		return (this.options.legacyRelayBaseUrls ?? []).filter((url) => url !== current);
 	}
 
 	/** The phone now knows the current relay; its link on an old one closes with the next reconcile. */
@@ -810,7 +517,7 @@ export class DesktopRemoteAccessManager {
 		} catch (error) {
 			log.warn("remote relay announcement save failed", {
 				pairingId: pairingId.slice(0, 6),
-				error: describe(error),
+				error: describeRemoteError(error),
 			});
 		}
 	}
@@ -847,8 +554,9 @@ export class DesktopRemoteAccessManager {
 
 	private decideDeviceHello(device: LanDeviceCredential, hello: RemoteHello): RemoteHelloDecision {
 		const current = this.credentialFor(device.id);
-		if (!current || (current.mobileIdentityKey && current.mobileIdentityKey !== hello.identityKey))
+		if (!current || (current.mobileIdentityKey && current.mobileIdentityKey !== hello.identityKey)) {
 			return { kind: "reject", reason: "pairing is no longer available" };
+		}
 		return { kind: "approve" };
 	}
 
@@ -890,8 +598,9 @@ export class DesktopRemoteAccessManager {
 					if (
 						device?.mobileIdentityKey !== snapshot.peerIdentityKey ||
 						current.peerIdentityKey !== snapshot.peerIdentityKey
-					)
+					) {
 						throw new Error("pairing identity changed");
+					}
 					if (current.state !== "online") return;
 					stop();
 					removePending();
@@ -909,7 +618,7 @@ export class DesktopRemoteAccessManager {
 					}
 				})
 				.catch((error: unknown) => {
-					log.warn("remote pairing admission failed", { error: describe(error) });
+					log.warn("remote pairing admission failed", { error: describeRemoteError(error) });
 					removePending();
 					stop();
 					void link.connection.close();
@@ -924,10 +633,11 @@ export class DesktopRemoteAccessManager {
 
 	private async handleRequest(pairingId: string, request: RemoteRequest, link: RemoteDeviceLink): Promise<unknown> {
 		const device = this.deviceForPairing(pairingId);
-		if (!device?.mobileIdentityKey || device.mobileIdentityKey !== link.connection.getSnapshot().peerIdentityKey)
+		if (!device?.mobileIdentityKey || device.mobileIdentityKey !== link.connection.getSnapshot().peerIdentityKey) {
 			throw new RemoteOperationError("unauthorized", "pairing is no longer available");
+		}
 		return request.method === "screen.subscribe"
-			? this.subscribeScreen(pairingId, request.payload)
+			? this.desktopHosts.subscribeScreen(pairingId, request.payload)
 			: this.requireMirror().handleRequest(request, pairingId);
 	}
 
@@ -940,13 +650,10 @@ export class DesktopRemoteAccessManager {
 			this.config = result.config;
 			clearTimeout(this.pendingTimers.get(pairingId));
 			this.pendingTimers.delete(pairingId);
-			if (this.invite?.pairingId === pairingId) {
-				clearTimeout(this.invite.timer);
-				this.invite = undefined;
-			}
+			this.invites.clearIfMatching(pairingId);
 			// Replacement retires the old connection without telling the same phone to erase its new pairing.
 			for (const retired of result.retired) await this.disposePairing(retired);
-			await this.stopRelayLinks(pairingId);
+			await this.transports.stopRelayLinks(pairingId);
 			await this.reconcile();
 			await this.cleanupRetiredPairings();
 		}).finally(() => {
@@ -991,7 +698,7 @@ export class DesktopRemoteAccessManager {
 			if (event.type === "peer-authenticated") {
 				unsubscribe();
 				void this.finishManualPairing(link.connection, link.peerIdentityKey()).catch((error: unknown) => {
-					log.warn("remote manual pairing failed", { error: describe(error) });
+					log.warn("remote manual pairing failed", { error: describeRemoteError(error) });
 					void link.connection.close();
 				});
 			} else if (event.type === "state" && (event.state === "failed" || event.state === "closed")) {
@@ -1024,7 +731,7 @@ export class DesktopRemoteAccessManager {
 			}));
 			await this.reconcile();
 		});
-		const port = this.lanServer?.listeningPort;
+		const port = this.transports.listeningPort;
 		const expiry = setTimeout(
 			() =>
 				void this.mutatePairings(async () => {
@@ -1036,7 +743,9 @@ export class DesktopRemoteAccessManager {
 					}));
 					await this.disposePairing(pairingId);
 					await this.reconcile();
-				}).catch((error: unknown) => log.warn("remote manual pairing expiry failed", { error: describe(error) })),
+				}).catch((error: unknown) =>
+					log.warn("remote manual pairing expiry failed", { error: describeRemoteError(error) }),
+				),
 			this.inviteTtlMs,
 		);
 		expiry.unref?.();
@@ -1051,7 +760,7 @@ export class DesktopRemoteAccessManager {
 		try {
 			await connection.emitEvent("device.paired", paired);
 		} catch (error) {
-			log.warn("remote manual pairing handoff failed", { error: describe(error) });
+			log.warn("remote manual pairing handoff failed", { error: describeRemoteError(error) });
 		}
 		const timer = setTimeout(() => void connection.close().catch(() => undefined), MANUAL_LINK_LINGER_MS);
 		timer.unref?.();
@@ -1070,9 +779,12 @@ export class DesktopRemoteAccessManager {
 			return;
 		}
 		// Before any await: the screen host started for this phone right after reads it.
-		if (snapshot.peerCapabilities) this.screenOnDemand.set(deviceId, snapshot.peerCapabilities.screen === true);
-		if (snapshot.peerCapabilities?.screen === true && device.screenOnDemand !== true) {
-			void this.rememberScreenOnDemand(deviceId);
+		if (snapshot.peerCapabilities) {
+			this.desktopHosts.notePeerScreenCapability(
+				deviceId,
+				snapshot.peerCapabilities.screen === true,
+				device.screenOnDemand === true,
+			);
 		}
 
 		// A phone renamed since pairing (or paired before its name was kept) shows its current name,
@@ -1090,7 +802,10 @@ export class DesktopRemoteAccessManager {
 			);
 			this.config = await this.options.store.read();
 		} catch (error) {
-			log.warn("remote device last-seen save failed", { pairingId: deviceId.slice(0, 6), error: describe(error) });
+			log.warn("remote device last-seen save failed", {
+				pairingId: deviceId.slice(0, 6),
+				error: describeRemoteError(error),
+			});
 		}
 		if (!this.deviceForPairing(deviceId)) {
 			await connection.close();
@@ -1104,7 +819,7 @@ export class DesktopRemoteAccessManager {
 		log.info("remote link online", { pairingId: deviceId.slice(0, 6), channel });
 		// The screen may have gone while this link was reconnecting; the phone never counted as
 		// offline (the grace period covers a brief absence), so nothing else would bring it back.
-		if (channel !== "p2p") void this.startDesktopHost(deviceId);
+		if (channel !== "p2p") void this.desktopHosts.start(deviceId);
 	}
 
 	private async handleDeviceOnline(deviceId: string): Promise<void> {
@@ -1114,145 +829,23 @@ export class DesktopRemoteAccessManager {
 			this.mirror = this.options.createMirror(
 				(name, payload, sessionId) => this.hub.broadcast(name, payload, sessionId),
 				() => this.deviceStatus(),
-				(deviceId, name, payload, sessionId) => this.hub.emit(deviceId, name, payload, sessionId),
+				(targetDeviceId, name, payload, sessionId) => this.hub.emit(targetDeviceId, name, payload, sessionId),
 			);
 			try {
 				await this.mirror.start();
 			} catch (error) {
-				log.warn("remote mirror failed to start", { error: describe(error) });
+				log.warn("remote mirror failed to start", { error: describeRemoteError(error) });
 			}
 		}
-		void this.startDesktopHost(deviceId);
+		void this.desktopHosts.start(deviceId);
 	}
 
 	private handleDeviceOffline(): void {
 		if (this.hub.hasOnlineDevices()) return;
 		this.mirror?.stop();
 		this.mirror = undefined;
-		for (const [deviceId, host] of this.desktopHosts) {
-			void host.stop().finally(() => this.desktopHosts.delete(deviceId));
-		}
+		this.desktopHosts.stopAllDetached();
 		log.info("remote mirror stopped: no phone online");
-	}
-
-	private async startDesktopHost(deviceId: string): Promise<void> {
-		const controller = this.options.remoteDesktop;
-		const relayBaseUrl = this.config.relayBaseUrl;
-		const desktopSecret = this.options.store.relaySecret(deviceId);
-		if (!controller || !this.config.cloudEnabled || !relayBaseUrl || !desktopSecret) return;
-		// The screen is shared only with a phone the person allowed it for.
-		if (this.deviceForPairing(deviceId)?.desktopControl === false) return;
-		if (this.desktopHosts.has(deviceId) || this.desktopHostStarts.has(deviceId)) return;
-		this.desktopHostStarts.add(deviceId);
-		try {
-			// A host still stopping would be handed back instead of a new one.
-			await this.desktopHostStops.get(deviceId)?.catch(() => undefined);
-			const onDemand = this.capturesOnDemand(deviceId);
-			const host = await controller.start({
-				relayBaseUrl,
-				pairingId: deviceId,
-				desktopSecret,
-				screenOnDemand: onDemand,
-			});
-			if (!this.hub.isOnline(deviceId)) {
-				await host.stop();
-				return;
-			}
-			const device = this.deviceForPairing(deviceId);
-			// Turned off, or never claimed, while the host was starting.
-			if (!device?.mobileIdentityKey || device.desktopControl === false) {
-				await host.stop();
-				return;
-			}
-			const connection = new RemoteConnection(host.controlTransport, {
-				role: "desktop",
-				handshake: "accept",
-				deviceId: this.options.deviceId,
-				deviceName: this.options.deviceName,
-				capabilities: DESKTOP_REMOTE_CAPABILITIES,
-				identity: this.identity(),
-				expectedPeerIdentityKey: decodePublicKey(device.mobileIdentityKey),
-				journal: this.hub.journalFor(deviceId),
-				onHello: () => ({ kind: "approve" }),
-				logger: {
-					debug: (message, fields) => log.debug(message, fields),
-					info: (message, fields) => log.info(message, fields),
-					warn: (message, fields) => log.warn(message, fields),
-				},
-			});
-			this.desktopHosts.set(deviceId, host);
-			this.hostOnDemand.set(deviceId, onDemand);
-			const detach = this.hub.attach(deviceId, { channel: "p2p", connection });
-			let released = false;
-			const release = (): void => {
-				if (released) return;
-				released = true;
-				unsubscribe();
-				detach();
-				if (this.desktopHosts.get(deviceId) === host) {
-					this.desktopHosts.delete(deviceId);
-					this.hostOnDemand.delete(deviceId);
-				}
-				const stopped = host.stop();
-				this.desktopHostStops.set(deviceId, stopped);
-				void stopped.finally(() => {
-					if (this.desktopHostStops.get(deviceId) === stopped) this.desktopHostStops.delete(deviceId);
-					if (this.hub.onlineChannels(deviceId).some((activeChannel) => activeChannel !== "p2p")) {
-						void this.startDesktopHost(deviceId);
-					}
-				});
-			};
-			const unsubscribe = connection.onEvent((event) => {
-				if (
-					event.type === "state" &&
-					(event.state === "closed" || event.state === "failed" || event.state === "reconnecting")
-				) {
-					release();
-				}
-			});
-			try {
-				await connection.connect();
-			} catch (error) {
-				release();
-				throw error;
-			}
-			// A phone that kept the screen open across a dropped P2P link sees it again.
-			await this.screenShare.hostReady(deviceId);
-		} catch (error) {
-			log.warn("remote desktop host failed to start", { deviceId: deviceId.slice(0, 6), error: describe(error) });
-		} finally {
-			this.desktopHostStarts.delete(deviceId);
-		}
-	}
-
-	private async subscribeScreen(deviceId: string, payload: unknown): Promise<unknown> {
-		const fields =
-			typeof payload === "object" && payload !== null ? (payload as { active?: unknown; cursor?: unknown }) : {};
-		const active = fields.active;
-		if (typeof active !== "boolean") throw new RemoteOperationError("invalid_frame", "screen.subscribe needs active");
-		const device = this.deviceForPairing(deviceId);
-		if (active && device?.desktopControl === false) {
-			throw new RemoteOperationError("forbidden", "This desktop does not share its screen with this phone");
-		}
-		if (active && !this.capturesOnDemand(deviceId)) {
-			// Only a phone that captures on demand subscribes. Over the relay its handshake did
-			// not say so, and its host streams the whole time: remember it, and replace that host.
-			this.screenOnDemand.set(deviceId, true);
-			await this.rememberScreenOnDemand(deviceId);
-			if (this.hostOnDemand.get(deviceId) === false) {
-				log.info("remote desktop host restarts to capture on demand", { pairingId: deviceId.slice(0, 6) });
-				await this.desktopHosts
-					.get(deviceId)
-					?.stop()
-					.catch(() => undefined);
-			}
-		}
-		return this.screenShare.subscribe(deviceId, active, fields.cursor === true);
-	}
-
-	/** Said in this phone's handshake, or learnt earlier and kept with its pairing. */
-	private capturesOnDemand(deviceId: string): boolean {
-		return this.screenOnDemand.get(deviceId) ?? this.deviceForPairing(deviceId)?.screenOnDemand === true;
 	}
 
 	private async rememberScreenOnDemand(deviceId: string): Promise<void> {
@@ -1262,7 +855,10 @@ export class DesktopRemoteAccessManager {
 			await this.options.store.patchDevice(device.id, { screenOnDemand: true }, deviceId);
 			this.config = await this.options.store.read();
 		} catch (error) {
-			log.warn("remote device screen mode save failed", { pairingId: deviceId.slice(0, 6), error: describe(error) });
+			log.warn("remote device screen mode save failed", {
+				pairingId: deviceId.slice(0, 6),
+				error: describeRemoteError(error),
+			});
 		}
 	}
 
@@ -1287,7 +883,7 @@ export class DesktopRemoteAccessManager {
 
 	/** With `deviceId`, also says whether that phone may use the desktop's screen. */
 	private deviceStatus(deviceId?: string): RemoteDeviceStatus {
-		const port = this.lanServer?.listeningPort;
+		const port = this.transports.listeningPort;
 		const device = deviceId ? this.deviceForPairing(deviceId) : undefined;
 		return {
 			deviceName: this.options.deviceName,
@@ -1311,52 +907,9 @@ export class DesktopRemoteAccessManager {
 		return (this.options.listLanEndpoints ?? listLanEndpoints)(port);
 	}
 
-	private inviteView(pairingId: string, expiresAt: number, code?: InviteCode): RemoteAccessInviteView | undefined {
-		const mobileSecret = this.options.store.mobileSecret(pairingId);
-		if (!mobileSecret) return undefined;
-		const port = this.lanServer?.listeningPort;
-		const relayBaseUrl = this.config.cloudEnabled ? this.config.relayBaseUrl : undefined;
-		const inviteUri = buildPairingUri({
-			version: 2,
-			pairingId,
-			mobileSecret,
-			desktopIdentityKey: toBase64Url(this.identity().publicKey),
-			desktopName: this.options.deviceName,
-			lanEndpoints: port ? this.lanEndpoints(port) : [],
-			relayBaseUrl,
-		});
-		// With a relay a code is always on its way (publishInviteCode), even before it is recorded.
-		const qrText =
-			code?.status === "ready"
-				? buildInviteQr({
-						code: code.code,
-						password: code.password,
-						// The phones know the default relay; name it only when this desktop uses another.
-						relayBaseUrl: relayBaseUrl === this.options.store.defaultRelayBaseUrl() ? undefined : relayBaseUrl,
-					})
-				: code?.status === "failed" || !relayBaseUrl
-					? inviteUri
-					: undefined;
-		return {
-			pairingId,
-			expiresAt,
-			inviteUri,
-			...(qrText ? { qrText } : {}),
-			...(code ? { code: { code: formatInviteCode(code.code), password: code.password, status: code.status } } : {}),
-		};
-	}
-
 	private async expireInvite(pairingId: string): Promise<void> {
 		await this.mutatePairings(async () => {
-			if (this.invite?.pairingId === pairingId) await this.discardInvite();
+			if (this.invites.pairingId === pairingId) await this.discardInvite();
 		});
 	}
-}
-
-function describe(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
-}
-
-function relayLinkKey(pairingId: string, relayBaseUrl: string): string {
-	return `${pairingId} ${relayBaseUrl}`;
 }
