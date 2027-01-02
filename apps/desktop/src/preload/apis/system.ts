@@ -1,22 +1,21 @@
 import type { IpcRenderer, WebUtils } from "electron";
 import { APP_SHELL_CHANNELS } from "../../shared/app-shell-ipc.js";
 import { CLIPBOARD_CHANNELS } from "../../shared/clipboard-ipc.js";
+import { CONFIG_CHANNELS } from "../../shared/config-ipc.js";
 import { DEBUG_CHANNELS } from "../../shared/debug-ipc.js";
 import { DIAGNOSTICS_CHANNELS } from "../../shared/diagnostics-ipc.js";
 import { DIALOG_CHANNELS } from "../../shared/dialog-ipc.js";
+import { FS_CHANNELS } from "../../shared/fs-ipc.js";
 import { HOST_BROWSER_OPEN_CHANNEL, type HostBrowserOpenPayload } from "../../shared/host-browser-ipc.js";
+import { MCP_CHANNELS } from "../../shared/mcp-ipc.js";
 import { MEDIA_CHANNELS } from "../../shared/media-ipc.js";
+import { MODELS_CHANNELS } from "../../shared/models-ipc.js";
 import { PERMISSIONS_CHANNELS } from "../../shared/permissions-ipc.js";
 import { PROJECTS_CHANNELS } from "../../shared/projects-ipc.js";
 import { SETTINGS_CHANNELS } from "../../shared/settings-ipc.js";
 import { SKILLS_CHANNELS } from "../../shared/skills-ipc.js";
 import { UPDATER_CHANNELS } from "../../shared/updater-ipc.js";
 import type { DesktopApi } from "../api.js";
-import {
-	FS_NEEDS_PREVIEW_CONSENT_CHANNEL,
-	FS_READ_TEXT_PREVIEW_CHANNEL,
-	FS_REQUEST_PREVIEW_CONSENT_CHANNEL,
-} from "../fs-types.js";
 import { invokeIpc, onIpc, onIpcEvent, onIpcVoidEvent } from "./helper.js";
 
 export function createSystemApi(
@@ -82,20 +81,20 @@ export function createSystemApi(
 			onNativeChanged: (handler) => onIpc(ipc, APP_SHELL_CHANNELS.THEME_NATIVE_CHANGED, handler),
 		},
 		fs: {
-			readDir: (dirPath) => ipc.invoke("vetta:fs:read-dir", dirPath),
-			readFile: (filePath) => ipc.invoke("vetta:fs:read-file", filePath),
-			readTextPreviewFile: (filePath) => ipc.invoke(FS_READ_TEXT_PREVIEW_CHANNEL, filePath),
-			needsPreviewConsent: (filePath) => ipc.invoke(FS_NEEDS_PREVIEW_CONSENT_CHANNEL, filePath),
-			requestPreviewConsent: (filePath) => ipc.invoke(FS_REQUEST_PREVIEW_CONSENT_CHANNEL, filePath),
-			readEditableTextFile: (filePath) => ipc.invoke("vetta:fs:read-editable-text", filePath),
+			readDir: (dirPath) => invokeIpc(ipc, FS_CHANNELS.READ_DIR, dirPath),
+			readFile: (filePath) => invokeIpc(ipc, FS_CHANNELS.READ_FILE, filePath),
+			readTextPreviewFile: (filePath) => invokeIpc(ipc, FS_CHANNELS.READ_TEXT_PREVIEW, filePath),
+			needsPreviewConsent: (filePath) => invokeIpc(ipc, FS_CHANNELS.NEEDS_PREVIEW_CONSENT, filePath),
+			requestPreviewConsent: (filePath) => invokeIpc(ipc, FS_CHANNELS.REQUEST_PREVIEW_CONSENT, filePath),
+			readEditableTextFile: (filePath) => invokeIpc(ipc, FS_CHANNELS.READ_EDITABLE_TEXT, filePath),
 			saveEditableTextFile: (filePath, content, options) =>
-				ipc.invoke("vetta:fs:save-editable-text", filePath, content, options),
+				invokeIpc(ipc, FS_CHANNELS.SAVE_EDITABLE_TEXT, filePath, content, options),
 			writeFile: (filePath, content, encoding) =>
-				ipc.invoke("vetta:fs:write-file", filePath, content, encoding ?? "utf8"),
-			stat: (filePath) => ipc.invoke("vetta:fs:stat", filePath),
-			rename: (oldPath, newPath) => ipc.invoke("vetta:fs:rename", oldPath, newPath),
-			delete: (targetPath) => ipc.invoke("vetta:fs:delete", targetPath),
-			move: (sourcePath, destDir) => ipc.invoke("vetta:fs:move", sourcePath, destDir),
+				invokeIpc(ipc, FS_CHANNELS.WRITE_FILE, filePath, content, encoding ?? "utf8"),
+			stat: (filePath) => invokeIpc(ipc, FS_CHANNELS.STAT, filePath),
+			rename: (oldPath, newPath) => invokeIpc(ipc, FS_CHANNELS.RENAME, oldPath, newPath),
+			delete: (targetPath) => invokeIpc(ipc, FS_CHANNELS.DELETE, targetPath),
+			move: (sourcePath, destDir) => invokeIpc(ipc, FS_CHANNELS.MOVE, sourcePath, destDir),
 			prepareDrop: (files, destinationDirectory) => {
 				const sourcePaths = files.map((file) => webUtils.getPathForFile(file)).filter(Boolean);
 				return ipc.invoke("vetta:file-transfer:prepare-drop", sourcePaths, destinationDirectory);
@@ -107,18 +106,20 @@ export function createSystemApi(
 			cancelDrop: (planId) => ipc.invoke("vetta:file-transfer:cancel-drop", planId),
 			startDrag: (paths) => ipc.send("vetta:file-transfer:start-drag", [...paths]),
 			cacheDragIcon: (path, pngDataUrl) => ipc.send("vetta:file-transfer:cache-drag-icon", path, pngDataUrl),
-			createEntry: (parentDirectory, name, kind) => ipc.invoke("vetta:fs:create-entry", parentDirectory, name, kind),
-			createDirectory: (dirPath) => ipc.invoke("vetta:fs:create-directory", dirPath),
-			listSubDirs: (dirPath) => ipc.invoke("vetta:fs:list-sub-dirs", dirPath),
+			createEntry: (parentDirectory, name, kind) =>
+				invokeIpc(ipc, FS_CHANNELS.CREATE_ENTRY, parentDirectory, name, kind),
+			createDirectory: (dirPath) => invokeIpc(ipc, FS_CHANNELS.CREATE_DIRECTORY, dirPath),
+			listSubDirs: (dirPath) => invokeIpc(ipc, FS_CHANNELS.LIST_SUB_DIRS, dirPath),
 			listFilesRecursive: (rootPath, options) =>
-				ipc.invoke(
-					"vetta:fs:list-files-recursive",
+				invokeIpc(
+					ipc,
+					FS_CHANNELS.LIST_FILES_RECURSIVE,
 					rootPath,
 					options?.includeDirectories ? { includeDirectories: true } : undefined,
 				),
-			watchDir: (dirPath) => ipc.invoke("vetta:fs:watch-dir", dirPath),
-			unwatchDir: (dirPath) => ipc.invoke("vetta:fs:unwatch-dir", dirPath),
-			onDirChanged: (handler) => onIpcEvent(ipc, "vetta:fs:dir-changed", handler),
+			watchDir: (dirPath) => invokeIpc(ipc, FS_CHANNELS.WATCH_DIR, dirPath),
+			unwatchDir: (dirPath) => invokeIpc(ipc, FS_CHANNELS.UNWATCH_DIR, dirPath),
+			onDirChanged: (handler) => onIpc(ipc, FS_CHANNELS.DIR_CHANGED, handler),
 			pathForFile: (file) => webUtils.getPathForFile(file),
 		},
 		skills: {
@@ -140,10 +141,10 @@ export function createSystemApi(
 			onChanged: (handler) => onIpc(ipc, SKILLS_CHANNELS.CHANGED, handler),
 		},
 		config: {
-			get: () => ipc.invoke("vetta:config:get"),
-			set: (config) => ipc.invoke("vetta:config:set", config),
-			checkSandboxDirectory: (path) => ipc.invoke("vetta:config:check-sandbox-directory", path),
-			recheckSandbox: () => ipc.invoke("vetta:config:recheck-sandbox"),
+			get: () => invokeIpc(ipc, CONFIG_CHANNELS.GET),
+			set: (config) => invokeIpc(ipc, CONFIG_CHANNELS.SET, config),
+			checkSandboxDirectory: (path) => invokeIpc(ipc, CONFIG_CHANNELS.CHECK_SANDBOX_DIRECTORY, path),
+			recheckSandbox: () => invokeIpc(ipc, CONFIG_CHANNELS.RECHECK_SANDBOX),
 			onShortcutsChanged: (handler) => onIpcEvent(ipc, "vetta:shortcuts:changed", handler),
 			onProjectsChanged: (handler) => onIpcVoidEvent(ipc, PROJECTS_CHANNELS.CHANGED, handler),
 		},
@@ -168,39 +169,40 @@ export function createSystemApi(
 			onStatusesChanged: (handler) => onIpcEvent(ipc, "vetta:kb:statuses-changed", handler),
 		},
 		models: {
-			get: () => ipc.invoke("vetta:models:get"),
-			set: (config) => ipc.invoke("vetta:models:set", config),
-			getDiagnostics: () => ipc.invoke("vetta:models:get-diagnostics"),
-			copyApiKey: (providerId) => ipc.invoke("vetta:models:copy-api-key", providerId),
+			get: () => invokeIpc(ipc, MODELS_CHANNELS.GET),
+			set: (config) => invokeIpc(ipc, MODELS_CHANNELS.SET, config),
+			getDiagnostics: () => invokeIpc(ipc, MODELS_CHANNELS.GET_DIAGNOSTICS),
+			copyApiKey: (providerId) => invokeIpc(ipc, MODELS_CHANNELS.COPY_API_KEY, providerId),
 			listPresets: () => invokeIpc(ipc, SETTINGS_CHANNELS.LIST_PRESETS),
 			takeMagpieHandoverNotice: () => invokeIpc(ipc, SETTINGS_CHANNELS.TAKE_MAGPIE_HANDOVER_NOTICE),
 			refreshPresetModels: (providerId, apiKey, baseUrl) =>
 				invokeIpc(ipc, SETTINGS_CHANNELS.REFRESH_PRESET_MODELS, providerId, apiKey, baseUrl),
 			refreshPresetCatalog: () => invokeIpc(ipc, SETTINGS_CHANNELS.REFRESH_PRESET_CATALOG),
-			onPresetsUpdated: (handler) => onIpcVoidEvent(ipc, "vetta:models:presets-updated", handler),
-			probe: (ref) => ipc.invoke("vetta:models:probe", ref),
-			fetchProviderModels: (providerName) => ipc.invoke("vetta:models:fetch-provider-models", providerName),
-			lookupModelMetadata: (modelId) => ipc.invoke("vetta:models:lookup-model-metadata", modelId),
-			loginOAuth: (providerId) => ipc.invoke("vetta:models:oauth-login", providerId),
-			logoutOAuth: (providerId) => ipc.invoke("vetta:models:oauth-logout", providerId),
-			oauthStatus: () => ipc.invoke("vetta:models:oauth-status"),
-			cancelOAuth: () => ipc.invoke("vetta:models:oauth-cancel"),
-			onOAuthDevice: (handler) => onIpcEvent(ipc, "vetta:models:oauth-device", handler),
-			onChanged: (handler) => onIpcEvent(ipc, "vetta:models:changed", handler),
+			onPresetsUpdated: (handler) => onIpc(ipc, MODELS_CHANNELS.PRESETS_UPDATED, handler),
+			probe: (ref) => invokeIpc(ipc, MODELS_CHANNELS.PROBE, ref),
+			fetchProviderModels: (providerName) => invokeIpc(ipc, MODELS_CHANNELS.FETCH_PROVIDER_MODELS, providerName),
+			lookupModelMetadata: (modelId) => invokeIpc(ipc, MODELS_CHANNELS.LOOKUP_MODEL_METADATA, modelId),
+			loginOAuth: (providerId) => invokeIpc(ipc, MODELS_CHANNELS.OAUTH_LOGIN, providerId),
+			logoutOAuth: (providerId) => invokeIpc(ipc, MODELS_CHANNELS.OAUTH_LOGOUT, providerId),
+			oauthStatus: () => invokeIpc(ipc, MODELS_CHANNELS.OAUTH_STATUS),
+			cancelOAuth: () => invokeIpc(ipc, MODELS_CHANNELS.OAUTH_CANCEL),
+			onOAuthDevice: (handler) => onIpc(ipc, MODELS_CHANNELS.OAUTH_DEVICE, handler),
+			onChanged: (handler) => onIpc(ipc, MODELS_CHANNELS.CHANGED, handler),
 		},
 		mcp: {
-			listTools: (serverName, cwd) => ipc.invoke("vetta:mcp:list-tools", serverName, cwd),
-			listReferenceable: (cwd) => ipc.invoke("vetta:mcp:list-referenceable", cwd),
-			get: () => ipc.invoke("vetta:mcp:get"),
-			set: (config) => ipc.invoke("vetta:mcp:set", config),
-			login: (serverName, options) => ipc.invoke("vetta:mcp:login", serverName, options),
-			logout: (serverName) => ipc.invoke("vetta:mcp:logout", serverName),
-			hasAuth: (serverName) => ipc.invoke("vetta:mcp:has-auth", serverName),
-			authStatus: (serverNames) => ipc.invoke("vetta:mcp:auth-status", serverNames),
-			getSetupLoginStatus: (serverName) => ipc.invoke("vetta:mcp:get-setup-login-status", serverName),
-			startSetupLogin: (serverName, requestId) => ipc.invoke("vetta:mcp:start-setup-login", serverName, requestId),
-			cancelSetupLogin: (requestId) => ipc.invoke("vetta:mcp:cancel-setup-login", requestId),
-			clearSetupLogin: (serverName) => ipc.invoke("vetta:mcp:clear-setup-login", serverName),
+			listTools: (serverName, cwd) => invokeIpc(ipc, MCP_CHANNELS.LIST_TOOLS, serverName, cwd),
+			listReferenceable: (cwd) => invokeIpc(ipc, MCP_CHANNELS.LIST_REFERENCEABLE, cwd),
+			get: () => invokeIpc(ipc, MCP_CHANNELS.GET),
+			set: (config) => invokeIpc(ipc, MCP_CHANNELS.SET, config),
+			login: (serverName, options) => invokeIpc(ipc, MCP_CHANNELS.LOGIN, serverName, options),
+			logout: (serverName) => invokeIpc(ipc, MCP_CHANNELS.LOGOUT, serverName),
+			hasAuth: (serverName) => invokeIpc(ipc, MCP_CHANNELS.HAS_AUTH, serverName),
+			authStatus: (serverNames) => invokeIpc(ipc, MCP_CHANNELS.AUTH_STATUS, serverNames),
+			getSetupLoginStatus: (serverName) => invokeIpc(ipc, MCP_CHANNELS.GET_SETUP_LOGIN_STATUS, serverName),
+			startSetupLogin: (serverName, requestId) =>
+				invokeIpc(ipc, MCP_CHANNELS.START_SETUP_LOGIN, serverName, requestId),
+			cancelSetupLogin: (requestId) => invokeIpc(ipc, MCP_CHANNELS.CANCEL_SETUP_LOGIN, requestId),
+			clearSetupLogin: (serverName) => invokeIpc(ipc, MCP_CHANNELS.CLEAR_SETUP_LOGIN, serverName),
 		},
 		media: {
 			listProviders: () => invokeIpc(ipc, MEDIA_CHANNELS.LIST_PROVIDERS),

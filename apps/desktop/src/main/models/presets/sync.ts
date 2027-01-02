@@ -1,4 +1,6 @@
 import { BrowserWindow, net } from "electron";
+import { sendIpc } from "../../../shared/ipc-contract.js";
+import { MODELS_CHANNELS } from "../../../shared/models-ipc.js";
 import { getAppLogger } from "../../logger.js";
 import { getDesktopModelSettingsService } from "../model-settings-host.js";
 import type { ModelDefinition, ModelsConfig } from "../model-settings-service.js";
@@ -120,7 +122,7 @@ async function refreshCatalogInBackground(): Promise<void> {
 	const catalog = await ensureCatalog();
 	if (!catalog || catalog === before) return;
 	for (const win of BrowserWindow.getAllWindows()) {
-		if (!win.isDestroyed()) win.webContents.send("vetta:models:presets-updated");
+		if (!win.isDestroyed()) sendIpc(win.webContents, MODELS_CHANNELS.PRESETS_UPDATED);
 	}
 }
 

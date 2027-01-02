@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { resolveNodeConfigurationValue } from "@vetta/runtime-node/host";
 import { checkSandboxUserDirectory } from "@vetta/runtime-node/sandbox";
 import { isSshProjectUri } from "@vetta/ssh-transport";
-import { BrowserWindow, clipboard, ipcMain } from "electron";
+import { BrowserWindow, clipboard } from "electron";
 import type {
 	McpConfigData,
 	McpHttpServerConfigData,
@@ -13,20 +13,13 @@ import type {
 	McpServerConfigData,
 	McpStdioServerConfigData,
 } from "../../preload/api-types/mcp.js";
-import type {
-	FsEditableTextSnapshot,
-	FsEntry,
-	FsFileRef,
-	FsSaveEditableTextOptions,
-	FsSaveEditableTextResult,
-	FsTextPreviewResult,
-} from "../../preload/fs-types.js";
-import {
-	FS_NEEDS_PREVIEW_CONSENT_CHANNEL,
-	FS_READ_TEXT_PREVIEW_CHANNEL,
-	FS_REQUEST_PREVIEW_CONSENT_CHANNEL,
-} from "../../preload/fs-types.js";
+import type { FsEntry, FsSaveEditableTextOptions } from "../../preload/fs-types.js";
+import { CONFIG_CHANNELS } from "../../shared/config-ipc.js";
+import { FS_CHANNELS } from "../../shared/fs-ipc.js";
+import { sendIpc } from "../../shared/ipc-contract.js";
+import { MCP_CHANNELS } from "../../shared/mcp-ipc.js";
 import { isRemoteMcpServer } from "../../shared/mcp-server-kind.js";
+import { MODELS_CHANNELS } from "../../shared/models-ipc.js";
 import { normalizeNotificationPreferences } from "../../shared/notification-preferences.js";
 import { normalizeSandboxDirectories } from "../../shared/sandbox-directories.js";
 import { normalizeSwarmSettings } from "../../shared/swarm-settings.js";
@@ -108,6 +101,7 @@ import {
 	type SandboxCapability,
 } from "../sandbox/capability.js";
 import { getDesktopShortcutService } from "../shortcuts/shortcut-service.js";
+import { composeDisposers, handleIpc } from "./typed-ipc.js";
 
 export interface LinuxSandboxConfigState {
 	status: "unknown" | "available" | "unavailable";
@@ -165,52 +159,6 @@ export type McpStdioServerConfig = McpStdioServerConfigData;
 export type McpHttpServerConfig = McpHttpServerConfigData;
 export type McpServerConfig = McpServerConfigData;
 export type McpConfig = McpConfigData;
-
-const CHANNELS = {
-	READ_DIR: "vetta:fs:read-dir",
-	READ_FILE: "vetta:fs:read-file",
-	READ_EDITABLE_TEXT: "vetta:fs:read-editable-text",
-	SAVE_EDITABLE_TEXT: "vetta:fs:save-editable-text",
-	WRITE_FILE: "vetta:fs:write-file",
-	STAT: "vetta:fs:stat",
-	RENAME: "vetta:fs:rename",
-	DELETE: "vetta:fs:delete",
-	MOVE: "vetta:fs:move",
-	CREATE_ENTRY: "vetta:fs:create-entry",
-	CREATE_DIRECTORY: "vetta:fs:create-directory",
-	LIST_SUB_DIRS: "vetta:fs:list-sub-dirs",
-	LIST_FILES_RECURSIVE: "vetta:fs:list-files-recursive",
-	WATCH_DIR: "vetta:fs:watch-dir",
-	UNWATCH_DIR: "vetta:fs:unwatch-dir",
-	DIR_CHANGED: "vetta:fs:dir-changed",
-	CONFIG_GET: "vetta:config:get",
-	CONFIG_SET: "vetta:config:set",
-	CONFIG_CHECK_SANDBOX_DIRECTORY: "vetta:config:check-sandbox-directory",
-	CONFIG_RECHECK_SANDBOX: "vetta:config:recheck-sandbox",
-	MODELS_GET: "vetta:models:get",
-	MODELS_SET: "vetta:models:set",
-	MODELS_GET_DIAGNOSTICS: "vetta:models:get-diagnostics",
-	MODELS_COPY_API_KEY: "vetta:models:copy-api-key",
-	MODELS_PROBE: "vetta:models:probe",
-	MODELS_FETCH_PROVIDER_MODELS: "vetta:models:fetch-provider-models",
-	MODELS_OAUTH_LOGIN: "vetta:models:oauth-login",
-	MODELS_OAUTH_LOGOUT: "vetta:models:oauth-logout",
-	MODELS_OAUTH_STATUS: "vetta:models:oauth-status",
-	MODELS_OAUTH_CANCEL: "vetta:models:oauth-cancel",
-	MODELS_LOOKUP_MODEL_METADATA: "vetta:models:lookup-model-metadata",
-	MCP_LIST_TOOLS: "vetta:mcp:list-tools",
-	MCP_LIST_REFERENCEABLE: "vetta:mcp:list-referenceable",
-	MCP_GET: "vetta:mcp:get",
-	MCP_SET: "vetta:mcp:set",
-	MCP_LOGIN: "vetta:mcp:login",
-	MCP_LOGOUT: "vetta:mcp:logout",
-	MCP_HAS_AUTH: "vetta:mcp:has-auth",
-	MCP_AUTH_STATUS: "vetta:mcp:auth-status",
-	MCP_GET_SETUP_LOGIN_STATUS: "vetta:mcp:get-setup-login-status",
-	MCP_START_SETUP_LOGIN: "vetta:mcp:start-setup-login",
-	MCP_CANCEL_SETUP_LOGIN: "vetta:mcp:cancel-setup-login",
-	MCP_CLEAR_SETUP_LOGIN: "vetta:mcp:clear-setup-login",
-} as const;
 
 /** 可选的会话目录；非字符串或空白一律视为没有。 */
 function optionalCwd(value: unknown): string | undefined {
@@ -271,7 +219,7 @@ export function registerFsIpc(): () => void {
 	const models = getDesktopModelSettingsService();
 	const disposeModelChanged = onDesktopModelSettingsChanged((providerIds) => {
 		for (const win of BrowserWindow.getAllWindows()) {
-			if (!win.isDestroyed()) win.webContents.send("vetta:models:changed", { providerIds: [...providerIds] });
+			if (!win.isDestroyed()) sendIpc(win.webContents, MODELS_CHANNELS.CHANGED, { providerIds: [...providerIds] });
 		}
 	});
 	const shortcuts = getDesktopShortcutService();
@@ -282,147 +230,6 @@ export function registerFsIpc(): () => void {
 		copiedApiKey = undefined;
 		apiKeyClipboardClearTimer = undefined;
 	};
-	ipcMain.handle(CHANNELS.READ_DIR, async (_event, dirPath: unknown): Promise<FsEntry[]> => {
-		assertNonEmptyString(dirPath, "dirPath");
-		return readFilesystemDirectory(dirPath);
-	});
-
-	ipcMain.handle(
-		CHANNELS.READ_FILE,
-		async (_event, filePath: unknown): Promise<{ content: string; encoding: "utf8" | "base64" }> => {
-			assertNonEmptyString(filePath, "filePath");
-			return readFilesystemFile(filePath);
-		},
-	);
-
-	ipcMain.handle(FS_READ_TEXT_PREVIEW_CHANNEL, async (_event, filePath: unknown): Promise<FsTextPreviewResult> => {
-		assertNonEmptyString(filePath, "filePath");
-		return readTextPreviewFile(filePath);
-	});
-
-	ipcMain.handle(FS_NEEDS_PREVIEW_CONSENT_CHANNEL, (_event, filePath: unknown): boolean => {
-		assertNonEmptyString(filePath, "filePath");
-		return needsPreviewConsent(filePath);
-	});
-
-	ipcMain.handle(FS_REQUEST_PREVIEW_CONSENT_CHANNEL, async (event, filePath: unknown): Promise<boolean> => {
-		assertNonEmptyString(filePath, "filePath");
-		return requestPreviewConsent(filePath, (scope) =>
-			confirmPreviewConsent(scope, BrowserWindow.fromWebContents(event.sender)),
-		);
-	});
-
-	ipcMain.handle(CHANNELS.READ_EDITABLE_TEXT, async (_event, filePath: unknown): Promise<FsEditableTextSnapshot> => {
-		assertNonEmptyString(filePath, "filePath");
-		return readEditableTextFile(filePath);
-	});
-
-	ipcMain.handle(
-		CHANNELS.SAVE_EDITABLE_TEXT,
-		async (_event, filePath: unknown, content: unknown, options: unknown): Promise<FsSaveEditableTextResult> => {
-			assertNonEmptyString(filePath, "filePath");
-			if (typeof content !== "string") throw new Error("Invalid content");
-			if (typeof options !== "object" || options === null) throw new Error("Invalid options");
-			const saveOptions = options as Partial<FsSaveEditableTextOptions>;
-			assertNonEmptyString(saveOptions.expectedRevision, "expectedRevision");
-			if (saveOptions.force !== undefined && typeof saveOptions.force !== "boolean") {
-				throw new Error("Invalid force");
-			}
-			if (saveOptions.hasBom !== undefined && typeof saveOptions.hasBom !== "boolean") {
-				throw new Error("Invalid hasBom");
-			}
-			return saveEditableTextFile(filePath, content, {
-				expectedRevision: saveOptions.expectedRevision,
-				force: saveOptions.force,
-				hasBom: saveOptions.hasBom,
-			});
-		},
-	);
-
-	ipcMain.handle(CHANNELS.WRITE_FILE, async (_event, filePath: unknown, content: unknown, encoding: unknown) => {
-		assertNonEmptyString(filePath, "filePath");
-		if (typeof content !== "string") throw new Error("Invalid content");
-		await writeFilesystemFile(filePath, content, encoding === "base64" ? "base64" : "utf8");
-	});
-
-	ipcMain.handle(
-		CHANNELS.STAT,
-		async (_event, filePath: unknown): Promise<{ size: number; modifiedAt: number; createdAt: number } | null> => {
-			assertNonEmptyString(filePath, "filePath");
-			return statFilesystemPath(filePath);
-		},
-	);
-
-	ipcMain.handle(CHANNELS.RENAME, async (_event, oldPath: unknown, newPath: unknown) => {
-		assertNonEmptyString(oldPath, "oldPath");
-		assertNonEmptyString(newPath, "newPath");
-		await renameFilesystemPath(oldPath, newPath);
-	});
-
-	ipcMain.handle(CHANNELS.DELETE, async (_event, targetPath: unknown) => {
-		assertNonEmptyString(targetPath, "targetPath");
-		await deleteFilesystemPath(targetPath);
-	});
-
-	ipcMain.handle(CHANNELS.MOVE, async (_event, sourcePath: unknown, destDir: unknown) => {
-		assertNonEmptyString(sourcePath, "sourcePath");
-		assertNonEmptyString(destDir, "destDir");
-		await moveFilesystemPath(sourcePath, destDir);
-	});
-
-	ipcMain.handle(
-		CHANNELS.CREATE_ENTRY,
-		async (_event, parentDirectory: unknown, name: unknown, kind: unknown): Promise<FsEntry> => {
-			assertNonEmptyString(parentDirectory, "parentDirectory");
-			assertNonEmptyString(name, "name");
-			if (kind !== "file" && kind !== "directory") throw new Error("Invalid kind");
-			return createFilesystemEntry(parentDirectory, name, kind);
-		},
-	);
-
-	ipcMain.handle(CHANNELS.CREATE_DIRECTORY, async (_event, dirPath: unknown) => {
-		assertNonEmptyString(dirPath, "dirPath");
-		await createFilesystemDirectory(dirPath);
-	});
-
-	ipcMain.handle(
-		CHANNELS.LIST_FILES_RECURSIVE,
-		async (_event, rootPath: unknown, options: unknown): Promise<FsFileRef[]> => {
-			assertNonEmptyString(rootPath, "rootPath");
-			return listFilesystemFilesRecursive(rootPath, { includeDirectories: readIncludeDirectories(options) });
-		},
-	);
-
-	ipcMain.handle(CHANNELS.LIST_SUB_DIRS, async (_event, dirPath: unknown): Promise<FsEntry[]> => {
-		assertNonEmptyString(dirPath, "dirPath");
-		const resolved = resolve(expandTildePath(dirPath));
-		allowProjectRoot(resolved);
-		try {
-			const entries = await readdir(resolved, { withFileTypes: true });
-			const results: FsEntry[] = [];
-			for (const entry of entries) {
-				if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
-				const fullPath = join(resolved, entry.name);
-				allowProjectRoot(fullPath);
-				try {
-					const stats = await stat(fullPath);
-					results.push({
-						name: entry.name,
-						path: fullPath,
-						isDirectory: true,
-						size: stats.size,
-						modifiedAt: stats.mtimeMs,
-					});
-				} catch {
-					// Skip entries we can't stat
-				}
-			}
-			results.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
-			return results;
-		} catch {
-			return [];
-		}
-	});
 
 	// ─── Directory watchers ───
 
@@ -494,368 +301,503 @@ export function registerFsIpc(): () => void {
 
 	function broadcastDirChanged(dirPath: string): void {
 		for (const win of BrowserWindow.getAllWindows()) {
-			win.webContents.send(CHANNELS.DIR_CHANGED, dirPath);
+			sendIpc(win.webContents, FS_CHANNELS.DIR_CHANGED, dirPath);
 		}
 	}
 
-	ipcMain.handle(CHANNELS.WATCH_DIR, async (event, dirPath: unknown) => {
-		assertNonEmptyString(dirPath, "dirPath");
-		if (isSshProjectUri(dirPath)) {
-			const existingRemote = remoteWatchers.get(dirPath);
-			if (existingRemote) {
-				existingRemote.count++;
-				trackSenderWatch(event.sender, "remote", dirPath);
+	const disposeChannels = composeDisposers(
+		handleIpc(FS_CHANNELS.READ_DIR, async (_event, dirPath) => {
+			assertNonEmptyString(dirPath, "dirPath");
+			return readFilesystemDirectory(dirPath);
+		}),
+
+		handleIpc(FS_CHANNELS.READ_FILE, async (_event, filePath) => {
+			assertNonEmptyString(filePath, "filePath");
+			return readFilesystemFile(filePath);
+		}),
+
+		handleIpc(FS_CHANNELS.READ_TEXT_PREVIEW, async (_event, filePath) => {
+			assertNonEmptyString(filePath, "filePath");
+			return readTextPreviewFile(filePath);
+		}),
+
+		handleIpc(FS_CHANNELS.NEEDS_PREVIEW_CONSENT, (_event, filePath) => {
+			assertNonEmptyString(filePath, "filePath");
+			return needsPreviewConsent(filePath);
+		}),
+
+		handleIpc(FS_CHANNELS.REQUEST_PREVIEW_CONSENT, async (event, filePath) => {
+			assertNonEmptyString(filePath, "filePath");
+			return requestPreviewConsent(filePath, (scope) =>
+				confirmPreviewConsent(scope, BrowserWindow.fromWebContents(event.sender)),
+			);
+		}),
+
+		handleIpc(FS_CHANNELS.READ_EDITABLE_TEXT, async (_event, filePath) => {
+			assertNonEmptyString(filePath, "filePath");
+			return readEditableTextFile(filePath);
+		}),
+
+		handleIpc(FS_CHANNELS.SAVE_EDITABLE_TEXT, async (_event, filePath, content, options) => {
+			assertNonEmptyString(filePath, "filePath");
+			if (typeof content !== "string") throw new Error("Invalid content");
+			if (typeof options !== "object" || options === null) throw new Error("Invalid options");
+			const saveOptions = options as Partial<FsSaveEditableTextOptions>;
+			assertNonEmptyString(saveOptions.expectedRevision, "expectedRevision");
+			if (saveOptions.force !== undefined && typeof saveOptions.force !== "boolean") {
+				throw new Error("Invalid force");
+			}
+			if (saveOptions.hasBom !== undefined && typeof saveOptions.hasBom !== "boolean") {
+				throw new Error("Invalid hasBom");
+			}
+			return saveEditableTextFile(filePath, content, {
+				expectedRevision: saveOptions.expectedRevision,
+				force: saveOptions.force,
+				hasBom: saveOptions.hasBom,
+			});
+		}),
+
+		handleIpc(FS_CHANNELS.WRITE_FILE, async (_event, filePath, content, encoding) => {
+			assertNonEmptyString(filePath, "filePath");
+			if (typeof content !== "string") throw new Error("Invalid content");
+			await writeFilesystemFile(filePath, content, encoding === "base64" ? "base64" : "utf8");
+		}),
+
+		handleIpc(FS_CHANNELS.STAT, async (_event, filePath) => {
+			assertNonEmptyString(filePath, "filePath");
+			return statFilesystemPath(filePath);
+		}),
+
+		handleIpc(FS_CHANNELS.RENAME, async (_event, oldPath, newPath) => {
+			assertNonEmptyString(oldPath, "oldPath");
+			assertNonEmptyString(newPath, "newPath");
+			await renameFilesystemPath(oldPath, newPath);
+		}),
+
+		handleIpc(FS_CHANNELS.DELETE, async (_event, targetPath) => {
+			assertNonEmptyString(targetPath, "targetPath");
+			await deleteFilesystemPath(targetPath);
+		}),
+
+		handleIpc(FS_CHANNELS.MOVE, async (_event, sourcePath, destDir) => {
+			assertNonEmptyString(sourcePath, "sourcePath");
+			assertNonEmptyString(destDir, "destDir");
+			await moveFilesystemPath(sourcePath, destDir);
+		}),
+
+		handleIpc(FS_CHANNELS.CREATE_ENTRY, async (_event, parentDirectory, name, kind) => {
+			assertNonEmptyString(parentDirectory, "parentDirectory");
+			assertNonEmptyString(name, "name");
+			if (kind !== "file" && kind !== "directory") throw new Error("Invalid kind");
+			return createFilesystemEntry(parentDirectory, name, kind);
+		}),
+
+		handleIpc(FS_CHANNELS.CREATE_DIRECTORY, async (_event, dirPath) => {
+			assertNonEmptyString(dirPath, "dirPath");
+			await createFilesystemDirectory(dirPath);
+		}),
+
+		handleIpc(FS_CHANNELS.LIST_FILES_RECURSIVE, async (_event, rootPath, options) => {
+			assertNonEmptyString(rootPath, "rootPath");
+			return listFilesystemFilesRecursive(rootPath, { includeDirectories: readIncludeDirectories(options) });
+		}),
+
+		handleIpc(FS_CHANNELS.LIST_SUB_DIRS, async (_event, dirPath) => {
+			assertNonEmptyString(dirPath, "dirPath");
+			const resolved = resolve(expandTildePath(dirPath));
+			allowProjectRoot(resolved);
+			try {
+				const entries = await readdir(resolved, { withFileTypes: true });
+				const results: FsEntry[] = [];
+				for (const entry of entries) {
+					if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+					const fullPath = join(resolved, entry.name);
+					allowProjectRoot(fullPath);
+					try {
+						const stats = await stat(fullPath);
+						results.push({
+							name: entry.name,
+							path: fullPath,
+							isDirectory: true,
+							size: stats.size,
+							modifiedAt: stats.mtimeMs,
+						});
+					} catch {
+						// Skip entries we can't stat
+					}
+				}
+				results.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+				return results;
+			} catch {
+				return [];
+			}
+		}),
+
+		handleIpc(FS_CHANNELS.WATCH_DIR, async (event, dirPath) => {
+			assertNonEmptyString(dirPath, "dirPath");
+			if (isSshProjectUri(dirPath)) {
+				const existingRemote = remoteWatchers.get(dirPath);
+				if (existingRemote) {
+					existingRemote.count++;
+					trackSenderWatch(event.sender, "remote", dirPath);
+					return;
+				}
+				try {
+					const stop = watchRemoteDirectory(dirPath, () => broadcastDirChanged(dirPath));
+					remoteWatchers.set(dirPath, { stop, count: 1 });
+					trackSenderWatch(event.sender, "remote", dirPath);
+				} catch {
+					// 与本机分支一致：监听不上不算错误，文件树仍可手动刷新。
+				}
+				return;
+			}
+			const resolved = resolve(dirPath);
+			const existing = watchers.get(resolved);
+			if (existing) {
+				existing.count++;
+				trackSenderWatch(event.sender, "local", resolved);
 				return;
 			}
 			try {
-				const stop = watchRemoteDirectory(dirPath, () => broadcastDirChanged(dirPath));
-				remoteWatchers.set(dirPath, { stop, count: 1 });
-				trackSenderWatch(event.sender, "remote", dirPath);
+				const watcher = watch(resolved, (_eventType) => {
+					// Debounce to avoid flooding on rapid changes
+					const timer = debounceTimers.get(resolved);
+					if (timer) clearTimeout(timer);
+					debounceTimers.set(
+						resolved,
+						setTimeout(() => {
+							debounceTimers.delete(resolved);
+							broadcastDirChanged(resolved);
+						}, DEBOUNCE_MS),
+					);
+				});
+				watcher.on("error", () => {
+					// Directory deleted or became inaccessible — clean up
+					watchers.delete(resolved);
+					watcher.close();
+				});
+				watchers.set(resolved, { watcher, count: 1 });
+				trackSenderWatch(event.sender, "local", resolved);
 			} catch {
-				// 与本机分支一致：监听不上不算错误，文件树仍可手动刷新。
+				// Ignore errors (directory may not exist or no permission)
 			}
-			return;
-		}
-		const resolved = resolve(dirPath);
-		const existing = watchers.get(resolved);
-		if (existing) {
-			existing.count++;
-			trackSenderWatch(event.sender, "local", resolved);
-			return;
-		}
-		try {
-			const watcher = watch(resolved, (_eventType) => {
-				// Debounce to avoid flooding on rapid changes
-				const existing = debounceTimers.get(resolved);
-				if (existing) clearTimeout(existing);
-				debounceTimers.set(
-					resolved,
-					setTimeout(() => {
-						debounceTimers.delete(resolved);
-						broadcastDirChanged(resolved);
-					}, DEBOUNCE_MS),
-				);
-			});
-			watcher.on("error", () => {
-				// Directory deleted or became inaccessible — clean up
-				watchers.delete(resolved);
-				watcher.close();
-			});
-			watchers.set(resolved, { watcher, count: 1 });
-			trackSenderWatch(event.sender, "local", resolved);
-		} catch {
-			// Ignore errors (directory may not exist or no permission)
-		}
-	});
+		}),
 
-	ipcMain.handle(CHANNELS.UNWATCH_DIR, async (event, dirPath: unknown) => {
-		assertNonEmptyString(dirPath, "dirPath");
-		if (isSshProjectUri(dirPath)) {
-			untrackSenderWatch(event.sender.id, "remote", dirPath);
-			releaseRemoteWatch(dirPath);
-			return;
-		}
-		const resolved = resolve(dirPath);
-		untrackSenderWatch(event.sender.id, "local", resolved);
-		releaseLocalWatch(resolved);
-	});
+		handleIpc(FS_CHANNELS.UNWATCH_DIR, async (event, dirPath) => {
+			assertNonEmptyString(dirPath, "dirPath");
+			if (isSshProjectUri(dirPath)) {
+				untrackSenderWatch(event.sender.id, "remote", dirPath);
+				releaseRemoteWatch(dirPath);
+				return;
+			}
+			const resolved = resolve(dirPath);
+			untrackSenderWatch(event.sender.id, "local", resolved);
+			releaseLocalWatch(resolved);
+		}),
 
-	ipcMain.handle(CHANNELS.CONFIG_GET, async (): Promise<DesktopConfigSnapshot> => {
-		const config = await readDesktopConfig();
-		// Ensure all known paths are authorized for file operations
-		for (const p of config.projects) allowProjectRoot(p.path);
-		for (const p of config.archivedProjects) allowProjectRoot(p.path);
-		if (config.workspacePath) allowProjectRoot(config.workspacePath);
-		allowProjectRoot(DEFAULT_CONVERSATION_CWD);
-		allowProjectRoot(DEFAULT_IM_CONVERSATION_CWD);
-		allowProjectRoot(KB_PROCESSING_CWD);
-		return {
-			...config,
-			// 代理口令与 API Key 同级，绝不下发渲染层。
-			proxy: redactProxyConfig(config.proxy),
-			sandbox: getSandboxCapability(),
-			linuxSandbox: getLinuxSandboxCapability(),
-			defaultConversationCwd: DEFAULT_CONVERSATION_CWD,
-			defaultImConversationCwd: DEFAULT_IM_CONVERSATION_CWD,
-			knowledgeProcessingCwd: KB_PROCESSING_CWD,
-			grokSessionsDirectory: detectGrokSessionsDirectory().path,
-			externalSessionDirectories: collectExternalSessionDirectories(),
-			externalSessionDefaultDirectories: collectExternalSessionDefaultDirectories(),
-		};
-	});
-
-	ipcMain.handle(CHANNELS.CONFIG_SET, async (_event, config: unknown) => {
-		if (typeof config !== "object" || config === null) throw new Error("Invalid config");
-		const patch = config as Partial<Omit<DesktopConfig, "proxy" | "sessionAssistance">> & {
-			proxy?: unknown;
-			sessionAssistance?: unknown;
-		};
-		const next = await updateDesktopConfig((current): DesktopConfig => {
-			const withExecutionMode =
-				patch.defaultExecutionMode !== undefined
-					? withUserExecutionMode(current, normalizeExecutionMode(patch.defaultExecutionMode))
-					: current;
+		handleIpc(CONFIG_CHANNELS.GET, async (): Promise<DesktopConfigSnapshot> => {
+			const config = await readDesktopConfig();
+			// Ensure all known paths are authorized for file operations
+			for (const p of config.projects) allowProjectRoot(p.path);
+			for (const p of config.archivedProjects) allowProjectRoot(p.path);
+			if (config.workspacePath) allowProjectRoot(config.workspacePath);
+			allowProjectRoot(DEFAULT_CONVERSATION_CWD);
+			allowProjectRoot(DEFAULT_IM_CONVERSATION_CWD);
+			allowProjectRoot(KB_PROCESSING_CWD);
 			return {
-				// updater 在中央队列里拿到最新快照；这张白名单只决定哪些字段允许被补丁改写。
-				...current,
-				projects: patch.projects ?? current.projects,
-				archivedProjects: patch.archivedProjects ?? current.archivedProjects,
-				workspacePath: patch.workspacePath ?? current.workspacePath,
-				defaultExecutionMode: withExecutionMode.defaultExecutionMode,
-				executionModeDefaultSource: withExecutionMode.executionModeDefaultSource,
-				fullAccessForSessionsBefore: withExecutionMode.fullAccessForSessionsBefore,
-				defaultAgentMode:
-					patch.defaultAgentMode !== undefined
-						? normalizeAgentMode(patch.defaultAgentMode)
-						: current.defaultAgentMode,
-				debugMode: patch.debugMode ?? current.debugMode,
-				vettaAppPath: patch.vettaAppPath ?? current.vettaAppPath,
-				vettaCliAppPath: patch.vettaCliAppPath ?? current.vettaCliAppPath,
-				notificationsEnabled: patch.notificationsEnabled ?? current.notificationsEnabled,
-				notificationPreferences:
-					patch.notificationPreferences !== undefined
-						? normalizeNotificationPreferences({
-								...current.notificationPreferences,
-								...patch.notificationPreferences,
-								events: {
-									...current.notificationPreferences.events,
-									...patch.notificationPreferences.events,
-								},
-							})
-						: current.notificationPreferences,
-				linkOpenTarget:
-					patch.linkOpenTarget !== undefined
-						? normalizeLinkOpenTarget(patch.linkOpenTarget)
-						: current.linkOpenTarget,
-				language: patch.language ?? current.language,
-				inputMcpReferences:
-					typeof patch.inputMcpReferences === "boolean" ? patch.inputMcpReferences : current.inputMcpReferences,
-				experimental:
-					patch.experimental !== undefined
-						? normalizeExperimental({ ...current.experimental, ...patch.experimental })
-						: current.experimental,
-				imageGeneration:
-					patch.imageGeneration !== undefined
-						? normalizeImageGeneration({ ...current.imageGeneration, ...patch.imageGeneration })
-						: current.imageGeneration,
-				sessionImport:
-					patch.sessionImport !== undefined
-						? normalizeSessionImport({ ...current.sessionImport, ...patch.sessionImport })
-						: current.sessionImport,
-				sessionAssistance: mergeSessionAssistancePreferences(current.sessionAssistance, patch.sessionAssistance),
-				knowledgeBase:
-					patch.knowledgeBase !== undefined
-						? normalizeKnowledgeBase({ ...current.knowledgeBase, ...patch.knowledgeBase })
-						: current.knowledgeBase,
-				// bindings 整表替换（支持 reset 删键）；GUI/Action 均传完整 map。
-				shortcuts: patch.shortcuts !== undefined ? normalizeShortcuts(patch.shortcuts) : current.shortcuts,
-				appshot:
-					patch.appshot !== undefined
-						? normalizeAppshot({ ...current.appshot, ...patch.appshot })
-						: current.appshot,
-				// 补丁省略 password 即沿用已存口令，渲染层不必回传明文。
-				proxy: patch.proxy !== undefined ? mergeProxyConfigPatch(current.proxy, patch.proxy) : current.proxy,
-				worktreeCleanup:
-					patch.worktreeCleanup !== undefined
-						? normalizeWorktreeCleanup({ ...current.worktreeCleanup, ...patch.worktreeCleanup })
-						: current.worktreeCleanup,
-				swarm:
-					patch.swarm !== undefined ? normalizeSwarmSettings({ ...current.swarm, ...patch.swarm }) : current.swarm,
-				sandboxDirectories:
-					patch.sandboxDirectories !== undefined
-						? normalizeSandboxDirectories({ ...current.sandboxDirectories, ...patch.sandboxDirectories })
-						: current.sandboxDirectories,
+				...config,
+				// 代理口令与 API Key 同级，绝不下发渲染层。
+				proxy: redactProxyConfig(config.proxy),
+				sandbox: getSandboxCapability(),
+				linuxSandbox: getLinuxSandboxCapability(),
+				defaultConversationCwd: DEFAULT_CONVERSATION_CWD,
+				defaultImConversationCwd: DEFAULT_IM_CONVERSATION_CWD,
+				knowledgeProcessingCwd: KB_PROCESSING_CWD,
+				grokSessionsDirectory: detectGrokSessionsDirectory().path,
+				externalSessionDirectories: collectExternalSessionDirectories(),
+				externalSessionDefaultDirectories: collectExternalSessionDefaultDirectories(),
 			};
-		});
-		// Allow all known roots for file operations
-		for (const p of next.projects) allowProjectRoot(p.path);
-		for (const p of next.archivedProjects) allowProjectRoot(p.path);
-		if (next.workspacePath) allowProjectRoot(next.workspacePath);
-		if (patch.shortcuts !== undefined) {
-			const bindings = next.shortcuts?.bindings ?? {};
-			shortcuts.notifyBindingsChanged(bindings as Record<string, string>);
-		}
-		// 代理改动必须立刻生效：用户改完地址不该还得重启应用。
-		if (patch.proxy !== undefined) await refreshDesktopProxy();
-	});
+		}),
 
-	ipcMain.handle(CHANNELS.CONFIG_CHECK_SANDBOX_DIRECTORY, async (_event, path: unknown) => {
-		assertNonEmptyString(path, "path");
-		return (await checkSandboxUserDirectory(path)) ?? null;
-	});
+		handleIpc(CONFIG_CHANNELS.SET, async (_event, config) => {
+			if (typeof config !== "object" || config === null) throw new Error("Invalid config");
+			const patch = config as Partial<Omit<DesktopConfig, "proxy" | "sessionAssistance">> & {
+				proxy?: unknown;
+				sessionAssistance?: unknown;
+			};
+			const next = await updateDesktopConfig((current): DesktopConfig => {
+				const withExecutionMode =
+					patch.defaultExecutionMode !== undefined
+						? withUserExecutionMode(current, normalizeExecutionMode(patch.defaultExecutionMode))
+						: current;
+				return {
+					// updater 在中央队列里拿到最新快照；这张白名单只决定哪些字段允许被补丁改写。
+					...current,
+					projects: patch.projects ?? current.projects,
+					archivedProjects: patch.archivedProjects ?? current.archivedProjects,
+					workspacePath: patch.workspacePath ?? current.workspacePath,
+					defaultExecutionMode: withExecutionMode.defaultExecutionMode,
+					executionModeDefaultSource: withExecutionMode.executionModeDefaultSource,
+					fullAccessForSessionsBefore: withExecutionMode.fullAccessForSessionsBefore,
+					defaultAgentMode:
+						patch.defaultAgentMode !== undefined
+							? normalizeAgentMode(patch.defaultAgentMode)
+							: current.defaultAgentMode,
+					debugMode: patch.debugMode ?? current.debugMode,
+					vettaAppPath: patch.vettaAppPath ?? current.vettaAppPath,
+					vettaCliAppPath: patch.vettaCliAppPath ?? current.vettaCliAppPath,
+					notificationsEnabled: patch.notificationsEnabled ?? current.notificationsEnabled,
+					notificationPreferences:
+						patch.notificationPreferences !== undefined
+							? normalizeNotificationPreferences({
+									...current.notificationPreferences,
+									...patch.notificationPreferences,
+									events: {
+										...current.notificationPreferences.events,
+										...patch.notificationPreferences.events,
+									},
+								})
+							: current.notificationPreferences,
+					linkOpenTarget:
+						patch.linkOpenTarget !== undefined
+							? normalizeLinkOpenTarget(patch.linkOpenTarget)
+							: current.linkOpenTarget,
+					language: patch.language ?? current.language,
+					inputMcpReferences:
+						typeof patch.inputMcpReferences === "boolean" ? patch.inputMcpReferences : current.inputMcpReferences,
+					experimental:
+						patch.experimental !== undefined
+							? normalizeExperimental({ ...current.experimental, ...patch.experimental })
+							: current.experimental,
+					imageGeneration:
+						patch.imageGeneration !== undefined
+							? normalizeImageGeneration({ ...current.imageGeneration, ...patch.imageGeneration })
+							: current.imageGeneration,
+					sessionImport:
+						patch.sessionImport !== undefined
+							? normalizeSessionImport({ ...current.sessionImport, ...patch.sessionImport })
+							: current.sessionImport,
+					sessionAssistance: mergeSessionAssistancePreferences(current.sessionAssistance, patch.sessionAssistance),
+					knowledgeBase:
+						patch.knowledgeBase !== undefined
+							? normalizeKnowledgeBase({ ...current.knowledgeBase, ...patch.knowledgeBase })
+							: current.knowledgeBase,
+					// bindings 整表替换（支持 reset 删键）；GUI/Action 均传完整 map。
+					shortcuts: patch.shortcuts !== undefined ? normalizeShortcuts(patch.shortcuts) : current.shortcuts,
+					appshot:
+						patch.appshot !== undefined
+							? normalizeAppshot({ ...current.appshot, ...patch.appshot })
+							: current.appshot,
+					// 补丁省略 password 即沿用已存口令，渲染层不必回传明文。
+					proxy: patch.proxy !== undefined ? mergeProxyConfigPatch(current.proxy, patch.proxy) : current.proxy,
+					worktreeCleanup:
+						patch.worktreeCleanup !== undefined
+							? normalizeWorktreeCleanup({ ...current.worktreeCleanup, ...patch.worktreeCleanup })
+							: current.worktreeCleanup,
+					swarm:
+						patch.swarm !== undefined
+							? normalizeSwarmSettings({ ...current.swarm, ...patch.swarm })
+							: current.swarm,
+					sandboxDirectories:
+						patch.sandboxDirectories !== undefined
+							? normalizeSandboxDirectories({ ...current.sandboxDirectories, ...patch.sandboxDirectories })
+							: current.sandboxDirectories,
+				};
+			});
+			// Allow all known roots for file operations
+			for (const p of next.projects) allowProjectRoot(p.path);
+			for (const p of next.archivedProjects) allowProjectRoot(p.path);
+			if (next.workspacePath) allowProjectRoot(next.workspacePath);
+			if (patch.shortcuts !== undefined) {
+				const bindings = next.shortcuts?.bindings ?? {};
+				shortcuts.notifyBindingsChanged(bindings as Record<string, string>);
+			}
+			// 代理改动必须立刻生效：用户改完地址不该还得重启应用。
+			if (patch.proxy !== undefined) await refreshDesktopProxy();
+		}),
 
-	ipcMain.handle(CHANNELS.CONFIG_RECHECK_SANDBOX, () => recheckSandboxCapability());
+		handleIpc(CONFIG_CHANNELS.CHECK_SANDBOX_DIRECTORY, async (_event, path) => {
+			assertNonEmptyString(path, "path");
+			return (await checkSandboxUserDirectory(path)) ?? null;
+		}),
 
-	ipcMain.handle(CHANNELS.MODELS_GET, async (): Promise<ModelsConfig> => {
-		return models.getRendererConfig();
-	});
+		handleIpc(CONFIG_CHANNELS.RECHECK_SANDBOX, () => recheckSandboxCapability()),
 
-	ipcMain.handle(CHANNELS.MODELS_SET, async (_event, config: unknown) => {
-		if (typeof config !== "object" || config === null) throw new Error("Invalid models config");
-		await models.replaceConfig(config as ModelsConfig);
-	});
+		handleIpc(MODELS_CHANNELS.GET, async () => models.getRendererConfig()),
 
-	ipcMain.handle(CHANNELS.MODELS_GET_DIAGNOSTICS, () => getDesktopModelsDiagnostics());
+		handleIpc(MODELS_CHANNELS.SET, async (_event, config) => {
+			if (typeof config !== "object" || config === null) throw new Error("Invalid models config");
+			await models.replaceConfig(config as ModelsConfig);
+		}),
 
-	ipcMain.handle(CHANNELS.MODELS_COPY_API_KEY, async (_event, providerId: unknown): Promise<boolean> => {
-		assertNonEmptyString(providerId, "providerId");
-		const keyConfig = await models.getProviderApiKey(providerId.trim());
-		const apiKey = keyConfig ? resolveNodeConfigurationValue(keyConfig) : undefined;
-		if (!apiKey) return false;
+		handleIpc(MODELS_CHANNELS.GET_DIAGNOSTICS, () => getDesktopModelsDiagnostics()),
 
-		clipboard.writeText(apiKey);
-		if (apiKeyClipboardClearTimer) clearTimeout(apiKeyClipboardClearTimer);
-		copiedApiKey = apiKey;
-		apiKeyClipboardClearTimer = setTimeout(clearCopiedApiKey, 30_000);
-		return true;
-	});
+		handleIpc(MODELS_CHANNELS.COPY_API_KEY, async (_event, providerId) => {
+			assertNonEmptyString(providerId, "providerId");
+			const keyConfig = await models.getProviderApiKey(providerId.trim());
+			const apiKey = keyConfig ? resolveNodeConfigurationValue(keyConfig) : undefined;
+			if (!apiKey) return false;
 
-	ipcMain.handle(CHANNELS.MODELS_PROBE, async (_event, ref: { provider: string; model: string }) => {
-		return probeModelProvider(ref);
-	});
+			clipboard.writeText(apiKey);
+			if (apiKeyClipboardClearTimer) clearTimeout(apiKeyClipboardClearTimer);
+			copiedApiKey = apiKey;
+			apiKeyClipboardClearTimer = setTimeout(clearCopiedApiKey, 30_000);
+			return true;
+		}),
 
-	ipcMain.handle(CHANNELS.MODELS_OAUTH_LOGIN, async (event, providerId: unknown) => {
-		assertNonEmptyString(providerId, "providerId");
-		return getDesktopProviderOAuthService().login(providerId.trim(), {
-			onDeviceCode: (info) => {
-				if (!event.sender.isDestroyed()) event.sender.send("vetta:models:oauth-device", info);
-			},
-		});
-	});
-	ipcMain.handle(CHANNELS.MODELS_OAUTH_LOGOUT, async (_event, providerId: unknown) => {
-		assertNonEmptyString(providerId, "providerId");
-		await getDesktopProviderOAuthService().logout(providerId.trim());
-	});
-	ipcMain.handle(CHANNELS.MODELS_OAUTH_STATUS, async () => {
-		return getDesktopProviderOAuthService().status();
-	});
-	ipcMain.handle(CHANNELS.MODELS_OAUTH_CANCEL, async () => {
-		getDesktopProviderOAuthService().cancel();
-	});
-	ipcMain.handle(CHANNELS.MODELS_FETCH_PROVIDER_MODELS, async (_event, providerName: unknown) => {
-		if (typeof providerName !== "string" || !providerName.trim()) throw new Error("Invalid provider name");
-		return fetchProviderModels(providerName.trim());
-	});
+		handleIpc(MODELS_CHANNELS.PROBE, async (_event, ref) => {
+			if (typeof ref !== "object" || ref === null) throw new Error("Invalid model probe ref");
+			const candidate = ref as { provider?: unknown; model?: unknown };
+			assertNonEmptyString(candidate.provider, "provider");
+			assertNonEmptyString(candidate.model, "model");
+			return probeModelProvider({ provider: candidate.provider, model: candidate.model });
+		}),
 
-	ipcMain.handle(CHANNELS.MODELS_LOOKUP_MODEL_METADATA, async (_event, modelId: unknown) => {
-		if (typeof modelId !== "string" || !modelId.trim()) throw new Error("Invalid model id");
-		return lookupModelMetadata(modelId.trim());
-	});
+		handleIpc(MODELS_CHANNELS.OAUTH_LOGIN, async (event, providerId) => {
+			assertNonEmptyString(providerId, "providerId");
+			return getDesktopProviderOAuthService().login(providerId.trim(), {
+				onDeviceCode: (info) => {
+					if (!event.sender.isDestroyed()) sendIpc(event.sender, MODELS_CHANNELS.OAUTH_DEVICE, info);
+				},
+			});
+		}),
 
-	ipcMain.handle(CHANNELS.MCP_LIST_TOOLS, async (_event, serverName: unknown, cwd?: unknown) => {
-		if (typeof serverName !== "string" || !serverName.trim()) throw new Error("Invalid server name");
-		return getDesktopMcpToolsService().list(serverName.trim(), optionalCwd(cwd));
-	});
+		handleIpc(MODELS_CHANNELS.OAUTH_LOGOUT, async (_event, providerId) => {
+			assertNonEmptyString(providerId, "providerId");
+			await getDesktopProviderOAuthService().logout(providerId.trim());
+		}),
 
-	ipcMain.handle(CHANNELS.MCP_LIST_REFERENCEABLE, async (_event, cwd?: unknown) =>
-		listDesktopReferenceableMcpServers(optionalCwd(cwd)),
-	);
+		handleIpc(MODELS_CHANNELS.OAUTH_STATUS, async () => getDesktopProviderOAuthService().status()),
 
-	ipcMain.handle(CHANNELS.MCP_GET, async (): Promise<McpConfig> => {
-		return mcp.getConfig();
-	});
+		handleIpc(MODELS_CHANNELS.OAUTH_CANCEL, async () => {
+			getDesktopProviderOAuthService().cancel();
+		}),
 
-	ipcMain.handle(CHANNELS.MCP_SET, async (_event, config: unknown) => {
-		await mcp.replaceConfig(config);
-		// 不再在保存时 fan-out 重建所有 session。改为每个 session 在用户发
-		// prompt 时按需 diff-reload（见 AgentSession._maybeReloadMcpForPrompt）。
-		// 这样未使用的 session 不付出代价，且批量任务也能自然感知到变化。
-	});
+		handleIpc(MODELS_CHANNELS.FETCH_PROVIDER_MODELS, async (_event, providerName) => {
+			if (typeof providerName !== "string" || !providerName.trim()) throw new Error("Invalid provider name");
+			return fetchProviderModels(providerName.trim());
+		}),
 
-	ipcMain.handle(CHANNELS.MCP_LOGIN, async (_event, serverName: unknown, options?: unknown) => {
-		if (typeof serverName !== "string" || !serverName.trim()) {
-			throw new Error("Invalid server name");
-		}
-		const name = serverName.trim();
-		const opts = typeof options === "object" && options !== null ? (options as Record<string, unknown>) : {};
-		const optionUrl = typeof opts.url === "string" ? opts.url.trim() : "";
-		let oauthClientId = typeof opts.oauthClientId === "string" ? opts.oauthClientId.trim() : "";
-		let deviceFlow = opts.oauthDeviceFlow === true;
-		let scopes = typeof opts.oauthScopes === "string" ? opts.oauthScopes : "";
+		handleIpc(MODELS_CHANNELS.LOOKUP_MODEL_METADATA, async (_event, modelId) => {
+			if (typeof modelId !== "string" || !modelId.trim()) throw new Error("Invalid model id");
+			return lookupModelMetadata(modelId.trim());
+		}),
 
-		let serverUrl = optionUrl;
-		// Read mcp.json for anything not passed by the renderer (re-authorize path).
-		if (!serverUrl || !oauthClientId || !deviceFlow || !scopes) {
-			const config = await mcp.getConfig();
-			const server = config.mcpServers[name];
-			if (!serverUrl) {
-				if (!server) throw new Error(`MCP server '${name}' not found`);
-				if (!isRemoteMcpServer(server) || typeof server.url !== "string" || !server.url.trim()) {
-					throw new Error(`MCP server '${name}' is not a remote HTTP server`);
+		handleIpc(MCP_CHANNELS.LIST_TOOLS, async (_event, serverName, cwd) => {
+			if (typeof serverName !== "string" || !serverName.trim()) throw new Error("Invalid server name");
+			return getDesktopMcpToolsService().list(serverName.trim(), optionalCwd(cwd));
+		}),
+
+		handleIpc(MCP_CHANNELS.LIST_REFERENCEABLE, async (_event, cwd) =>
+			listDesktopReferenceableMcpServers(optionalCwd(cwd)),
+		),
+
+		handleIpc(MCP_CHANNELS.GET, async () => mcp.getConfig()),
+
+		handleIpc(MCP_CHANNELS.SET, async (_event, config) => {
+			await mcp.replaceConfig(config);
+			// 不再在保存时 fan-out 重建所有 session。改为每个 session 在用户发
+			// prompt 时按需 diff-reload（见 AgentSession._maybeReloadMcpForPrompt）。
+			// 这样未使用的 session 不付出代价，且批量任务也能自然感知到变化。
+		}),
+
+		handleIpc(MCP_CHANNELS.LOGIN, async (_event, serverName, options) => {
+			if (typeof serverName !== "string" || !serverName.trim()) {
+				throw new Error("Invalid server name");
+			}
+			const name = serverName.trim();
+			const opts = typeof options === "object" && options !== null ? (options as Record<string, unknown>) : {};
+			const optionUrl = typeof opts.url === "string" ? opts.url.trim() : "";
+			let oauthClientId = typeof opts.oauthClientId === "string" ? opts.oauthClientId.trim() : "";
+			let deviceFlow = opts.oauthDeviceFlow === true;
+			let scopes = typeof opts.oauthScopes === "string" ? opts.oauthScopes : "";
+
+			let serverUrl = optionUrl;
+			// Read mcp.json for anything not passed by the renderer (re-authorize path).
+			if (!serverUrl || !oauthClientId || !deviceFlow || !scopes) {
+				const config = await mcp.getConfig();
+				const server = config.mcpServers[name];
+				if (!serverUrl) {
+					if (!server) throw new Error(`MCP server '${name}' not found`);
+					if (!isRemoteMcpServer(server) || typeof server.url !== "string" || !server.url.trim()) {
+						throw new Error(`MCP server '${name}' is not a remote HTTP server`);
+					}
+					serverUrl = server.url.trim();
 				}
-				serverUrl = server.url.trim();
+				if (server && isRemoteMcpServer(server)) {
+					if (!oauthClientId && typeof server.oauthClientId === "string") {
+						oauthClientId = server.oauthClientId.trim();
+					}
+					if (!deviceFlow && server.oauthDeviceFlow === true) deviceFlow = true;
+					if (!scopes && typeof server.oauthScopes === "string") scopes = server.oauthScopes;
+				}
 			}
-			if (server && isRemoteMcpServer(server)) {
-				if (!oauthClientId && typeof server.oauthClientId === "string") oauthClientId = server.oauthClientId.trim();
-				if (!deviceFlow && server.oauthDeviceFlow === true) deviceFlow = true;
-				if (!scopes && typeof server.oauthScopes === "string") scopes = server.oauthScopes;
-			}
-		}
 
-		if (deviceFlow) {
-			if (!oauthClientId) throw new Error(`MCP server '${name}' is missing oauthClientId for the device flow`);
-			await mcpOAuth.loginDevice({
+			if (deviceFlow) {
+				if (!oauthClientId) throw new Error(`MCP server '${name}' is missing oauthClientId for the device flow`);
+				await mcpOAuth.loginDevice({
+					serverName: name,
+					serverUrl,
+					clientId: oauthClientId,
+					scopes: scopes || undefined,
+				});
+				return;
+			}
+
+			// 旧 SSE 服务器要用 SSE 传输走完授权，换成 Streamable HTTP 拿到的 token 对不上它的端点。
+			const configured = (await mcp.getConfig()).mcpServers[name];
+			await mcpOAuth.loginBrowser({
 				serverName: name,
 				serverUrl,
-				clientId: oauthClientId,
-				scopes: scopes || undefined,
+				oauthClientId: oauthClientId || undefined,
+				transport: configured?.type === "sse" ? "sse" : "streamable-http",
 			});
-			return;
-		}
+		}),
 
-		// 旧 SSE 服务器要用 SSE 传输走完授权，换成 Streamable HTTP 拿到的 token 对不上它的端点。
-		const configured = (await mcp.getConfig()).mcpServers[name];
-		await mcpOAuth.loginBrowser({
-			serverName: name,
-			serverUrl,
-			oauthClientId: oauthClientId || undefined,
-			transport: configured?.type === "sse" ? "sse" : "streamable-http",
-		});
-	});
-
-	ipcMain.handle(CHANNELS.MCP_LOGOUT, async (_event, serverName: unknown) => {
-		if (typeof serverName !== "string" || !serverName.trim()) {
-			throw new Error("Invalid server name");
-		}
-		mcpOAuth.logout(serverName.trim());
-	});
-
-	ipcMain.handle(CHANNELS.MCP_HAS_AUTH, async (_event, serverName: unknown): Promise<boolean> => {
-		if (typeof serverName !== "string" || !serverName.trim()) return false;
-		return mcpOAuth.hasAuth(serverName.trim());
-	});
-
-	ipcMain.handle(CHANNELS.MCP_AUTH_STATUS, async (_event, serverNames: unknown): Promise<Record<string, boolean>> => {
-		if (!Array.isArray(serverNames)) return {};
-		const result: Record<string, boolean> = {};
-		for (const name of serverNames) {
-			if (typeof name === "string" && name.trim()) {
-				result[name.trim()] = mcpOAuth.hasAuth(name.trim());
+		handleIpc(MCP_CHANNELS.LOGOUT, async (_event, serverName) => {
+			if (typeof serverName !== "string" || !serverName.trim()) {
+				throw new Error("Invalid server name");
 			}
-		}
-		return result;
-	});
+			mcpOAuth.logout(serverName.trim());
+		}),
 
-	ipcMain.handle(CHANNELS.MCP_GET_SETUP_LOGIN_STATUS, async (_event, serverName: unknown) => {
-		assertNonEmptyString(serverName, "serverName");
-		return getDesktopMcpSetupLoginService().getStatus(serverName.trim());
-	});
+		handleIpc(MCP_CHANNELS.HAS_AUTH, async (_event, serverName) => {
+			if (typeof serverName !== "string" || !serverName.trim()) return false;
+			return mcpOAuth.hasAuth(serverName.trim());
+		}),
 
-	ipcMain.handle(CHANNELS.MCP_START_SETUP_LOGIN, async (_event, serverName: unknown, requestId: unknown) => {
-		assertNonEmptyString(serverName, "serverName");
-		assertNonEmptyString(requestId, "requestId");
-		return getDesktopMcpSetupLoginService().start(serverName.trim(), requestId.trim());
-	});
+		handleIpc(MCP_CHANNELS.AUTH_STATUS, async (_event, serverNames) => {
+			if (!Array.isArray(serverNames)) return {};
+			const result: Record<string, boolean> = {};
+			for (const name of serverNames) {
+				if (typeof name === "string" && name.trim()) {
+					result[name.trim()] = mcpOAuth.hasAuth(name.trim());
+				}
+			}
+			return result;
+		}),
 
-	ipcMain.handle(CHANNELS.MCP_CANCEL_SETUP_LOGIN, (_event, requestId: unknown) => {
-		assertNonEmptyString(requestId, "requestId");
-		return getDesktopMcpSetupLoginService().cancel(requestId.trim());
-	});
+		handleIpc(MCP_CHANNELS.GET_SETUP_LOGIN_STATUS, async (_event, serverName) => {
+			assertNonEmptyString(serverName, "serverName");
+			return getDesktopMcpSetupLoginService().getStatus(serverName.trim());
+		}),
 
-	ipcMain.handle(CHANNELS.MCP_CLEAR_SETUP_LOGIN, async (_event, serverName: unknown) => {
-		assertNonEmptyString(serverName, "serverName");
-		return getDesktopMcpSetupLoginService().clear(serverName.trim());
-	});
+		handleIpc(MCP_CHANNELS.START_SETUP_LOGIN, async (_event, serverName, requestId) => {
+			assertNonEmptyString(serverName, "serverName");
+			assertNonEmptyString(requestId, "requestId");
+			return getDesktopMcpSetupLoginService().start(serverName.trim(), requestId.trim());
+		}),
+
+		handleIpc(MCP_CHANNELS.CANCEL_SETUP_LOGIN, (_event, requestId) => {
+			assertNonEmptyString(requestId, "requestId");
+			return getDesktopMcpSetupLoginService().cancel(requestId.trim());
+		}),
+
+		handleIpc(MCP_CHANNELS.CLEAR_SETUP_LOGIN, async (_event, serverName) => {
+			assertNonEmptyString(serverName, "serverName");
+			return getDesktopMcpSetupLoginService().clear(serverName.trim());
+		}),
+	);
 
 	return () => {
 		void getDesktopMcpSetupLoginService().cancelAll();
@@ -867,53 +809,7 @@ export function registerFsIpc(): () => void {
 		debounceTimers.clear();
 		if (apiKeyClipboardClearTimer) clearTimeout(apiKeyClipboardClearTimer);
 		clearCopiedApiKey();
-
-		ipcMain.removeHandler(CHANNELS.READ_DIR);
-		ipcMain.removeHandler(CHANNELS.READ_FILE);
-		ipcMain.removeHandler(FS_READ_TEXT_PREVIEW_CHANNEL);
-		ipcMain.removeHandler(FS_NEEDS_PREVIEW_CONSENT_CHANNEL);
-		ipcMain.removeHandler(FS_REQUEST_PREVIEW_CONSENT_CHANNEL);
-		ipcMain.removeHandler(CHANNELS.READ_EDITABLE_TEXT);
-		ipcMain.removeHandler(CHANNELS.SAVE_EDITABLE_TEXT);
-		ipcMain.removeHandler(CHANNELS.WRITE_FILE);
-		ipcMain.removeHandler(CHANNELS.STAT);
-		ipcMain.removeHandler(CHANNELS.RENAME);
-		ipcMain.removeHandler(CHANNELS.DELETE);
-		ipcMain.removeHandler(CHANNELS.MOVE);
-		ipcMain.removeHandler(CHANNELS.CREATE_ENTRY);
-		ipcMain.removeHandler(CHANNELS.READ_DIR);
-		ipcMain.removeHandler(CHANNELS.CREATE_DIRECTORY);
-		ipcMain.removeHandler(CHANNELS.LIST_SUB_DIRS);
-		ipcMain.removeHandler(CHANNELS.LIST_FILES_RECURSIVE);
-		ipcMain.removeHandler(CHANNELS.WATCH_DIR);
-		ipcMain.removeHandler(CHANNELS.UNWATCH_DIR);
-		ipcMain.removeHandler(CHANNELS.CONFIG_GET);
-		ipcMain.removeHandler(CHANNELS.CONFIG_SET);
-		ipcMain.removeHandler(CHANNELS.CONFIG_CHECK_SANDBOX_DIRECTORY);
-		ipcMain.removeHandler(CHANNELS.CONFIG_RECHECK_SANDBOX);
-		ipcMain.removeHandler(CHANNELS.MODELS_GET);
-		ipcMain.removeHandler(CHANNELS.MODELS_OAUTH_LOGIN);
-		ipcMain.removeHandler(CHANNELS.MODELS_OAUTH_LOGOUT);
-		ipcMain.removeHandler(CHANNELS.MODELS_OAUTH_STATUS);
-		ipcMain.removeHandler(CHANNELS.MODELS_OAUTH_CANCEL);
-		ipcMain.removeHandler(CHANNELS.MODELS_SET);
-		ipcMain.removeHandler(CHANNELS.MODELS_GET_DIAGNOSTICS);
-		ipcMain.removeHandler(CHANNELS.MODELS_COPY_API_KEY);
-		ipcMain.removeHandler(CHANNELS.MODELS_PROBE);
-		ipcMain.removeHandler(CHANNELS.MODELS_FETCH_PROVIDER_MODELS);
-		ipcMain.removeHandler(CHANNELS.MODELS_LOOKUP_MODEL_METADATA);
-		ipcMain.removeHandler(CHANNELS.MCP_LIST_TOOLS);
-		ipcMain.removeHandler(CHANNELS.MCP_LIST_REFERENCEABLE);
-		ipcMain.removeHandler(CHANNELS.MCP_GET);
-		ipcMain.removeHandler(CHANNELS.MCP_SET);
-		ipcMain.removeHandler(CHANNELS.MCP_LOGIN);
-		ipcMain.removeHandler(CHANNELS.MCP_LOGOUT);
-		ipcMain.removeHandler(CHANNELS.MCP_HAS_AUTH);
-		ipcMain.removeHandler(CHANNELS.MCP_AUTH_STATUS);
-		ipcMain.removeHandler(CHANNELS.MCP_GET_SETUP_LOGIN_STATUS);
-		ipcMain.removeHandler(CHANNELS.MCP_START_SETUP_LOGIN);
-		ipcMain.removeHandler(CHANNELS.MCP_CANCEL_SETUP_LOGIN);
-		ipcMain.removeHandler(CHANNELS.MCP_CLEAR_SETUP_LOGIN);
+		disposeChannels();
 		disposeModelChanged();
 	};
 }

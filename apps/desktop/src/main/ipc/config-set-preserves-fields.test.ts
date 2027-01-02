@@ -15,9 +15,9 @@ import { expect, it } from "vitest";
 
 function readConfigSetHandler(): string {
 	const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "fs.ts"), "utf8");
-	const start = source.indexOf("ipcMain.handle(CHANNELS.CONFIG_SET");
+	const start = source.indexOf("handleIpc(CONFIG_CHANNELS.SET");
 	expect(start).toBeGreaterThan(0);
-	const end = source.indexOf("ipcMain.handle(", start + 1);
+	const end = source.indexOf("handleIpc(", start + 1);
 	expect(end).toBeGreaterThan(start);
 	return source.slice(start, end);
 }
