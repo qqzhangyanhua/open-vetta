@@ -1,12 +1,11 @@
 import type { IpcRenderer } from "electron";
+import { PROJECT_CLONE_CHANNELS } from "../../shared/project-clone-ipc.js";
 import { PROJECT_EXPORT_CHANNELS } from "../../shared/project-export-ipc.js";
-import { SPACES_CHANNELS, type SpaceStoreSnapshot } from "../../shared/spaces-ipc.js";
+import { SPACES_CHANNELS } from "../../shared/spaces-ipc.js";
 import type { DesktopApi } from "../api.js";
-import { invokeIpc, onIpcEvent } from "./helper.js";
+import { invokeIpc, onIpc } from "./helper.js";
 
 const CHANNELS = {
-	CLONE: "vetta:project:clone",
-	CANCEL_CLONE: "vetta:project:clone-cancel",
 	LIST: "vetta:projects:list",
 	CREATE: "vetta:projects:create",
 	OPEN: "vetta:projects:open",
@@ -21,8 +20,8 @@ export function createProjectApi(ipc: IpcRenderer): Pick<DesktopApi, "project"> 
 		project: {
 			export: (projectDir) => invokeIpc(ipc, PROJECT_EXPORT_CHANNELS.EXPORT, projectDir),
 			import: () => invokeIpc(ipc, PROJECT_EXPORT_CHANNELS.IMPORT),
-			clone: (input) => ipc.invoke(CHANNELS.CLONE, input),
-			cancelClone: (requestId) => ipc.invoke(CHANNELS.CANCEL_CLONE, requestId),
+			clone: (input) => invokeIpc(ipc, PROJECT_CLONE_CHANNELS.CLONE, input),
+			cancelClone: (requestId) => invokeIpc(ipc, PROJECT_CLONE_CHANNELS.CANCEL, requestId),
 			readMeta: (projectDir) => invokeIpc(ipc, PROJECT_EXPORT_CHANNELS.READ_META, projectDir),
 			list: () => ipc.invoke(CHANNELS.LIST),
 			create: (input) => ipc.invoke(CHANNELS.CREATE, input),
@@ -31,9 +30,9 @@ export function createProjectApi(ipc: IpcRenderer): Pick<DesktopApi, "project"> 
 			archive: (path) => ipc.invoke(CHANNELS.ARCHIVE, path),
 			unarchive: (path) => ipc.invoke(CHANNELS.UNARCHIVE, path),
 			remove: (path) => ipc.invoke(CHANNELS.REMOVE, path),
-			syncSpaces: (request) => ipc.invoke(SPACES_CHANNELS.SYNC, request),
-			saveSpaces: (data) => ipc.invoke(SPACES_CHANNELS.SAVE, data),
-			onSpacesChanged: (handler) => onIpcEvent<SpaceStoreSnapshot>(ipc, SPACES_CHANNELS.CHANGED, handler),
+			syncSpaces: (request) => invokeIpc(ipc, SPACES_CHANNELS.SYNC, request),
+			saveSpaces: (data) => invokeIpc(ipc, SPACES_CHANNELS.SAVE, data),
+			onSpacesChanged: (handler) => onIpc(ipc, SPACES_CHANNELS.CHANGED, handler),
 		},
 	};
 }

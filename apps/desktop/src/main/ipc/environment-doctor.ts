@@ -1,4 +1,3 @@
-import { ipcMain } from "electron";
 import {
 	ENVIRONMENT_DOCTOR_CHANNELS,
 	type EnvironmentDoctorScanOptions,
@@ -7,6 +6,7 @@ import {
 import { findExternalCliCatalogEntry } from "../environment-doctor/cli-catalog.js";
 import { getEnvironmentDoctorService } from "../environment-doctor/host.js";
 import { invalidateExternalAgentDetectorCache, isExternalAgentRunning } from "./external-invocation.js";
+import { composeDisposers, handleIpc } from "./typed-ipc.js";
 
 function parseScanOptions(value: unknown): EnvironmentDoctorScanOptions {
 	if (value === undefined || value === null) return {};
@@ -31,16 +31,10 @@ export function registerEnvironmentDoctorIpc(): () => void {
 		onCliChanged: () => invalidateExternalAgentDetectorCache(),
 	});
 
-	ipcMain.handle(ENVIRONMENT_DOCTOR_CHANNELS.scan, (_event, options?: unknown) => {
-		return service.scan(parseScanOptions(options));
-	});
-
-	ipcMain.handle(ENVIRONMENT_DOCTOR_CHANNELS.updateCli, (_event, agentId: unknown) => {
-		return service.updateCli(requireExternalCliId(agentId));
-	});
-
-	return () => {
-		ipcMain.removeHandler(ENVIRONMENT_DOCTOR_CHANNELS.scan);
-		ipcMain.removeHandler(ENVIRONMENT_DOCTOR_CHANNELS.updateCli);
-	};
+	return composeDisposers(
+		handleIpc(ENVIRONMENT_DOCTOR_CHANNELS.scan, (_event, options) => service.scan(parseScanOptions(options))),
+		handleIpc(ENVIRONMENT_DOCTOR_CHANNELS.updateCli, (_event, agentId) =>
+			service.updateCli(requireExternalCliId(agentId)),
+		),
+	);
 }

@@ -1,6 +1,6 @@
-import { ipcMain } from "electron";
 import { type SharedSpaceData, SPACES_CHANNELS, type SpaceSyncRequest } from "../../shared/spaces-ipc.js";
 import { getSpaceStore, watchSpaceStore } from "../spaces/space-store-instance.js";
+import { composeDisposers, handleIpc } from "./typed-ipc.js";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -21,15 +21,11 @@ export function parseSpaceSyncRequest(value: unknown): SpaceSyncRequest {
 /** 工作空间存储的 Renderer 入口（ADR-0160）。 */
 export function registerSpacesIpc(): () => void {
 	const stopWatching = watchSpaceStore();
-	ipcMain.handle(SPACES_CHANNELS.SYNC, (_event, request: unknown) =>
-		getSpaceStore().sync(parseSpaceSyncRequest(request)),
+	return composeDisposers(
+		stopWatching,
+		handleIpc(SPACES_CHANNELS.SYNC, (_event, request) => getSpaceStore().sync(parseSpaceSyncRequest(request))),
+		handleIpc(SPACES_CHANNELS.SAVE, (_event, data) =>
+			getSpaceStore().save((isRecord(data) ? data : {}) as unknown as SharedSpaceData),
+		),
 	);
-	ipcMain.handle(SPACES_CHANNELS.SAVE, (_event, data: unknown) =>
-		getSpaceStore().save((isRecord(data) ? data : {}) as unknown as SharedSpaceData),
-	);
-	return () => {
-		stopWatching();
-		ipcMain.removeHandler(SPACES_CHANNELS.SYNC);
-		ipcMain.removeHandler(SPACES_CHANNELS.SAVE);
-	};
 }

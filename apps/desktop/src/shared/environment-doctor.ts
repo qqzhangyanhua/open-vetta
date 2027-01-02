@@ -1,6 +1,10 @@
+import { invokeChannel } from "./ipc-contract.js";
+
 export const ENVIRONMENT_DOCTOR_CHANNELS = {
-	scan: "vetta:environment-doctor:scan",
-	updateCli: "vetta:environment-doctor:update-cli",
+	scan: invokeChannel<[options?: EnvironmentDoctorScanOptions], EnvironmentDoctorReport>(
+		"vetta:environment-doctor:scan",
+	),
+	updateCli: invokeChannel<[agentId: ExternalCliId], ExternalCliUpdateResult>("vetta:environment-doctor:update-cli"),
 } as const;
 
 export type ExternalCliId =

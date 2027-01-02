@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { getVettaHomePath } from "@vetta/action-rpc";
 import { atomicWriteFileAsync } from "@vetta/toolkit/atomic-write";
 import { BrowserWindow } from "electron";
+import { sendIpc } from "../../shared/ipc-contract.js";
 import { SPACES_CHANNELS, type SpaceStoreSnapshot } from "../../shared/spaces-ipc.js";
 import { getAppLogger } from "../logger.js";
 import { SpaceStore, type SpaceStoreFileIo } from "./space-store.js";
@@ -53,7 +54,7 @@ function broadcast(snapshot: SpaceStoreSnapshot): void {
 	}
 	for (const win of BrowserWindow.getAllWindows()) {
 		if (win.isDestroyed() || win.webContents.isDestroyed()) continue;
-		win.webContents.send(SPACES_CHANNELS.CHANGED, snapshot);
+		sendIpc(win.webContents, SPACES_CHANNELS.CHANGED, snapshot);
 	}
 }
 

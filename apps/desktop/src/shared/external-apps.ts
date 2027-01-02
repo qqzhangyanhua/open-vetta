@@ -1,6 +1,10 @@
+import { invokeChannel } from "./ipc-contract.js";
+
 export const EXTERNAL_APPS_CHANNELS = {
-	list: "vetta:external-apps:list",
-	open: "vetta:external-apps:open",
+	list: invokeChannel<[options?: { readonly forceRefresh?: boolean }], readonly DetectedExternalApp[]>(
+		"vetta:external-apps:list",
+	),
+	open: invokeChannel<[request: OpenExternalAppRequest], OpenExternalAppResult>("vetta:external-apps:open"),
 } as const;
 
 export type ExternalAppKind = "editor" | "terminal";

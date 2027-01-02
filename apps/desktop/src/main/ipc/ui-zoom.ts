@@ -1,20 +1,22 @@
 // 界面缩放的 IPC 边界：renderer 读取当前比例、设置新比例；变化由 service 广播。
 
-import { ipcMain } from "electron";
+import { type IpcMainEvent, ipcMain } from "electron";
+import { UI_ZOOM_CHANNELS } from "../../shared/ui-zoom-ipc.js";
 import { getUiZoomFactor, setTitlebarCenter, setUiZoomFactor } from "../ui-zoom/ui-zoom-service.js";
+import { composeDisposers, handleIpc } from "./typed-ipc.js";
 
-export const UI_ZOOM_GET_CHANNEL = "vetta:ui-zoom:get";
-export const UI_ZOOM_SET_CHANNEL = "vetta:ui-zoom:set";
-
-export const UI_ZOOM_TITLEBAR_CENTER_CHANNEL = "vetta:ui-zoom:titlebar-center";
+export const UI_ZOOM_GET_CHANNEL = UI_ZOOM_CHANNELS.GET;
+export const UI_ZOOM_SET_CHANNEL = UI_ZOOM_CHANNELS.SET;
+export const UI_ZOOM_TITLEBAR_CENTER_CHANNEL = UI_ZOOM_CHANNELS.TITLEBAR_CENTER;
 
 export function registerUiZoomIpc(): () => void {
-	ipcMain.handle(UI_ZOOM_GET_CHANNEL, () => getUiZoomFactor());
-	ipcMain.handle(UI_ZOOM_SET_CHANNEL, (_event, raw: unknown) => setUiZoomFactor(raw));
-	ipcMain.on(UI_ZOOM_TITLEBAR_CENTER_CHANNEL, (_event, raw: unknown) => setTitlebarCenter(raw));
-	return () => {
-		ipcMain.removeHandler(UI_ZOOM_GET_CHANNEL);
-		ipcMain.removeHandler(UI_ZOOM_SET_CHANNEL);
-		ipcMain.removeAllListeners(UI_ZOOM_TITLEBAR_CENTER_CHANNEL);
+	const onTitlebarCenter = (_event: IpcMainEvent, raw: unknown): void => {
+		setTitlebarCenter(raw);
 	};
+	ipcMain.on(UI_ZOOM_CHANNELS.TITLEBAR_CENTER, onTitlebarCenter);
+	return composeDisposers(
+		handleIpc(UI_ZOOM_CHANNELS.GET, () => getUiZoomFactor()),
+		handleIpc(UI_ZOOM_CHANNELS.SET, (_event, raw) => setUiZoomFactor(raw)),
+		() => ipcMain.removeListener(UI_ZOOM_CHANNELS.TITLEBAR_CENTER, onTitlebarCenter),
+	);
 }

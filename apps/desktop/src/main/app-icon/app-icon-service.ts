@@ -7,9 +7,11 @@
 import { join } from "node:path";
 import { app, BrowserWindow, type NativeImage, nativeImage, systemPreferences } from "electron";
 import { APP_ICON_DEFAULT, type AppIconId, normalizeAppIconId } from "../../shared/app-icon.js";
+import { APP_ICON_CHANNELS } from "../../shared/app-icon-ipc.js";
+import { sendIpc } from "../../shared/ipc-contract.js";
 import { readConfigSync, updateDesktopConfig } from "../config/desktop-config-store.js";
 
-export const APP_ICON_CHANGED_CHANNEL = "vetta:app-icon:changed";
+export const APP_ICON_CHANGED_CHANNEL = APP_ICON_CHANNELS.CHANGED;
 
 // 与 native/dock-tile/VettaDockTilePlugin.swift 的约定，改名要两边一起改。
 const DOCK_TILE_ICON_KEY = "DockTileIcon";
@@ -93,7 +95,7 @@ export async function setAppIconId(value: unknown): Promise<AppIconId> {
 	currentId = next;
 	applyAppIcon();
 	for (const win of BrowserWindow.getAllWindows()) {
-		if (!win.isDestroyed()) win.webContents.send(APP_ICON_CHANGED_CHANNEL, next);
+		if (!win.isDestroyed()) sendIpc(win.webContents, APP_ICON_CHANNELS.CHANGED, next);
 	}
 	await updateDesktopConfig((config) => ({ ...config, appIconId: next }));
 	return next;

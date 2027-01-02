@@ -5,6 +5,8 @@
  * 与界面状态（选中空间、各空间上次位置）。这里只放两侧都要用的类型与通道名。
  */
 
+import { eventChannel, invokeChannel } from "./ipc-contract.js";
+
 export interface StoredSpaceIcon {
 	readonly kind: string;
 	readonly value: string;
@@ -65,8 +67,8 @@ export function sharedSpaceDataKey(data: SharedSpaceData): string {
 }
 
 export const SPACES_CHANNELS = {
-	SYNC: "vetta:spaces:sync",
-	SAVE: "vetta:spaces:save",
+	SYNC: invokeChannel<[request: SpaceSyncRequest], SpaceStoreSnapshot>("vetta:spaces:sync"),
+	SAVE: invokeChannel<[data: SharedSpaceData], SpaceStoreSnapshot>("vetta:spaces:save"),
 	/** main → renderer：载荷为 {@link SpaceStoreSnapshot}。 */
-	CHANGED: "vetta:spaces:changed",
+	CHANGED: eventChannel<[snapshot: SpaceStoreSnapshot]>("vetta:spaces:changed"),
 } as const;

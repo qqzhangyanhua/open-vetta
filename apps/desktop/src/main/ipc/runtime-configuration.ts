@@ -1,30 +1,30 @@
 import type { RuntimeConfigurationJsonObject } from "@vetta/runtime-core/configuration";
-import { ipcMain, type WebContents } from "electron";
+import type { WebContents } from "electron";
+import { sendIpc } from "../../shared/ipc-contract.js";
 import { RUNTIME_CONFIGURATION_CHANNELS } from "../../shared/runtime-configuration-ipc.js";
 import { getDesktopRuntimeConfigurationService } from "../runtime-configuration/runtime-configuration-composition.js";
+import { composeDisposers, handleIpc } from "./typed-ipc.js";
 
 export function registerRuntimeConfigurationIpc(webContents: WebContents): () => void {
 	const service = getDesktopRuntimeConfigurationService();
-	ipcMain.handle(RUNTIME_CONFIGURATION_CHANNELS.LIST, () => service.list());
-	ipcMain.handle(RUNTIME_CONFIGURATION_CHANNELS.SET, async (_event, configurationId: unknown, patch: unknown) => {
-		if (
-			typeof configurationId !== "string" ||
-			configurationId.trim() === "" ||
-			configurationId !== configurationId.trim()
-		) {
-			throw new Error("Invalid Runtime Configuration id");
-		}
-		if (!isJsonObject(patch)) throw new Error("Invalid Runtime Configuration patch");
-		const catalog = await service.set(configurationId, patch);
-		if (!webContents.isDestroyed()) {
-			webContents.send(RUNTIME_CONFIGURATION_CHANNELS.CHANGED, { configurationId });
-		}
-		return catalog;
-	});
-	return () => {
-		ipcMain.removeHandler(RUNTIME_CONFIGURATION_CHANNELS.LIST);
-		ipcMain.removeHandler(RUNTIME_CONFIGURATION_CHANNELS.SET);
-	};
+	return composeDisposers(
+		handleIpc(RUNTIME_CONFIGURATION_CHANNELS.LIST, () => service.list()),
+		handleIpc(RUNTIME_CONFIGURATION_CHANNELS.SET, async (_event, configurationId, patch) => {
+			if (
+				typeof configurationId !== "string" ||
+				configurationId.trim() === "" ||
+				configurationId !== configurationId.trim()
+			) {
+				throw new Error("Invalid Runtime Configuration id");
+			}
+			if (!isJsonObject(patch)) throw new Error("Invalid Runtime Configuration patch");
+			const catalog = await service.set(configurationId, patch);
+			if (!webContents.isDestroyed()) {
+				sendIpc(webContents, RUNTIME_CONFIGURATION_CHANNELS.CHANGED, { configurationId });
+			}
+			return catalog;
+		}),
+	);
 }
 
 function isJsonObject(value: unknown): value is RuntimeConfigurationJsonObject {

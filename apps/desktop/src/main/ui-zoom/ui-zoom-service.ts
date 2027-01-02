@@ -3,6 +3,7 @@
 // 辅助窗口以及 <webview> 内置浏览器保持各自的大小。
 
 import { BrowserWindow, type WebContents } from "electron";
+import { sendIpc } from "../../shared/ipc-contract.js";
 import {
 	normalizeUiZoomFactor,
 	parseTitlebarCenter,
@@ -11,11 +12,12 @@ import {
 	trafficLightPositionFor,
 	UI_ZOOM_DEFAULT,
 } from "../../shared/ui-zoom.js";
+import { UI_ZOOM_CHANNELS } from "../../shared/ui-zoom-ipc.js";
 import { readConfigSync, updateDesktopConfig } from "../config/desktop-config-store.js";
 
-export const UI_ZOOM_CHANGED_CHANNEL = "vetta:ui-zoom:changed";
+export const UI_ZOOM_CHANGED_CHANNEL = UI_ZOOM_CHANNELS.CHANGED;
 /** 快捷键触发的缩放：主窗口据此在右上角短暂提示当前档位（滑块拖动不触发）。 */
-export const UI_ZOOM_HUD_CHANNEL = "vetta:ui-zoom:hud";
+export const UI_ZOOM_HUD_CHANNEL = UI_ZOOM_CHANNELS.HUD;
 
 let currentFactor: number | undefined;
 let mainContents: WebContents | undefined;
@@ -68,7 +70,7 @@ export async function setUiZoomFactor(value: unknown): Promise<number> {
 	currentFactor = next;
 	if (mainContents) applyUiZoomToWebContents(mainContents);
 	for (const win of BrowserWindow.getAllWindows()) {
-		if (!win.isDestroyed()) win.webContents.send(UI_ZOOM_CHANGED_CHANNEL, next);
+		if (!win.isDestroyed()) sendIpc(win.webContents, UI_ZOOM_CHANNELS.CHANGED, next);
 	}
 	await updateDesktopConfig((config) => ({ ...config, uiZoomFactor: next }));
 	return next;
@@ -77,7 +79,7 @@ export async function setUiZoomFactor(value: unknown): Promise<number> {
 /** 快捷键缩放后让主窗口提示当前档位；已到最大/最小档、比例没变时也提示，让用户知道到头了。 */
 async function setUiZoomFromShortcut(value: number): Promise<number> {
 	const applied = await setUiZoomFactor(value);
-	if (mainContents && !mainContents.isDestroyed()) mainContents.send(UI_ZOOM_HUD_CHANNEL, applied);
+	if (mainContents && !mainContents.isDestroyed()) sendIpc(mainContents, UI_ZOOM_CHANNELS.HUD, applied);
 	return applied;
 }
 

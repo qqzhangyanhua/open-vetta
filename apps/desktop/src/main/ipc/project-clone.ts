@@ -2,17 +2,15 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
-import { ipcMain } from "electron";
+import { PROJECT_CLONE_CHANNELS } from "../../shared/project-clone-ipc.js";
 import { mainT } from "../i18n/index.js";
 import { getAppLogger } from "../logger.js";
 import { getRuntimeManager } from "../runtimes/manager.js";
+import { composeDisposers, handleIpc } from "./typed-ipc.js";
 
 const log = getAppLogger("project-clone");
 
-export const PROJECT_CLONE_CHANNELS = {
-	CLONE: "vetta:project:clone",
-	CANCEL: "vetta:project:clone-cancel",
-} as const;
+export { PROJECT_CLONE_CHANNELS };
 
 export type ProjectCloneErrorCode =
 	| "git-unavailable"
@@ -131,22 +129,24 @@ export function cancelClone(requestId: string): void {
 }
 
 export function registerProjectCloneIpc(): () => void {
-	ipcMain.handle(PROJECT_CLONE_CHANNELS.CLONE, async (_event, input: ProjectCloneInput) => {
-		if (
-			!input ||
-			typeof input.requestId !== "string" ||
-			typeof input.url !== "string" ||
-			typeof input.parentDir !== "string"
-		) {
-			return fail("invalid-url", "参数不合法");
-		}
-		return cloneProject(input);
-	});
-	ipcMain.handle(PROJECT_CLONE_CHANNELS.CANCEL, (_event, requestId: unknown) => {
-		if (typeof requestId === "string") cancelClone(requestId);
-	});
-	return () => {
-		ipcMain.removeHandler(PROJECT_CLONE_CHANNELS.CLONE);
-		ipcMain.removeHandler(PROJECT_CLONE_CHANNELS.CANCEL);
-	};
+	return composeDisposers(
+		handleIpc(PROJECT_CLONE_CHANNELS.CLONE, async (_event, rawInput) => {
+			const input = (typeof rawInput === "object" && rawInput !== null ? rawInput : null) as Record<
+				string,
+				unknown
+			> | null;
+			if (
+				!input ||
+				typeof input.requestId !== "string" ||
+				typeof input.url !== "string" ||
+				typeof input.parentDir !== "string"
+			) {
+				return fail("invalid-url", "参数不合法");
+			}
+			return cloneProject({ requestId: input.requestId, url: input.url, parentDir: input.parentDir });
+		}),
+		handleIpc(PROJECT_CLONE_CHANNELS.CANCEL, (_event, requestId) => {
+			if (typeof requestId === "string") cancelClone(requestId);
+		}),
+	);
 }

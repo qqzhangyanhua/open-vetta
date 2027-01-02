@@ -1,3 +1,5 @@
+import { eventChannel, invokeChannel } from "./ipc-contract.js";
+
 /**
  * IPC between the renderer and main for phones rendering plugin tool-call views (ADR-0173).
  * The renderer owns the list of tool-call slots; main only caches it and forwards a phone's
@@ -5,11 +7,13 @@
  */
 export const PLUGIN_REMOTE_VIEW_CHANNELS = {
 	/** renderer -> main (invoke): the tool-call slots the loaded plugins registered, whenever they change. */
-	SET_SLOTS: "vetta:plugins:remote-view-slots-set",
+	SET_SLOTS: invokeChannel<[slots: readonly PluginRemoteViewSlot[]], void>("vetta:plugins:remote-view-slots-set"),
 	/** main -> renderer (send): run one `plugin.call` against a plugin's live context. */
-	CALL_REQUEST: "vetta:plugins:remote-call-request",
+	CALL_REQUEST: eventChannel<[request: PluginRemoteCallRequest]>("vetta:plugins:remote-call-request"),
 	/** renderer -> main (invoke): the outcome of a `CALL_REQUEST`. */
-	CALL_RESPONSE: "vetta:plugins:remote-call-response",
+	CALL_RESPONSE: invokeChannel<[requestId: string, result: PluginRemoteCallResult], void>(
+		"vetta:plugins:remote-call-response",
+	),
 } as const;
 
 /** One tool whose call row a plugin replaces with its own component. */

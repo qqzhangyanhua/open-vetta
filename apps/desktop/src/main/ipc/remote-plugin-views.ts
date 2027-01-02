@@ -1,4 +1,3 @@
-import { ipcMain } from "electron";
 import {
 	PLUGIN_REMOTE_VIEW_CHANNELS,
 	type PluginRemoteCallResult,
@@ -6,6 +5,7 @@ import {
 } from "../../shared/plugin-remote-views-ipc.js";
 import type { RemotePluginCallBridge } from "../remote-control/remote-plugin-call.js";
 import type { RemotePluginViewsHost } from "../remote-control/remote-plugin-views.js";
+import { composeDisposers, handleIpc } from "./typed-ipc.js";
 
 export interface RemotePluginViewsIpcDependencies {
 	readonly views: Pick<RemotePluginViewsHost, "setSlots">;
@@ -34,15 +34,13 @@ function asCallResult(value: unknown): PluginRemoteCallResult {
 
 /** The renderer's side of phones rendering plugin tool-call views (ADR-0173). */
 export function registerRemotePluginViewsIpc({ views, calls }: RemotePluginViewsIpcDependencies): () => void {
-	ipcMain.handle(PLUGIN_REMOTE_VIEW_CHANNELS.SET_SLOTS, (_event, slots: unknown) => {
-		views.setSlots(asSlots(slots));
-	});
-	ipcMain.handle(PLUGIN_REMOTE_VIEW_CHANNELS.CALL_RESPONSE, (_event, requestId: unknown, result: unknown) => {
-		if (typeof requestId === "string") calls.respond(requestId, asCallResult(result));
-	});
-	return () => {
-		ipcMain.removeHandler(PLUGIN_REMOTE_VIEW_CHANNELS.SET_SLOTS);
-		ipcMain.removeHandler(PLUGIN_REMOTE_VIEW_CHANNELS.CALL_RESPONSE);
-		calls.dispose();
-	};
+	return composeDisposers(
+		handleIpc(PLUGIN_REMOTE_VIEW_CHANNELS.SET_SLOTS, (_event, slots) => {
+			views.setSlots(asSlots(slots));
+		}),
+		handleIpc(PLUGIN_REMOTE_VIEW_CHANNELS.CALL_RESPONSE, (_event, requestId, result) => {
+			if (typeof requestId === "string") calls.respond(requestId, asCallResult(result));
+		}),
+		() => calls.dispose(),
+	);
 }

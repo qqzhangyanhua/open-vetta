@@ -1,7 +1,7 @@
-import { ipcMain } from "electron";
 import { EXTERNAL_APPS_CHANNELS, type ExternalAppId, type OpenExternalAppRequest } from "../../shared/external-apps.js";
 import { findExternalAppDefinition } from "../external-apps/external-apps-service.js";
 import { getExternalAppsService } from "../external-apps/host.js";
+import { composeDisposers, handleIpc } from "./typed-ipc.js";
 
 function parseListOptions(value: unknown): { readonly forceRefresh?: boolean } {
 	if (value === undefined || value === null) return {};
@@ -33,16 +33,8 @@ function parseOpenRequest(value: unknown): OpenExternalAppRequest {
 export function registerExternalAppsIpc(): () => void {
 	const service = getExternalAppsService();
 
-	ipcMain.handle(EXTERNAL_APPS_CHANNELS.list, (_event, options?: unknown) => {
-		return service.list(parseListOptions(options));
-	});
-
-	ipcMain.handle(EXTERNAL_APPS_CHANNELS.open, (_event, request: unknown) => {
-		return service.open(parseOpenRequest(request));
-	});
-
-	return () => {
-		ipcMain.removeHandler(EXTERNAL_APPS_CHANNELS.list);
-		ipcMain.removeHandler(EXTERNAL_APPS_CHANNELS.open);
-	};
+	return composeDisposers(
+		handleIpc(EXTERNAL_APPS_CHANNELS.list, (_event, options) => service.list(parseListOptions(options))),
+		handleIpc(EXTERNAL_APPS_CHANNELS.open, (_event, request) => service.open(parseOpenRequest(request))),
+	);
 }
