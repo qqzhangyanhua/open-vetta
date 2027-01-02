@@ -5,6 +5,7 @@ import { CONFIG_CHANNELS } from "../../shared/config-ipc.js";
 import { DEBUG_CHANNELS } from "../../shared/debug-ipc.js";
 import { DIAGNOSTICS_CHANNELS } from "../../shared/diagnostics-ipc.js";
 import { DIALOG_CHANNELS } from "../../shared/dialog-ipc.js";
+import { FILE_TRANSFER_CHANNELS } from "../../shared/file-transfer-ipc.js";
 import { FS_CHANNELS } from "../../shared/fs-ipc.js";
 import { HOST_BROWSER_OPEN_CHANNEL, type HostBrowserOpenPayload } from "../../shared/host-browser-ipc.js";
 import { MCP_CHANNELS } from "../../shared/mcp-ipc.js";
@@ -97,15 +98,15 @@ export function createSystemApi(
 			move: (sourcePath, destDir) => invokeIpc(ipc, FS_CHANNELS.MOVE, sourcePath, destDir),
 			prepareDrop: (files, destinationDirectory) => {
 				const sourcePaths = files.map((file) => webUtils.getPathForFile(file)).filter(Boolean);
-				return ipc.invoke("vetta:file-transfer:prepare-drop", sourcePaths, destinationDirectory);
+				return invokeIpc(ipc, FILE_TRANSFER_CHANNELS.PREPARE_DROP, sourcePaths, destinationDirectory);
 			},
 			prepareTransfer: (sourcePaths, destinationDirectory) =>
-				ipc.invoke("vetta:file-transfer:prepare-drop", [...sourcePaths], destinationDirectory),
+				invokeIpc(ipc, FILE_TRANSFER_CHANNELS.PREPARE_DROP, [...sourcePaths], destinationDirectory),
 			commitDrop: (planId, action, conflictPolicy) =>
-				ipc.invoke("vetta:file-transfer:commit-drop", planId, action, conflictPolicy),
-			cancelDrop: (planId) => ipc.invoke("vetta:file-transfer:cancel-drop", planId),
-			startDrag: (paths) => ipc.send("vetta:file-transfer:start-drag", [...paths]),
-			cacheDragIcon: (path, pngDataUrl) => ipc.send("vetta:file-transfer:cache-drag-icon", path, pngDataUrl),
+				invokeIpc(ipc, FILE_TRANSFER_CHANNELS.COMMIT_DROP, planId, action, conflictPolicy),
+			cancelDrop: (planId) => invokeIpc(ipc, FILE_TRANSFER_CHANNELS.CANCEL_DROP, planId),
+			startDrag: (paths) => ipc.send(FILE_TRANSFER_CHANNELS.START_DRAG, [...paths]),
+			cacheDragIcon: (path, pngDataUrl) => ipc.send(FILE_TRANSFER_CHANNELS.CACHE_DRAG_ICON, path, pngDataUrl),
 			createEntry: (parentDirectory, name, kind) =>
 				invokeIpc(ipc, FS_CHANNELS.CREATE_ENTRY, parentDirectory, name, kind),
 			createDirectory: (dirPath) => invokeIpc(ipc, FS_CHANNELS.CREATE_DIRECTORY, dirPath),

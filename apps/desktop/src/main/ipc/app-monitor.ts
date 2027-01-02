@@ -14,18 +14,14 @@ import type {
 	AppMonitorSettingsAction,
 	AppMonitorSettingsTab,
 } from "../../preload/api-types/app-monitor.js";
+import { APP_MONITOR_CHANNELS } from "../../shared/app-monitor-ipc.js";
 import {
 	getAppMonitorSnapshot,
 	getAppMonitorUsageReport,
 	recordAppMonitorEvent,
 	recordAppMonitorUserActivity,
 } from "../app-monitor/app-monitor-service.js";
-
-const USER_ACTIVITY_CHANNEL = "vetta:app-monitor:user-activity";
-const RECORD_EVENT_CHANNEL = "vetta:app-monitor:record-event";
-const GET_ACHIEVEMENT_USAGE_CHANNEL = "vetta:app-monitor:get-achievement-usage";
-const GET_PROMPT_REF_USAGE_CHANNEL = "vetta:app-monitor:get-prompt-ref-usage";
-const GET_USAGE_REPORT_CHANNEL = "vetta:app-monitor:get-usage-report";
+import { composeDisposers, handleIpc } from "./typed-ipc.js";
 
 const INPUT_ATTACHMENT_SOURCES = new Set<AppMonitorInputAttachmentSource>([
 	"at-panel",
@@ -100,47 +96,44 @@ export function registerAppMonitorIpc(): () => void {
 		if (!event) return;
 		recordAppMonitorEvent(event);
 	};
-	ipcMain.on(USER_ACTIVITY_CHANNEL, onUserActivity);
-	ipcMain.on(RECORD_EVENT_CHANNEL, onRecordEvent);
-	ipcMain.handle(GET_ACHIEVEMENT_USAGE_CHANNEL, () => {
-		const snapshot = getAppMonitorSnapshot();
-		return {
-			activeDayStreak: snapshot.engagement.activeDayStreak,
-			automationRuns: snapshot.automationTasks.runsStarted,
-			batchRuns: snapshot.batchTasks.runsStarted,
-			foregroundActiveMs: snapshot.durations.foregroundActiveMs,
-			interactiveSessions: snapshot.sessions.interactive,
-			knowledgeBaseCount: snapshot.knowledgeBase.kbCount,
-			knowledgeBaseFileOperations: snapshot.knowledgeBase.filesAdded + snapshot.knowledgeBase.filesDeleted,
-			longestConversationMessages: snapshot.engagement.longestConversationMessages,
-			longestConversationTurns: snapshot.engagement.longestConversationTurns,
-			messages: snapshot.sessions.messages,
-			projectsCreated: snapshot.batchTasks.projectsCreated,
-			todayActiveMs: snapshot.engagement.todayForegroundActiveMs,
-			todayMessages: snapshot.engagement.todayMessages,
-			toolsCompleted: snapshot.tools.completed,
-			totalTokens: snapshot.usage.inputTokens + snapshot.usage.outputTokens,
-			turns: snapshot.sessions.turns,
-		};
-	});
-	// 命令面板的「按使用频次排序」：把已落盘的 per-skill 统计原样交给渲染层，
-	// 只保留排序需要的 used / lastUsedAt 两个字段。
-	ipcMain.handle(GET_PROMPT_REF_USAGE_CHANNEL, () => {
-		const byRef = getAppMonitorSnapshot().inputPromptRefs.byRef;
-		const usage: Record<string, { used: number; lastUsedAt: number }> = {};
-		for (const [key, stats] of Object.entries(byRef)) {
-			usage[key] = { used: stats.used, lastUsedAt: stats.lastUsedAt };
-		}
-		return usage;
-	});
-	ipcMain.handle(GET_USAGE_REPORT_CHANNEL, () => getAppMonitorUsageReport());
-	return () => {
-		ipcMain.removeListener(USER_ACTIVITY_CHANNEL, onUserActivity);
-		ipcMain.removeListener(RECORD_EVENT_CHANNEL, onRecordEvent);
-		ipcMain.removeHandler(GET_ACHIEVEMENT_USAGE_CHANNEL);
-		ipcMain.removeHandler(GET_PROMPT_REF_USAGE_CHANNEL);
-		ipcMain.removeHandler(GET_USAGE_REPORT_CHANNEL);
-	};
+	ipcMain.on(APP_MONITOR_CHANNELS.USER_ACTIVITY, onUserActivity);
+	ipcMain.on(APP_MONITOR_CHANNELS.RECORD_EVENT, onRecordEvent);
+	return composeDisposers(
+		() => ipcMain.removeListener(APP_MONITOR_CHANNELS.USER_ACTIVITY, onUserActivity),
+		() => ipcMain.removeListener(APP_MONITOR_CHANNELS.RECORD_EVENT, onRecordEvent),
+		handleIpc(APP_MONITOR_CHANNELS.GET_ACHIEVEMENT_USAGE, () => {
+			const snapshot = getAppMonitorSnapshot();
+			return {
+				activeDayStreak: snapshot.engagement.activeDayStreak,
+				automationRuns: snapshot.automationTasks.runsStarted,
+				batchRuns: snapshot.batchTasks.runsStarted,
+				foregroundActiveMs: snapshot.durations.foregroundActiveMs,
+				interactiveSessions: snapshot.sessions.interactive,
+				knowledgeBaseCount: snapshot.knowledgeBase.kbCount,
+				knowledgeBaseFileOperations: snapshot.knowledgeBase.filesAdded + snapshot.knowledgeBase.filesDeleted,
+				longestConversationMessages: snapshot.engagement.longestConversationMessages,
+				longestConversationTurns: snapshot.engagement.longestConversationTurns,
+				messages: snapshot.sessions.messages,
+				projectsCreated: snapshot.batchTasks.projectsCreated,
+				todayActiveMs: snapshot.engagement.todayForegroundActiveMs,
+				todayMessages: snapshot.engagement.todayMessages,
+				toolsCompleted: snapshot.tools.completed,
+				totalTokens: snapshot.usage.inputTokens + snapshot.usage.outputTokens,
+				turns: snapshot.sessions.turns,
+			};
+		}),
+		// 命令面板的「按使用频次排序」：把已落盘的 per-skill 统计原样交给渲染层，
+		// 只保留排序需要的 used / lastUsedAt 两个字段。
+		handleIpc(APP_MONITOR_CHANNELS.GET_PROMPT_REF_USAGE, () => {
+			const byRef = getAppMonitorSnapshot().inputPromptRefs.byRef;
+			const usage: Record<string, { used: number; lastUsedAt: number }> = {};
+			for (const [key, stats] of Object.entries(byRef)) {
+				usage[key] = { used: stats.used, lastUsedAt: stats.lastUsedAt };
+			}
+			return usage;
+		}),
+		handleIpc(APP_MONITOR_CHANNELS.GET_USAGE_REPORT, () => getAppMonitorUsageReport()),
+	);
 }
 
 export function parseAppMonitorEvent(value: unknown): AppMonitorEvent | null {

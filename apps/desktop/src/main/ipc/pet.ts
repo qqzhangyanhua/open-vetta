@@ -1,23 +1,6 @@
-import { ipcMain } from "electron";
 import type { PetActionVideo, PetDecoration } from "../../preload/api-types/pet.js";
 import { isPetActionId, type PetConfig } from "../../shared/pet-config.js";
-import {
-	PET_BEGIN_WINDOW_MOVE_CHANNEL,
-	PET_BEGIN_WINDOW_RESIZE_CHANNEL,
-	PET_END_WINDOW_MOVE_CHANNEL,
-	PET_END_WINDOW_RESIZE_CHANNEL,
-	PET_MOVE_WINDOW_BY_CHANNEL,
-	PET_RESIZE_BY_WHEEL_CHANNEL,
-	PET_RESIZE_VIDEO_BY_WHEEL_CHANNEL,
-	PET_SET_CONTENT_SIZE_CHANNEL,
-	PET_SET_MOUSE_PASSTHROUGH_CHANNEL,
-	PET_SET_VIDEO_BASE_SIZE_CHANNEL,
-	PET_SET_VIDEO_HITBOX_CHANNEL,
-	PET_SET_WINDOW_SIZE_CHANNEL,
-	type PetContentSize,
-	type PetResizeCorner,
-	type PetVideoHitbox,
-} from "../../shared/pet-ipc.js";
+import { PET_CHANNELS, type PetContentSize, type PetResizeCorner, type PetVideoHitbox } from "../../shared/pet-ipc.js";
 import {
 	beginDesktopPetWindowMove,
 	beginDesktopPetWindowResize,
@@ -39,16 +22,7 @@ import {
 	showDesktopPet,
 	updatePetConfig,
 } from "../pet/pet-service.js";
-
-const CHANNELS = {
-	GET_CONFIG: "vetta:pet:get-config",
-	SET_CONFIG: "vetta:pet:set-config",
-	SHOW: "vetta:pet:show",
-	HIDE: "vetta:pet:hide",
-	SET_ACTION: "vetta:pet:set-action",
-	GET_DECORATIONS: "vetta:pet:get-decorations",
-	GET_ACTION_VIDEOS: "vetta:pet:get-action-videos",
-} as const;
+import { composeDisposers, handleIpc } from "./typed-ipc.js";
 
 const PET_RESIZE_CORNERS = new Set<PetResizeCorner>(["top-left", "top-right", "bottom-left", "bottom-right"]);
 
@@ -83,119 +57,75 @@ function isPetContentSize(value: unknown): value is PetContentSize {
 }
 
 export function registerPetIpc(): () => void {
-	ipcMain.handle(CHANNELS.GET_CONFIG, async (): Promise<PetConfig> => {
-		return readCurrentPetConfig();
-	});
-
-	ipcMain.handle(CHANNELS.SET_CONFIG, async (_event, patch: unknown): Promise<PetConfig> => {
-		if (typeof patch !== "object" || patch === null) {
-			throw new Error("Invalid pet config");
-		}
-		return updatePetConfig(patch as Partial<PetConfig>);
-	});
-
-	ipcMain.handle(CHANNELS.SHOW, async (): Promise<PetConfig> => {
-		return showDesktopPet();
-	});
-
-	ipcMain.handle(CHANNELS.HIDE, async (): Promise<PetConfig> => {
-		return hideDesktopPet();
-	});
-
-	ipcMain.handle(CHANNELS.SET_ACTION, (_event, actionId: unknown): void => {
-		if (!isPetActionId(actionId)) return;
-		setDesktopPetActionFromUser(actionId);
-	});
-
-	ipcMain.handle(CHANNELS.GET_DECORATIONS, (): PetDecoration[] => {
-		return listPetDecorations();
-	});
-
-	ipcMain.handle(CHANNELS.GET_ACTION_VIDEOS, (): PetActionVideo[] => {
-		return listDesktopPetActionVideos();
-	});
-
-	ipcMain.handle(PET_RESIZE_BY_WHEEL_CHANNEL, async (_event, deltaY: unknown): Promise<void> => {
-		if (typeof deltaY !== "number") return;
-		await resizeDesktopPetWindowByWheel(deltaY);
-	});
-
-	ipcMain.handle(
-		PET_RESIZE_VIDEO_BY_WHEEL_CHANNEL,
-		async (_event, actionId: unknown, deltaY: unknown): Promise<void> => {
+	return composeDisposers(
+		handleIpc(PET_CHANNELS.GET_CONFIG, async (): Promise<PetConfig> => {
+			return readCurrentPetConfig();
+		}),
+		handleIpc(PET_CHANNELS.SET_CONFIG, async (_event, patch): Promise<PetConfig> => {
+			if (typeof patch !== "object" || patch === null) {
+				throw new Error("Invalid pet config");
+			}
+			return updatePetConfig(patch as Partial<PetConfig>);
+		}),
+		handleIpc(PET_CHANNELS.SHOW, async (): Promise<PetConfig> => {
+			return showDesktopPet();
+		}),
+		handleIpc(PET_CHANNELS.HIDE, async (): Promise<PetConfig> => {
+			return hideDesktopPet();
+		}),
+		handleIpc(PET_CHANNELS.SET_ACTION, (_event, actionId): void => {
+			if (!isPetActionId(actionId)) return;
+			setDesktopPetActionFromUser(actionId);
+		}),
+		handleIpc(PET_CHANNELS.GET_DECORATIONS, (): PetDecoration[] => {
+			return listPetDecorations();
+		}),
+		handleIpc(PET_CHANNELS.GET_ACTION_VIDEOS, (): PetActionVideo[] => {
+			return listDesktopPetActionVideos();
+		}),
+		handleIpc(PET_CHANNELS.RESIZE_BY_WHEEL, async (_event, deltaY): Promise<void> => {
+			if (typeof deltaY !== "number") return;
+			await resizeDesktopPetWindowByWheel(deltaY);
+		}),
+		handleIpc(PET_CHANNELS.RESIZE_VIDEO_BY_WHEEL, async (_event, actionId, deltaY): Promise<void> => {
 			if (!isPetActionId(actionId) || typeof deltaY !== "number") return;
 			await resizeDesktopPetVideoByWheel(actionId, deltaY);
-		},
-	);
-
-	ipcMain.handle(PET_BEGIN_WINDOW_MOVE_CHANNEL, (): void => {
-		beginDesktopPetWindowMove();
-	});
-
-	ipcMain.handle(PET_MOVE_WINDOW_BY_CHANNEL, (): void => {
-		moveDesktopPetWindow();
-	});
-
-	ipcMain.handle(PET_END_WINDOW_MOVE_CHANNEL, (): void => {
-		endDesktopPetWindowMove();
-	});
-
-	ipcMain.handle(PET_BEGIN_WINDOW_RESIZE_CHANNEL, (_event, corner: unknown): void => {
-		if (!isPetResizeCorner(corner)) return;
-		beginDesktopPetWindowResize(corner);
-	});
-
-	ipcMain.handle(PET_SET_WINDOW_SIZE_CHANNEL, async (_event, size: unknown, corner: unknown): Promise<void> => {
-		if (typeof size !== "number") return;
-		await setDesktopPetWindowSize(size, isPetResizeCorner(corner) ? corner : undefined);
-	});
-
-	ipcMain.handle(PET_SET_CONTENT_SIZE_CHANNEL, (_event, content: unknown): void => {
-		if (typeof content !== "number" && !isPetContentSize(content)) return;
-		setDesktopPetContentSize(content);
-	});
-
-	ipcMain.handle(PET_END_WINDOW_RESIZE_CHANNEL, async (_event, size: unknown): Promise<void> => {
-		if (typeof size !== "number") return;
-		await endDesktopPetWindowResize(size);
-	});
-
-	ipcMain.handle(
-		PET_SET_VIDEO_BASE_SIZE_CHANNEL,
-		async (_event, actionId: unknown, baseSize: unknown): Promise<void> => {
+		}),
+		handleIpc(PET_CHANNELS.BEGIN_WINDOW_MOVE, (): void => {
+			beginDesktopPetWindowMove();
+		}),
+		handleIpc(PET_CHANNELS.MOVE_WINDOW_BY, (): void => {
+			moveDesktopPetWindow();
+		}),
+		handleIpc(PET_CHANNELS.END_WINDOW_MOVE, (): void => {
+			endDesktopPetWindowMove();
+		}),
+		handleIpc(PET_CHANNELS.BEGIN_WINDOW_RESIZE, (_event, corner): void => {
+			if (!isPetResizeCorner(corner)) return;
+			beginDesktopPetWindowResize(corner);
+		}),
+		handleIpc(PET_CHANNELS.SET_WINDOW_SIZE, async (_event, size, corner): Promise<void> => {
+			if (typeof size !== "number") return;
+			await setDesktopPetWindowSize(size, isPetResizeCorner(corner) ? corner : undefined);
+		}),
+		handleIpc(PET_CHANNELS.SET_CONTENT_SIZE, (_event, content): void => {
+			if (typeof content !== "number" && !isPetContentSize(content)) return;
+			setDesktopPetContentSize(content);
+		}),
+		handleIpc(PET_CHANNELS.END_WINDOW_RESIZE, async (_event, size): Promise<void> => {
+			if (typeof size !== "number") return;
+			await endDesktopPetWindowResize(size);
+		}),
+		handleIpc(PET_CHANNELS.SET_VIDEO_BASE_SIZE, async (_event, actionId, baseSize): Promise<void> => {
 			if (!isPetActionId(actionId) || typeof baseSize !== "number") return;
 			await setDesktopPetVideoBaseSize(actionId, baseSize);
-		},
+		}),
+		handleIpc(PET_CHANNELS.SET_MOUSE_PASSTHROUGH, (_event, enabled): void => {
+			if (typeof enabled !== "boolean") return;
+			setDesktopPetMousePassthrough(enabled);
+		}),
+		handleIpc(PET_CHANNELS.SET_VIDEO_HITBOX, (_event, hitbox): void => {
+			setDesktopPetVideoHitbox(isPetVideoHitbox(hitbox) ? hitbox : undefined);
+		}),
 	);
-
-	ipcMain.handle(PET_SET_MOUSE_PASSTHROUGH_CHANNEL, (_event, enabled: unknown): void => {
-		if (typeof enabled !== "boolean") return;
-		setDesktopPetMousePassthrough(enabled);
-	});
-
-	ipcMain.handle(PET_SET_VIDEO_HITBOX_CHANNEL, (_event, hitbox: unknown): void => {
-		setDesktopPetVideoHitbox(isPetVideoHitbox(hitbox) ? hitbox : undefined);
-	});
-
-	return () => {
-		ipcMain.removeHandler(CHANNELS.GET_CONFIG);
-		ipcMain.removeHandler(CHANNELS.SET_CONFIG);
-		ipcMain.removeHandler(CHANNELS.SHOW);
-		ipcMain.removeHandler(CHANNELS.HIDE);
-		ipcMain.removeHandler(CHANNELS.SET_ACTION);
-		ipcMain.removeHandler(CHANNELS.GET_DECORATIONS);
-		ipcMain.removeHandler(CHANNELS.GET_ACTION_VIDEOS);
-		ipcMain.removeHandler(PET_RESIZE_BY_WHEEL_CHANNEL);
-		ipcMain.removeHandler(PET_RESIZE_VIDEO_BY_WHEEL_CHANNEL);
-		ipcMain.removeHandler(PET_BEGIN_WINDOW_MOVE_CHANNEL);
-		ipcMain.removeHandler(PET_MOVE_WINDOW_BY_CHANNEL);
-		ipcMain.removeHandler(PET_END_WINDOW_MOVE_CHANNEL);
-		ipcMain.removeHandler(PET_BEGIN_WINDOW_RESIZE_CHANNEL);
-		ipcMain.removeHandler(PET_SET_WINDOW_SIZE_CHANNEL);
-		ipcMain.removeHandler(PET_SET_CONTENT_SIZE_CHANNEL);
-		ipcMain.removeHandler(PET_END_WINDOW_RESIZE_CHANNEL);
-		ipcMain.removeHandler(PET_SET_VIDEO_BASE_SIZE_CHANNEL);
-		ipcMain.removeHandler(PET_SET_MOUSE_PASSTHROUGH_CHANNEL);
-		ipcMain.removeHandler(PET_SET_VIDEO_HITBOX_CHANNEL);
-	};
 }

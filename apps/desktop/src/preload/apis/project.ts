@@ -1,14 +1,12 @@
 import type { IpcRenderer } from "electron";
+import { PROJECT_EXPORT_CHANNELS } from "../../shared/project-export-ipc.js";
 import { SPACES_CHANNELS, type SpaceStoreSnapshot } from "../../shared/spaces-ipc.js";
 import type { DesktopApi } from "../api.js";
-import { onIpcEvent } from "./helper.js";
+import { invokeIpc, onIpcEvent } from "./helper.js";
 
 const CHANNELS = {
-	EXPORT: "vetta:project:export",
-	IMPORT: "vetta:project:import",
 	CLONE: "vetta:project:clone",
 	CANCEL_CLONE: "vetta:project:clone-cancel",
-	READ_META: "vetta:project:read-meta",
 	LIST: "vetta:projects:list",
 	CREATE: "vetta:projects:create",
 	OPEN: "vetta:projects:open",
@@ -21,11 +19,11 @@ const CHANNELS = {
 export function createProjectApi(ipc: IpcRenderer): Pick<DesktopApi, "project"> {
 	return {
 		project: {
-			export: (projectDir) => ipc.invoke(CHANNELS.EXPORT, projectDir),
-			import: () => ipc.invoke(CHANNELS.IMPORT),
+			export: (projectDir) => invokeIpc(ipc, PROJECT_EXPORT_CHANNELS.EXPORT, projectDir),
+			import: () => invokeIpc(ipc, PROJECT_EXPORT_CHANNELS.IMPORT),
 			clone: (input) => ipc.invoke(CHANNELS.CLONE, input),
 			cancelClone: (requestId) => ipc.invoke(CHANNELS.CANCEL_CLONE, requestId),
-			readMeta: (projectDir) => ipc.invoke(CHANNELS.READ_META, projectDir),
+			readMeta: (projectDir) => invokeIpc(ipc, PROJECT_EXPORT_CHANNELS.READ_META, projectDir),
 			list: () => ipc.invoke(CHANNELS.LIST),
 			create: (input) => ipc.invoke(CHANNELS.CREATE, input),
 			open: (input) => ipc.invoke(CHANNELS.OPEN, input),

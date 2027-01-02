@@ -1,4 +1,6 @@
-export const USER_ACTIVITY_CHANNEL = "vetta:app-monitor:user-activity";
+import { APP_MONITOR_CHANNELS } from "../shared/app-monitor-ipc.js";
+
+export const USER_ACTIVITY_CHANNEL = APP_MONITOR_CHANNELS.USER_ACTIVITY;
 export const USER_ACTIVITY_THROTTLE_MS = 15_000;
 
 export interface UserActivityReporter {

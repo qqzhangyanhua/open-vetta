@@ -1,18 +1,8 @@
-// Vetta Computer Use 授权引导窗主进程 <-> 渲染进程 IPC 契约。
-// 通道字符串以此文件为唯一来源；preload 实现文件（preload/onboarding.ts）内必须
-// 内联字面量，不 import 本文件（原因见 preload/apis/appshot.ts 头注释）。
+// Vetta Computer Use 授权引导窗主进程 <-> 渲染进程 IPC 契约（ADR-0198）。
+// 各 preload 入口已由 vite.preload.config.ts 单独内联打包（inlineDynamicImports: true），
+// 可直接共享本文件中的通道声明。
 
-export const ONBOARDING_CHANNELS = {
-	// onboarding renderer → main invoke
-	CHECK_PERMISSIONS: "vetta:onboarding:check-permissions", // 查 helper 权限 → {accessibility, screenRecording}
-	REQUEST_PERMISSIONS: "vetta:onboarding:request-permissions", // 弹系统授权 → 同上
-	OPEN_PANE: "vetta:permissions:open-pane", // 复用现成，传 "accessibility"|"screen-recording"
-	START_DRAG: "vetta:onboarding:start-drag", // 拖 helper.app 到系统设置；main 侧 event.sender.startDrag({file, icon})
-	CLOSE: "vetta:onboarding:close",
-	// main → onboarding renderer event
-	PERMISSIONS_UPDATED: "vetta:onboarding:permissions-updated",
-	DRAG_ERROR: "vetta:onboarding:drag-error", // helper.app 缺失/startDrag 抛异常时通知渲染进程展示反馈
-} as const;
+import { eventChannel, invokeChannel } from "./ipc-contract.js";
 
 export interface HelperPermissions {
 	accessibility: boolean;
@@ -21,8 +11,20 @@ export interface HelperPermissions {
 
 export type OnboardingPaneKind = "accessibility" | "screen-recording";
 
-// preload bridge（window.vettaOnboarding）。preload 实现只 type-import 本接口
-// （值仍走内联字面量，见文件头注释）。
+export const ONBOARDING_CHANNELS = {
+	// onboarding renderer → main invoke
+	CHECK_PERMISSIONS: invokeChannel<[], HelperPermissions>("vetta:onboarding:check-permissions"),
+	REQUEST_PERMISSIONS: invokeChannel<[], HelperPermissions>("vetta:onboarding:request-permissions"),
+	OPEN_PANE: invokeChannel<[kind: OnboardingPaneKind], void>("vetta:permissions:open-pane"), // 复用 permissions.ts 已注册通道
+	START_DRAG: "vetta:onboarding:start-drag", // 拖 helper.app 到系统设置；main 侧 event.sender.startDrag({file, icon})
+	CLOSE: invokeChannel<[], void>("vetta:onboarding:close"),
+	// 主窗口 → main invoke：唤出引导窗
+	SHOW: invokeChannel<[], void>("vetta:onboarding:show"),
+	// main → onboarding renderer event
+	PERMISSIONS_UPDATED: eventChannel<[perms: HelperPermissions]>("vetta:onboarding:permissions-updated"),
+	DRAG_ERROR: eventChannel<[]>("vetta:onboarding:drag-error"),
+} as const;
+
 export interface OnboardingBridge {
 	// App 语言真相源（desktop-config），preload 求值期同步 sendSync 取得。
 	initialLanguage: string;

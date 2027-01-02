@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, Menu, type MenuItemConstructorOptions, screen } from "electron";
+import { sendIpc } from "../shared/ipc-contract.js";
 import { PET_ACTIONS } from "../shared/pet-actions.js";
 import {
 	DEFAULT_PET_CONFIG,
@@ -237,7 +238,7 @@ function loadPetEntry(win: BrowserWindow): void {
 }
 
 function sendPetCommand(win: BrowserWindow, command: PetCommand): void {
-	win.webContents.send(PET_COMMAND_CHANNEL, command);
+	sendIpc(win.webContents, PET_COMMAND_CHANNEL, command);
 }
 
 export function sendPetCommandToWindow(command: PetCommand): void {

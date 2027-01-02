@@ -3,45 +3,32 @@
 // 本文件不重复注册该 handler。
 
 import { existsSync } from "node:fs";
-import { ipcMain, nativeImage } from "electron";
+import { type IpcMainEvent, ipcMain, nativeImage } from "electron";
+import { sendIpc } from "../../shared/ipc-contract.js";
 import { type HelperPermissions, ONBOARDING_CHANNELS } from "../../shared/onboarding-ipc.js";
 import { checkHelperPermissions, requestHelperPermissions } from "../appshot/appshot-service.js";
 import { resolveHelperAppBundlePath } from "../appshot/helper-resolver.js";
 import { getAppLogger } from "../logger.js";
 import { closeOnboardingWindow, getOnboardingWindow, showOnboardingWindow } from "../onboarding-window.js";
 import { appIconPngPath } from "../window-manager.js";
+import { composeDisposers, handleIpc } from "./typed-ipc.js";
 
 const log = getAppLogger("onboarding-ipc");
-
-// 主窗口 → main：唤出引导窗。字面量与 preload/apis/appshot.ts 的 openOnboarding() 保持一致。
-const SHOW_ONBOARDING_CHANNEL = "vetta:onboarding:show";
 
 function sendPermissionsUpdated(perms: HelperPermissions): void {
 	const win = getOnboardingWindow();
 	if (win && !win.isDestroyed()) {
-		win.webContents.send(ONBOARDING_CHANNELS.PERMISSIONS_UPDATED, perms);
+		sendIpc(win.webContents, ONBOARDING_CHANNELS.PERMISSIONS_UPDATED, perms);
 	}
 }
 
 export function registerOnboardingIpc(): () => void {
-	ipcMain.handle(ONBOARDING_CHANNELS.CHECK_PERMISSIONS, async (): Promise<HelperPermissions> => {
-		const perms = await checkHelperPermissions();
-		sendPermissionsUpdated(perms);
-		return perms;
-	});
-
-	ipcMain.handle(ONBOARDING_CHANNELS.REQUEST_PERMISSIONS, async (): Promise<HelperPermissions> => {
-		const perms = await requestHelperPermissions();
-		sendPermissionsUpdated(perms);
-		return perms;
-	});
-
 	// startDrag 须在 dragstart 事件的同一轮同步调用，走 send/on 而非 invoke/handle。
-	ipcMain.on(ONBOARDING_CHANNELS.START_DRAG, (event) => {
+	const handleStartDrag = (event: IpcMainEvent): void => {
 		const file = resolveHelperAppBundlePath();
 		if (!existsSync(file)) {
 			log.error("start drag failed: helper app bundle not found", { file });
-			if (!event.sender.isDestroyed()) event.sender.send(ONBOARDING_CHANNELS.DRAG_ERROR);
+			if (!event.sender.isDestroyed()) sendIpc(event.sender, ONBOARDING_CHANNELS.DRAG_ERROR);
 			return;
 		}
 		try {
@@ -49,23 +36,28 @@ export function registerOnboardingIpc(): () => void {
 			event.sender.startDrag({ file, icon });
 		} catch (err) {
 			log.error("start drag failed", err);
-			if (!event.sender.isDestroyed()) event.sender.send(ONBOARDING_CHANNELS.DRAG_ERROR);
+			if (!event.sender.isDestroyed()) sendIpc(event.sender, ONBOARDING_CHANNELS.DRAG_ERROR);
 		}
-	});
-
-	ipcMain.handle(ONBOARDING_CHANNELS.CLOSE, (): void => {
-		closeOnboardingWindow();
-	});
-
-	ipcMain.handle(SHOW_ONBOARDING_CHANNEL, (): void => {
-		showOnboardingWindow();
-	});
-
-	return () => {
-		ipcMain.removeHandler(ONBOARDING_CHANNELS.CHECK_PERMISSIONS);
-		ipcMain.removeHandler(ONBOARDING_CHANNELS.REQUEST_PERMISSIONS);
-		ipcMain.removeAllListeners(ONBOARDING_CHANNELS.START_DRAG);
-		ipcMain.removeHandler(ONBOARDING_CHANNELS.CLOSE);
-		ipcMain.removeHandler(SHOW_ONBOARDING_CHANNEL);
 	};
+	ipcMain.on(ONBOARDING_CHANNELS.START_DRAG, handleStartDrag);
+
+	return composeDisposers(
+		handleIpc(ONBOARDING_CHANNELS.CHECK_PERMISSIONS, async (): Promise<HelperPermissions> => {
+			const perms = await checkHelperPermissions();
+			sendPermissionsUpdated(perms);
+			return perms;
+		}),
+		handleIpc(ONBOARDING_CHANNELS.REQUEST_PERMISSIONS, async (): Promise<HelperPermissions> => {
+			const perms = await requestHelperPermissions();
+			sendPermissionsUpdated(perms);
+			return perms;
+		}),
+		() => ipcMain.removeListener(ONBOARDING_CHANNELS.START_DRAG, handleStartDrag),
+		handleIpc(ONBOARDING_CHANNELS.CLOSE, (): void => {
+			closeOnboardingWindow();
+		}),
+		handleIpc(ONBOARDING_CHANNELS.SHOW, (): void => {
+			showOnboardingWindow();
+		}),
+	);
 }

@@ -1,18 +1,15 @@
 import type { IpcRenderer } from "electron";
+import { APP_MONITOR_CHANNELS } from "../../shared/app-monitor-ipc.js";
 import type { DesktopApi } from "../api.js";
-
-const RECORD_EVENT_CHANNEL = "vetta:app-monitor:record-event";
-const GET_ACHIEVEMENT_USAGE_CHANNEL = "vetta:app-monitor:get-achievement-usage";
-const GET_PROMPT_REF_USAGE_CHANNEL = "vetta:app-monitor:get-prompt-ref-usage";
-const GET_USAGE_REPORT_CHANNEL = "vetta:app-monitor:get-usage-report";
+import { invokeIpc } from "./helper.js";
 
 export function createAppMonitorApi(ipc: IpcRenderer): Pick<DesktopApi, "appMonitor"> {
 	return {
 		appMonitor: {
-			getAchievementUsage: () => ipc.invoke(GET_ACHIEVEMENT_USAGE_CHANNEL),
-			getPromptRefUsage: () => ipc.invoke(GET_PROMPT_REF_USAGE_CHANNEL),
-			getUsageReport: () => ipc.invoke(GET_USAGE_REPORT_CHANNEL),
-			recordEvent: (event) => ipc.send(RECORD_EVENT_CHANNEL, event),
+			getAchievementUsage: () => invokeIpc(ipc, APP_MONITOR_CHANNELS.GET_ACHIEVEMENT_USAGE),
+			getPromptRefUsage: () => invokeIpc(ipc, APP_MONITOR_CHANNELS.GET_PROMPT_REF_USAGE),
+			getUsageReport: () => invokeIpc(ipc, APP_MONITOR_CHANNELS.GET_USAGE_REPORT),
+			recordEvent: (event) => ipc.send(APP_MONITOR_CHANNELS.RECORD_EVENT, event),
 		},
 	};
 }

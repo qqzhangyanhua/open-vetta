@@ -8,23 +8,17 @@ import type {
 	FileTransferPlan,
 	FileTransferResult,
 } from "../../preload/fs-types.js";
+import { FILE_TRANSFER_CHANNELS } from "../../shared/file-transfer-ipc.js";
 import { inspectFilesystemTransfer, transferFilesystemEntries } from "../filesystem/file-transfer-service.js";
 import { assertFilesystemPathWithinProject } from "../filesystem/filesystem-service.js";
 import { cacheNativeDragIconFromDataUrl, resolveNativeDragIcon } from "../filesystem/native-drag-icon.js";
 import { createNativeDragFilePayload } from "../filesystem/native-file-drag.js";
 import { getAppLogger } from "../logger.js";
+import { composeDisposers, handleIpc } from "./typed-ipc.js";
 
 const log = getAppLogger("file-transfer-ipc");
 const PLAN_TTL_MS = 2 * 60 * 1000;
 const MAX_TRANSFER_ITEMS = 100;
-
-const CHANNELS = {
-	PREPARE_DROP: "vetta:file-transfer:prepare-drop",
-	COMMIT_DROP: "vetta:file-transfer:commit-drop",
-	CANCEL_DROP: "vetta:file-transfer:cancel-drop",
-	START_DRAG: "vetta:file-transfer:start-drag",
-	CACHE_DRAG_ICON: "vetta:file-transfer:cache-drag-icon",
-} as const;
 
 interface StoredTransferPlan {
 	ownerId: number;
@@ -64,53 +58,6 @@ export function registerFileTransferIpc(): () => void {
 		}
 	}
 
-	ipcMain.handle(
-		CHANNELS.PREPARE_DROP,
-		async (event, sourcePaths: unknown, destinationDirectory: unknown): Promise<FileTransferPlan> => {
-			assertStringArray(sourcePaths, "sourcePaths");
-			if (typeof destinationDirectory !== "string" || !destinationDirectory.trim()) {
-				throw new Error("Invalid destinationDirectory");
-			}
-			pruneExpiredPlans();
-			const resolvedSources = [...new Set(sourcePaths.map((path) => resolve(path)))];
-			const resolvedDestination = resolve(destinationDirectory);
-			const items = await inspectFilesystemTransfer(resolvedSources, resolvedDestination);
-			const id = randomUUID();
-			plans.set(id, {
-				ownerId: event.sender.id,
-				sourcePaths: resolvedSources,
-				destinationDirectory: resolvedDestination,
-				expiresAt: Date.now() + PLAN_TTL_MS,
-			});
-			return { id, destinationDirectory: resolvedDestination, items };
-		},
-	);
-
-	ipcMain.handle(
-		CHANNELS.COMMIT_DROP,
-		async (event, planId: unknown, action: unknown, conflictPolicy: unknown): Promise<FileTransferResult> => {
-			if (typeof planId !== "string" || !planId) throw new Error("Invalid planId");
-			assertAction(action);
-			assertConflictPolicy(conflictPolicy);
-			pruneExpiredPlans();
-			const plan = plans.get(planId);
-			if (!plan || plan.ownerId !== event.sender.id) throw new Error("Transfer plan expired or unavailable");
-			plans.delete(planId);
-			return transferFilesystemEntries({
-				sourcePaths: plan.sourcePaths,
-				destinationDirectory: plan.destinationDirectory,
-				action,
-				conflictPolicy,
-			});
-		},
-	);
-
-	ipcMain.handle(CHANNELS.CANCEL_DROP, (event, planId: unknown): void => {
-		if (typeof planId !== "string" || !planId) return;
-		const plan = plans.get(planId);
-		if (plan?.ownerId === event.sender.id) plans.delete(planId);
-	});
-
 	const handleStartDrag = (event: IpcMainEvent, rawPaths: unknown): void => {
 		try {
 			assertStringArray(rawPaths, "paths");
@@ -129,7 +76,7 @@ export function registerFileTransferIpc(): () => void {
 			log.warn("native drag failed", error);
 		}
 	};
-	ipcMain.on(CHANNELS.START_DRAG, handleStartDrag);
+	ipcMain.on(FILE_TRANSFER_CHANNELS.START_DRAG, handleStartDrag);
 
 	const handleCacheDragIcon = (_event: IpcMainEvent, rawPath: unknown, rawDataUrl: unknown): void => {
 		try {
@@ -142,14 +89,57 @@ export function registerFileTransferIpc(): () => void {
 			log.warn("cache drag icon failed", error);
 		}
 	};
-	ipcMain.on(CHANNELS.CACHE_DRAG_ICON, handleCacheDragIcon);
+	ipcMain.on(FILE_TRANSFER_CHANNELS.CACHE_DRAG_ICON, handleCacheDragIcon);
 
-	return () => {
-		plans.clear();
-		ipcMain.removeHandler(CHANNELS.PREPARE_DROP);
-		ipcMain.removeHandler(CHANNELS.COMMIT_DROP);
-		ipcMain.removeHandler(CHANNELS.CANCEL_DROP);
-		ipcMain.removeListener(CHANNELS.START_DRAG, handleStartDrag);
-		ipcMain.removeListener(CHANNELS.CACHE_DRAG_ICON, handleCacheDragIcon);
-	};
+	return composeDisposers(
+		() => {
+			plans.clear();
+		},
+		handleIpc(
+			FILE_TRANSFER_CHANNELS.PREPARE_DROP,
+			async (event, sourcePaths, destinationDirectory): Promise<FileTransferPlan> => {
+				assertStringArray(sourcePaths, "sourcePaths");
+				if (typeof destinationDirectory !== "string" || !destinationDirectory.trim()) {
+					throw new Error("Invalid destinationDirectory");
+				}
+				pruneExpiredPlans();
+				const resolvedSources = [...new Set(sourcePaths.map((path) => resolve(path)))];
+				const resolvedDestination = resolve(destinationDirectory);
+				const items = await inspectFilesystemTransfer(resolvedSources, resolvedDestination);
+				const id = randomUUID();
+				plans.set(id, {
+					ownerId: event.sender.id,
+					sourcePaths: resolvedSources,
+					destinationDirectory: resolvedDestination,
+					expiresAt: Date.now() + PLAN_TTL_MS,
+				});
+				return { id, destinationDirectory: resolvedDestination, items };
+			},
+		),
+		handleIpc(
+			FILE_TRANSFER_CHANNELS.COMMIT_DROP,
+			async (event, planId, action, conflictPolicy): Promise<FileTransferResult> => {
+				if (typeof planId !== "string" || !planId) throw new Error("Invalid planId");
+				assertAction(action);
+				assertConflictPolicy(conflictPolicy);
+				pruneExpiredPlans();
+				const plan = plans.get(planId);
+				if (!plan || plan.ownerId !== event.sender.id) throw new Error("Transfer plan expired or unavailable");
+				plans.delete(planId);
+				return transferFilesystemEntries({
+					sourcePaths: plan.sourcePaths,
+					destinationDirectory: plan.destinationDirectory,
+					action,
+					conflictPolicy,
+				});
+			},
+		),
+		handleIpc(FILE_TRANSFER_CHANNELS.CANCEL_DROP, (event, planId): void => {
+			if (typeof planId !== "string" || !planId) return;
+			const plan = plans.get(planId);
+			if (plan?.ownerId === event.sender.id) plans.delete(planId);
+		}),
+		() => ipcMain.removeListener(FILE_TRANSFER_CHANNELS.START_DRAG, handleStartDrag),
+		() => ipcMain.removeListener(FILE_TRANSFER_CHANNELS.CACHE_DRAG_ICON, handleCacheDragIcon),
+	);
 }

@@ -2,20 +2,18 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "
 import { mkdir, rm } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
 import AdmZip from "adm-zip";
-import { dialog, ipcMain } from "electron";
+import { dialog } from "electron";
+import { PROJECT_EXPORT_CHANNELS } from "../../shared/project-export-ipc.js";
 import { mainT } from "../i18n/index.js";
 import { getAppLogger } from "../logger.js";
 import { allowProjectRoot, readDesktopConfig, updateDesktopConfig } from "./fs.js";
+import { composeDisposers, handleIpc } from "./typed-ipc.js";
 
 const log = getAppLogger("project-export");
 
 // ─── Channels ───
 
-export const PROJECT_EXPORT_CHANNELS = {
-	EXPORT: "vetta:project:export",
-	IMPORT: "vetta:project:import",
-	READ_META: "vetta:project:read-meta",
-} as const;
+export { PROJECT_EXPORT_CHANNELS };
 
 // ─── Manifest format ───
 //
@@ -472,35 +470,29 @@ function readProjectMeta(projectDir: string): Record<string, unknown> | null {
 }
 
 export function registerProjectExportIpc(): () => void {
-	ipcMain.handle(PROJECT_EXPORT_CHANNELS.READ_META, async (_event, projectDir: string) => {
-		if (typeof projectDir !== "string" || !projectDir) return null;
-		return readProjectMeta(projectDir);
-	});
-
-	ipcMain.handle(PROJECT_EXPORT_CHANNELS.EXPORT, async (_event, projectDir: string) => {
-		if (typeof projectDir !== "string" || !projectDir) {
-			return toErrorPayload(new ProjectExportError("invalid-zip", mainT("projectTransfer.invalidPath")));
-		}
-		try {
-			// Read-only sanity check — refuse if the project directory disappears.
-			statSync(projectDir);
-			return await handleExport(projectDir);
-		} catch (error) {
-			return toErrorPayload(error);
-		}
-	});
-
-	ipcMain.handle(PROJECT_EXPORT_CHANNELS.IMPORT, async () => {
-		try {
-			return await handleImport();
-		} catch (error) {
-			return toErrorPayload(error);
-		}
-	});
-
-	return () => {
-		ipcMain.removeHandler(PROJECT_EXPORT_CHANNELS.READ_META);
-		ipcMain.removeHandler(PROJECT_EXPORT_CHANNELS.EXPORT);
-		ipcMain.removeHandler(PROJECT_EXPORT_CHANNELS.IMPORT);
-	};
+	return composeDisposers(
+		handleIpc(PROJECT_EXPORT_CHANNELS.READ_META, async (_event, projectDir) => {
+			if (typeof projectDir !== "string" || !projectDir) return null;
+			return readProjectMeta(projectDir);
+		}),
+		handleIpc(PROJECT_EXPORT_CHANNELS.EXPORT, async (_event, projectDir) => {
+			if (typeof projectDir !== "string" || !projectDir) {
+				return toErrorPayload(new ProjectExportError("invalid-zip", mainT("projectTransfer.invalidPath")));
+			}
+			try {
+				// Read-only sanity check — refuse if the project directory disappears.
+				statSync(projectDir);
+				return await handleExport(projectDir);
+			} catch (error) {
+				return toErrorPayload(error);
+			}
+		}),
+		handleIpc(PROJECT_EXPORT_CHANNELS.IMPORT, async () => {
+			try {
+				return await handleImport();
+			} catch (error) {
+				return toErrorPayload(error);
+			}
+		}),
+	);
 }

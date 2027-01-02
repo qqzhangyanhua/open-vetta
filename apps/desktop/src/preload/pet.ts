@@ -1,65 +1,46 @@
-import { contextBridge, type IpcRendererEvent, ipcRenderer } from "electron";
-import {
-	PET_BEGIN_WINDOW_MOVE_CHANNEL,
-	PET_BEGIN_WINDOW_RESIZE_CHANNEL,
-	PET_COMMAND_CHANNEL,
-	PET_END_WINDOW_MOVE_CHANNEL,
-	PET_END_WINDOW_RESIZE_CHANNEL,
-	PET_MOVE_WINDOW_BY_CHANNEL,
-	PET_RESIZE_BY_WHEEL_CHANNEL,
-	PET_RESIZE_VIDEO_BY_WHEEL_CHANNEL,
-	PET_SET_CONTENT_SIZE_CHANNEL,
-	PET_SET_MOUSE_PASSTHROUGH_CHANNEL,
-	PET_SET_VIDEO_BASE_SIZE_CHANNEL,
-	PET_SET_VIDEO_HITBOX_CHANNEL,
-	PET_SET_WINDOW_SIZE_CHANNEL,
-	type PetBridge,
-	type PetCommand,
-} from "../shared/pet-ipc.js";
+import { contextBridge, ipcRenderer } from "electron";
+import { PET_CHANNELS, type PetBridge } from "../shared/pet-ipc.js";
+import { invokeIpc, onIpc } from "./apis/helper.js";
 
 const api: PetBridge = {
 	onCommand(listener) {
-		const handler = (_event: IpcRendererEvent, command: PetCommand) => {
-			listener(command);
-		};
-		ipcRenderer.on(PET_COMMAND_CHANNEL, handler);
-		return () => ipcRenderer.removeListener(PET_COMMAND_CHANNEL, handler);
+		return onIpc(ipcRenderer, PET_CHANNELS.COMMAND, listener);
 	},
 	resizeByWheel(deltaY) {
-		return ipcRenderer.invoke(PET_RESIZE_BY_WHEEL_CHANNEL, deltaY);
+		return invokeIpc(ipcRenderer, PET_CHANNELS.RESIZE_BY_WHEEL, deltaY);
 	},
 	resizeVideoByWheel(actionId, deltaY) {
-		return ipcRenderer.invoke(PET_RESIZE_VIDEO_BY_WHEEL_CHANNEL, actionId, deltaY);
+		return invokeIpc(ipcRenderer, PET_CHANNELS.RESIZE_VIDEO_BY_WHEEL, actionId, deltaY);
 	},
 	beginWindowMove() {
-		return ipcRenderer.invoke(PET_BEGIN_WINDOW_MOVE_CHANNEL);
+		return invokeIpc(ipcRenderer, PET_CHANNELS.BEGIN_WINDOW_MOVE);
 	},
 	moveWindow() {
-		return ipcRenderer.invoke(PET_MOVE_WINDOW_BY_CHANNEL);
+		return invokeIpc(ipcRenderer, PET_CHANNELS.MOVE_WINDOW_BY);
 	},
 	endWindowMove() {
-		return ipcRenderer.invoke(PET_END_WINDOW_MOVE_CHANNEL);
+		return invokeIpc(ipcRenderer, PET_CHANNELS.END_WINDOW_MOVE);
 	},
 	beginWindowResize(corner) {
-		return ipcRenderer.invoke(PET_BEGIN_WINDOW_RESIZE_CHANNEL, corner);
+		return invokeIpc(ipcRenderer, PET_CHANNELS.BEGIN_WINDOW_RESIZE, corner);
 	},
 	setWindowSize(size, corner) {
-		return ipcRenderer.invoke(PET_SET_WINDOW_SIZE_CHANNEL, size, corner);
+		return invokeIpc(ipcRenderer, PET_CHANNELS.SET_WINDOW_SIZE, size, corner);
 	},
 	setContentSize(size) {
-		return ipcRenderer.invoke(PET_SET_CONTENT_SIZE_CHANNEL, size);
+		return invokeIpc(ipcRenderer, PET_CHANNELS.SET_CONTENT_SIZE, size);
 	},
 	endWindowResize(size) {
-		return ipcRenderer.invoke(PET_END_WINDOW_RESIZE_CHANNEL, size);
+		return invokeIpc(ipcRenderer, PET_CHANNELS.END_WINDOW_RESIZE, size);
 	},
 	setVideoBaseSize(actionId, baseSize) {
-		return ipcRenderer.invoke(PET_SET_VIDEO_BASE_SIZE_CHANNEL, actionId, baseSize);
+		return invokeIpc(ipcRenderer, PET_CHANNELS.SET_VIDEO_BASE_SIZE, actionId, baseSize);
 	},
 	setMousePassthrough(enabled) {
-		return ipcRenderer.invoke(PET_SET_MOUSE_PASSTHROUGH_CHANNEL, enabled);
+		return invokeIpc(ipcRenderer, PET_CHANNELS.SET_MOUSE_PASSTHROUGH, enabled);
 	},
 	setVideoHitbox(hitbox) {
-		return ipcRenderer.invoke(PET_SET_VIDEO_HITBOX_CHANNEL, hitbox);
+		return invokeIpc(ipcRenderer, PET_CHANNELS.SET_VIDEO_HITBOX, hitbox);
 	},
 };
 
